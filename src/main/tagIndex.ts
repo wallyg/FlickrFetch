@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron'
 import type { BrowserWindow } from 'electron'
 import type Database from 'better-sqlite3'
-import { FLICKR_API_KEY } from './config'
+import { apiKey } from './credentials'
 import { createHash } from 'crypto'
 import { loadToken } from './auth'
 import { loadSettings } from './settings'
@@ -152,7 +152,7 @@ const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(r
 // ── Flickr calls (read-only, signed with the user's stored sign-in) ──────────
 
 async function flickrCall(tokenData: FlickrTokenData, method: string, params: Record<string, string | number>): Promise<Record<string, unknown>> {
-  const query = Object.entries({ method, api_key: FLICKR_API_KEY, format: 'json', nojsoncallback: 1, ...params })
+  const query = Object.entries({ method, api_key: apiKey(), format: 'json', nojsoncallback: 1, ...params })
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
     .join('&')
   const url = `${FLICKR_API_BASE}?${query}`

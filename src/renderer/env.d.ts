@@ -1,4 +1,4 @@
-import type { DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats } from '../shared/types'
+import type { DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInCheck } from '../shared/types'
 
 
 // Tells TypeScript about the window.flickrAPI object injected by the preload script
@@ -7,7 +7,7 @@ declare global {
     flickrAPI: {
       startAuth: () => Promise<void>
       verifyAuth: (code: string) => Promise<{ user: FlickrUser }>
-      getAuthState: () => Promise<{ user: FlickrUser | null }>
+      getAuthState: () => Promise<{ user: FlickrUser | null; takenBack?: boolean }>
       signOut: () => Promise<void>
       getPhotos: (page: number, sort?: string, search?: PhotoSearchParams) => Promise<PhotoPage>
       getSizes: (photoId: string) => Promise<PhotoSize[]>
@@ -88,7 +88,24 @@ declare global {
       copyShareImage: (dataUrl: string) => Promise<boolean>
       shareImage: (dataUrl: string, defaultName: string, x: number, y: number, text?: string) => Promise<boolean>
       getSettings: () => Promise<AppSettings>
-      getRequestStats: () => Promise<RequestStats>
+      onSignInTakenBack: (cb: () => void) => () => void
+      isAppOwner: () => Promise<boolean>
+      checkSignIn: () => Promise<SignInCheck | null>
+      getAppHealth: () => Promise<AppHealth | null>
+      getKeyStatus: () => Promise<KeyStatus>
+      useOwnKey: (key: string, secret: string) => Promise<KeyResult>
+      useBuiltInKey: () => Promise<KeyResult>
+      previewTagEdit: (from: string[], to: string[]) => Promise<TagEditPreview>
+      getTagEditStatus: () => Promise<TagEditProgress | null>
+      startTagEdit: (from: string[], to: string[]) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
+      pauseTagEdit: () => Promise<void>
+      stopTagEdit: () => Promise<void>
+      resumeTagEdit: (runId: number) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
+      undoTagEdit: (runId: number) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
+      onTagEditProgress: (cb: (p: TagEditProgress) => void) => () => void
+      getEditingStatus: () => Promise<EditingStatus>
+      startEditingSignIn: (turnOn: boolean) => Promise<KeyResult>
+      finishEditingSignIn: (code: string) => Promise<KeyResult>
       setSettings: (settings: Partial<AppSettings>) => Promise<void>
       resetSettings: () => Promise<AppSettings>
       resolveVideoUrl: (sourceUrl: string) => Promise<string>

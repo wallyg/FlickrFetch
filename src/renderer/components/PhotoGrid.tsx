@@ -9,6 +9,8 @@ import { MediaFilter, PhotoViewMode, DownloadFilter, PrivacyFilter, PrivacyLevel
 import InfoTip from '../ui/InfoTip'
 import EmptyState from './EmptyState'
 import BackToTop from '../ui/BackToTop'
+import DateInput from '../ui/DateInput'
+import { TagQueryBox } from '../ui/TagBox'
 
 type SortOrder = 'date-posted-desc' | 'date-posted-asc' | 'date-taken-desc' | 'date-taken-asc' | 'interestingness-desc'
 
@@ -540,14 +542,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
               <div style={styles.drawerRow}>
                 <span style={styles.drawerLabel}>Tags</span>
                 <div style={styles.searchGroup}>
-                  <input
-                    style={{ ...styles.searchInput, minWidth: '160px' }}
-                    type="text"
-                    placeholder="paris, travel…"
-                    value={tagQuery}
-                    onChange={e => setTagQuery(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && triggerSearch()}
-                  />
+                  <TagQueryBox value={tagQuery} onChange={setTagQuery} onSubmit={triggerSearch} placeholder="paris, travel…" />
                   {tagQuery && (
                     <button style={styles.searchClearBtn} onClick={() => { if (activeSearch.tagQuery) dismissTagQuery(); else setTagQuery('') }}><Icon name="close" /></button>
                   )}
@@ -595,9 +590,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                 </select>
                 {showDateInputs && (
                   <div style={styles.dateInputsInline}>
-                    <input
-                      type="date"
-                      style={styles.dateInput}
+                    <DateInput style={styles.dateInput}
                       value={dateCustomMin}
                       onChange={e => setDateCustomMin(e.target.value)}
                       onKeyDown={e => e.key === 'Enter' && applyDateFilter()}
@@ -605,9 +598,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                     {dateMode === 'between' && (
                       <>
                         <span style={styles.dateToLabel}>to</span>
-                        <input
-                          type="date"
-                          style={styles.dateInput}
+                        <DateInput style={styles.dateInput}
                           value={dateCustomMax}
                           onChange={e => setDateCustomMax(e.target.value)}
                           onKeyDown={e => e.key === 'Enter' && applyDateFilter()}

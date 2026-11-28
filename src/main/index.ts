@@ -5,15 +5,20 @@ import { join, basename } from 'path'
 import { tmpdir } from 'os'
 import { readFileSync, mkdirSync, rmSync, createWriteStream } from 'fs'
 import archiver from 'archiver'
-import { startOAuthFlow, verifyOAuth, loadToken, clearToken } from './auth'
+import { startOAuthFlow, verifyOAuth, exchangeVerifier, saveToken, loadToken, clearToken, checkCredentials } from './auth'
+import { editingStatus } from './editing'
+import { EDITING_AVAILABLE } from '../shared/features'
+import { isAppOwner } from './appOwner'
+import { usingOwnKey, ownKeyHint, saveOwnKey, clearOwnKey } from './credentials'
 import { SignInRevokedError } from './signInCheck'
-import { getUserInfo, getPhotos, getPhotoSizes, getPhotoInfo, getPhotoExif, getAlbums, getAlbumPhotos, getPublicAlbumPhotos, getCollectionTree, getDiscoverCollectionTree, resolveVideoUrl, getRecentlyUpdated, findDiscoverUser, getPublicPhotos, getUserPublicAlbums, getContacts, getUserGroups, getGroupPhotos, getInterestingness, requestLog } from './flickr'
+import { getUserInfo, getPhotos, getPhotoSizes, getPhotoInfo, getPhotoExif, getAlbums, getAlbumPhotos, getPublicAlbumPhotos, getCollectionTree, getDiscoverCollectionTree, resolveVideoUrl, getRecentlyUpdated, findDiscoverUser, getPublicPhotos, getUserPublicAlbums, getContacts, getUserGroups, getGroupPhotos, getInterestingness, requestLog, checkTokenPerms, checkSignIn, onSignInTakenBack } from './flickr'
 import { downloadPhoto, downloadToFolder, describeSize } from './downloader'
 import { noteSize, resetSizeTally, smallerSoFar } from './sizeTally'
 import { changedSinceSaved } from './smartFilter'
 import { endExifTool } from './exiftool'
 import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from './settings'
 import { registerTagIpc, stopTagScan } from './tagIndex'
+import { registerTagEditIpc } from './tagEdit'
 import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerFineIpc } from './fineReasons'
@@ -33,7 +38,7 @@ import { privacyLevelOf } from '../shared/privacy'
 import { collectionAlbums } from '../shared/collections'
 import { ownerNsid, forgetOwnerNsid } from './owner'
 import { openDatabase, closeDatabase, writeBatchLog, writePhotoRecord, getPhotoRecord, getPhotoRecordsBatch, getBatchLog, clearBatchLog, searchPhotoRecords, deletePhotoRecord, deletePhotoRecords, clearPhotoRecords, writeDiscoverRecord, getDiscoverRecordsBatch, searchDiscoverRecords, deleteDiscoverRecord, deleteDiscoverRecords, clearDiscoverRecords } from './database'
-import type { AppSettings, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, MetadataSettings, DiscoverUser, DiscoverContact, DiscoverGroup } from '../shared/types'
+import type { KeyStatus, KeyResult, EditingStatus, AppHealth, SignInCheck, AppSettings, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, MetadataSettings, DiscoverUser, DiscoverContact, DiscoverGroup } from '../shared/types'
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
@@ -183,20 +188,21 @@ function showAbout(): void { mainWindow?.webContents.send('app:showAbout', { ver
 ipcMain.on('app:openAbout', () => showAbout())
 
 // Step 1: Get a request token and open the Flickr authorize page in the browser
+function describeStartError(err: unknown): string {
+  const status = (err as { response?: { status?: number } })?.response?.status
+  if (status === 429) return 'Flickr is asking us to slow down. Wait 30 seconds, then try again.'
+  if (status === 401) {
+    process.stderr.write('[flickrfetch] the sign-in was refused with HTTP 401 (check the API key and secret)\n')
+    return 'Flickr turned down the sign-in. Try again in a little while.'
+  }
+  return 'Couldn\'t reach Flickr. Check your internet connection, then try again.'
+}
 ipcMain.handle('auth:start', async () => {
   try {
     const authorizeUrl = await startOAuthFlow()
     shell.openExternal(authorizeUrl)
   } catch (err: unknown) {
-    const status = (err as { response?: { status?: number } })?.response?.status
-    if (status === 429) {
-      throw new Error('Flickr is asking us to slow down. Wait 30 seconds, then try again.')
-    }
-    if (status === 401) {
-      process.stderr.write('[flickrfetch] auth:start was refused with HTTP 401 (check the API key and secret)\n')
-      throw new Error('Flickr turned down the sign-in. Try again in a little while.')
-    }
-    throw new Error('Couldn\'t reach Flickr. Check your internet connection, then try again.')
+    throw new Error(describeStartError(err))
   }
 })
 
@@ -218,7 +224,63 @@ ipcMain.handle('auth:verify', async (_event, verifierCode: string) => {
   }
 })
 
+// Editing (#95): off unless you turn it on. Turning it on, and revoking it, are each a new Flickr sign-in for the account you are already
+// signed in with: the first asks Flickr for permission to edit, the second for read only. The sign-in is checked with Flickr before it is kept.
+ipcMain.handle('editing:status', (): EditingStatus => editingStatus())
+ipcMain.handle('editing:start', async (_e, turnOn: boolean): Promise<KeyResult> => {
+  if (!loadToken()) return { ok: false, message: 'Sign in to Flickr first.' }
+  if (turnOn && !EDITING_AVAILABLE) return { ok: false, message: "Editing isn't available yet." }
+  if (turnOn && !usingOwnKey()) return { ok: false, message: 'Editing needs a Flickr key of your own. Add one first.' }
+  try {
+    shell.openExternal(await startOAuthFlow(turnOn ? 'write' : 'read'))
+    return { ok: true }
+  } catch (err: unknown) {
+    return { ok: false, message: describeStartError(err) }
+  }
+})
+ipcMain.handle('editing:finish', async (_e, code: string): Promise<KeyResult> => {
+  const current = loadToken()
+  if (!current) return { ok: false, message: 'Sign in to Flickr first.' }
+  let fresh
+  try {
+    fresh = await exchangeVerifier(String(code).trim())
+  } catch (err: unknown) {
+    const status = (err as { response?: { status?: number } })?.response?.status
+    return { ok: false, message: status === 401 ? 'That code is not right. Check it and try again.' : 'Couldn\'t check the code. Open Flickr and try again.' }
+  }
+  if (fresh.nsid !== current.nsid) return { ok: false, message: 'That was a different Flickr account. Sign in with the account you use in FlickrFetch.' }
+  const asked = fresh.perms ?? 'read'
+  const granted = await checkTokenPerms(fresh)
+  // What Flickr says it allowed is what is kept. If that cannot be checked, nothing more than reading is assumed.
+  saveToken({ ...fresh, perms: granted ?? 'read' })
+  if (granted === null) return { ok: false, message: 'Couldn\'t check with Flickr what it allowed, so editing stays off. Try again.' }
+  if (asked === 'write' && granted !== 'write') return { ok: false, message: 'Flickr did not give permission to edit. Try again and choose to allow it.' }
+  if (asked === 'read' && granted === 'write') return { ok: false, message: 'Flickr kept the permission to edit. To take it back, remove FlickrFetch on Flickr, then try again.' }
+  return { ok: true }
+})
+
 // Return the current auth state (user info if logged in, null if not)
+// Any signed call that Flickr refuses because the sign-in was taken back signs you out and shows the sign-in page with a note (#316). The token
+// the call carried must still be the one in use, so a call that was already on its way when you signed in again does not undo the new sign-in.
+let signingOutTakenBack = false
+onSignInTakenBack(token => {
+  if (signingOutTakenBack || loadToken()?.accessToken !== token) return
+  const current = loadToken()
+  if (!current) return
+  signingOutTakenBack = true
+  void (async () => {
+    try {
+      // One odd answer is not enough: ask Flickr outright whether this sign-in is still good before signing anyone out
+      if ((await checkSignIn(current)).state !== 'taken-back') return
+      if (loadToken()?.accessToken !== token) return
+      await endAccountSession()
+      clearToken()
+      forgetOwnerNsid()
+      mainWindow?.webContents.send('app:signInTakenBack')
+      mainWindow?.webContents.send('app:signOut')
+    } finally { signingOutTakenBack = false }
+  })()
+})
 ipcMain.handle('auth:getState', async () => {
   const tokenData = loadToken()
   if (!tokenData) return { user: null }
@@ -232,7 +294,7 @@ ipcMain.handle('auth:getState', async () => {
     await endAccountSession()
     clearToken()
     forgetOwnerNsid()
-    return { user: null }
+    return { user: null, takenBack: true }
   }
 })
 
@@ -317,11 +379,45 @@ ipcMain.handle('settings:get', () => loadSettings())
 // Merged with what is saved, so a panel that only knows some settings (the Settings window) cannot erase the others
 ipcMain.handle('settings:set', (_event, settings: Partial<AppSettings>) => saveSettings({ ...loadSettings(), ...settings }))
 ipcMain.handle('settings:reset', () => resetSettings())
-ipcMain.handle('flickr:requestStats', () => requestLog.stats())
+// The App health screen is for the app's owner only (#314): both answers come from the main process, which checks the signed-in account
+ipcMain.handle('app:isOwner', (): boolean => isAppOwner())
+ipcMain.handle('app:checkSignIn', async (): Promise<SignInCheck | null> => {
+  const token = loadToken()
+  if (!token || !isAppOwner()) return null
+  return checkSignIn(token)
+})
+ipcMain.handle('app:health', (): AppHealth | null => {
+  if (!isAppOwner()) return null
+  return { stats: requestLog.stats(), key: { own: usingOwnKey(), hint: ownKeyHint() }, editing: editingStatus(), version: app.getVersion() }
+})
+
+// Your own Flickr key (#124). A sign-in belongs to the key that made it, so using a different key (or going back to the built-in one) signs you out
+async function signOutForKeyChange(): Promise<void> {
+  await endAccountSession()
+  clearToken()
+  forgetOwnerNsid()
+  mainWindow?.webContents.send('app:signOut')   // the same signal as File > Sign out: the screen goes to the sign-in page
+}
+ipcMain.handle('credentials:status', (): KeyStatus => ({ own: usingOwnKey(), hint: ownKeyHint() }))
+ipcMain.handle('credentials:use', async (_event, key: string, secret: string): Promise<KeyResult> => {
+  const k = String(key ?? '').trim()
+  const s = String(secret ?? '').trim()
+  const checked = await checkCredentials(k, s)   // Flickr must accept both before anything is saved or anyone is signed out
+  if (!checked.ok) return checked
+  try { saveOwnKey(k, s) } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Couldn\'t save the key.' } }
+  await signOutForKeyChange()
+  return { ok: true }
+})
+ipcMain.handle('credentials:reset', async (): Promise<KeyResult> => {
+  clearOwnKey()
+  await signOutForKeyChange()
+  return { ok: true }
+})
 ipcMain.handle('video:resolveUrl', (_event, sourceUrl: string) => resolveVideoUrl(sourceUrl))
 
 // Tags tab: local tag index (scan, browse, count)
 registerTagIpc(() => mainWindow)
+registerTagEditIpc(() => mainWindow)
 registerAuditIpc(() => mainWindow)
 registerHealthIpc(() => mainWindow)
 registerFineIpc(() => mainWindow)

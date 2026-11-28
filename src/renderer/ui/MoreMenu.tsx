@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react'
 import Icon from './Icon'
-import { quietBtn } from './kit'
+import { quietBtn, smallBtn } from './kit'
 
 // The "More" button at the end of a screen's action group (#257): the one main action stays out front, everything else is one click away here.
 // An item that is plain (label and click) closes the menu; anything else you put inside (an item that has its own note, such as "Open in Flickr's organizer")
 // stays as you give it, and the menu stays open while its note is showing, until you click elsewhere or press Esc.
 export interface MoreItem { key: string; label: string; onClick: () => void; disabled?: boolean; title?: string; hint?: string }   // hint: a few words in grey after the label, mostly to say why an item is off
 
-export default function MoreMenu({ items = [], children, label = 'More' }: { items?: MoreItem[]; children?: React.ReactNode; label?: string }): React.JSX.Element {
+export default function MoreMenu({ items = [], children, label = 'More', small = false }: { items?: MoreItem[]; children?: React.ReactNode; label?: string; small?: boolean }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
@@ -20,7 +20,7 @@ export default function MoreMenu({ items = [], children, label = 'More' }: { ite
   }, [open])
   return (
     <div ref={wrap} style={{ position: 'relative', display: 'inline-block' }}>
-      <button style={{ ...quietBtn, display: 'inline-flex', alignItems: 'center', gap: 4 }} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+      <button style={{ ...(small ? smallBtn : quietBtn), display: 'inline-flex', alignItems: 'center', gap: 4 }} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
         {label} <Icon name="chevronDown" />
       </button>
       {open && (

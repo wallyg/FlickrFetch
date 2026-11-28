@@ -12,6 +12,8 @@ import EmptyState from './EmptyState'
 import { parseTagInput, hasTags } from '../../shared/tags'
 import WaveHeader, { DISCOVER_GUTTER } from './WaveHeader'
 import HoverNote from '../ui/HoverNote'
+import DateInput from '../ui/DateInput'
+import { TagQueryBox } from '../ui/TagBox'
 
 type GroupView = 'list' | 'pool'
 
@@ -489,12 +491,7 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
                   </div>
                   <div style={ss.drawerRow}>
                     <span style={ss.drawerLabel}>Tags</span>
-                    <input
-                      style={{ ...ss.searchInput, border: '1px solid var(--ff-line-strong)', borderRadius: '6px', padding: '4px 8px' }}
-                      placeholder="paris, travel…"
-                      value={poolPendingTagInput}
-                      onChange={e => setPoolPendingTagInput(e.target.value)}
-                    />
+                    <TagQueryBox value={poolPendingTagInput} onChange={setPoolPendingTagInput} placeholder="paris, travel…" />
                     <div style={ss.segGroup}>
                       {(['any', 'all'] as TagMode[]).map(m => (
                         <button key={m}
@@ -533,12 +530,10 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
                   </div>
                   {poolPendingDatePreset === 'custom' && (
                     <div style={{ ...ss.drawerRow, paddingLeft: `${16 + DRAWER_LABEL_WIDTH + 8}px`, gap: '6px' }}>
-                      <input type="date"
-                        style={{ ...ss.searchInput, border: '1px solid var(--ff-line-strong)', borderRadius: '6px', padding: '4px 8px', fontSize: '12px' }}
+                      <DateInput style={{ ...ss.searchInput, border: '1px solid var(--ff-line-strong)', borderRadius: '6px', padding: '4px 8px', fontSize: '12px' }}
                         value={poolPendingDateFrom} onChange={e => setPoolPendingDateFrom(e.target.value)} />
                       <span style={{ color: 'var(--ff-text-secondary)', fontSize: '12px' }}>–</span>
-                      <input type="date"
-                        style={{ ...ss.searchInput, border: '1px solid var(--ff-line-strong)', borderRadius: '6px', padding: '4px 8px', fontSize: '12px' }}
+                      <DateInput style={{ ...ss.searchInput, border: '1px solid var(--ff-line-strong)', borderRadius: '6px', padding: '4px 8px', fontSize: '12px' }}
                         value={poolPendingDateTo} onChange={e => setPoolPendingDateTo(e.target.value)} />
                     </div>
                   )}

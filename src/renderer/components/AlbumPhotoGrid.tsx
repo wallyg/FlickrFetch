@@ -8,6 +8,8 @@ import InfoTip from '../ui/InfoTip'
 import { cleanTag } from '../../shared/tags'
 import EmptyState from './EmptyState'
 import BackToTop from '../ui/BackToTop'
+import DateInput from '../ui/DateInput'
+import { TagQueryBox } from '../ui/TagBox'
 
 type AlbumPhotoViewMode = 'list' | 'grid' | 'justified'
 
@@ -436,14 +438,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
               <div style={styles.drawerRow}>
                 <span style={styles.drawerLabel}>Tags</span>
                 <div style={styles.searchGroup}>
-                  <input
-                    style={{ ...styles.searchInput, minWidth: '160px' }}
-                    type="text"
-                    placeholder="paris, travel…"
-                    value={tagQuery}
-                    onChange={e => setTagQuery(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && applyTagSearch()}
-                  />
+                  <TagQueryBox value={tagQuery} onChange={setTagQuery} onSubmit={applyTagSearch} placeholder="paris, travel…" />
                   {tagQuery && (
                     <button style={styles.searchClearBtn} onClick={() => { if (activeTagQuery) dismissTagSearch(); else setTagQuery('') }}><Icon name="close" /></button>
                   )}
@@ -482,10 +477,10 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
                 </select>
                 {showDateInputs && (
                   <div style={styles.dateInputsInline}>
-                    <input type="date" style={styles.dateInput} value={dateCustomMin} onChange={e => setDateCustomMin(e.target.value)} onKeyDown={e => e.key === 'Enter' && applyDateFilter()} />
+                    <DateInput style={styles.dateInput} value={dateCustomMin} onChange={e => setDateCustomMin(e.target.value)} onKeyDown={e => e.key === 'Enter' && applyDateFilter()} />
                     {dateMode === 'between' && (
                       <><span style={styles.dateToLabel}>to</span>
-                      <input type="date" style={styles.dateInput} value={dateCustomMax} onChange={e => setDateCustomMax(e.target.value)} onKeyDown={e => e.key === 'Enter' && applyDateFilter()} /></>
+                      <DateInput style={styles.dateInput} value={dateCustomMax} onChange={e => setDateCustomMax(e.target.value)} onKeyDown={e => e.key === 'Enter' && applyDateFilter()} /></>
                     )}
                   </div>
                 )}

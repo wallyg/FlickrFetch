@@ -83,7 +83,8 @@ test('the free-account banner is shown only for a known free account, once per p
   assert.ok(/<FreeAccountBanner kind="discover" isPro=\{isPro\} \/>/.test(read('src/renderer/pages/DiscoverPage.tsx')))
 })
 
-test('Settings shows the request count and the main process answers for it', () => {
-  assert.ok(/<RequestStatsNote \/>/.test(read('src/renderer/components/SettingsModal.tsx')))
-  assert.ok(/ipcMain\.handle\('flickr:requestStats', \(\) => requestLog\.stats\(\)\)/.test(read('src/main/index.ts')))
+test('the request count is on the owner-only App health screen (#314), not in Settings', () => {
+  assert.ok(!/RequestStats/.test(read('src/renderer/components/SettingsModal.tsx')), 'Settings no longer shows the request count')
+  assert.ok(/isAppOwner && \(/.test(read('src/renderer/pages/MainPage.tsx')), 'the menu item shows for the owner only')
+  assert.ok(/getAppHealth/.test(read('src/renderer/components/AppHealthModal.tsx')))
 })

@@ -5,6 +5,12 @@ export class SignInRevokedError extends Error {
   constructor() { super('The sign-in was taken back on Flickr.'); this.name = 'SignInRevokedError' }
 }
 
+/** The sign-in token a signed request carried, read from its Authorization header; null when it carried none (a public request). */
+export function tokenOfRequest(authorization: unknown): string | null {
+  if (typeof authorization !== 'string') return null
+  return /oauth_token="([^"]+)"/.exec(authorization)?.[1] ?? null
+}
+
 export function isSignInRevoked(status: number | undefined, data: unknown): boolean {
   // Flickr's own answer: 98 = login failed / invalid sign-in token
   if (data && typeof data === 'object' && (data as { stat?: unknown }).stat === 'fail' && Number((data as { code?: unknown }).code) === 98) return true

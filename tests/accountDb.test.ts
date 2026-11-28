@@ -50,7 +50,7 @@ test('the app opens an account\'s database after sign-in, and stops its work and
   const src = read('src/main/index.ts')
   assert.ok(/const signedIn = loadToken\(\)\s*\n\s*if \(signedIn\) openAccountDatabase\(signedIn\.nsid\)/.test(src), 'at launch only when someone is signed in')
   assert.ok(/openAccountDatabase\(tokenData\.nsid\)/.test(src), 'after a successful sign-in')
-  assert.equal((src.match(/await endAccountSession\(\)\s*\n\s*clearToken\(\)/g) ?? []).length, 2, 'sign out and a taken-back sign-in')
+  assert.equal((src.match(/await endAccountSession\(\)\s*\n\s*clearToken\(\)/g) ?? []).length, 4, 'sign out, a taken-back sign-in seen when the app opens, a taken-back sign-in seen on any later call (#316), and a change of Flickr key (#124)')
   const end = src.slice(src.indexOf('async function endAccountSession'), src.indexOf('// Step 1: Get a request token'))
   assert.ok(end.indexOf('running?.abort()') < end.indexOf('await stopTagScan()') && end.indexOf('await stopTagScan()') < end.indexOf('closeDatabase()'), 'downloads, then the scan, then the database')
   const db = read('src/main/database.ts')

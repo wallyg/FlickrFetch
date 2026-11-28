@@ -11,6 +11,8 @@ import SmartDownloadButton from './SmartDownloadButton'
 import { GridIcon, ListIcon, JustifiedIcon, ChevronLeftIcon, sharedStyles as ss, type MediaFilter, type GridSize, type AlbumViewMode, type PhotoViewMode, type DownloadFilter, type LicenseFilter, type DateMode, getPresetDates, formatDateChip, Chip, PhotoListRow, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, sameSearchParams, loadAlbumViewMode, saveAlbumViewMode, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows } from './PhotoGridShared'
 import EmptyState from './EmptyState'
 import WaveHeader, { DISCOVER_GUTTER } from './WaveHeader'
+import DateInput from '../ui/DateInput'
+import { TagQueryBox } from '../ui/TagBox'
 
 const ALBUM_COLUMNS: Record<GridSize, string> = {
   small: 'repeat(auto-fill, minmax(130px, 1fr))',
@@ -760,9 +762,9 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                     </button>
                   ))}
                 </div>
-                <input type="date" style={ss.dateInput} value={albumPhotosDateMin} onChange={e => setAlbumPhotosDateMin(e.target.value)} />
+                <DateInput style={ss.dateInput} value={albumPhotosDateMin} onChange={e => setAlbumPhotosDateMin(e.target.value)} />
                 <span style={ss.dateSep}>–</span>
-                <input type="date" style={ss.dateInput} value={albumPhotosDateMax} onChange={e => setAlbumPhotosDateMax(e.target.value)} />
+                <DateInput style={ss.dateInput} value={albumPhotosDateMax} onChange={e => setAlbumPhotosDateMax(e.target.value)} />
                 {(albumPhotosActiveDateMin || albumPhotosActiveDateMax) && (
                   <button style={ss.clearFiltersLink} onClick={() => {
                     setAlbumPhotosDateMin(''); setAlbumPhotosDateMax('')
@@ -1040,12 +1042,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                   {/* Tags row */}
                   <div style={ss.drawerRow}>
                     <span style={ss.drawerLabel}>Tags</span>
-                    <input
-                      style={s.drawerInput}
-                      placeholder="paris, travel…"
-                      value={tagInput}
-                      onChange={e => setTagInput(e.target.value)}
-                    />
+                    <TagQueryBox value={tagInput} onChange={setTagInput} placeholder="paris, travel…" />
                     <div style={ss.segGroup}>
                       {(['any', 'all'] as TagMode[]).map(m => (
                         <button
@@ -1095,16 +1092,12 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                     </select>
                     {dateMode === 'between' && (
                       <>
-                        <input
-                          type="date"
-                          style={s.dateInput}
+                        <DateInput style={s.dateInput}
                           value={dateCustomMin}
                           onChange={e => setDateCustomMin(e.target.value)}
                         />
                         <span style={s.dateSep}>–</span>
-                        <input
-                          type="date"
-                          style={s.dateInput}
+                        <DateInput style={s.dateInput}
                           value={dateCustomMax}
                           onChange={e => setDateCustomMax(e.target.value)}
                         />

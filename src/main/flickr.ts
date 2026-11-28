@@ -1,12 +1,15 @@
 import axios, { type AxiosRequestConfig } from 'axios'
-import { FLICKR_API_KEY } from './config'
-import { getOAuthHeader, loadToken } from './auth'
+import { apiKey, usingOwnKey } from './credentials'
+import { getOAuthHeader, getOAuthHeaderForPost, loadToken } from './auth'
 import { USER_AGENT } from './userAgent'
-import { SignInRevokedError, isSignInRevoked } from './signInCheck'
+import { SignInRevokedError, isSignInRevoked, tokenOfRequest } from './signInCheck'
+import { parsePerms } from './editing'
+import { StopEdit, type EditableTag } from './tagEditRun'
+import { tagsParam } from '../shared/tagEdit'
 import { cleanTag, foldAccents } from '../shared/tags'
 import { parseDiscoverQuery } from '../shared/discoverQuery'
 import { RequestLog, MAX_SLOW_DOWN_RETRIES, slowDownWaitMs, isSlowDown } from './requestLog'
-import type { FlickrTokenData, FlickrUser, FlickrPhoto, PhotoPage, PhotoSize, PhotoInfo, FlickrAlbum, AlbumPage, FlickrCollection, FlickrSet, CameraExif, PhotoSearchParams, DiscoverUser, DiscoverContact, DiscoverGroup } from '../shared/types'
+import type { SignInCheck, FlickrTokenData, FlickrUser, FlickrPhoto, PhotoPage, PhotoSize, PhotoInfo, FlickrAlbum, AlbumPage, FlickrCollection, FlickrSet, CameraExif, PhotoSearchParams, DiscoverUser, DiscoverContact, DiscoverGroup } from '../shared/types'
 
 // Every Flickr call goes through this client: a request that gets no answer for 30 seconds fails instead of hanging
 const http = axios.create({ timeout: 30000 })
@@ -18,6 +21,21 @@ http.interceptors.request.use(config => {
   if (typeof config.url === 'string' && config.url.startsWith(FLICKR_API_BASE_URL)) requestLog.record(config.url)
   return config
 })
+
+// When Flickr says the sign-in itself has been taken back (the app's access removed on Flickr, or another sign-in replaced it), any signed call can
+// tell. The one place that cares signs the person out and shows the sign-in page, instead of each screen showing Flickr's raw error (#316).
+let takenBackHandler: ((token: string) => void) | null = null
+export function onSignInTakenBack(handler: (token: string) => void): void { takenBackHandler = handler }
+function noticeTakenBack(config: { headers?: unknown } | undefined, status: number | undefined, data: unknown): void {
+  if (!takenBackHandler || !isSignInRevoked(status, data)) return
+  const headers = config?.headers as { Authorization?: unknown; get?: (n: string) => unknown } | undefined
+  const token = tokenOfRequest(headers?.Authorization ?? headers?.get?.('Authorization'))
+  if (token) takenBackHandler(token)   // a public call carries no token, and cannot be refused for one
+}
+http.interceptors.response.use(
+  res => { noticeTakenBack(res.config, res.status, res.data); return res },
+  (err: unknown) => { const e = err as { config?: { headers?: unknown }; response?: { status?: number; data?: unknown } }; noticeTakenBack(e.config, e.response?.status, e.response?.data); throw err }
+)
 type Retryable = AxiosRequestConfig & { __slowDownTries?: number }
 http.interceptors.response.use(undefined, async (err: unknown) => {
   const e = err as { config?: Retryable; response?: { status?: number; headers?: Record<string, string> } }
@@ -25,7 +43,7 @@ http.interceptors.response.use(undefined, async (err: unknown) => {
   requestLog.recordSlowDown()
   const attempt = e.config.__slowDownTries ?? 0
   if (attempt >= MAX_SLOW_DOWN_RETRIES) {
-    const stopped = new Error('Flickr is asking us to slow down. Wait a minute, then try again.') as Error & { response?: unknown }
+    const stopped = new Error(`Flickr is asking us to slow down. Wait a minute, then try again.${usingOwnKey() ? '' : ' Your own Flickr key (Settings, General) gives you a limit of your own.'}`) as Error & { response?: unknown }
     stopped.response = e.response   // the status stays readable for code that looks at it
     throw stopped
   }
@@ -64,6 +82,106 @@ function buildAvatarUrl(person: FlickrPersonResponse): string {
   return `https://farm${person.iconfarm}.staticflickr.com/${person.iconserver}/buddyicons/${person.nsid}.jpg`
 }
 
+/** What Flickr allows this sign-in to do, or null when Flickr could not be asked or the answer was not understood. */
+export async function checkTokenPerms(tokenData: FlickrTokenData): Promise<'read' | 'write' | null> {
+  try {
+    const url =
+      `${FLICKR_API_BASE}` +
+      `?method=flickr.auth.oauth.checkToken` +
+      `&api_key=${encodeURIComponent(apiKey())}` +
+      `&oauth_token=${encodeURIComponent(tokenData.accessToken)}` +
+      `&format=json` +
+      `&nojsoncallback=1`
+    const response = await http.get(url, { headers: { ...getOAuthHeader(url, 'GET', tokenData), 'User-Agent': USER_AGENT } })
+    return parsePerms(response.data)
+  } catch {
+    return null
+  }
+}
+
+/** Every tag on a photo as Flickr has it: the spelling it was given, machine tags included, and who added it. Editing needs all of them, because writing a list replaces the whole list. */
+export async function getTagsForEdit(photoId: string, tokenData: FlickrTokenData): Promise<EditableTag[]> {
+  const url =
+    `${FLICKR_API_BASE}` +
+    `?method=flickr.photos.getInfo` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
+    `&photo_id=${encodeURIComponent(photoId)}` +
+    `&format=json` +
+    `&nojsoncallback=1`
+  try {
+    const response = await http.get(url, { headers: { ...getOAuthHeader(url, 'GET', tokenData), 'User-Agent': USER_AGENT } })
+    if (isSignInRevoked(response.status, response.data)) throw new StopEdit('Flickr has taken back the sign-in. Sign in again, then pick up where it left off.')
+    if (response.data.stat !== 'ok') throw new Error(`Flickr said: ${response.data.message ?? 'no answer'}`)
+    const tags = response.data.photo?.tags?.tag
+    return Array.isArray(tags)
+      ? tags.map((t: { raw?: string; machine_tag?: number | string; author?: string }) => ({ raw: String(t.raw ?? ''), machine: Number(t.machine_tag) === 1, author: String(t.author ?? '') })).filter((t: EditableTag) => t.raw !== '')
+      : []
+  } catch (err) {
+    if (err instanceof StopEdit) throw err
+    const e = err as { response?: { status?: number; data?: unknown } }
+    if (isSignInRevoked(e.response?.status, e.response?.data)) throw new StopEdit('Flickr has taken back the sign-in. Sign in again, then pick up where it left off.')
+    if (e.response?.status === 429) throw new StopEdit('Flickr is asking us to slow down. Wait a minute, then pick up where it left off.')
+    throw err
+  }
+}
+
+/** Writes a photo's whole tag list (flickr.photos.setTags replaces the list). Signed again on each try, since a signed request carries a one-time number. */
+export async function setPhotoTags(photoId: string, tags: readonly string[], tokenData: FlickrTokenData): Promise<void> {
+  const fields: Record<string, string> = {
+    method: 'flickr.photos.setTags', api_key: apiKey(), photo_id: photoId, tags: tagsParam(tags), format: 'json', nojsoncallback: '1'
+  }
+  for (let attempt = 0; ; attempt++) {
+    requestLog.record(`${FLICKR_API_BASE}?method=flickr.photos.setTags`)
+    try {
+      const response = await axios.post(FLICKR_API_BASE, new URLSearchParams(fields).toString(), {
+        timeout: 30000,
+        headers: { ...getOAuthHeaderForPost(FLICKR_API_BASE, fields, tokenData), 'User-Agent': USER_AGENT, 'Content-Type': 'application/x-www-form-urlencoded' }
+      })
+      if (isSignInRevoked(response.status, response.data)) throw new StopEdit('Flickr has taken back the sign-in. Sign in again, then pick up where it left off.')
+      const data = response.data as { stat?: string; code?: number; message?: string }
+      if (data.stat === 'ok') return
+      if (data.code === 99 || data.code === 98) throw new StopEdit('Flickr says FlickrFetch no longer has permission to edit. Turn on editing again in Settings.')
+      if (data.code === 2) throw new Error('This photo already has 75 tags, the most Flickr allows.')
+      throw new Error(`Flickr said: ${data.message ?? 'no answer'}`)
+    } catch (err) {
+      if (err instanceof StopEdit) throw err
+      const e = err as { response?: { status?: number; data?: unknown; headers?: Record<string, string> } }
+      if (isSignInRevoked(e.response?.status, e.response?.data)) throw new StopEdit('Flickr has taken back the sign-in. Sign in again, then pick up where it left off.')
+      if (isSlowDown(e.response?.status)) {
+        requestLog.recordSlowDown()
+        if (attempt >= MAX_SLOW_DOWN_RETRIES) throw new StopEdit('Flickr is asking us to slow down. Wait a minute, then pick up where it left off.')
+        await new Promise(r => setTimeout(r, slowDownWaitMs(attempt, e.response?.headers?.['retry-after'])))
+        continue
+      }
+      throw err
+    }
+  }
+}
+
+/** Asks Flickr whether this sign-in is still good, and says why in words when it is not (for App health). */
+export async function checkSignIn(tokenData: FlickrTokenData): Promise<SignInCheck> {
+  const keyHint = apiKey().slice(-4)
+  const url =
+    `${FLICKR_API_BASE}` +
+    `?method=flickr.auth.oauth.checkToken` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
+    `&oauth_token=${encodeURIComponent(tokenData.accessToken)}` +
+    `&format=json` +
+    `&nojsoncallback=1`
+  try {
+    const response = await http.get(url, { headers: { ...getOAuthHeader(url, 'GET', tokenData), 'User-Agent': USER_AGENT } })
+    if (isSignInRevoked(response.status, response.data)) return { state: 'taken-back', keyHint }
+    const perms = parsePerms(response.data)
+    if (perms) return { state: 'valid', perms, keyHint }
+    const data = response.data as { stat?: string; code?: number; message?: string }
+    return { state: 'unknown', message: `Flickr said: ${data.message ?? 'no answer'}${data.code !== undefined ? ` (code ${data.code})` : ''}`, keyHint }
+  } catch (err) {
+    const e = err as { response?: { status?: number; data?: unknown } }
+    if (isSignInRevoked(e.response?.status, e.response?.data)) return { state: 'taken-back', keyHint }
+    return { state: 'unknown', message: "Couldn't reach Flickr.", keyHint }
+  }
+}
+
 export async function getUserInfo(tokenData: FlickrTokenData): Promise<FlickrUser> {
   let avatarUrl = DEFAULT_AVATAR
   let isPro: boolean | undefined   // stays unknown when the lookup fails, so a failed lookup is never taken for a free account
@@ -73,7 +191,7 @@ export async function getUserInfo(tokenData: FlickrTokenData): Promise<FlickrUse
     const url =
       `${FLICKR_API_BASE}` +
       `?method=flickr.people.getInfo` +
-      `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+      `&api_key=${encodeURIComponent(apiKey())}` +
       `&user_id=${encodeURIComponent(tokenData.nsid)}` +
       `&format=json` +
       `&nojsoncallback=1`
@@ -114,7 +232,7 @@ export async function getPhotoInfo(photoId: string, tokenData: FlickrTokenData):
   const url =
     `${FLICKR_API_BASE}` +
     `?method=flickr.photos.getInfo` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&photo_id=${encodeURIComponent(photoId)}` +
     `&format=json` +
     `&nojsoncallback=1`
@@ -221,7 +339,7 @@ export async function getPhotoSizes(photoId: string, tokenData: FlickrTokenData)
   const url =
     `${FLICKR_API_BASE}` +
     `?method=flickr.photos.getSizes` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&photo_id=${encodeURIComponent(photoId)}` +
     `&format=json` +
     `&nojsoncallback=1`
@@ -248,7 +366,7 @@ export async function getAlbums(tokenData: FlickrTokenData, page: number = 1): P
   const url =
     `${FLICKR_API_BASE}` +
     `?method=flickr.photosets.getList` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&user_id=${encodeURIComponent(tokenData.nsid)}` +
     `&primary_photo_extras=${encodeURIComponent('url_q')}` +
     `&per_page=500` +
@@ -297,7 +415,7 @@ export async function getPublicAlbumPhotos(albumId: string, ownerNsid: string, t
   const url =
     `${FLICKR_API_BASE}` +
     `?method=flickr.photosets.getPhotos` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&photoset_id=${encodeURIComponent(albumId)}` +
     `&user_id=${encodeURIComponent(ownerNsid)}` +
     `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,tags,license')}` +
@@ -338,7 +456,7 @@ export async function getAlbumPhotos(albumId: string, tokenData: FlickrTokenData
   const url =
     `${FLICKR_API_BASE}` +
     `?method=flickr.photosets.getPhotos` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&photoset_id=${encodeURIComponent(albumId)}` +
     `&user_id=${encodeURIComponent(tokenData.nsid)}` +
     `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,tags,license')}` +
@@ -448,7 +566,7 @@ export async function getCollectionTree(tokenData: FlickrTokenData): Promise<Fli
   const treeUrl =
     `${FLICKR_API_BASE}` +
     `?method=flickr.collections.getTree` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&user_id=${encodeURIComponent(tokenData.nsid)}` +
     `&format=json` +
     `&nojsoncallback=1`
@@ -504,7 +622,7 @@ export async function signedGet(url: string, tokenData: FlickrTokenData): Promis
 
 async function searchUnderstandsTag(tokenData: FlickrTokenData, ownerId: string, tag: string): Promise<boolean> {
   const url = `${FLICKR_API_BASE}?method=flickr.photos.search` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}&user_id=${encodeURIComponent(ownerId)}` +
+    `&api_key=${encodeURIComponent(apiKey())}&user_id=${encodeURIComponent(ownerId)}` +
     `&tags=${encodeURIComponent(tag)}&per_page=1&format=json&nojsoncallback=1`
   const r = await signedGet(url, tokenData)
   return r.data.stat === 'ok' && Number(r.data.photos?.total) > 0
@@ -567,7 +685,7 @@ export async function getPhotos(tokenData: FlickrTokenData, page: number = 1, so
       url =
         `${FLICKR_API_BASE}` +
         `?method=flickr.photos.search` +
-        `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+        `&api_key=${encodeURIComponent(apiKey())}` +
         `&user_id=${encodeURIComponent(tokenData.nsid)}` +
         `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,license' + (withTags ? ',tags' : ''))}` +
         `&sort=${encodeURIComponent(sort)}` +
@@ -599,7 +717,7 @@ export async function getPhotos(tokenData: FlickrTokenData, page: number = 1, so
       url =
         `${FLICKR_API_BASE}` +
         `?method=flickr.people.getPhotos` +
-        `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+        `&api_key=${encodeURIComponent(apiKey())}` +
         `&user_id=${encodeURIComponent(tokenData.nsid)}` +
         `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,license')}` +
         `&sort=${encodeURIComponent(sort)}` +
@@ -660,7 +778,7 @@ export async function getPhotoExif(photoId: string, tokenData: FlickrTokenData):
   const url =
     `${FLICKR_API_BASE}` +
     `?method=flickr.photos.getExif` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&photo_id=${encodeURIComponent(photoId)}` +
     `&format=json` +
     `&nojsoncallback=1`
@@ -734,7 +852,7 @@ export async function findDiscoverUser(query: string, tokenData: FlickrTokenData
   if (!nsid && wanted.kind === 'name') {
     try {
       const lookupUrl = `${FLICKR_API_BASE}?method=flickr.urls.lookupUser` +
-        `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+        `&api_key=${encodeURIComponent(apiKey())}` +
         `&url=${encodeURIComponent('https://www.flickr.com/photos/' + encodeURIComponent(wanted.name) + '/')}` +
         `&format=json&nojsoncallback=1`
       const authHeader = getOAuthHeader(lookupUrl, 'GET', tokenData)
@@ -746,7 +864,7 @@ export async function findDiscoverUser(query: string, tokenData: FlickrTokenData
   // Fall back to flickr.people.findByUsername
   if (!nsid) {
     const findUrl = `${FLICKR_API_BASE}?method=flickr.people.findByUsername` +
-      `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+      `&api_key=${encodeURIComponent(apiKey())}` +
       `&username=${encodeURIComponent(wanted.kind === 'name' ? wanted.name : query.trim())}` +
       `&format=json&nojsoncallback=1`
     const authHeader = getOAuthHeader(findUrl, 'GET', tokenData)
@@ -756,7 +874,7 @@ export async function findDiscoverUser(query: string, tokenData: FlickrTokenData
   }
 
   const infoUrl = `${FLICKR_API_BASE}?method=flickr.people.getInfo` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&user_id=${encodeURIComponent(nsid!)}` +
     `&format=json&nojsoncallback=1`
   const authHeader2 = getOAuthHeader(infoUrl, 'GET', tokenData)
@@ -777,7 +895,7 @@ export async function getDiscoverCollectionTree(nsid: string, tokenData: FlickrT
   const treeUrl =
     `${FLICKR_API_BASE}` +
     `?method=flickr.collections.getTree` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&user_id=${encodeURIComponent(nsid)}` +
     `&format=json` +
     `&nojsoncallback=1`
@@ -811,7 +929,7 @@ export async function getDiscoverCollectionTree(nsid: string, tokenData: FlickrT
 export async function getPublicPhotos(nsid: string, tokenData: FlickrTokenData, page: number = 1, sort: string = 'date-posted-desc', search?: PhotoSearchParams): Promise<PhotoPage> {
   const buildUrl = (tagQuery: string | undefined, withTags: boolean, pg: number = page): string => {
     let url = `${FLICKR_API_BASE}?method=flickr.photos.search` +
-      `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+      `&api_key=${encodeURIComponent(apiKey())}` +
       `&user_id=${encodeURIComponent(nsid)}` +
       `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,license' + (withTags ? ',tags' : ''))}` +
       `&sort=${encodeURIComponent(sort)}` +
@@ -861,7 +979,7 @@ export async function getPublicPhotos(nsid: string, tokenData: FlickrTokenData, 
 
 export async function getUserPublicAlbums(nsid: string, tokenData: FlickrTokenData, page: number = 1): Promise<AlbumPage> {
   const url = `${FLICKR_API_BASE}?method=flickr.photosets.getList` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&user_id=${encodeURIComponent(nsid)}` +
     `&per_page=50&page=${page}&format=json&nojsoncallback=1`
   const authHeader = getOAuthHeader(url, 'GET', tokenData)
@@ -886,7 +1004,7 @@ export async function getContacts(tokenData: FlickrTokenData): Promise<DiscoverC
   // Flickr returns the people you follow in pages of 200; read every page
   while (page <= pages) {
     const url = `${FLICKR_API_BASE}?method=flickr.contacts.getList` +
-      `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+      `&api_key=${encodeURIComponent(apiKey())}` +
       `&per_page=200&page=${page}&format=json&nojsoncallback=1`
     const authHeader = getOAuthHeader(url, 'GET', tokenData)
     const response = await http.get(url, { headers: { ...authHeader, 'User-Agent': USER_AGENT } })
@@ -903,7 +1021,7 @@ export async function getContacts(tokenData: FlickrTokenData): Promise<DiscoverC
 
 export async function getUserGroups(tokenData: FlickrTokenData): Promise<DiscoverGroup[]> {
   const url = `${FLICKR_API_BASE}?method=flickr.people.getGroups` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&user_id=${encodeURIComponent(tokenData.nsid)}` +
     `&format=json&nojsoncallback=1`
   const authHeader = getOAuthHeader(url, 'GET', tokenData)
@@ -922,7 +1040,7 @@ export async function getUserGroups(tokenData: FlickrTokenData): Promise<Discove
 
 export async function getGroupPhotos(groupId: string, tokenData: FlickrTokenData, page: number = 1): Promise<PhotoPage> {
   const url = `${FLICKR_API_BASE}?method=flickr.groups.pools.getPhotos` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&group_id=${encodeURIComponent(groupId)}` +
     `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ownername,tags,license')}` +
     `&per_page=100&page=${page}&format=json&nojsoncallback=1`
@@ -935,7 +1053,7 @@ export async function getGroupPhotos(groupId: string, tokenData: FlickrTokenData
 
 export async function getInterestingness(tokenData: FlickrTokenData, page: number = 1): Promise<PhotoPage> {
   const url = `${FLICKR_API_BASE}?method=flickr.interestingness.getList` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ownername')}` +
     `&per_page=100&page=${page}&format=json&nojsoncallback=1`
   const authHeader = getOAuthHeader(url, 'GET', tokenData)
@@ -949,7 +1067,7 @@ export async function getRecentlyUpdated(tokenData: FlickrTokenData, minDate: nu
   const url =
     `${FLICKR_API_BASE}` +
     `?method=flickr.photos.recentlyUpdated` +
-    `&api_key=${encodeURIComponent(FLICKR_API_KEY)}` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
     `&min_date=${minDate}` +
     `&extras=${encodeURIComponent('url_q,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily')}` +
     `&per_page=100` +

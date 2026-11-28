@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
-import type { DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats } from '../shared/types'
+import type { DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInCheck } from '../shared/types'
 
 // Expose a safe, limited API surface to the renderer process.
 // The renderer cannot access Node.js or Electron directly — only these methods.
@@ -13,7 +13,14 @@ contextBridge.exposeInMainWorld('flickrAPI', {
     ipcRenderer.invoke('auth:verify', code),
 
   // Ask the main process for the current auth state (reads stored token)
-  getAuthState: (): Promise<{ user: FlickrUser | null }> => ipcRenderer.invoke('auth:getState'),
+  getAuthState: (): Promise<{ user: FlickrUser | null; takenBack?: boolean }> => ipcRenderer.invoke('auth:getState'),
+
+  // Flickr took the sign-in back while the app was open: the screen goes to the sign-in page and says so
+  onSignInTakenBack: (cb: () => void): (() => void) => {
+    const handler = (): void => cb()
+    ipcRenderer.on('app:signInTakenBack', handler)
+    return () => ipcRenderer.removeListener('app:signInTakenBack', handler)
+  },
 
   // Tell the main process to clear the stored token
   signOut: (): Promise<void> => ipcRenderer.invoke('auth:signout'),
@@ -61,7 +68,27 @@ contextBridge.exposeInMainWorld('flickrAPI', {
 
   // App settings
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
-  getRequestStats: (): Promise<RequestStats> => ipcRenderer.invoke('flickr:requestStats'),
+  isAppOwner: (): Promise<boolean> => ipcRenderer.invoke('app:isOwner'),
+  checkSignIn: (): Promise<SignInCheck | null> => ipcRenderer.invoke('app:checkSignIn'),
+  getAppHealth: (): Promise<AppHealth | null> => ipcRenderer.invoke('app:health'),
+  getKeyStatus: (): Promise<KeyStatus> => ipcRenderer.invoke('credentials:status'),
+  useOwnKey: (key: string, secret: string): Promise<KeyResult> => ipcRenderer.invoke('credentials:use', key, secret),
+  useBuiltInKey: (): Promise<KeyResult> => ipcRenderer.invoke('credentials:reset'),
+  previewTagEdit: (from: string[], to: string[]): Promise<TagEditPreview> => ipcRenderer.invoke('tagEdit:preview', from, to),
+  getTagEditStatus: (): Promise<TagEditProgress | null> => ipcRenderer.invoke('tagEdit:status'),
+  startTagEdit: (from: string[], to: string[]): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:start', from, to),
+  pauseTagEdit: (): Promise<void> => ipcRenderer.invoke('tagEdit:pause'),
+  stopTagEdit: (): Promise<void> => ipcRenderer.invoke('tagEdit:stop'),
+  resumeTagEdit: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:resume', runId),
+  undoTagEdit: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:undo', runId),
+  onTagEditProgress: (cb: (p: TagEditProgress) => void): (() => void) => {
+    const handler = (_evt: IpcRendererEvent, p: TagEditProgress): void => cb(p)
+    ipcRenderer.on('tagEdit:progress', handler)
+    return () => ipcRenderer.removeListener('tagEdit:progress', handler)
+  },
+  getEditingStatus: (): Promise<EditingStatus> => ipcRenderer.invoke('editing:status'),
+  startEditingSignIn: (turnOn: boolean): Promise<KeyResult> => ipcRenderer.invoke('editing:start', turnOn),
+  finishEditingSignIn: (code: string): Promise<KeyResult> => ipcRenderer.invoke('editing:finish', code),
   setSettings: (settings: Partial<AppSettings>): Promise<void> => ipcRenderer.invoke('settings:set', settings),
   resetSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:reset'),
   resolveVideoUrl: (sourceUrl: string): Promise<string> => ipcRenderer.invoke('video:resolveUrl', sourceUrl),

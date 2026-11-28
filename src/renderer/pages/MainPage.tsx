@@ -27,6 +27,7 @@ import TimelinePanel from '../components/TimelinePanel'
 import OnThisDayCard from '../components/OnThisDayCard'
 import DownloadQueueBar from '../components/DownloadQueueBar'
 import AboutModal from '../components/AboutModal'
+import AppHealthModal from '../components/AppHealthModal'
 import FreeAccountBanner from '../components/FreeAccountBanner'
 import DownloadConfirmModal, { type PendingDownload } from '../components/DownloadConfirmModal'
 import HistoryPanel from '../components/HistoryPanel'
@@ -134,6 +135,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [completedBatches, setCompletedBatches] = useState<BatchProgress[]>([])
   const prevProgressRef = useRef<BatchProgress | null>(null)
   const [aboutVersion, setAboutVersion] = useState<string | null>(null)
+  const [isAppOwner, setIsAppOwner] = useState(false)   // the App health screen is for the app's owner only (#314); the main process decides
+  const [showAppHealth, setShowAppHealth] = useState(false)
+  useEffect(() => { void window.flickrAPI.isAppOwner().then(setIsAppOwner).catch(() => setIsAppOwner(false)) }, [user.nsid])
   // Album select state — independent from photostream so tab-switching preserves each
   const [albumSelectMode, setAlbumSelectMode] = useState(false)
   const [albumSelectedIds, setAlbumSelectedIds] = useState<Set<string>>(new Set())
@@ -576,6 +580,12 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                     style={styles.avatarPopoverItem}
                     onClick={() => { setShowAvatarPopover(false); window.flickrAPI.openAbout() }}
                   >About FlickrFetch</button>
+                  {isAppOwner && (
+                    <button
+                      style={styles.avatarPopoverItem}
+                      onClick={() => { setShowAvatarPopover(false); setShowAppHealth(true) }}
+                    >App health</button>
+                  )}
                   <button
                     style={styles.avatarPopoverSignOut}
                     onClick={() => { setShowAvatarPopover(false); setShowSignOutConfirm(true) }}
@@ -866,7 +876,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         {timelineVisited && (
           <div style={view === 'timeline' ? styles.tabPane : styles.tabPaneHidden}>
             <TimelinePanel
-              active={view === 'timeline' && !showSettings && !showHistory && !aboutVersion && !pendingDownload && !showResetConfirm && !showSignOutConfirm}
+              active={view === 'timeline' && !showSettings && !showHistory && !aboutVersion && !showAppHealth && !pendingDownload && !showResetConfirm && !showSignOutConfirm}
               refreshKey={dataKey}
               onOpenRange={(from, to, opts) => openDateRange(from, to, opts, 'timeline')}
               onDownload={startDateDownload}
@@ -1032,6 +1042,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       {showSettings && <SettingsModal initialTab={settingsTab} onClose={() => { setShowSettings(false); setSettingsKey(k => k + 1) }} updateVersion={updateVersion ?? undefined} />}
       {showHistory && <HistoryPanel onClose={() => setShowHistory(false)} />}
       {aboutVersion && <AboutModal version={aboutVersion} onClose={() => setAboutVersion(null)} />}
+      {showAppHealth && <AppHealthModal onClose={() => setShowAppHealth(false)} />}
       {pendingDownload && (
         <DownloadConfirmModal
           pending={pendingDownload}

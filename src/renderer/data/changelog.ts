@@ -7,6 +7,19 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.16',
+    date: 'November 2026',
+    highlights: [
+      'Your own Flickr limit — Settings now has a Flickr access section. Everyone starts on the key built into the app, shared with all its users. A key of your own, which is free and takes about two minutes to set up, gives you a request limit that is yours alone. FlickrFetch checks the key with Flickr before it switches, and tells you plainly if you paste the key the app already uses',
+      'Signing in with a key of your own — switching keys signs you out (Flickr ties a sign-in to the key that made it), and the sign-in page now says which key it is using, has a link back to the shared key, and a Back button on the code step',
+      'A sign-in Flickr takes back is noticed — if the app is removed on Flickr, or another sign-in replaces yours, FlickrFetch now signs you out and says so, instead of showing "Invalid auth token" on screen after screen',
+      'One tag box everywhere — in the Photostream, Albums, Map and both Discover filters you type a tag and press Return, Tab or a comma and it becomes a chip; paste a list and each tag becomes a chip; a space inside a typed tag stays in it. Two tags that are the same on Flickr are added once, and the box says so',
+      'One Copy button in the photo viewer — Copy attribution and Copy all metadata are now one Copy menu',
+      'A date box that stops at four digits — the year in every date filter can no longer run on past 9999',
+      'App health, for the app\'s owner — a screen in the profile menu with the request counts, the key in use and a check of the sign-in with Flickr. The request count has left Settings'
+    ]
+  },
+  {
     version: '3.15',
     date: 'November 2026',
     highlights: [

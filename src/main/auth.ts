@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs'
 import * as crypto from 'crypto'
 import OAuth from 'oauth-1.0a'
 import axios from 'axios'
-import { FLICKR_API_KEY, FLICKR_API_SECRET } from './config'
+import { credentials, credentialProblem } from './credentials'
 import { USER_AGENT } from './userAgent'
 import type { FlickrTokenData } from '../shared/types'
 
@@ -26,24 +26,54 @@ const CALLBACK_URL = 'oob'
 // Holds the request token and secret in memory between startOAuthFlow and verifyOAuth
 let pendingRequestToken: string | null = null
 let pendingRequestTokenSecret: string | null = null
+let pendingPerms: 'read' | 'write' = 'read'   // what the sign-in in progress asks Flickr for
 
-const oauth = new OAuth({
-  consumer: { key: FLICKR_API_KEY, secret: FLICKR_API_SECRET },
-  signature_method: 'HMAC-SHA1',
-  hash_function(base_string, key) {
-    return crypto.createHmac('sha1', key).update(base_string).digest('base64')
+function oauthFor(c: { key: string; secret: string }): OAuth {
+  return new OAuth({
+    consumer: { key: c.key, secret: c.secret },
+    signature_method: 'HMAC-SHA1',
+    hash_function(base_string, key) {
+      return crypto.createHmac('sha1', key).update(base_string).digest('base64')
+    }
+  })
+}
+
+// Signs with whichever key is in use now (the built-in one, or the one saved in Settings); rebuilt when that changes
+let oauthCache: { id: string; oauth: OAuth } | null = null
+function getOAuth(): OAuth {
+  const c = credentials()
+  const id = `${c.key}:${c.secret}`
+  if (!oauthCache || oauthCache.id !== id) oauthCache = { id, oauth: oauthFor(c) }
+  return oauthCache.oauth
+}
+
+/** Tries a key and secret with Flickr (the first step of a sign-in is signed with both), without signing anyone in or saving anything. */
+export async function checkCredentials(key: string, secret: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  const problem = credentialProblem(key, secret)
+  if (problem) return { ok: false, message: problem }
+  const tryOauth = oauthFor({ key, secret })
+  const requestData = { url: REQUEST_TOKEN_URL, method: 'POST', data: { oauth_callback: CALLBACK_URL } }
+  try {
+    const response = await axios.post(REQUEST_TOKEN_URL, null, {
+      timeout: HTTP_TIMEOUT_MS,
+      headers: { ...tryOauth.toHeader(tryOauth.authorize(requestData)), 'User-Agent': USER_AGENT, 'Accept': 'text/plain, */*' }
+    })
+    return new URLSearchParams(response.data).get('oauth_token') ? { ok: true } : { ok: false, message: 'Flickr did not accept this key and secret. Check both and try again.' }
+  } catch (err: unknown) {
+    const status = (err as { response?: { status?: number } }).response?.status
+    return { ok: false, message: status === 401 || status === 400 ? 'Flickr did not accept this key and secret. Check both and try again.' : 'Couldn\'t reach Flickr. Check your connection and try again.' }
   }
-})
+}
 
 // Step 1: Get a request token and return the Flickr authorization URL
-export async function startOAuthFlow(): Promise<string> {
+export async function startOAuthFlow(perms: 'read' | 'write' = 'read'): Promise<string> {
   const requestData = {
     url: REQUEST_TOKEN_URL,
     method: 'POST',
     data: { oauth_callback: CALLBACK_URL }
   }
 
-  const headers = oauth.toHeader(oauth.authorize(requestData))
+  const headers = getOAuth().toHeader(getOAuth().authorize(requestData))
 
   const response = await axios.post(REQUEST_TOKEN_URL, null, {
     timeout: HTTP_TIMEOUT_MS,
@@ -65,12 +95,20 @@ export async function startOAuthFlow(): Promise<string> {
   // Store both in memory — needed when the user enters the verifier code
   pendingRequestToken = oauthToken
   pendingRequestTokenSecret = oauthTokenSecret
+  pendingPerms = perms
 
-  return `${AUTHORIZE_URL}?oauth_token=${oauthToken}&perms=read`
+  return `${AUTHORIZE_URL}?oauth_token=${oauthToken}&perms=${perms}`
 }
 
-// Step 2: Exchange the verifier code (typed by user) for an access token
+// Step 2: Exchange the verifier code (typed by user) for an access token, and keep it
 export async function verifyOAuth(verifierCode: string): Promise<FlickrTokenData> {
+  const tokenData = await exchangeVerifier(verifierCode)
+  persistToken(tokenData)
+  return tokenData
+}
+
+/** Exchanges the code for an access token without keeping it, so the caller can check it first. `perms` is what was asked for, not yet what Flickr gave. */
+export async function exchangeVerifier(verifierCode: string): Promise<FlickrTokenData> {
   if (!pendingRequestToken || !pendingRequestTokenSecret) {
     throw new Error('The sign-in timed out. Press Reopen Flickr to start again.')
   }
@@ -91,7 +129,7 @@ export async function verifyOAuth(verifierCode: string): Promise<FlickrTokenData
   }
 
   const token = { key: oauthToken, secret: tokenSecret }
-  const headers = oauth.toHeader(oauth.authorize(requestData, token))
+  const headers = getOAuth().toHeader(getOAuth().authorize(requestData, token))
 
   let response
   try {
@@ -129,12 +167,15 @@ export async function verifyOAuth(verifierCode: string): Promise<FlickrTokenData
     accessTokenSecret,
     nsid: decodeURIComponent(nsid),
     username: decodeURIComponent(username),
-    realname: fullname ? decodeURIComponent(fullname) : decodeURIComponent(username)
+    realname: fullname ? decodeURIComponent(fullname) : decodeURIComponent(username),
+    perms: pendingPerms
   }
 
-  persistToken(tokenData)
   return tokenData
 }
+
+/** Keeps a sign-in (encrypted) in place of the one stored now. */
+export function saveToken(tokenData: FlickrTokenData): void { persistToken(tokenData) }
 
 // Kept in memory only when this computer cannot encrypt it (then it is never written to disk)
 let memoryToken: FlickrTokenData | null = null
@@ -176,6 +217,13 @@ export function clearToken(): void {
   pendingRequestTokenSecret = null
 }
 
+// Like getOAuthHeader, for a POST whose form fields are part of the signature (Flickr's write calls)
+export function getOAuthHeaderForPost(url: string, fields: Record<string, string>, tokenData: FlickrTokenData): Record<string, string> {
+  const token = { key: tokenData.accessToken, secret: tokenData.accessTokenSecret }
+  const header = getOAuth().toHeader(getOAuth().authorize({ url, method: 'POST', data: fields }, token))
+  return { Authorization: header.Authorization }
+}
+
 // Build an OAuth-signed header for Flickr API calls
 export function getOAuthHeader(
   url: string,
@@ -184,6 +232,6 @@ export function getOAuthHeader(
 ): Record<string, string> {
   const token = { key: tokenData.accessToken, secret: tokenData.accessTokenSecret }
   const requestData = { url, method }
-  const header = oauth.toHeader(oauth.authorize(requestData, token))
+  const header = getOAuth().toHeader(getOAuth().authorize(requestData, token))
   return { Authorization: header.Authorization }
 }

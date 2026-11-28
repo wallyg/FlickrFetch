@@ -15,6 +15,7 @@ export interface FlickrTokenData {
   nsid: string
   username: string
   realname: string
+  perms?: 'read' | 'write'   // what Flickr allows this sign-in to do; missing on older sign-ins, which can only read
 }
 
 export interface FlickrPhoto {
@@ -716,3 +717,42 @@ export interface RequestStats {
   slowDowns: number                                  // times Flickr said slow down (and the request was tried again)
   top: { method: string; count: number }[]           // the Flickr methods asked for most, since FlickrFetch opened
 }
+
+/** Which Flickr key the app is using (Settings, General): the built-in one, or one you saved. `hint` is the last four characters of your own key. */
+export interface KeyStatus { own: boolean; hint: string | null }
+/** The answer to using or dropping a key of your own. */
+export type KeyResult = { ok: true } | { ok: false; message: string }
+
+/** Whether FlickrFetch may change tags on your Flickr account (#95): a sign-in with permission to edit, made with a key of your own. */
+export interface EditingStatus { on: boolean; hasOwnKey: boolean; available: boolean; hasWriteSignIn: boolean }   // hasWriteSignIn: Flickr still lets this sign-in edit, so it can be revoked even when editing is not offered   // available: false while editing is not part of this version
+
+/** What the App health screen shows (#314): this computer's requests to Flickr, which key is in use, and what the sign-in may do. Owner only. */
+export interface AppHealth {
+  stats: RequestStats
+  key: KeyStatus
+  editing: EditingStatus
+  version: string
+}
+
+/** Tag edits (#311): where a run is, and how it has gone so far. */
+export type TagEditState = 'running' | 'paused' | 'stopped' | 'done' | 'undoing' | 'undone'
+export interface TagEditProgress {
+  runId: number
+  state: TagEditState
+  message: string            // why it paused by itself, in words for the person; empty otherwise
+  total: number              // photos in this run
+  done: number               // photos looked at so far (changed, skipped, too many tags, failed)
+  changed: number
+  skipped: number            // already had the tags, or carry tags added by someone else
+  tooMany: number            // would pass Flickr's 75 tags on a photo, so left alone
+  failed: number
+  undone: number
+}
+/** What an edit would do, worked out from the local tag list before anything is sent to Flickr. */
+export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number }
+
+/** What Flickr says about the sign-in right now (App health, owner only). */
+export type SignInCheck =
+  | { state: 'valid'; perms: 'read' | 'write' | null; keyHint: string }
+  | { state: 'taken-back'; keyHint: string }
+  | { state: 'unknown'; message: string; keyHint: string }

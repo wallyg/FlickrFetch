@@ -5,6 +5,7 @@ import type { FlickrPhoto, PhotoSize, PhotoInfo, DownloadSize, CameraExif } from
 import { descriptionToPlainText } from '../../shared/description'
 import { buildAttribution, canCopyAttribution, LICENSE_MAP } from '../../shared/licenses'
 import DescriptionView from './DescriptionView'
+import MoreMenu from '../ui/MoreMenu'
 
 const PANEL_WIDTH_KEY = 'flickrfetch:detail-panel-width'
 const PANEL_MIN = 240
@@ -131,19 +132,17 @@ function CopyButton({ text }: { text: string }): React.JSX.Element {
   )
 }
 
-// A small labelled button that copies text and briefly says so
-function CopyActionButton({ label, title, getText }: { label: string; title: string; getText: () => string }): React.JSX.Element {
+// One Copy button with a choice of what to copy (attribution, all the metadata); it says "Copied" for a moment afterwards
+function CopyMenu({ items }: { items: { key: string; label: string; title: string; getText: () => string }[] }): React.JSX.Element {
   const [copied, setCopied] = useState(false)
   return (
-    <button
-      style={styles.actionBtn}
-      title={title}
-      onClick={() => {
-        navigator.clipboard.writeText(getText())
-          .then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) })
-          .catch(() => {})
-      }}
-    >{copied ? <><Icon name="check" /> Copied</> : label}</button>
+    <>
+      <MoreMenu small label="Copy" items={items.map(it => ({
+        key: it.key, label: it.label, title: it.title,
+        onClick: () => { navigator.clipboard.writeText(it.getText()).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }).catch(() => {}) }
+      }))} />
+      {copied && <span style={{ fontSize: 12, color: 'var(--ff-text-secondary)', alignSelf: 'center' }}><Icon name="check" /> Copied</span>}
+    </>
   )
 }
 
@@ -484,15 +483,11 @@ export default function PhotoDetail({
 
           <div style={styles.actionRow}>
             <button style={styles.actionBtn} title="Open this photo's page on Flickr" onClick={() => window.flickrAPI.openExternal(photoUrl)}>Open on Flickr <Icon name="external" /></button>
-            {info && canCopyAttribution(info.license) && (
-              <CopyActionButton
-                label="Copy attribution"
-                title="Copy a credit line for this Creative Commons photo"
-                getText={() => buildAttribution(info.license, photo.title, info.ownerName, photoUrl)}
-              />
-            )}
             {info && (
-              <CopyActionButton label="Copy all metadata" title="Copy every field shown here as plain text" getText={buildMetadataText} />
+              <CopyMenu items={[
+                ...(canCopyAttribution(info.license) ? [{ key: 'attribution', label: 'Attribution', title: 'Copy a credit line for this Creative Commons photo', getText: () => buildAttribution(info.license, photo.title, info.ownerName, photoUrl) }] : []),
+                { key: 'metadata', label: 'All metadata', title: 'Copy every field shown here as plain text', getText: buildMetadataText }
+              ]} />
             )}
           </div>
 

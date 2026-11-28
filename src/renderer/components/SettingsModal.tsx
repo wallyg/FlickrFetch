@@ -9,7 +9,7 @@ import HealthCheckSettings from './HealthCheckSettings'
 import AlbumCheckSettings from './AlbumCheckSettings'
 import InfoTip from '../ui/InfoTip'
 import MapCacheControls from './MapCacheControls'
-import RequestStatsNote from './RequestStatsNote'
+import FlickrAccessSettings from './FlickrAccessSettings'
 import { cacheLimitMb } from '../../shared/mapGeo'
 import type {
   FileNamingConfig, FileNamingCore, FileNamingSep, DateFormat, PartPosition,
@@ -377,9 +377,9 @@ export default function SettingsModal({ onClose, updateVersion, initialTab }: { 
 
               <div style={{ ...s.section, borderTop: '1px solid var(--ff-border)' }}>
                 <div style={s.sectionRow}>
-                  <p style={s.sectionTitle}>Flickr requests</p>
+                  <p style={s.sectionTitle}>Flickr access</p>
                 </div>
-                <RequestStatsNote />
+                <FlickrAccessSettings />
               </div>
             </>
           )}

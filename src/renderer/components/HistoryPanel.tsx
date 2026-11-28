@@ -6,6 +6,7 @@ import { quietBtn, dangerBtn, putAsideBtn, smallBtn, headingDialog } from '../ui
 import type { BatchLogEntry, PhotoDownloadRecord, DiscoverDownloadRecord, FlickrAlbum } from '../../shared/types'
 import EmptyState from './EmptyState'
 import { sizeTag } from '../../shared/downloadLimits'
+import DateInput from '../ui/DateInput'
 
 interface HistoryPanelProps {
   onClose: () => void
@@ -502,14 +503,14 @@ function PhotosTab() {
         {datePreset === 'custom' && (
           <div style={styles.filterRow}>
             <div style={styles.dateFieldWrap}>
-              <input type="date" style={styles.dateInput} value={customDateMin} onChange={e => setCustomDateMin(e.target.value)} />
+              <DateInput style={styles.dateInput} value={customDateMin} onChange={e => setCustomDateMin(e.target.value)} />
               {customDateMin && (
                 <button style={styles.dateFieldClear} onClick={() => setCustomDateMin('')} title="Clear start date"><Icon name="close" /></button>
               )}
             </div>
             <span style={styles.filterLabel}>–</span>
             <div style={styles.dateFieldWrap}>
-              <input type="date" style={styles.dateInput} value={customDateMax} onChange={e => setCustomDateMax(e.target.value)} />
+              <DateInput style={styles.dateInput} value={customDateMax} onChange={e => setCustomDateMax(e.target.value)} />
               {customDateMax && (
                 <button style={styles.dateFieldClear} onClick={() => setCustomDateMax('')} title="Clear end date"><Icon name="close" /></button>
               )}
@@ -653,7 +654,7 @@ function PhotosTab() {
         {clearMode === 'confirm-before' && (
           <div style={{ ...styles.clearChoiceRow, flexWrap: 'wrap' as const, gap: 6 }}>
             <span style={styles.clearWarning}>Clear download records before this date:<span style={styles.clearNote}>Your files are not deleted. Smart Download will treat these photos as never downloaded.</span></span>
-            <input type="date" style={styles.dateInput} value={clearDate} onChange={e => setClearDate(e.target.value)} />
+            <DateInput style={styles.dateInput} value={clearDate} onChange={e => setClearDate(e.target.value)} />
             <button style={styles.confirmBtn} onClick={handleConfirmClearBefore} disabled={!clearDate}>Clear records</button>
             <button style={styles.cancelConfirm} onClick={() => setClearMode('idle')}>Cancel</button>
           </div>
@@ -662,7 +663,7 @@ function PhotosTab() {
         {clearMode === 'confirm-after' && (
           <div style={{ ...styles.clearChoiceRow, flexWrap: 'wrap' as const, gap: 6 }}>
             <span style={styles.clearWarning}>Clear download records after this date:<span style={styles.clearNote}>Your files are not deleted. Smart Download will treat these photos as never downloaded.</span></span>
-            <input type="date" style={styles.dateInput} value={clearDate} onChange={e => setClearDate(e.target.value)} />
+            <DateInput style={styles.dateInput} value={clearDate} onChange={e => setClearDate(e.target.value)} />
             <button style={styles.confirmBtn} onClick={handleConfirmClearAfter} disabled={!clearDate}>Clear records</button>
             <button style={styles.cancelConfirm} onClick={() => setClearMode('idle')}>Cancel</button>
           </div>

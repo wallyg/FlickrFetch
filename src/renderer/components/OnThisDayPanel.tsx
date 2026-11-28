@@ -18,6 +18,7 @@ import { itemsLabel } from '../../shared/counts'
 import { useTileSize, TILE_MIN, TILE_MAX } from '../hooks/useTileSize'
 import { DownloadIcon } from '../ui/icons'
 import { dayPageUrl } from '../../shared/dayLinks'
+import DateInput from '../ui/DateInput'
 
 const iconBlue: React.CSSProperties = { color: 'var(--ff-blue)', display: 'inline-flex' }
 
@@ -183,9 +184,8 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
               <button style={{ ...styles.navBtn, borderRight: 'none' }} onClick={() => step(data.next)}>{isToday ? 'Tomorrow' : 'Next day'} <span style={styles.muted}>({data.next.count.toLocaleString()})</span> ›</button>
             </div>
             {!isToday && <button style={quietBtn} onClick={goToday}>Today</button>}
-            <input
+            <DateInput
               ref={dateRef}
-              type="date"
               aria-label="Jump to date"
               tabIndex={-1}
               style={{ position: 'absolute', left: 0, top: '100%', width: 1, height: 1, opacity: 0, pointerEvents: 'none' }}

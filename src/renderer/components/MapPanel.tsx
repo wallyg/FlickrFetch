@@ -11,6 +11,8 @@ import ScreenTop from '../ui/ScreenTop'
 import PhotoPeek from './PhotoPeek'
 import { Chip, DateMode, PRIVACY_LABELS, PRIVACY_OPTIONS, PrivacyFilter, formatDateChip, getPresetDates, sharedStyles } from './PhotoGridShared'
 import InfoTip from '../ui/InfoTip'
+import DateInput from '../ui/DateInput'
+import { TagQueryBox } from '../ui/TagBox'
 
 // The Map tab: your photos with a location as dots and numbered circles on a built-in outline of the countries. Drag to move, scroll or the
 // + and - buttons to zoom. Click a dot or circle to see its photos, open one on Flickr, or download them. Everything comes from the local
@@ -457,8 +459,7 @@ export default function MapPanel({ active, onDownload, onFullRescan, refreshKey,
           <div style={{ ...sharedStyles.drawerRow, padding: '6px 24px' }}>
             <span style={sharedStyles.drawerLabel}>Tags</span>
             <div style={sharedStyles.searchGroup}>
-              <input style={{ ...sharedStyles.searchInput, minWidth: 160 }} type="text" placeholder="paris, travel…" value={tagText} aria-label="Tags"
-                onChange={e => setTagText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') setTagsApplied(tagText.trim()) }} />
+              <TagQueryBox value={tagText} onChange={setTagText} onTagsChange={v => setTagsApplied(v.trim())} onSubmit={() => setTagsApplied(tagText.trim())} placeholder="paris, travel…" ariaLabel="Tags" />
               {tagText && <button style={styles.xBtn} aria-label="Clear tags" onClick={() => { setTagText(''); setTagsApplied('') }}><Icon name="close" /></button>}
             </div>
             <div style={sharedStyles.segGroup}>
@@ -497,8 +498,8 @@ export default function MapPanel({ active, onDownload, onFullRescan, refreshKey,
             </select>
             {(dateMode === 'since' || dateMode === 'between') && (
               <div style={sharedStyles.dateInputsInline}>
-                <input type="date" style={sharedStyles.dateInput} value={dateMin} onChange={e => setDateMin(e.target.value)} aria-label="From date" />
-                {dateMode === 'between' && (<><span style={sharedStyles.dateToLabel}>to</span><input type="date" style={sharedStyles.dateInput} value={dateMax} onChange={e => setDateMax(e.target.value)} aria-label="To date" /></>)}
+                <DateInput style={sharedStyles.dateInput} value={dateMin} onChange={e => setDateMin(e.target.value)} aria-label="From date" />
+                {dateMode === 'between' && (<><span style={sharedStyles.dateToLabel}>to</span><DateInput style={sharedStyles.dateInput} value={dateMax} onChange={e => setDateMax(e.target.value)} aria-label="To date" /></>)}
               </div>
             )}
           </div>

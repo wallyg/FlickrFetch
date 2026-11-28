@@ -1,19 +1,40 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import Icon from '../ui/Icon'
 import logoTrayImg from '../assets/logo-tray.png'
-import type { FlickrUser } from '../../shared/types'
+import type { FlickrUser, KeyStatus } from '../../shared/types'
+import { linkBtn } from '../ui/kit'
 import ProblemModal from '../components/ProblemModal'
 
 interface LoginPageProps {
   onAuthSuccess: (user: FlickrUser) => void
+  notice?: string   // why you are on this page when it is not your own doing (Flickr took the sign-in back)
 }
 
-export default function LoginPage({ onAuthSuccess }: LoginPageProps): React.JSX.Element {
+export default function LoginPage({ onAuthSuccess, notice }: LoginPageProps): React.JSX.Element {
   const [step, setStep] = useState<'idle' | 'waiting' | 'verifying'>('idle')
   const [showProblem, setShowProblem] = useState(false)
   const [verifierCode, setVerifierCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [codeValid, setCodeValid] = useState(false)
+  const [keyStatus, setKeyStatus] = useState<KeyStatus | null>(null)
+
+  useEffect(() => { void window.flickrAPI.getKeyStatus().then(setKeyStatus).catch(() => setKeyStatus(null)) }, [])
+
+  // Back to the first screen: nothing was kept, so Connect starts a new sign-in
+  const handleBack = (): void => { setStep('idle'); setVerifierCode(''); setCodeValid(false); setError(null) }
+
+  // A sign-in belongs to the key that made it. If you switched to a key of your own and changed your mind, this goes back to the shared one.
+  const handleUseSharedKey = async (): Promise<void> => {
+    setError(null)
+    try {
+      const result = await window.flickrAPI.useBuiltInKey()
+      if (!result.ok) { setError(result.message); return }
+      setKeyStatus(await window.flickrAPI.getKeyStatus())
+      setStep('idle'); setVerifierCode(''); setCodeValid(false)
+    } catch {
+      setError('Something went wrong. Nothing was changed.')
+    }
+  }
 
   const normalizeCode = (raw: string): string => raw.replace(/[\s-]/g, '')
 
@@ -123,11 +144,17 @@ export default function LoginPage({ onAuthSuccess }: LoginPageProps): React.JSX.
                   </button>
                 </div>
 
+                {notice && <p style={styles.trustText} role="status">{notice}</p>}
                 {error && <p style={styles.errorText} role="alert"><Icon name="warning" />️ {error}</p>}
 
                 <p style={styles.trustText}>
                   You approve access on Flickr, in your browser. We never see your password.
                 </p>
+                {keyStatus?.own && (
+                  <p style={styles.trustText}>
+                    Signing in with your own Flickr key (ends {keyStatus.hint}). <button style={linkBtn} onClick={() => void handleUseSharedKey()}>Use the shared key instead</button>
+                  </p>
+                )}
               </>
             ) : (
               /* ── Authorization flow ── */
@@ -182,6 +209,7 @@ export default function LoginPage({ onAuthSuccess }: LoginPageProps): React.JSX.
                   >
                     {isConnecting ? 'Connecting…' : 'Connect account'}
                   </button>
+                  <button style={styles.outlinedBtn} onClick={handleBack} disabled={isConnecting}>Back</button>
                 </div>
 
                 <p style={styles.trustText}>
