@@ -25,7 +25,6 @@ FlickrFetch 3.16 lets you use a Flickr key of your own, makes a sign-in that Fli
 **Honest limits**
 - The app is not yet signed with an Apple Developer ID, so macOS may ask you to open it once from System Settings, Privacy & Security.
 - macOS asks for your Mac password about the keychain the first time you open an updated copy. Choose Always Allow.
-- Flickr takes back one app's sign-in when another app of yours signs in (for example a copy using a different key). Use the same key in every copy you run.
 - Editing tags on Flickr is not in this version. It is planned for 3.17.
 
 **Installing**

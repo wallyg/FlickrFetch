@@ -15,14 +15,14 @@ Editing tags is not part of this version. There is no Editing row in Settings; t
 
 ## A sign-in Flickr takes back (#316)
 
-- [ ] B1 Sign in to the installed app and to dev with **different** keys, then sign in again in one of them. In the other, click anywhere that loads from Flickr (Albums): you are taken to the sign-in page with "Flickr took back FlickrFetch's sign-in…", not "Invalid auth token".
+- [ ] B1 With the sign-in made, remove FlickrFetch from your Flickr apps list ([Flickr's apps page](https://www.flickr.com/services/auth/list.gne)), then click anywhere that loads from Flickr (Albums): you are taken to the sign-in page with "Flickr took back FlickrFetch's sign-in…", not "Invalid auth token".
 - [ ] B2 Quit and reopen an app whose sign-in was taken back: it opens on the sign-in page with the same note.
-- [ ] B3 Both apps on the **same** key: sign into one, then the other. Note whether either one is taken back.
+- [ ] B3 The installed app and `npm run dev` keep their data in the same folder (`~/Library/Application Support/flickr-fetch`), so they share the key and the sign-in. Switch the key in one: the other, once restarted, is on the same key and needs the same sign-in.
 
 ## App health (owner only, #314)
 
 - [ ] C1 Profile menu: **App health** shows for your account. The request counts, the key in use, "Check with Flickr" and the version are there. Settings no longer shows a request count.
-- [ ] C2 Check with Flickr says "Flickr accepts this sign-in (permission: read)…" while signed in, and "taken back" after another sign-in replaced it.
+- [ ] C2 Check with Flickr says "Flickr accepts this sign-in (permission: read)…" while signed in.
 
 ## Tag boxes (#315)
 
