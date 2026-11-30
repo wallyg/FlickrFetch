@@ -141,7 +141,7 @@ export function ScanLine({ status, scanError, onRefresh, onFullRescan }: {
           <strong>{status.tagCount.toLocaleString()}</strong> tags on <strong>{status.indexedPhotos.toLocaleString()}</strong> photos
         </div>
         <div style={{ flex: 1 }} />
-        <LibraryDataChip status={status} info={'Tags are read from your photos once and kept on this computer.\n\nNothing here changes Flickr or your files.'} onUpdate={onRefresh} onRebuild={onFullRescan} />
+        <LibraryDataChip status={status} info={'Tags are read from your photos once and kept on this computer.\n\nReading and updating this list change nothing on Flickr or your files. Edit tag changes your tags on Flickr, only when you choose to.'} onUpdate={onRefresh} onRebuild={onFullRescan} />
       </div>
       <ScanNotices status={status} scanError={scanError} onRebuild={onFullRescan} />
     </>

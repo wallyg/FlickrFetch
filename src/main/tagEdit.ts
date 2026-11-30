@@ -150,6 +150,13 @@ export function latestProgress(): TagEditProgress | null {
     info = dbStore.getRun(run.id)
     if (!info) return null
   }
+  // A run paused with no photo left to do was really finished: Pause landed on the last photo. Mark it done, so it is not shown as paused for ever.
+  // (Only 'paused': a stopped undo also has no pending photos, but it still has photos to put back.)
+  if (info.state === 'paused' && !dbStore.nextRow(run.id) && dbStore.counts(run.id).total > 0) {
+    dbStore.setState(run.id, 'done')
+    info = dbStore.getRun(run.id)
+    if (!info) return null
+  }
   const c = dbStore.counts(run.id)
   return { runId: run.id, state: info.state, message: run.message, ...c, done: c.changed + c.skipped + c.tooMany + c.failed }
 }
@@ -167,6 +174,14 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
     const runId = dbStore.createRun(from, to, ids)
     current = { editor: editorFor(getWindow), runId }
     void current.editor.run(runId).catch(err => { console.error('Tag edit stopped:', err); dbStore.setState(runId, 'paused', "Something went wrong. Pick up where it left off.") })
+    return { ok: true, runId }
+  })
+  // A paused run that has changed no photo can be let go; one that has changed photos keeps Undo, so it cannot be
+  ipcMain.handle('tagEdit:discard', (_e, runId: number): Reply => {
+    const info = dbStore.getRun(runId)
+    if (!info || !['paused', 'stopped'].includes(info.state)) return { ok: false, message: 'This edit is not paused.' }
+    if (dbStore.counts(runId).changed > 0) return { ok: false, message: 'Some photos were already changed. Undo them first.' }
+    dbStore.setState(runId, 'done')
     return { ok: true, runId }
   })
   ipcMain.handle('tagEdit:pause', () => { current?.editor.pause() })

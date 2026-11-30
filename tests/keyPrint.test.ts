@@ -1,0 +1,92 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import axios from 'axios'
+import { safeStorage, app } from 'electron'
+import { keyPrint, saveOwnKey, clearOwnKey, forgetCredentialsCache } from '../src/main/credentials'
+import { getOAuthHeader, getOAuthHeaderForPost, onKeyMismatch, KeyMismatchError, startOAuthFlow, exchangeVerifier } from '../src/main/auth'
+import { checkSignIn } from '../src/main/flickr'
+import type { FlickrTokenData } from '../src/shared/types'
+
+// A sign-in remembers which key made it (#317): with another key in use it is refused before Flickr is asked, instead of Flickr answering "Invalid auth token".
+
+const KEY1 = '1111111111111111aaaaaaaaaaaaaaaa'
+const KEY2 = '2222222222222222bbbbbbbbbbbbbbbb'
+const SECRET = '0123456789abcdef'
+type FakeStorage = { isEncryptionAvailable: () => boolean; encryptString: (s: string) => Buffer; decryptString: (b: Buffer) => string }
+const storage = safeStorage as unknown as FakeStorage
+storage.isEncryptionAvailable = () => true
+storage.encryptString = s => Buffer.from(s.split('').reverse().join(''), 'utf-8')
+storage.decryptString = b => b.toString('utf-8').split('').reverse().join('')
+const keyFile = (): string => join(app.getPath('userData') as string, 'key.enc')
+const tokenOf = (print?: string): FlickrTokenData => ({ accessToken: 'tok', accessTokenSecret: 'sec', nsid: '1@N00', username: 'u', realname: 'U', perms: 'read', keyPrint: print })
+const told: string[] = []
+onKeyMismatch(t => told.push(t))
+
+test('a fingerprint is short, the same for the same key whatever its capitals, different for another key, and does not contain the key', () => {
+  assert.equal(keyPrint(KEY1), keyPrint(KEY1.toUpperCase()))
+  assert.notEqual(keyPrint(KEY1), keyPrint(KEY2))
+  assert.equal(keyPrint(KEY1).length, 12)
+  assert.ok(!KEY1.includes(keyPrint(KEY1)))
+})
+
+test('a sign-in made with the key in use is signed as usual; one from before 3.17 has no fingerprint and is trusted', () => {
+  clearOwnKey(); saveOwnKey(KEY1, SECRET); told.length = 0
+  assert.ok(getOAuthHeader('https://example.test/a', 'GET', tokenOf(keyPrint(KEY1))).Authorization)
+  assert.ok(getOAuthHeader('https://example.test/a', 'GET', tokenOf(undefined)).Authorization)
+  assert.deepEqual(told, [])
+})
+
+test('a sign-in made with another key is refused before any call, for reads and for writes, and the one place that cares is told which sign-in', () => {
+  clearOwnKey(); saveOwnKey(KEY1, SECRET); told.length = 0
+  assert.throws(() => getOAuthHeader('https://example.test/a', 'GET', tokenOf(keyPrint(KEY2))), KeyMismatchError)
+  assert.throws(() => getOAuthHeaderForPost('https://example.test/a', { a: 'b' }, tokenOf(keyPrint(KEY2))), KeyMismatchError)
+  assert.deepEqual(told, ['tok', 'tok'])
+})
+
+test('when another copy of the app saved a new key since this one read it, the file is read again and the sign-in is fine', () => {
+  clearOwnKey(); saveOwnKey(KEY2, SECRET)
+  const keyTwoFile = readFileSync(keyFile(), 'utf-8')
+  saveOwnKey(KEY1, SECRET)   // this copy remembers key 1
+  writeFileSync(keyFile(), keyTwoFile, { encoding: 'utf-8', mode: 0o600 })   // the other copy then saved key 2 and signed in with it
+  told.length = 0
+  assert.ok(getOAuthHeader('https://example.test/a', 'GET', tokenOf(keyPrint(KEY2))).Authorization)
+  assert.deepEqual(told, [])
+  clearOwnKey(); forgetCredentialsCache()
+})
+
+test('App health says the key and sign-in do not match, without asking Flickr', async () => {
+  clearOwnKey(); saveOwnKey(KEY1, SECRET)
+  const post = axios.post
+  let asked = false
+  ;(axios as unknown as { post: unknown }).post = async () => { asked = true; return { data: '' } }
+  try {
+    const result = await checkSignIn(tokenOf(keyPrint(KEY2)))
+    assert.equal(result.state, 'key-mismatch')
+    assert.equal(asked, false)
+  } finally { ;(axios as unknown as { post: unknown }).post = post }
+})
+
+test('a new sign-in is stamped with the key it started with', async () => {
+  clearOwnKey(); saveOwnKey(KEY1, SECRET)
+  const post = axios.post
+  let step = 0
+  ;(axios as unknown as { post: unknown }).post = async () => ({
+    data: step++ === 0 ? 'oauth_callback_confirmed=true&oauth_token=rt&oauth_token_secret=rs' : 'oauth_token=at&oauth_token_secret=as&user_nsid=1%40N00&username=u&fullname=U'
+  })
+  try {
+    await startOAuthFlow('read')
+    const token = await exchangeVerifier('123-456-789')
+    assert.equal(token.keyPrint, keyPrint(KEY1))
+  } finally { ;(axios as unknown as { post: unknown }).post = post; clearOwnKey(); forgetCredentialsCache() }
+})
+
+// The class of mistake this prevents: a new way of signing a call that skips the check, so a mismatched sign-in reaches Flickr again
+test('every signed call goes through the two signing functions that check, and nothing else signs with a token', () => {
+  const auth = readFileSync(join(process.cwd(), 'src/main/auth.ts'), 'utf8')
+  assert.equal((auth.match(/assertKeyMatches\(tokenData\)/g) ?? []).length, 2)
+  const main = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
+  assert.match(main, /app:signInKeyMismatch/)
+  assert.match(main, /keyMismatch: true/)
+})

@@ -17,7 +17,7 @@ import { detectPossessives } from './possessiveTags'
 import { clearFineReason } from './fineReasons'
 import { isCameraTag } from '../shared/cameraNames'
 import type {
-  AuditCategory, AuditConfidence, AuditExportQuery, AuditFinding, AuditListPage, AuditListQuery, AuditPlanRow,
+  AuditCategory, AuditConfidence, AuditSort, AuditExportQuery, AuditFinding, AuditListPage, AuditListQuery, AuditPlanRow,
   AuditOverview, AuditSetRequest, AuditStatus, AuditSummary, MissingTagStats
 } from '../shared/types'
 
@@ -29,7 +29,10 @@ interface TagRecord { id: number; name: string; display: string; count: number; 
 type Finding = Omit<AuditFinding, 'flickrUrl'>      // what the detection and the cache hold
 type Draft = Omit<Finding, 'status'>
 
-export const AUDIT_CATEGORIES: AuditCategory[] = ['glued', 'typo', 'notwin', 'noaccent', 'junk', 'runon', 'spelling', 'usedonce', 'generic', 'numbers', 'filename', 'missing', 'plural', 'possessive']
+// A tag this long (letters and digits only, once cleaned) is pasted text, not a tag: 60 or more is flagged, 100 or more is very likely
+export const SENTENCE_MIN = 60
+export const SENTENCE_STRONG = 100
+export const AUDIT_CATEGORIES: AuditCategory[] = ['glued', 'typo', 'notwin', 'noaccent', 'junk', 'runon', 'sentence', 'spelling', 'usedonce', 'generic', 'numbers', 'filename', 'missing', 'plural', 'possessive']
 
 // ── Word list (to tell real words from slips) ────────────────────────────────
 // The bundled public-domain list, plus the Mac's own list when it exists on this computer.
@@ -304,6 +307,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
     if (isMachine(t)) continue
     if (t.count === 1) add(t, 'usedonce', '', 'on a single photo', 'low')
     if (exactGeneric.has(t.name) || startsGeneric.some(g => t.name.startsWith(g))) add(t, 'generic', '', 'a word that says nothing about the photo', 'medium')
+    if (t.name.length >= SENTENCE_MIN) add(t, 'sentence', '', `${t.name.length} characters: a sentence or paragraph, not a tag`, t.name.length >= SENTENCE_STRONG ? 'high' : 'medium')
     if (/^\d+$/.test(t.name) && !/^(?:19|20)\d\d$/.test(t.name)) add(t, 'numbers', '', 'digits only, not a year', 'medium')
     if (isCameraTag(t.name) || rawsOf(t).some(isCameraTag)) add(t, 'filename', '', 'looks like a camera file name', 'high')
   }
@@ -429,6 +433,17 @@ export function auditSummary(): AuditSummary {
 }
 
 // Every finding in one list (a type and status, plus any filter text)
+/** Puts a list in the chosen order. Suggested keeps the order the detection gave (strongest suspicion first); the others reorder the whole list,
+ *  so paging and the export follow it too. Ties fall back to A to Z. Least sure first turns the suggested order over by how sure each row is. */
+export function sortFindings<T extends { display: string; count: number; confidence: AuditConfidence }>(rows: T[], sort?: AuditSort): T[] {
+  if (sort === 'unsure') return [...rows].sort((a, b) => order[b.confidence] - order[a.confidence])   // stable: each group stays in the suggested order
+  if (!sort || sort === 'suggested') return rows
+  const byName = (a: T, b: T): number => a.display.localeCompare(b.display, undefined, { sensitivity: 'base' })
+  return [...rows].sort(sort === 'most' ? (a, b) => b.count - a.count || byName(a, b)
+    : sort === 'fewest' ? (a, b) => a.count - b.count || byName(a, b)
+    : sort === 'alphaDesc' ? (a, b) => byName(b, a) : byName)
+}
+
 function matchingRows(q: AuditExportQuery): Finding[] {
   const db = auditDb()
   const findings = currentFindings(db) ?? []
@@ -438,19 +453,11 @@ function matchingRows(q: AuditExportQuery): Finding[] {
   let rows: Finding[]
   rows = findings.filter(f => f.category === q.category && f.status === q.status && match(f))
   if (q.reason && q.category === 'junk') rows = rows.filter(f => f.evidence === q.reason)   // Odd characters, one kind of problem
-  // Suggested keeps the order the detection gave (strongest suspicion first); the others reorder the whole list,
-  // so paging and the export follow it too. Ties fall back to A to Z.
-  if (q.sort && q.sort !== 'suggested') {
-    const byName = (a: Finding, b: Finding): number => a.display.localeCompare(b.display, undefined, { sensitivity: 'base' })
-    rows = [...rows].sort(q.sort === 'most' ? (a, b) => b.count - a.count || byName(a, b)
-      : q.sort === 'fewest' ? (a, b) => a.count - b.count || byName(a, b)
-      : q.sort === 'alphaDesc' ? (a, b) => byName(b, a) : byName)
-  }
-  return rows
+  return sortFindings(rows, q.sort)
 }
 
 // Every check can be On, Optional or Off (Tune checks), including the cosmetic spelling check, which is Optional by default
-const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'junk', 'runon', 'spelling', 'plural', 'possessive', 'missing', 'generic', 'numbers', 'filename', 'usedonce']
+const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'junk', 'runon', 'sentence', 'spelling', 'plural', 'possessive', 'missing', 'generic', 'numbers', 'filename', 'usedonce']
 
 // The numbers behind the dashboard: how many tags and photos are affected, and how the work is going
 export function auditOverview(): AuditOverview {

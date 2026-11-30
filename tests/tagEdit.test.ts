@@ -113,3 +113,38 @@ test('every place that filters by tags uses the chip tag box, not a plain text b
   }
   assert.ok(found >= 5, 'the tag filters (Photostream, Albums, Map, Discover people, Discover groups) were found')
 })
+
+// ── Words for the Edit tag card ──
+import { photosWord, editMinutes, staysOnPhotos, finishLines, runFraction, stillToDo } from '../src/shared/tagEdit'
+import type { TagEditProgress } from '../src/shared/types'
+const prog = (o: Partial<TagEditProgress>): TagEditProgress => ({ runId: 1, state: 'done', message: '', total: 10, done: 10, changed: 10, skipped: 0, tooMany: 0, failed: 0, undone: 0, ...o })
+
+test('photo counts read naturally, and a run says how long it takes only by the minute', () => {
+  assert.equal(photosWord(1), '1 photo')
+  assert.equal(photosWord(2), '2 photos')
+  assert.equal(photosWord(1234), '1,234 photos')
+  assert.equal(editMinutes(30), 1)
+  assert.equal(editMinutes(600), 20)
+})
+
+test('a tag that is in both lists stays on the photos, whatever its spelling', () => {
+  assert.deepEqual(staysOnPhotos(['NewYork', 'paris'], ['new york', 'travel']), ['NewYork'])
+  assert.deepEqual(staysOnPhotos(['a'], ['b']), [])
+})
+
+test('the finished screen says what was changed and what was left alone and why', () => {
+  assert.deepEqual(finishLines(prog({ changed: 1 })), ['1 photo changed.'])
+  assert.deepEqual(finishLines(prog({ changed: 8, skipped: 1, tooMany: 1 })), [
+    '8 photos changed.', '1 photo left alone: already right, or carrying tags added by someone else.', "1 photo left alone: the change would pass Flickr's limit of 75 tags on a photo."
+  ])
+  assert.deepEqual(finishLines(prog({ changed: 9, failed: 1 })).at(-1), "1 photo couldn't be saved. It is as it was.")
+  assert.deepEqual(finishLines(prog({ state: 'undone', changed: 0, undone: 3 })), ['Undone. 3 photos have the earlier tags back.', ])
+})
+
+test('the bar counts photos done, or photos put back while undoing, and a stopped run knows what it never reached', () => {
+  assert.equal(runFraction(prog({ total: 10, done: 5 })), 0.5)
+  assert.equal(runFraction(prog({ total: 0, done: 0 })), 1)
+  assert.equal(runFraction(prog({ state: 'undoing', undone: 1, changed: 3 })), 0.25)
+  assert.equal(stillToDo(prog({ total: 10, changed: 4, skipped: 1, done: 5 })), 5)
+  assert.equal(stillToDo(prog({ total: 10, changed: 0, undone: 4 })), 6)
+})

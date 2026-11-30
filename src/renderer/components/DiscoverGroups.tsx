@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react'
 import { linkBtn, quietBtn, headingScreen } from '../ui/kit'
 import Icon from '../ui/Icon'
+import { plainError } from '../ui/errorDetails'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedEffect } from '../ui/useDebounce'
 import type { FlickrPhoto, DiscoverGroup, TagMode } from '../../shared/types'
@@ -88,7 +89,7 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
     setLoading(true)
     window.flickrAPI.discoverGetMyGroups()
       .then(g => { setGroups(g); setLoading(false) })
-      .catch(e => { setError(e instanceof Error ? e.message : 'Couldn\'t load groups.'); setLoading(false) })
+      .catch(e => { setError(plainError(e, 'Couldn\'t load groups.')); setLoading(false) })
   }, [])
 
   const filteredGroups = groupFilter.trim()
@@ -123,7 +124,7 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
       setPoolPage(result.page)
       setPoolPages(result.pages)
     } catch (e) {
-      setPoolError(e instanceof Error ? e.message : 'Couldn\'t load the group\'s photos.')
+      setPoolError(plainError(e, 'Couldn\'t load the group\'s photos.'))
     } finally {
       setPoolLoading(false)
     }

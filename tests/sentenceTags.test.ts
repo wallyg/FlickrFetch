@@ -1,0 +1,35 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { detectFindings, SENTENCE_MIN, SENTENCE_STRONG } from '../src/main/tagAudit'
+import { CLEANUP_RULES, fineReasonsFor } from '../src/shared/cleanupRules'
+
+// Sentence tags (#320): a tag that is a pasted caption or paragraph, which no other check looks at.
+
+const SENTENCE = '40 Bond Street is a luxury condominium launched in 2007 by Ian Schrager and designed by Pritzker Prize-winning Swiss team of Herzog & de Meuron Architekten'
+const tag = (id: number, display: string, count = 1): { id: number; name: string; display: string; count: number; raws: string[] } =>
+  ({ id, name: display.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), display, count, raws: [display] })
+const flagged = (display: string, count = 1): ReturnType<typeof detectFindings>[number] | undefined =>
+  detectFindings([tag(1, display, count)]).find(f => f.category === 'sentence')
+
+test('a caption pasted in as a tag is flagged, and a very long one is very likely', () => {
+  const f = flagged(SENTENCE)
+  assert.ok(f)
+  assert.equal(f?.confidence, 'high')
+  assert.ok(flagged('Parque da Luz served as a zone for prostitution and drug trafficking for many years')?.confidence === 'medium')
+})
+
+test('ordinary tags, even long names, are left alone', () => {
+  for (const name of ['New York City', 'Metropolitan Museum of Art', 'Cathedral of Saint John the Divine', 'Herzog and de Meuron']) assert.equal(flagged(name), undefined, name)
+  assert.ok(SENTENCE_MIN > 40 && SENTENCE_STRONG > SENTENCE_MIN)
+})
+
+test('the length counts letters and digits only, so spaces and punctuation do not push a tag over', () => {
+  const justUnder = 'a, b. c! '.repeat(8) + 'abcdefghij'   // lots of punctuation, fewer than 60 letters
+  assert.equal(flagged(justUnder), undefined)
+})
+
+test('a tag used on many photos is still flagged, and the check is listed with its reasons for "This one is fine"', () => {
+  assert.ok(flagged(SENTENCE, 40))
+  assert.ok(CLEANUP_RULES.some(r => r.id === 'tags:sentence' && r.name === 'Sentence tags'))
+  assert.ok(fineReasonsFor('tags:sentence').includes('A long name on purpose'))
+})

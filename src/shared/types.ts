@@ -16,6 +16,7 @@ export interface FlickrTokenData {
   username: string
   realname: string
   perms?: 'read' | 'write'   // what Flickr allows this sign-in to do; missing on older sign-ins, which can only read
+  keyPrint?: string   // a fingerprint of the key that made this sign-in (#317); missing on sign-ins made before 3.17, which are trusted
 }
 
 export interface FlickrPhoto {
@@ -345,7 +346,7 @@ export interface TagLetterGroup {
 }
 
 // ── Tag audit (read-only report of likely tag problems) ──────────────────────
-export type AuditCategory = 'glued' | 'typo' | 'notwin' | 'noaccent' | 'junk' | 'runon' | 'spelling' | 'usedonce' | 'generic' | 'numbers' | 'filename' | 'missing' | 'plural' | 'possessive'   // missing: a tag that photos probably lack (the row is the tag to add; its photos are the ones missing it)
+export type AuditCategory = 'glued' | 'typo' | 'notwin' | 'noaccent' | 'junk' | 'runon' | 'sentence' | 'spelling' | 'usedonce' | 'generic' | 'numbers' | 'filename' | 'missing' | 'plural' | 'possessive'   // missing: a tag that photos probably lack (the row is the tag to add; its photos are the ones missing it)
 export type AuditStatus = 'open' | 'plan' | 'fine'   // there is no 'fixed': a plan item whose problem is gone drops off the plan (#220)
 export type AuditConfidence = 'high' | 'medium' | 'low'
 
@@ -368,7 +369,7 @@ export interface AuditClue { key: 'habit' | 'album' | 'titlePlace' | 'near' | 't
 export interface AuditSummaryRow { category: AuditCategory; open: number; plan: number; fine: number }
 export interface AuditSummary { computedAt: number; hasIndex: boolean; rows: AuditSummaryRow[] }
 
-export type AuditSort = 'suggested' | 'most' | 'fewest' | 'alpha' | 'alphaDesc'   // suggested = strongest suspicion first (today's order)
+export type AuditSort = 'suggested' | 'unsure' | 'most' | 'fewest' | 'alpha' | 'alphaDesc'   // suggested = strongest suspicion first (today's order); unsure = the same turned over: the least sure first
 
 export interface AuditListQuery {
   category: AuditCategory
@@ -755,4 +756,5 @@ export interface TagEditPreview { photos: number; willChange: number; alreadyHav
 export type SignInCheck =
   | { state: 'valid'; perms: 'read' | 'write' | null; keyHint: string }
   | { state: 'taken-back'; keyHint: string }
+  | { state: 'key-mismatch'; keyHint: string }   // the sign-in was made with a different key than the one in use; Flickr was not asked
   | { state: 'unknown'; message: string; keyHint: string }

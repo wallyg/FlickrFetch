@@ -13,13 +13,20 @@ contextBridge.exposeInMainWorld('flickrAPI', {
     ipcRenderer.invoke('auth:verify', code),
 
   // Ask the main process for the current auth state (reads stored token)
-  getAuthState: (): Promise<{ user: FlickrUser | null; takenBack?: boolean }> => ipcRenderer.invoke('auth:getState'),
+  getAuthState: (): Promise<{ user: FlickrUser | null; takenBack?: boolean; keyMismatch?: boolean }> => ipcRenderer.invoke('auth:getState'),
 
   // Flickr took the sign-in back while the app was open: the screen goes to the sign-in page and says so
   onSignInTakenBack: (cb: () => void): (() => void) => {
     const handler = (): void => cb()
     ipcRenderer.on('app:signInTakenBack', handler)
     return () => ipcRenderer.removeListener('app:signInTakenBack', handler)
+  },
+
+  // The sign-in was made with a different Flickr key than the one in use (#317): the screen goes to the sign-in page and says so
+  onSignInKeyMismatch: (cb: () => void): (() => void) => {
+    const handler = (): void => cb()
+    ipcRenderer.on('app:signInKeyMismatch', handler)
+    return () => ipcRenderer.removeListener('app:signInKeyMismatch', handler)
   },
 
   // Tell the main process to clear the stored token
@@ -77,6 +84,7 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   previewTagEdit: (from: string[], to: string[]): Promise<TagEditPreview> => ipcRenderer.invoke('tagEdit:preview', from, to),
   getTagEditStatus: (): Promise<TagEditProgress | null> => ipcRenderer.invoke('tagEdit:status'),
   startTagEdit: (from: string[], to: string[]): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:start', from, to),
+  discardTagEdit: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:discard', runId),
   pauseTagEdit: (): Promise<void> => ipcRenderer.invoke('tagEdit:pause'),
   stopTagEdit: (): Promise<void> => ipcRenderer.invoke('tagEdit:stop'),
   resumeTagEdit: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:resume', runId),
@@ -102,6 +110,7 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   cancelTagScan: (): void => ipcRenderer.send('tags:cancelScan'),
   getTagGroups: (prefix: string, includeMachine: boolean): Promise<TagLetterGroup[]> => ipcRenderer.invoke('tags:getGroups', prefix, includeMachine),
   listTags: (query: TagListQuery): Promise<TagListPage> => ipcRenderer.invoke('tags:list', query),
+  tagsWithNoPhotos: (names: string[]): Promise<string[]> => ipcRenderer.invoke('tags:noPhotos', names),
   countTagPhotos: (names: string[], mode: 'any' | 'all'): Promise<number> => ipcRenderer.invoke('tags:countPhotos', names, mode),
   onTagScanProgress: (cb: (progress: TagScanProgress) => void): (() => void) => {
     const handler = (_evt: IpcRendererEvent, data: TagScanProgress) => cb(data)

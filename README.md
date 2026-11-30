@@ -67,7 +67,7 @@ Metadata that lives only on a website disappears when the website does, or when 
 
 ## Privacy and safety
 
-- **Read-only.** FlickrFetch asks Flickr for read access only. It cannot change or delete anything on your account.
+- **Read-only unless you turn editing on.** FlickrFetch asks Flickr for read access only. Editing tags is off until you turn it on in Settings, which takes a Flickr key of your own and a second sign-in that allows changes. It can never delete your photos, and you can take the permission back any time.
 - **Your files stay on your Mac.** Photos, metadata and download history are stored locally.
 - **No FlickrFetch servers.** The app talks to Flickr, and to GitHub to check whether a new version is out. If you turn on the optional street map, it also asks OpenStreetMap for the map images of the area you are looking at, so OpenStreetMap learns roughly which part of the world that is, and nothing else. There is no analytics or tracking.
 - The source code is public, so you can see exactly what it does. It is all rights reserved on purpose (see [LICENSE](LICENSE)): you are welcome to read it, but not to copy or reuse it without asking.

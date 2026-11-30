@@ -1,6 +1,7 @@
 import { safeStorage, app } from 'electron'
 import { join } from 'path'
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs'
+import { createHash } from 'crypto'
 import { FLICKR_API_KEY, FLICKR_API_SECRET } from './config'
 
 // The one place that knows which Flickr key and secret the app signs its calls with (#124): the key you saved in Settings, or else the
@@ -43,6 +44,9 @@ export function usingOwnKey(): boolean {
 export function ownKeyHint(): string | null {
   return usingOwnKey() ? credentials().key.slice(-4) : null
 }
+
+/** A short fingerprint of a key, kept next to a sign-in to say which key made it (#317). It is one-way, so the key itself is never stored there. */
+export function keyPrint(key: string): string { return createHash('sha256').update(key.trim().toLowerCase()).digest('hex').slice(0, 12) }
 
 /** Whether this is the key built into the app (what everyone shares), compared without regard to capital letters. */
 export function isBuiltInKey(key: string): boolean {

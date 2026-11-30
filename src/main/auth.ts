@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs'
 import * as crypto from 'crypto'
 import OAuth from 'oauth-1.0a'
 import axios from 'axios'
-import { credentials, credentialProblem } from './credentials'
+import { credentials, credentialProblem, keyPrint, forgetCredentialsCache } from './credentials'
 import { USER_AGENT } from './userAgent'
 import type { FlickrTokenData } from '../shared/types'
 
@@ -27,6 +27,24 @@ const CALLBACK_URL = 'oob'
 let pendingRequestToken: string | null = null
 let pendingRequestTokenSecret: string | null = null
 let pendingPerms: 'read' | 'write' = 'read'   // what the sign-in in progress asks Flickr for
+let pendingKeyPrint = ''   // which key the sign-in in progress started with
+
+// A sign-in belongs to the key that made it (#317). When the key in use is not that key, Flickr would only answer "Invalid auth token", so the
+// call is not made at all: the one place that cares signs the person out and says what happened.
+export class KeyMismatchError extends Error {
+  constructor() { super("This sign-in was made with a different Flickr key than the one in use."); this.name = 'KeyMismatchError' }
+}
+let mismatchHandler: ((token: string) => void) | null = null
+export function onKeyMismatch(handler: (token: string) => void): void { mismatchHandler = handler }
+
+/** Throws KeyMismatchError when this sign-in was made with another key than the one in use. Sign-ins from before 3.17 carry no fingerprint and are trusted. */
+export function assertKeyMatches(tokenData: FlickrTokenData): void {
+  if (!tokenData.keyPrint || tokenData.keyPrint === keyPrint(credentials().key)) return
+  forgetCredentialsCache()   // another copy of the app may have saved a new key since this one read it: look again before deciding
+  if (tokenData.keyPrint === keyPrint(credentials().key)) return
+  mismatchHandler?.(tokenData.accessToken)
+  throw new KeyMismatchError()
+}
 
 function oauthFor(c: { key: string; secret: string }): OAuth {
   return new OAuth({
@@ -96,6 +114,7 @@ export async function startOAuthFlow(perms: 'read' | 'write' = 'read'): Promise<
   pendingRequestToken = oauthToken
   pendingRequestTokenSecret = oauthTokenSecret
   pendingPerms = perms
+  pendingKeyPrint = keyPrint(credentials().key)
 
   return `${AUTHORIZE_URL}?oauth_token=${oauthToken}&perms=${perms}`
 }
@@ -168,7 +187,8 @@ export async function exchangeVerifier(verifierCode: string): Promise<FlickrToke
     nsid: decodeURIComponent(nsid),
     username: decodeURIComponent(username),
     realname: fullname ? decodeURIComponent(fullname) : decodeURIComponent(username),
-    perms: pendingPerms
+    perms: pendingPerms,
+    keyPrint: pendingKeyPrint || keyPrint(credentials().key)
   }
 
   return tokenData
@@ -219,6 +239,7 @@ export function clearToken(): void {
 
 // Like getOAuthHeader, for a POST whose form fields are part of the signature (Flickr's write calls)
 export function getOAuthHeaderForPost(url: string, fields: Record<string, string>, tokenData: FlickrTokenData): Record<string, string> {
+  assertKeyMatches(tokenData)
   const token = { key: tokenData.accessToken, secret: tokenData.accessTokenSecret }
   const header = getOAuth().toHeader(getOAuth().authorize({ url, method: 'POST', data: fields }, token))
   return { Authorization: header.Authorization }
@@ -230,6 +251,7 @@ export function getOAuthHeader(
   method: string,
   tokenData: FlickrTokenData
 ): Record<string, string> {
+  assertKeyMatches(tokenData)
   const token = { key: tokenData.accessToken, secret: tokenData.accessTokenSecret }
   const requestData = { url, method }
   const header = getOAuth().toHeader(getOAuth().authorize(requestData, token))

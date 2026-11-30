@@ -59,6 +59,18 @@ Decided (owner, 23 Nov 2026):
   - **Left alone when**
     - the tag is a real dictionary word, such as cheesecake
 
+### Sentence tags (`tags:sentence`)
+- **Description:** A whole sentence or paragraph pasted in as a tag, 60 or more characters long.
+- **(i)**
+  - Looks at every tag that is not a machine tag, however many photos it is on.
+  - **Flagged when**
+    - the tag, with spaces and punctuation taken out, is 60 or more characters
+  - Tags that long are almost always a caption or description pasted in. Flickr tags are meant to be short names.
+  - **How sure it is**
+    - Very likely at 100 or more characters
+    - Possible from 60 to 99
+- **Quick reasons after "This one is fine":** A long name on purpose; I will shorten it later
+
 ### Accented tags with no plain twin (`tags:notwin`)
 - **Description:** Accented tags with no plain spelling beside them, which Flickr search cannot find.
 - **(i)**

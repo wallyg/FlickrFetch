@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react'
 import { tabMark, linkBtn, quietBtn, primaryBtn, chipLabel, headingScreen } from '../ui/kit'
 import Icon from '../ui/Icon'
+import { plainError } from '../ui/errorDetails'
 import { allPages } from '../../shared/pages'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedEffect } from '../ui/useDebounce'
@@ -159,7 +160,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       setFoundUser(user)
       await openUser(user)
     } catch (err) {
-      setSearchError(err instanceof Error ? err.message : 'User not found')
+      setSearchError(plainError(err, 'User not found'))
       setSearching(false)
     }
   }, [searchQuery]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -215,7 +216,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       setPhotosPages(result.pages)
     } catch (e) {
       if (reqId !== searchReqRef.current) return
-      setPhotosError(e instanceof Error ? e.message : 'Couldn\'t load photos.')
+      setPhotosError(plainError(e, 'Couldn\'t load photos.'))
     } finally {
       if (reqId === searchReqRef.current) setPhotosLoading(false)
     }
@@ -252,7 +253,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       if (reqId !== searchReqRef.current) return
       // Don't leave the previous (unfiltered) photos on screen looking like the search result
       setUserPhotos([])
-      setPhotosError(e instanceof Error ? e.message : 'Couldn\'t load photos.')
+      setPhotosError(plainError(e, 'Couldn\'t load photos.'))
     } finally {
       if (reqId === searchReqRef.current) setPhotosLoading(false)
     }
@@ -280,7 +281,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       const albums = await allPages(async page => { const r = await window.flickrAPI.discoverGetUserAlbums(foundUser.nsid, page); return { items: r.albums, pages: r.pages } })
       setUserAlbums(albums)
     } catch (e) {
-      setAlbumsError(e instanceof Error ? e.message : 'Couldn\'t load albums.')
+      setAlbumsError(plainError(e, 'Couldn\'t load albums.'))
     } finally {
       setAlbumsLoading(false)
     }
@@ -295,7 +296,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       setUserCollections(result)
       setCollectionsLoaded(true)
     } catch (e) {
-      setCollectionsError(e instanceof Error ? e.message : 'Couldn\'t load collections.')
+      setCollectionsError(plainError(e, 'Couldn\'t load collections.'))
     } finally {
       setCollectionsLoading(false)
     }
@@ -336,7 +337,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       setAlbumPhotosPages(albumResult.pages)
     } catch (e) {
       if (req !== albumReqRef.current) return
-      setAlbumPhotosError(e instanceof Error ? e.message : 'Couldn\'t load the album.')
+      setAlbumPhotosError(plainError(e, 'Couldn\'t load the album.'))
     } finally {
       if (req === albumReqRef.current) setAlbumPhotosLoading(false)
     }

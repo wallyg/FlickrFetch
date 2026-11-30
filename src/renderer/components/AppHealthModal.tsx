@@ -20,6 +20,7 @@ export default function AppHealthModal({ onClose }: { onClose: () => void }): Re
     if (c === 'asking') return 'Asking Flickr…'
     if (c.state === 'valid') return `Flickr accepts this sign-in${c.perms ? ` (permission: ${c.perms})` : ''}, signed with the key ending ${c.keyHint}.`
     if (c.state === 'taken-back') return `Flickr says this sign-in was taken back, for the key ending ${c.keyHint}.`
+    if (c.state === 'key-mismatch') return `This sign-in was made with a different key than the one in use (ending ${c.keyHint}). Flickr was not asked.`
     return `${c.message} (key ending ${c.keyHint})`
   }
   useEffect(() => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { onFineAsk, type FineAsk } from '../ui/fineReason'
+import { onFineAsk, fineLead, fineSaved, OTHER_REASON, type FineAsk } from '../ui/fineReason'
 import { fineReasonsFor, ruleById } from '../../shared/cleanupRules'
 import { quietBtn } from '../ui/kit'
 
@@ -7,30 +7,31 @@ import { quietBtn } from '../ui/kit'
 // about 12 seconds (longer while you hover it or type), saves the reason with the decision on this computer, and never blocks anything.
 
 const SHOW_MS = 12000
+const SAVED_MS = 3500   // long enough to read what was saved: the tag and the reason
 
 export default function FineReasonHost(): React.JSX.Element | null {
   const [ask, setAsk] = useState<FineAsk | null>(null)
   const [other, setOther] = useState<string | null>(null)   // null: not typing; text: the Other box is open
-  const [done, setDone] = useState(false)
+  const [done, setDone] = useState<string | null>(null)   // what was saved, once it is
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const hold = useRef(false)
 
   const clear = (): void => { if (timer.current) clearTimeout(timer.current); timer.current = null }
   const arm = (ms = SHOW_MS): void => { clear(); timer.current = setTimeout(() => { if (hold.current) arm(4000); else setAsk(null) }, ms) }
-  useEffect(() => onFineAsk(a => { setAsk(a); setOther(null); setDone(false); hold.current = false; arm() }), [])
+  useEffect(() => onFineAsk(a => { setAsk(a); setOther(null); setDone(null); hold.current = false; arm() }), [])
   useEffect(() => clear, [])
 
   if (!ask) return null
   const rule = ruleById(ask.checkId)
   const save = (reason: string, note?: string): void => {
     void window.flickrAPI.setFineReason({ checkId: ask.checkId, key: ask.key, label: ask.label, reason, note })
-    setDone(true); clear(); timer.current = setTimeout(() => setAsk(null), 1600)
+    setDone(fineSaved(ask.label, reason, note)); clear(); timer.current = setTimeout(() => setAsk(null), SAVED_MS)
   }
   return (
     <div role="status" style={styles.bar} onMouseEnter={() => { hold.current = true }} onMouseLeave={() => { hold.current = false }}>
-      {done ? <span>Saved.</span> : (
+      {done ? <span>{done}</span> : (
         <>
-          <span style={styles.lead}>Marked fine{rule ? ` (${rule.name})` : ''}. Why?</span>
+          <span style={styles.lead}>{fineLead(ask.label, rule?.name)}</span>
           {other === null ? (
             <>
               {fineReasonsFor(ask.checkId).map(r => <button key={r} style={styles.chip} onClick={() => save(r)}>{r}</button>)}
@@ -40,8 +41,8 @@ export default function FineReasonHost(): React.JSX.Element | null {
           ) : (
             <>
               <input autoFocus style={styles.input} placeholder="In a few words" value={other} maxLength={200} onChange={e => setOther(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter' && other.trim()) save('Other', other); if (e.key === 'Escape') { setOther(null); hold.current = false } }} aria-label="Your reason" />
-              <button style={styles.chip} disabled={!other.trim()} onClick={() => save('Other', other)}>Save</button>
+                onKeyDown={e => { if (e.key === 'Enter' && other.trim()) save(OTHER_REASON, other); if (e.key === 'Escape') { setOther(null); hold.current = false } }} aria-label="Your reason" />
+              <button style={styles.chip} disabled={!other.trim()} onClick={() => save(OTHER_REASON, other)}>Save</button>
               <button style={styles.skip} onClick={() => { setOther(null); hold.current = false }}>Back</button>
             </>
           )}

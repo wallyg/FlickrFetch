@@ -10,3 +10,9 @@ export function describeError(error: unknown, componentStack: string, screen: st
   if (parts) lines.push('', 'Screens involved:', parts)
   return lines.join('\n')
 }
+
+/** The sentence to show on a screen when a call to the app's main side fails: Electron wraps the message in "Error invoking remote method '...': Error: ", which is noise to a person. */
+export function plainError(error: unknown, fallback: string): string {
+  const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
+  return raw.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') || fallback
+}

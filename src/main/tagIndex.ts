@@ -656,6 +656,19 @@ export function listTagGroups(prefix: string, includeMachine: boolean): TagLette
     .sort((a, b) => { const x = order(a.key); const y = order(b.key); return x < y ? -1 : x > y ? 1 : 0 })
 }
 
+/** Of these tag names, the ones that no photo in the list carries any more (or that are not in the list at all). One query for the lot. */
+export function tagsWithNoPhotos(names: string[]): string[] {
+  if (names.length === 0) return []
+  const db = requireDb()
+  const present = new Set<string>()
+  for (let i = 0; i < names.length; i += 500) {
+    const chunk = names.slice(i, i + 500)
+    const rows = db.prepare(`SELECT DISTINCT n.name FROM tag_names n JOIN tag_photo p ON p.tag_id = n.id WHERE n.name IN (${chunk.map(() => '?').join(',')})`).all(...chunk) as { name: string }[]
+    rows.forEach(r => present.add(r.name))
+  }
+  return names.filter(n => !present.has(n))
+}
+
 export function countPhotosForTags(names: string[], mode: 'any' | 'all'): number {
   const db = requireDb()
   if (names.length === 0) return 0
@@ -705,5 +718,6 @@ export function registerTagIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.on('tags:cancelScan', () => { cancelRequested = true })
   ipcMain.handle('tags:getGroups', (_event, prefix: string, includeMachine: boolean) => listTagGroups(prefix, includeMachine))
   ipcMain.handle('tags:list', (_event, query: TagListQuery) => listTags(query))
+  ipcMain.handle('tags:noPhotos', (_event, names: string[]) => tagsWithNoPhotos(names))
   ipcMain.handle('tags:countPhotos', (_event, names: string[], mode: 'any' | 'all') => countPhotosForTags(names, mode))
 }

@@ -7,6 +7,19 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.17',
+    date: 'November 2026',
+    highlights: [
+      'Edit tag — on the Tags screen, replace a tag with one or more other tags on every photo that has it. You see how many photos will change, with Before and After, before anything happens. Every other tag on a photo stays as it is. It works at about a photo a second, can pause and pick up where it left off, and Undo all puts every photo\'s tags back exactly as they were',
+      'Turning on editing — the first time, the Edit tag card walks you through a key of your own and a Flickr sign-in that allows changes. FlickrFetch can change tags only; it cannot delete photos. You can revoke editing access in Settings any time, and editing stays off until you turn it on',
+      'A sign-in remembers its key — if the key in use is not the key that made your sign-in, FlickrFetch now says so and signs you out, instead of showing "Invalid auth token"',
+      'A plain notice for a limit on your own key — Flickr only lets a key of your own search your own photos, so with one in use, other people\'s photos in Discover can\'t load. FlickrFetch now says so and tells you to switch back to the built-in key, instead of showing Flickr\'s raw message',
+      'Sentence tags — a new check in Health Check, Tags, for a whole caption or paragraph pasted in as a tag (60 or more characters). It lists them for you to retype or remove',
+      'Marked fine says what — the popup after "This one is fine" now names the tag you marked, and the Saved line says what was saved',
+      'Sort by how sure — on the checks where some rows are surer than others, the Sort box says Most sure first (what was Suggested order) and adds Least sure first, so you can start with the Possible ones'
+    ]
+  },
+  {
     version: '3.16',
     date: 'November 2026',
     highlights: [

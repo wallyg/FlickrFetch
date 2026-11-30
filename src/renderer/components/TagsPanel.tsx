@@ -6,6 +6,7 @@ import { ScanLine, ScanProgressCard } from './TagScanParts'
 import { useTagScan } from '../hooks/useTagScan'
 import { quietBtn, selectedOn, segGroup, segBtn, primaryBtn as mainBtn, fieldBox, selectBox, linkBtn, chip as kitChip, chipLabel, chipRemovable, chipCount as chipCountLook, headingCard } from '../ui/kit'
 import BackToTop from '../ui/BackToTop'
+import EditTagCard from './EditTagCard'
 
 // The Tags tab: browse every tag you have used, narrow by letter or by typing, pick some,
 // and jump to the photos that have them. Everything here reads the local tag index, so it is
@@ -77,6 +78,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
 
   // Selection (kept when the filter changes, so tags can be gathered from several letters)
   const [selected, setSelected] = useState<Map<string, string>>(new Map())   // clean name → display
+  const [editCard, setEditCard] = useState<string[] | null>(null)   // the Edit tag card, open with these tags to replace (#311)
   const [selectMode, setSelectMode] = useState<TagMode>('any')
   const [matchCount, setMatchCount] = useState<number | null>(null)
 
@@ -205,6 +207,24 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     return () => { cancelled = true; clearTimeout(t) }
   }, [selected, selectMode, resultsVersion])
 
+  // After the list is read again (Update now), a ticked tag that no longer has any photo (one you just replaced with Edit tag) is un-ticked,
+  // so the next Edit tag does not open with tags that are gone
+  const selectedNow = useRef(selected)
+  selectedNow.current = selected
+  const seenVersion = useRef(resultsVersion)
+  useEffect(() => {
+    if (seenVersion.current === resultsVersion) return
+    seenVersion.current = resultsVersion
+    const names = [...selectedNow.current.keys()]
+    if (names.length === 0) return
+    let cancelled = false
+    void window.flickrAPI.tagsWithNoPhotos(names).then(gone => {
+      if (cancelled || gone.length === 0) return
+      setSelected(prev => { const next = new Map(prev); gone.forEach(g => next.delete(g)); return next })
+    }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [resultsVersion])
+
   const pickLevel = (depth: number, key: string): void => {
     const current = levels[depth]
     // Clicking the chosen chip again steps back up one level
@@ -294,6 +314,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
           <label style={styles.checkLabel} title={"Machine tags look like namespace:key=value.\nThey are added by apps."}>
             <input type="checkbox" checked={includeMachine} onChange={e => setIncludeMachine(e.target.checked)} /> Machine tags
           </label>
+          <button style={styles.editBtn} onClick={() => setEditCard([...selected.values()])} title={"Replace a tag with other tags, on every photo that has it.\nYou see what will change first, and can undo it."}>Edit tag…</button>
         </div>
       </div>
 
@@ -363,11 +384,13 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
           </div>
         </div>
       )}
+      {editCard && <EditTagCard initialFrom={editCard} onClose={() => setEditCard(null)} />}
     </div>
   )
 }
 
 const styles: Record<string, React.CSSProperties> = {
+  editBtn: { ...quietBtn, padding: '4px 12px' },
   wrap: { display: 'flex', flexDirection: 'column', height: '100%', backgroundColor: 'var(--ff-cream)', overflow: 'hidden' },
   center: { height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--ff-cream)' },
   header: { display: 'flex', alignItems: 'center', gap: '8px', padding: '12px 24px 6px', fontSize: '13px', color: 'var(--ff-text)' },

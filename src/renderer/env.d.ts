@@ -7,7 +7,7 @@ declare global {
     flickrAPI: {
       startAuth: () => Promise<void>
       verifyAuth: (code: string) => Promise<{ user: FlickrUser }>
-      getAuthState: () => Promise<{ user: FlickrUser | null; takenBack?: boolean }>
+      getAuthState: () => Promise<{ user: FlickrUser | null; takenBack?: boolean; keyMismatch?: boolean }>
       signOut: () => Promise<void>
       getPhotos: (page: number, sort?: string, search?: PhotoSearchParams) => Promise<PhotoPage>
       getSizes: (photoId: string) => Promise<PhotoSize[]>
@@ -27,6 +27,7 @@ declare global {
       cancelTagScan: () => void
       getTagGroups: (prefix: string, includeMachine: boolean) => Promise<TagLetterGroup[]>
       listTags: (query: TagListQuery) => Promise<TagListPage>
+      tagsWithNoPhotos: (names: string[]) => Promise<string[]>
       countTagPhotos: (names: string[], mode: 'any' | 'all') => Promise<number>
       onTagScanProgress: (callback: (progress: TagScanProgress) => void) => () => void
       getHealthPhotoIds: (query: HealthExportQuery) => Promise<string[]>
@@ -89,6 +90,7 @@ declare global {
       shareImage: (dataUrl: string, defaultName: string, x: number, y: number, text?: string) => Promise<boolean>
       getSettings: () => Promise<AppSettings>
       onSignInTakenBack: (cb: () => void) => () => void
+      onSignInKeyMismatch: (cb: () => void) => () => void
       isAppOwner: () => Promise<boolean>
       checkSignIn: () => Promise<SignInCheck | null>
       getAppHealth: () => Promise<AppHealth | null>
@@ -98,6 +100,7 @@ declare global {
       previewTagEdit: (from: string[], to: string[]) => Promise<TagEditPreview>
       getTagEditStatus: () => Promise<TagEditProgress | null>
       startTagEdit: (from: string[], to: string[]) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
+      discardTagEdit: (runId: number) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
       pauseTagEdit: () => Promise<void>
       stopTagEdit: () => Promise<void>
       resumeTagEdit: (runId: number) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>

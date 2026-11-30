@@ -1,4 +1,5 @@
-// Whether changing tags on Flickr can be turned on. Off for 3.16: the key, the sign-in and the tag boxes ship first, and write access waits for
-// the tag editor (3.17), so nobody grants FlickrFetch permission to change their account before there is anything to do with it. Everything that
-// writes goes through canEdit(), which is false while this is off, so the permission cannot be switched on from the app or any screen.
-export const EDITING_AVAILABLE = false
+// Whether changing tags on Flickr can be turned on (#95). On from 3.17, when the tag editor arrived; before that it was off so nobody granted
+// FlickrFetch permission to change their account while there was nothing to do with it. It stays here as the one switch that can turn editing
+// off for every user in a release: everything that writes goes through canEdit(), which is false while this is off, so the permission cannot be
+// switched on from the app or any screen. Even with this on, editing is off for each person until they turn it on in Settings.
+export const EDITING_AVAILABLE = true

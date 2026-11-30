@@ -47,16 +47,29 @@ test('editing is off for a sign-in that only reads, an older sign-in with no rec
   fresh()
 })
 
-test('while editing is not part of this version, nothing can edit, even with a write sign-in and a key of your own', () => {
+test('editing is part of this version (3.17), and a sign-in that only reads still cannot edit', () => {
+  fresh()
+  saveOwnKey(KEY, SECRET)
+  assert.equal(EDITING_AVAILABLE, true, '3.17 ships the tag editor')
+  saveToken(token('read'))
+  assert.equal(canEdit(token('read')), false)
+  assert.equal(editingStatus().on, false)
+  assert.equal(editingStatus().available, true)
+  saveToken(token('write'))
+  assert.equal(canEdit(token('write')), true)
+  assert.equal(editingStatus().on, true)
+  fresh()
+})
+
+test('the switch can still turn editing off for everyone: with it off, nothing can edit, even with a write sign-in and a key of your own', () => {
   fresh()
   saveOwnKey(KEY, SECRET)
   saveToken(token('write'))
-  assert.equal(EDITING_AVAILABLE, false, '3.16 ships without editing; flip this in 3.17')
-  assert.equal(canEdit(token('write')), false)
-  assert.equal(editingStatus().on, false)
-  assert.equal(editingStatus().available, false)
-  assert.equal(editingStatus().hasWriteSignIn, true, 'a write sign-in is still shown so it can be revoked')
-  assert.throws(() => requireEditing(), /isn't available yet/)
+  assert.equal(canEdit(token('write'), false), false)
+  assert.equal(editingStatus(false).on, false)
+  assert.equal(editingStatus(false).available, false)
+  assert.equal(editingStatus(false).hasWriteSignIn, true, 'a write sign-in is still shown so it can be revoked')
+  assert.throws(() => requireEditing(false), /isn't available yet/)
   fresh()
 })
 
@@ -124,4 +137,21 @@ test('the only code that writes tags to Flickr is tagEdit.ts, and it checks that
   const edit = readFileSync(join(dir, 'main', 'tagEdit.ts'), 'utf-8')
   assert.equal((edit.match(/setPhotoTags\(/g) ?? []).length, 1, 'one place calls setPhotoTags')
   assert.match(edit, /async setTags\([^)]*\) \{\s*let token\s*try \{ token = requireEditing\(\)/)
+})
+
+// After Update now, a ticked tag that has no photos left (replaced with Edit tag) is un-ticked, so the next Edit tag does not open with tags that are gone
+test('the Tags screen un-ticks tags that no longer have any photo once the list is read again', () => {
+  const src = readFileSync(join(process.cwd(), 'src/renderer/components/TagsPanel.tsx'), 'utf8')
+  assert.match(src, /seenVersion\.current === resultsVersion\) return/)
+  assert.match(src, /tagsWithNoPhotos\(names\)/)
+  assert.match(src, /gone\.forEach\(g => next\.delete\(g\)\)/)
+})
+
+// A paused run that changed nothing can be let go (Discard); one that changed photos keeps Undo, so it cannot be discarded
+test('Discard is offered only for a run that has changed nothing, and the main side refuses otherwise', () => {
+  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
+  assert.match(card, /p\.changed === 0 && <button[\s\S]{0,120}discardTagEdit/)
+  const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
+  assert.match(main, /tagEdit:discard/)
+  assert.match(main, /counts\(runId\)\.changed > 0\) return \{ ok: false/)
 })

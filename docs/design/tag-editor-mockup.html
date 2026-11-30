@@ -284,7 +284,7 @@ p { margin: 0; }
       s > 1 ? '<span class="hint">Signed in with editing permission.</span>' :
       '<span class="hint">Your key means signing in to Flickr again. FlickrFetch can change tags only; it cannot delete photos.</span>' +
       (s === 1 ? '<div><button class="btn" data-act="setupNext">Open Flickr to sign in</button></div>' : ''));
-    var r3 = row(2, 'Editing is on', '<span class="hint">You can turn it off in Settings any time.</span><span class="hint">Good to know: Flickr marks every edited photo as updated today, so smart download will offer to download those photos again.</span>');
+    var r3 = row(2, 'Editing is on', '<span class="hint">You can revoke editing access in Settings any time.</span><span class="hint">Good to know: Flickr marks every edited photo as updated today, so smart download will offer to download those photos again.</span>');
     return '<div class="setup">' + r1 + r2 + r3 + '</div>';
   }
   function chooseBulk() {

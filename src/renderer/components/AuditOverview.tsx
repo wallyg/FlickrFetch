@@ -8,7 +8,7 @@ import type { RingPart, StatusRow } from './DashboardParts'
 
 const NAMES: Record<AuditCategory, string> = {
   glued: 'Names stuck together', typo: 'Possible typos', notwin: 'Accented tags with no plain twin',
-  noaccent: 'Plain tags that may need accents', junk: 'Odd characters', runon: 'Run-ons', spelling: 'Typed more than one way',
+  noaccent: 'Plain tags that may need accents', junk: 'Odd characters', runon: 'Run-ons', sentence: 'Sentence tags', spelling: 'Typed more than one way',
   usedonce: 'Tags used only once', generic: 'Generic tags', numbers: 'Numbers only', filename: 'File-name tags', missing: 'Photos missing a tag', plural: 'Singular and plural', possessive: 'Possessive on its own'
 }
 

@@ -61,9 +61,9 @@ export class TagEditor {
     this.emit(runId)
     try {
       for (;;) {
-        if (this.flag) { this.store.setState(runId, this.flag === 'pause' ? 'paused' : 'stopped'); break }
         const row = this.store.nextRow(runId)
-        if (!row) { this.store.setState(runId, 'done'); break }
+        if (!row) { this.store.setState(runId, 'done'); break }   // nothing left: done, even if Pause was pressed during the last photo
+        if (this.flag) { this.store.setState(runId, this.flag === 'pause' ? 'paused' : 'stopped'); break }
         const started = this.now()
         await this.one(runId, row)
         this.emit(runId)

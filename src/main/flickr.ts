@@ -1,7 +1,8 @@
 import axios, { type AxiosRequestConfig } from 'axios'
 import { apiKey, usingOwnKey } from './credentials'
-import { getOAuthHeader, getOAuthHeaderForPost, loadToken } from './auth'
+import { getOAuthHeader, getOAuthHeaderForPost, loadToken, KeyMismatchError } from './auth'
 import { USER_AGENT } from './userAgent'
+import { ownKeyLimitMessage } from './keyLimit'
 import { SignInRevokedError, isSignInRevoked, tokenOfRequest } from './signInCheck'
 import { parsePerms } from './editing'
 import { StopEdit, type EditableTag } from './tagEditRun'
@@ -36,6 +37,12 @@ http.interceptors.response.use(
   res => { noticeTakenBack(res.config, res.status, res.data); return res },
   (err: unknown) => { const e = err as { config?: { headers?: unknown }; response?: { status?: number; data?: unknown } }; noticeTakenBack(e.config, e.response?.status, e.response?.data); throw err }
 )
+// A key of your own cannot search other people's photos: say so in plain words wherever Flickr's message would have been shown
+http.interceptors.response.use(res => {
+  const plain = ownKeyLimitMessage(res.data, usingOwnKey(), res.config?.url)
+  if (plain) res.data = { ...res.data, message: plain }
+  return res
+})
 type Retryable = AxiosRequestConfig & { __slowDownTries?: number }
 http.interceptors.response.use(undefined, async (err: unknown) => {
   const e = err as { config?: Retryable; response?: { status?: number; headers?: Record<string, string> } }
@@ -176,6 +183,7 @@ export async function checkSignIn(tokenData: FlickrTokenData): Promise<SignInChe
     const data = response.data as { stat?: string; code?: number; message?: string }
     return { state: 'unknown', message: `Flickr said: ${data.message ?? 'no answer'}${data.code !== undefined ? ` (code ${data.code})` : ''}`, keyHint }
   } catch (err) {
+    if (err instanceof KeyMismatchError) return { state: 'key-mismatch', keyHint }
     const e = err as { response?: { status?: number; data?: unknown } }
     if (isSignInRevoked(e.response?.status, e.response?.data)) return { state: 'taken-back', keyHint }
     return { state: 'unknown', message: "Couldn't reach Flickr.", keyHint }
@@ -214,6 +222,7 @@ export async function getUserInfo(tokenData: FlickrTokenData): Promise<FlickrUse
     }
   } catch (err) {
     // A sign-in that Flickr no longer accepts is reported; anything else (offline, busy) falls through with defaults
+    if (err instanceof KeyMismatchError) throw err   // the call was never made: the sign-in does not belong to the key in use
     const failed = err as { response?: { status?: number; data?: unknown } }
     if (err instanceof SignInRevokedError || isSignInRevoked(failed.response?.status, failed.response?.data)) throw new SignInRevokedError()
   }

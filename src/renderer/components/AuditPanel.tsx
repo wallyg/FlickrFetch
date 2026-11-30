@@ -42,6 +42,7 @@ const ROW_LABEL: Record<AuditCategory, string> = {
   noaccent: 'Keep both',
   junk: 'Retype as',
   runon: 'Split into',
+  sentence: 'Replace with',
   spelling: 'Use this spelling',
   usedonce: 'Replace with',
   generic: 'Replace with',
@@ -59,7 +60,7 @@ const CATEGORY_INFO: Record<AuditCategory, { name: string; blurb: string; label:
 ) as Record<AuditCategory, { name: string; blurb: string; label: string }>
 // How sure a row is, in plain words. Neutral marks (green, amber and red already mean Fine, Warning and Issue). Shown only on the checks where it differs
 // from row to row; on the others every row has the same level, so the mark would say nothing. The exact rule for each check is in its (i) note.
-const CONF_VARIES: AuditCategory[] = ['glued', 'typo', 'runon', 'notwin', 'noaccent', 'spelling', 'plural', 'possessive', 'missing']
+const CONF_VARIES: AuditCategory[] = ['glued', 'typo', 'runon', 'sentence', 'notwin', 'noaccent', 'spelling', 'plural', 'possessive', 'missing']
 const CONF_LABEL: Record<string, string> = { high: 'Very likely', medium: 'Possible', low: 'Unlikely' }
 const CONFIDENCE_HINT: Record<string, string> = {
   high: 'Very likely a real problem. See the (i) note for how this check decides.',
@@ -76,12 +77,12 @@ const CLUE_TEXT: Record<AuditClue['key'], (n: string, top?: string) => string> =
 }
 // The left column groups the checks by what they are about (Issues first inside each group)
 const TAG_GROUPS: { title: string; ids: string[] }[] = [
-  { title: 'Typos and joined-up words', ids: ['glued', 'runon', 'typo', 'junk', 'plural', 'possessive', 'spelling'].map(c => `tags:${c}`) },
+  { title: 'Typos and joined-up words', ids: ['glued', 'runon', 'sentence', 'typo', 'junk', 'plural', 'possessive', 'spelling'].map(c => `tags:${c}`) },
   { title: 'Accents', ids: ['notwin', 'noaccent'].map(c => `tags:${c}`) },
   { title: 'Tags that say nothing', ids: ['generic', 'numbers', 'filename', 'usedonce'].map(c => `tags:${c}`) },
   { title: 'Gaps', ids: ['missing'].map(c => `tags:${c}`) }
 ]
-const ALL_CATEGORIES: AuditCategory[] = ['glued', 'typo', 'junk', 'runon', 'notwin', 'noaccent', 'spelling', 'generic', 'numbers', 'filename', 'usedonce', 'plural', 'possessive', 'missing']
+const ALL_CATEGORIES: AuditCategory[] = ['glued', 'typo', 'junk', 'runon', 'sentence', 'notwin', 'noaccent', 'spelling', 'generic', 'numbers', 'filename', 'usedonce', 'plural', 'possessive', 'missing']
 const STATUS_LABELS: { key: AuditStatus; label: string }[] = [
   { key: 'open', label: 'Open' }, { key: 'plan', label: 'In plan' }, { key: 'fine', label: 'Marked fine' }
 ]
@@ -149,6 +150,9 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
   const [category, setCategory] = useState<AuditCategory>('glued')
   const [status, setStatus] = useState<AuditStatus>('open')
   const [sort, setSort] = useState<AuditSort>('suggested')
+  // How sure a row is only differs from row to row on some checks; on the rest there is nothing to sort by, so those lists keep Suggested order
+  const sureSort = CONF_VARIES.includes(category)
+  const sortNow: AuditSort = !sureSort && sort === 'unsure' ? 'suggested' : sort
   const [search, setSearch] = useState('')
   const typed = useDebouncedValue(search, search ? DEBOUNCE.typing : 0)   // typing waits a moment so every key does not search; clearing the box is at once
   const [reason, setReason] = useState('')   // Odd characters: show only one kind of problem
@@ -205,7 +209,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
     if (offset === 0) setLoading(true)
     setFailed(false)
     try {
-      const page = await window.flickrAPI.listAuditFindings({ category, status, search: typed, sort, reason: category === 'junk' && reason ? reason : undefined, offset, limit: PAGE })
+      const page = await window.flickrAPI.listAuditFindings({ category, status, search: typed, sort: sortNow, reason: category === 'junk' && reason ? reason : undefined, offset, limit: PAGE })
       if (req !== requestRef.current) return
       setRows(prev => (offset === 0 ? page.rows : [...prev, ...page.rows]))
       setTotal(page.total)
@@ -215,7 +219,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
       if (req !== requestRef.current) return
       setFailed(true); setLoading(false)
     }
-  }, [category, status, sort, typed, reason])
+  }, [category, status, sortNow, typed, reason])
   useEffect(() => { setReason('') }, [category, status])
 
 
@@ -334,7 +338,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
           <RailHead>Filter</RailHead>
           <input ref={filterRef} style={filterInput} placeholder="Filter this list…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter this list" />
           <RailHead>This list</RailHead>
-          <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save every row of this list as a spreadsheet" onClick={async () => { setListSaved(await window.flickrAPI.saveAuditListCsv({ category, status, search, sort, reason: category === 'junk' && reason ? reason : undefined })) }}>Export this list</button>
+          <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save every row of this list as a spreadsheet" onClick={async () => { setListSaved(await window.flickrAPI.saveAuditListCsv({ category, status, search, sort: sortNow, reason: category === 'junk' && reason ? reason : undefined })) }}>Export this list</button>
           {listSaved && <div style={{ ...styles.muted, padding: '6px 8px 2px' }}>Saved to {listSaved.split('/').pop()} <button style={{ ...styles.viewBtn, marginLeft: 0 }} onClick={() => window.flickrAPI.showInFinder(listSaved)}>Show in Finder</button></div>}
         </div>
         </div>
@@ -347,8 +351,8 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
                 {Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([k, n]) => <option key={k} value={k}>{k.charAt(0).toUpperCase() + k.slice(1)} ({n.toLocaleString()})</option>)}
               </select>
             </label>
-          )}<SortBox<AuditSort> value={sort} onChange={setSort} options={[
-            { value: 'suggested', label: 'Suggested order' }, { value: 'most', label: 'Most photos' }, { value: 'fewest', label: 'Fewest photos' },
+          )}<SortBox<AuditSort> value={sortNow} onChange={setSort} options={[
+            ...(sureSort ? [{ value: 'suggested' as const, label: 'Most sure first' }, { value: 'unsure' as const, label: 'Least sure first' }] : [{ value: 'suggested' as const, label: 'Suggested order' }]), { value: 'most', label: 'Most photos' }, { value: 'fewest', label: 'Fewest photos' },
             { value: 'alpha', label: 'A to Z' }, { value: 'alphaDesc', label: 'Z to A' }]} /></span>} tip={logicOf(`tags:${category}`)}>
             {info.blurb}
           </ListHead>

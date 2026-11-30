@@ -15,12 +15,15 @@ export default function App(): React.JSX.Element {
   // Shown on the sign-in page when Flickr took the sign-in back (the app was removed on Flickr, or another sign-in replaced it)
   const [notice, setNotice] = useState('')
   const TAKEN_BACK = 'Flickr took back FlickrFetch\'s sign-in, so you are signed out. Sign in again to carry on.'
+  const KEY_MISMATCH = 'This sign-in was made with a different Flickr key than the one FlickrFetch is using now, so you are signed out. Sign in again to carry on.'
   useEffect(() => window.flickrAPI.onSignInTakenBack(() => setNotice(TAKEN_BACK)), [])
+  useEffect(() => window.flickrAPI.onSignInKeyMismatch(() => setNotice(KEY_MISMATCH)), [])
 
   // On mount: check if already authenticated (token on disk from a previous session)
   useEffect(() => {
-    window.flickrAPI.getAuthState().then(({ user, takenBack }) => {
+    window.flickrAPI.getAuthState().then(({ user, takenBack, keyMismatch }) => {
       if (takenBack) setNotice(TAKEN_BACK)
+      if (keyMismatch) setNotice(KEY_MISMATCH)
       setAuthState({
         status: user ? 'authenticated' : 'unauthenticated',
         user,

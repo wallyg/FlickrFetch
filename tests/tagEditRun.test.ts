@@ -88,6 +88,16 @@ test('Pause stops after the photo in hand and Resume picks up with the next one'
   assert.equal(store.counts(id).changed, 3)
 })
 
+test('Pause pressed during the last photo ends the run as done, not paused for ever with nothing to resume', async () => {
+  const store = memoryStore(); const id = store.createRun(['x'], ['y'], ['1', '2'])
+  const flickr = fakeFlickr({ '1': [tag('x')], '2': [tag('x')] })
+  const ed = editor(store, flickr)
+  flickr.setTags = ((orig) => async (p: string, t: string[]) => { await orig(p, t); if (p === '2') ed.pause() })(flickr.setTags)
+  await ed.run(id)
+  assert.equal(store.state(), 'done')
+  assert.equal(store.counts(id).changed, 2)
+})
+
 test('when Flickr says to stop the run pauses with a message, and the photo in hand is picked up again without losing its first log', async () => {
   const store = memoryStore(); const id = store.createRun(['x'], ['y'], ['1', '2'])
   let slow = true

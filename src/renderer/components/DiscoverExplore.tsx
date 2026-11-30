@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react'
 import { primaryBtn, quietBtn, headingScreen } from '../ui/kit'
 import Icon from '../ui/Icon'
+import { plainError } from '../ui/errorDetails'
 import type { FlickrPhoto, PhotoPage } from '../../shared/types'
 import PhotoDetail from './PhotoDetail'
 import { GridIcon, ListIcon, JustifiedIcon, sharedStyles as ss, type PhotoViewMode, PhotoListRow, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows } from './PhotoGridShared'
@@ -40,7 +41,7 @@ export default function DiscoverExplore({ onDownload }: Props): React.JSX.Elemen
       setPages(result.pages)
       return true
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Couldn\'t load Explore.')
+      setError(plainError(e, 'Couldn\'t load Explore.'))
       return false
     } finally {
       setLoading(false)

@@ -1,5 +1,5 @@
 import { cleanTag } from './tags'
-import type { TagEditPreview } from './types'
+import type { TagEditPreview, TagEditProgress } from './types'
 
 // What an edit does to ONE photo's tags (#311). Flickr treats "New York", "newyork" and "NewYork" as the same tag (see cleanTag), but each
 // photo keeps the spelling it was given, so a photo's tags are handled as the raw spellings and compared by their clean form.
@@ -99,3 +99,37 @@ export function previewReplace(photoTags: Iterable<readonly string[]>, from: rea
   }
   return { photos, willChange, alreadyHave: photos - willChange }
 }
+
+// ── Words for the Edit tag card (#311), kept here so they can be tested ─────────────────────────────────────────────────────────────
+
+export const photosWord = (n: number): string => `${n.toLocaleString('en-US')} photo${n === 1 ? '' : 's'}`
+
+/** About how many minutes a run over this many photos takes: two requests a photo, paced at about a photo a second. Shown only when it is long. */
+export const editMinutes = (photos: number): number => Math.max(1, Math.round((photos * 2) / 60))
+export const LONG_RUN_MINUTES = 10
+
+/** The from tags that are also in the to list (by clean form): they stay on the photos, and the card says so. */
+export function staysOnPhotos(from: readonly string[], to: readonly string[]): string[] {
+  const toClean = new Set(to.map(cleanTag))
+  return from.filter(t => toClean.has(cleanTag(t)))
+}
+
+/** What happened in a run, one line for each thing worth saying, for the finished screen. */
+export function finishLines(p: TagEditProgress): string[] {
+  const lines: string[] = []
+  if (p.state === 'undone') lines.push(`Undone. ${photosWord(p.undone)} ${p.undone === 1 ? 'has' : 'have'} the earlier tags back.`)
+  else lines.push(`${photosWord(p.changed)} changed.`)
+  if (p.skipped) lines.push(`${photosWord(p.skipped)} left alone: already right, or carrying tags added by someone else.`)
+  if (p.tooMany) lines.push(`${photosWord(p.tooMany)} left alone: the change would pass Flickr's limit of 75 tags on a photo.`)
+  if (p.failed) lines.push(`${photosWord(p.failed)} couldn't be saved. ${p.failed === 1 ? 'It is as it was.' : 'They are as they were.'}`)
+  return lines
+}
+
+/** How far along a run is, 0 to 1, for the bar. While undoing, it counts the photos put back. */
+export function runFraction(p: TagEditProgress): number {
+  if (p.state === 'undoing') { const all = p.undone + p.changed; return all ? p.undone / all : 1 }
+  return p.total ? Math.min(1, p.done / p.total) : 1
+}
+
+/** Photos of a stopped or paused run that were never reached. */
+export const stillToDo = (p: TagEditProgress): number => Math.max(0, p.total - (p.changed + p.skipped + p.tooMany + p.failed + p.undone))

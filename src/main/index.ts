@@ -5,7 +5,7 @@ import { join, basename } from 'path'
 import { tmpdir } from 'os'
 import { readFileSync, mkdirSync, rmSync, createWriteStream } from 'fs'
 import archiver from 'archiver'
-import { startOAuthFlow, verifyOAuth, exchangeVerifier, saveToken, loadToken, clearToken, checkCredentials } from './auth'
+import { startOAuthFlow, verifyOAuth, exchangeVerifier, saveToken, loadToken, clearToken, checkCredentials, onKeyMismatch, KeyMismatchError } from './auth'
 import { editingStatus } from './editing'
 import { EDITING_AVAILABLE } from '../shared/features'
 import { isAppOwner } from './appOwner'
@@ -281,6 +281,23 @@ onSignInTakenBack(token => {
     } finally { signingOutTakenBack = false }
   })()
 })
+// A sign-in made with a different key than the one in use (#317) signs you out here, without asking Flickr, and says what happened.
+// Started by the first call that notices; anyone else who notices at the same time waits for the same sign-out.
+let signingOutMismatch: Promise<void> | null = null
+function signOutKeyMismatch(token: string): Promise<void> {
+  if (loadToken()?.accessToken !== token) return signingOutMismatch ?? Promise.resolve()
+  signingOutMismatch ??= (async () => {
+    try {
+      await endAccountSession()
+      clearToken()
+      forgetOwnerNsid()
+      mainWindow?.webContents.send('app:signInKeyMismatch')
+      mainWindow?.webContents.send('app:signOut')
+    } finally { signingOutMismatch = null }
+  })()
+  return signingOutMismatch
+}
+onKeyMismatch(token => { void signOutKeyMismatch(token) })
 ipcMain.handle('auth:getState', async () => {
   const tokenData = loadToken()
   if (!tokenData) return { user: null }
@@ -289,6 +306,10 @@ ipcMain.handle('auth:getState', async () => {
     const user = await getUserInfo(tokenData)
     return { user }
   } catch (err) {
+    if (err instanceof KeyMismatchError) {
+      await signOutKeyMismatch(tokenData.accessToken)
+      return { user: null, keyMismatch: true }
+    }
     // Only a sign-in that Flickr has taken back signs the user out here; getUserInfo reports nothing else
     if (!(err instanceof SignInRevokedError)) throw err
     await endAccountSession()
