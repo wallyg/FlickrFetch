@@ -10,10 +10,11 @@ export interface MoreItem { key: string; label: string; onClick: () => void; dis
 // The same menu can also hang off a tag (#310): `trigger` 'dots' or 'arrow' is a small icon button instead of the word, `faded` keeps it out of sight until the row is
 // pointed at (it still shows when it has keyboard focus or the menu is open), and `openSignal` opens it from outside (a right-click on the tag). Pressing it never
 // reaches the row or tag it sits on, so it does not tick the row or open the photos.
-interface MenuProps { items?: MoreItem[]; children?: React.ReactNode; label?: string; small?: boolean; trigger?: 'button' | 'dots' | 'arrow'; faded?: boolean; openSignal?: number; ariaLabel?: string; offNote?: string }
+interface MenuProps { items?: MoreItem[]; children?: React.ReactNode; label?: string; small?: boolean; trigger?: 'button' | 'dots' | 'arrow'; faded?: boolean; openSignal?: number; ariaLabel?: string; offNote?: string; onOpen?: () => void }
 
-export default function MoreMenu({ items = [], children, label = 'More', small = false, trigger = 'button', faded = false, openSignal = 0, ariaLabel, offNote }: MenuProps): React.JSX.Element {
+export default function MoreMenu({ items = [], children, label = 'More', small = false, trigger = 'button', faded = false, openSignal = 0, ariaLabel, offNote, onOpen }: MenuProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  useEffect(() => { if (open) onOpen?.() }, [open])
   const [focused, setFocused] = useState(false)
   const [btnHot, setBtnHot] = useState(false)   // the pointer is on the small button: a gray square behind it says it is a button
   useEffect(() => { if (openSignal > 0 && !offNote) setOpen(true) }, [openSignal])   // offNote: the menu is off, and this says why (it stays visible so you can see it is there)

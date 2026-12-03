@@ -8,7 +8,7 @@ import { forgetOverview } from './LibraryOverview'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
 import { GLUE_BOUNDARY_SOURCE } from '../../shared/tags'
-import { parseTypedEntry } from '../../shared/tagEdit'
+import { fixTags } from '../../shared/tagEdit'
 import { planLine, cutLong } from '../../shared/planLine'
 import { logicOf, ruleById } from '../../shared/cleanupRules'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
@@ -274,8 +274,8 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
 
   const keyOf = (f: AuditFinding): string => `${f.category}|${f.tag}`
   // What Edit tag… opens with: this tag to replace, the fix in the box (as edited) in its place; a fix of nothing opens on Delete (#312)
-  const editStart = (f: { display: string }, fix: string): EditTagStart => {
-    const to = parseTypedEntry(fix)
+  const editStart = (f: { display: string; category: AuditCategory }, fix: string): EditTagStart => {
+    const to = fixTags(fix, f.category)
     return to.length === 0 ? { from: [f.display], deleting: true } : { from: [f.display], to }
   }
   const change = async (f: AuditFinding, next: 'open' | 'plan' | 'fine'): Promise<void> => {

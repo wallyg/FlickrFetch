@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tagMenuLines } from '../src/shared/tagMenu'
+import { fixTags, previewReplace } from '../src/shared/tagEdit'
+import { editNames } from '../src/shared/tags'
+import { joinViewers } from '../src/renderer/ui/viewerStack'
 import { planLine, cutLong, PLAN_TAG_MAX } from '../src/shared/planLine'
 
 // One menu on every tag (#310) and the plan row (#321)
@@ -79,7 +82,7 @@ test('a Health Check finding row has Edit tag… and Open ▾, and its old View 
 test('a fix of nothing opens Edit tag on Delete, and a fix with tags fills the with box', () => {
   const audit = src('src/renderer/components/AuditPanel.tsx')
   assert.match(audit, /to\.length === 0 \? \{ from: \[f\.display\], deleting: true \} : \{ from: \[f\.display\], to \}/)
-  assert.match(audit, /parseTypedEntry\(fix\)/)
+  assert.match(audit, /fixTags\(fix, f\.category\)/)
 })
 
 test('the menu opens upward when it would run out of sight below a list', () => {
@@ -204,4 +207,46 @@ test('every photo viewer of your own photos carries the tag menu: the pop-over v
   assert.match(src('src/renderer/components/AuditPanel.tsx'), /closest\?\.\('\[data-ff-viewer\]'\)/)
   // a viewer rendered anywhere else must also pass onTagClick, or its tags are plain labels
   for (const f of ['OnThisDayPanel', 'CameraRoll', 'MapPanel', 'PhotoStrip']) assert.ok(!src(`src/renderer/components/${f}.tsx`).includes('<PhotoDetail'), `${f} opens a viewer only through PhotoPeek`)
+})
+
+// Found by the 3.18 code review
+
+test('a suggestion that is one tag name keeps its comma; the checks that suggest several still split', () => {
+  for (const check of ['spelling', 'typo', 'junk', 'plural', 'possessive']) assert.deepEqual(fixTags('Washington, D.C.', check), ['Washington, D.C.'], check)
+  assert.deepEqual(fixTags('"Washington, D.C."', 'spelling'), ['Washington, D.C.'])
+  for (const check of ['runon', 'glued', 'notwin', 'noaccent', 'sentence']) assert.deepEqual(fixTags('Columbus, Ohio', check), ['Columbus', 'Ohio'], check)
+  assert.deepEqual(fixTags('', 'spelling'), [])
+})
+
+test('only the top photo viewer answers the keyboard', () => {
+  const under = joinViewers()
+  assert.ok(under.isTop())
+  const over = joinViewers()
+  assert.ok(over.isTop() && !under.isTop())
+  over.leave()
+  assert.ok(under.isTop())
+  under.leave()
+  const detail = src('src/renderer/components/PhotoDetail.tsx')
+  assert.match(detail, /if \(e\.defaultPrevented \|\| \(seat\.current && !seat\.current\.isTop\(\)\)\) return/)
+})
+
+test('a tag on thousands of photos is loaded a page at a time in the pop-over viewer, not cut at the first page', () => {
+  const peek = src('src/renderer/components/useTagPeek.tsx')
+  assert.match(peek, /hasMore=\{peek\.photos\.length < peek\.ids\.length\} loadMore=\{loadMore\}/)
+})
+
+test('previews match a tag with a kept symbol the way the run does: exactly', () => {
+  assert.deepEqual(editNames('musã©e'), ['musã©e'])
+  assert.deepEqual(editNames('New York'), ['newyork'])
+  const preview = previewReplace([['musãe'], ['musã©e']], ['musã©e'], ['musée'], false)
+  assert.equal(preview.photos, 1, 'the photo with only the plain look-alike is not counted')
+  assert.match(src('src/renderer/components/EditTagCard.tsx'), /fromAll\.some\(f => sameTag\(t, f\)\)/)
+})
+
+test('a parked missing tag stays on the plan when the numbers behind the check change, and the tag menu reads the editing state each time it opens', () => {
+  const audit = src('src/main/tagAudit.ts')
+  assert.match(audit, /s\.category === 'missing' && plannedUnderOtherNumbers\(db, s\.tag_name\)\) continue/)
+  assert.match(audit, /req\.category === 'missing' && req\.status === 'plan'/)
+  assert.match(src('src/renderer/components/TagMenu.tsx'), /<MoreMenu onOpen=\{readEditing\}/)
+  assert.match(src('src/renderer/ui/MoreMenu.tsx'), /if \(open\) onOpen\?\.\(\)/)
 })

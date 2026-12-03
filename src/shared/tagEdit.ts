@@ -1,4 +1,4 @@
-import { cleanTag, listNames, sameTag } from './tags'
+import { cleanTag, editNames, sameTag } from './tags'
 import type { TagEditPreview, TagEditProgress } from './types'
 
 // What an edit does to ONE photo's tags (#311). Flickr treats "New York", "newyork" and "NewYork" as the same tag (see cleanTag), but each
@@ -31,6 +31,16 @@ export function parseNewTags(text: string): string[] {
 export function parseTypedEntry(text: string): string[] {
   if (/[,;\n]/.test(text)) return parseNewTags(text)
   const one = text.trim().replace(/^["'“‘]+|["'”’]+$/g, '').trim()
+  return one ? [one] : []
+}
+
+// The checks whose suggestion is always one tag's name, so a comma in it is part of the name ("Washington, D.C."), not a gap between two tags
+const ONE_NAME_CHECKS: ReadonlySet<string> = new Set(['typo', 'junk', 'spelling', 'plural', 'possessive'])
+
+/** The tags a Health Check suggestion (or what was typed over it) stands for, for the Edit tag card. The other checks can suggest several, split at commas. */
+export function fixTags(fix: string, check: string): string[] {
+  if (!ONE_NAME_CHECKS.has(check)) return parseTypedEntry(fix)
+  const one = fix.trim().replace(/^["'“‘]+|["'”’]+$/g, '').trim()
   return one ? [one] : []
 }
 
@@ -84,7 +94,7 @@ export function tagsParam(tags: readonly string[]): string {
  * This is an estimate: the run reads each photo's real tags first, and the count it ends with can be a little lower.
  */
 export function previewReplace(photoTags: Iterable<readonly string[]>, from: readonly string[], to: readonly string[], needsRespell: boolean): TagEditPreview {
-  const fromClean = new Set(from.flatMap(listNames))   // the names the library's list can hold them under, symbols kept
+  const fromClean = new Set(from.flatMap(editNames))   // the names the library's list holds the tags a run would match
   const toClean = to.map(cleanTag).filter(Boolean)
   let photos = 0
   let willChange = 0

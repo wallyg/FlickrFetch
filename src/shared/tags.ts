@@ -25,6 +25,11 @@ export function listNames(tag: string): string[] {
   return [...new Set([cleanTag(tag), flickrForm(tag)].filter(Boolean))]
 }
 
+/** The library names to read for an edit of this tag. A tag with a kept symbol is matched exactly by a run (see sameTag), so only its own name counts. */
+export function editNames(tag: string): string[] {
+  return hasKeptSymbol(tag) ? [flickrForm(tag)].filter(Boolean) : listNames(tag)
+}
+
 const HAS_SYMBOL = /[\p{S}\p{M}]/u
 
 /** Whether a photo's tag is the tag asked for. A tag with a symbol in it (a garbled "musã©e") matches only itself, so a plain "musãe" on the same photo is left alone; any other matches by its clean form, as always. */

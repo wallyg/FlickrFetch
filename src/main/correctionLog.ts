@@ -17,7 +17,7 @@ export const SOURCE_OUTSIDE = 'outside the app, or the tag was removed'
 
 // Checks that stop flagging a tag for reasons other than a fix (a rule or number changed, the tag got more photos), so for these a tag counts as
 // corrected only when it is gone altogether. 'missing' is not logged at all: its answer moves with the album scan, not with a correction.
-const NEEDS_TAG_GONE: ReadonlySet<string> = new Set(['glued', 'runon', 'plural', 'possessive', 'generic', 'usedonce'])
+const NEEDS_TAG_GONE: ReadonlySet<string> = new Set(['glued', 'runon', 'plural', 'possessive', 'generic', 'usedonce', 'typo', 'noaccent'])   // typo and noaccent compare photo counts, so they also stop flagging a tag that merely gained photos
 const NOT_LOGGED: ReadonlySet<string> = new Set(['missing'])
 
 export interface Flagged { tag: string; category: string; display: string; suggested: string; count: number }
@@ -36,6 +36,10 @@ export function ensureCorrectionTables(db: Database.Database): void {
       source TEXT NOT NULL,
       photo_count INTEGER
     );
+    CREATE TABLE IF NOT EXISTS tag_correction_state (
+      key TEXT PRIMARY KEY,
+      value INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS tag_finding_seen (
       tag_name TEXT NOT NULL,
       category TEXT NOT NULL,
@@ -48,9 +52,13 @@ export function ensureCorrectionTables(db: Database.Database): void {
   `)
 }
 
-function usedByEditRun(db: Database.Database, tagName: string): string | null {
+/** What an edit run put in this tag's place, looking only at runs that did something since the checks were last looked at (`since`): an older run is not what fixed it now. */
+function usedByEditRun(db: Database.Database, tagName: string, since: number): string | null {
   let rows: { from_json: string; to_json: string }[]
-  try { rows = db.prepare("SELECT from_json, to_json FROM tag_edit_run WHERE state IN ('done', 'paused', 'stopped') ORDER BY id DESC").all() as { from_json: string; to_json: string }[] } catch { return null }   // no edit has ever run
+  const sql = (when: string): string => `SELECT from_json, to_json FROM tag_edit_run WHERE state IN ('done', 'paused', 'stopped') AND ${when} >= ? ORDER BY id DESC`
+  try { rows = db.prepare(sql('COALESCE(touched, created)')).all(since) as { from_json: string; to_json: string }[] } catch {
+    try { rows = db.prepare(sql('created')).all(since) as { from_json: string; to_json: string }[] } catch { return null }   // no edit has ever run
+  }
   for (const r of rows) {
     try {
       if ((JSON.parse(r.from_json) as string[]).some(t => cleanTag(t) === tagName)) return (JSON.parse(r.to_json) as string[]).join(', ')
@@ -69,6 +77,7 @@ export function noteCorrections(db: Database.Database, flagged: Flagged[], tagNa
   ensureCorrectionTables(db)
   const before = db.prepare('SELECT tag_name, category, display, suggested, photo_count, settings_key FROM tag_finding_seen').all() as { tag_name: string; category: string; display: string | null; suggested: string | null; photo_count: number | null; settings_key: string }[]
   const seen = new Map(before.map(b => [`${b.tag_name}|${b.category}`, b]))
+  const since = (db.prepare("SELECT value FROM tag_correction_state WHERE key = 'noted_at'").get() as { value: number } | undefined)?.value ?? 0
   const stillFlagged = new Set(flagged.map(f => `${f.tag}|${f.category}`))
   const insert = db.prepare('INSERT INTO tag_correction (at, check_id, tag_name, display, suggested, used, source, photo_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
   let logged = 0
@@ -91,10 +100,11 @@ export function noteCorrections(db: Database.Database, flagged: Flagged[], tagNa
         if (done.has(key) || stillFlagged.has(key) || NOT_LOGGED.has(b.category)) continue
         const gone = !tagNames.has(b.tag_name)
         if (NEEDS_TAG_GONE.has(b.category) && !gone) continue
-        const run = usedByEditRun(db, b.tag_name)
+        const run = usedByEditRun(db, b.tag_name, since)
         write(b.category, b.tag_name, b.display, b.suggested, run ?? '', run !== null ? SOURCE_EDIT : SOURCE_OUTSIDE, b.photo_count)
       }
     }
+    db.prepare("INSERT OR REPLACE INTO tag_correction_state (key, value) VALUES ('noted_at', ?)").run(now)
     db.prepare('DELETE FROM tag_finding_seen').run()
     const add = db.prepare('INSERT OR REPLACE INTO tag_finding_seen (tag_name, category, display, suggested, photo_count, settings_key) VALUES (?, ?, ?, ?, ?, ?)')
     for (const f of flagged) if (!NOT_LOGGED.has(f.category)) add.run(f.tag, f.category, f.display, f.suggested, f.count, settingsKey)

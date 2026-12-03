@@ -43,6 +43,12 @@ What changed in one line: viewing, downloading and Discover always use FlickrFet
 
 - [ ] (not tested with a second account; the no-key state was seen in F4) E1 Someone who never saved a key can sign in, view, download and use Discover. Edit tag… leads to the setup steps, starting with "Add your own Flickr key", and says they stay signed in.
 
+## Fixes from the 3.18 code review (check in dev before the release)
+
+- [x] G1 **Two viewers.** On This Day, open a photo, click one of its tags: a second viewer opens. The right arrow moves only the top one. Escape closes only the top one, and you are back on the first photo, still in place.
+- [x] G2 **A comma stays in one tag.** Health Check, Typed more than one way (search for a tag with a comma, if you have one), or type a comma into the box of a "Use this spelling" row, then Edit tag…: the with box holds one tag, comma and all. On Run-ons or Names stuck together it still splits into several. Press Cancel.
+- [ ] G3 (optional) **A big tag in a pop-over viewer.** Click a very common tag in an On This Day viewer: the count shows there is more, and going past the last loaded photo loads the next page.
+
 ## Not part of this version
 
 Editing several tags at once (ticking findings and running them together) is its own sprint, after a mock-up.

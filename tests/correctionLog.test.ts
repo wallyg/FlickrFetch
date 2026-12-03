@@ -41,9 +41,9 @@ test('a tag fixed with Edit tag records what the run changed it to, and an undon
   const db = memory()
   db.exec('CREATE TABLE tag_edit_run (id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER, from_json TEXT, to_json TEXT, state TEXT, message TEXT DEFAULT \'\')')
   db.prepare('INSERT INTO tag_edit_run (created, from_json, to_json, state) VALUES (1, ?, ?, ?)').run(JSON.stringify(['Pairis']), JSON.stringify(['Paris']), 'undone')
-  noteCorrections(db, [flag('pairis', 'typo', 'paris'), flag('lodnon', 'typo', 'london')], names('pairis', 'lodnon'), 'k', [])
+  noteCorrections(db, [flag('pairis', 'typo', 'paris'), flag('lodnon', 'typo', 'london')], names('pairis', 'lodnon'), 'k', [], 1)
   db.prepare('INSERT INTO tag_edit_run (created, from_json, to_json, state) VALUES (2, ?, ?, ?)').run(JSON.stringify(['Lodnon']), JSON.stringify(['London', 'UK']), 'done')
-  noteCorrections(db, [], names('london', 'uk'), 'k', [])
+  noteCorrections(db, [], names('london', 'uk'), 'k', [], 3)
   const by = Object.fromEntries(rows(db).map(r => [r.tag_name, r]))
   assert.equal(by['lodnon'].source, SOURCE_EDIT)
   assert.equal(by['lodnon'].used, 'London, UK')
@@ -81,4 +81,25 @@ test('nothing in the app deletes from the correction log', () => {
   assert.ok(!/DELETE FROM tag_correction/i.test(src))
   const audit = readFileSync(join(__dirname, '..', 'src', 'main', 'tagAudit.ts'), 'utf-8')
   assert.ok(!/tag_correction/.test(audit), 'the audit only calls noteCorrections')
+})
+
+// Found by the 3.18 code review
+test('a possible typo that merely gained photos is not logged as corrected: the tag has to be gone', () => {
+  const db = memory()
+  noteCorrections(db, [flag('pairis', 'typo', 'paris'), flag('kanto', 'noaccent', 'Kantō')], names('pairis', 'kanto'), 'k', [])
+  assert.equal(noteCorrections(db, [], names('pairis', 'kanto'), 'k', []), 0)
+})
+
+test('an edit run from before the checks were last looked at is not credited with a later fix', () => {
+  const db = memory()
+  db.exec('CREATE TABLE tag_edit_run (id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER, touched INTEGER, from_json TEXT, to_json TEXT, state TEXT, message TEXT DEFAULT \'\')')
+  db.prepare('INSERT INTO tag_edit_run (created, touched, from_json, to_json, state) VALUES (10, 20, ?, ?, ?)').run(JSON.stringify(['Lodnon']), JSON.stringify(['London']), 'done')
+  noteCorrections(db, [flag('lodnon', 'typo', 'london')], names('lodnon'), 'k', [], 100)
+  noteCorrections(db, [], names('london'), 'k', [], 200)
+  assert.equal(rows(db)[0].source, SOURCE_OUTSIDE)
+  // a run that did something since then is credited, even when it was started before
+  noteCorrections(db, [flag('pairis', 'typo', 'paris')], names('pairis'), 'k', [], 300)
+  db.prepare('INSERT INTO tag_edit_run (created, touched, from_json, to_json, state) VALUES (250, 350, ?, ?, ?)').run(JSON.stringify(['Pairis']), JSON.stringify(['Paris']), 'done')
+  noteCorrections(db, [], names('paris'), 'k', [], 400)
+  assert.equal(rows(db).find(r => r.tag_name === 'pairis')?.source, SOURCE_EDIT)
 })

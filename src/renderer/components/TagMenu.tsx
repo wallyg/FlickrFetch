@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import MoreMenu, { type MoreItem } from '../ui/MoreMenu'
 import BatchEditButton from './BatchEditButton'
 import { useTagPeek, libraryPhotoIds } from './useTagPeek'
@@ -27,19 +27,17 @@ export interface TagMenuProps {
   offNote?: string                              // when given, the menu is off and this says why (several tags are ticked on the Tags screen)
 }
 
-/** Whether editing is on (so the Edit lines can say they will turn it on first). Read once; the card does the real checking. */
-function useEditingOn(): boolean {
+/** Whether editing is on (so the Edit lines can say they will turn it on first). Read when the tag appears and again each time its menu opens; the card does the real checking. */
+function useEditingOn(): [boolean, () => void] {
   const [on, setOn] = useState(true)   // until we know, say nothing
-  useEffect(() => {
-    let alive = true
-    void window.flickrAPI.getEditingStatus().then(e => { if (alive) setOn(e.on || !e.available) }).catch(() => undefined)
-    return () => { alive = false }
-  }, [])
-  return on
+  const alive = useRef(true)
+  const read = (): void => { void window.flickrAPI.getEditingStatus().then(e => { if (alive.current) setOn(e.on || !e.available) }).catch(() => undefined) }
+  useEffect(() => { alive.current = true; read(); return () => { alive.current = false } }, [])
+  return [on, read]
 }
 
 export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flickrUrl, getIds, faded, openSignal, offNote }: TagMenuProps): React.JSX.Element {
-  const editingOn = useEditingOn()
+  const [editingOn, readEditing] = useEditingOn()
   const { show: showInViewer, peekNode } = useTagPeek()
   // The photos with this tag, from the library list. A tag may be listed under its clean form and under the form with its symbols kept.
   const libraryIds = async (): Promise<string[]> => getIds ? getIds() : libraryPhotoIds([listNames(tag)], 'any')
@@ -74,7 +72,7 @@ export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flic
   }
   const menu = where === 'health'
     ? <MoreMenu label="Open" items={items} />
-    : <MoreMenu trigger={where === 'tags' ? 'dots' : 'arrow'} ariaLabel={`Menu for the tag ${tag}`} faded={faded} openSignal={openSignal} offNote={offNote} items={items} />
+    : <MoreMenu onOpen={readEditing} trigger={where === 'tags' ? 'dots' : 'arrow'} ariaLabel={`Menu for the tag ${tag}`} faded={faded} openSignal={openSignal} offNote={offNote} items={items} />
   return (
     <>
       {menu}

@@ -407,6 +407,7 @@ function currentFindings(db: Database.Database): Finding[] | null {
   for (const s of states.values()) {
     if (s.status !== 'plan' || live.has(`${s.tag_name}|${s.category}`)) continue
     if (RULE_DEPENDENT.has(s.category) && names.has(s.tag_name)) continue
+    if (s.category === 'missing' && plannedUnderOtherNumbers(db, s.tag_name)) continue   // the numbers changed since it was parked: its absence proves nothing
     drop.run(s.tag_name, s.category)
     dropped.push(s)
   }
@@ -546,6 +547,14 @@ function allRows(q: AuditExportQuery): AuditFinding[] {
   return matchingRows(q).map(f => ({ ...f, flickrUrl: tagUrl(f.tag) }))
 }
 
+// A missing-tag finding also disappears when the numbers behind the check change, so a parked one remembers the numbers it was parked under
+const missingNumbers = (): string => `${missingSettings().key}|${JSON.stringify(loadSettings().albumFit ?? {})}`
+const parkedKey = (tag: string): string => `missing_plan:${tag}`
+function plannedUnderOtherNumbers(db: Database.Database, tag: string): boolean {
+  const parked = (db.prepare('SELECT value FROM tag_index_meta WHERE key = ?').get(parkedKey(tag)) as { value: string } | undefined)?.value
+  return parked !== undefined && parked !== missingNumbers()
+}
+
 export function auditSet(req: AuditSetRequest): void {
   const db = auditDb()
   const finding = currentFindings(db)?.find(f => f.tag === req.tag && f.category === req.category)
@@ -562,6 +571,7 @@ export function auditSet(req: AuditSetRequest): void {
     ON CONFLICT(tag_name, category) DO UPDATE SET status = excluded.status, replacement = excluded.replacement,
       display = excluded.display, photo_count = excluded.photo_count, updated_at = excluded.updated_at
   `).run(req.tag, req.category, req.status, replacement, finding.display, finding.count, Date.now())
+  if (req.category === 'missing' && req.status === 'plan') db.prepare('INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES (?, ?)').run(parkedKey(req.tag), missingNumbers())
   finding.status = req.status
   finding.replacement = replacement
 }

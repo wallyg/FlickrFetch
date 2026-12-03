@@ -13,7 +13,8 @@ const changelog: Release[] = [
       'Your own key is for editing only — viewing, downloading and Discover now always use FlickrFetch\'s shared key, so nobody needs a key of their own to look at photos. Before, a key of your own meant other people\'s photos in Discover could not load. A key of your own, and a second Flickr sign-in that allows changes, are now used only to save tag edits',
       'No more signing out — adding or removing your own key no longer signs you out of FlickrFetch. Turning editing on adds a second sign-in beside your normal one, and turning it off forgets only that one',
       'A simpler editing setup — Settings, Flickr access now has one Editing line with one button: Set up editing…, Turn on editing or Turn off editing. Your key is a small line under it, with Remove key. The setup steps are in plain words, the same in Settings and in the Edit tag card',
-      'If you already used your own key — FlickrFetch asks you to sign in once more, with a note saying why. Your key is kept. If editing was on, its sign-in is kept too, so editing carries on without any new setup'
+      'If you already used your own key — FlickrFetch asks you to sign in once more, with a note saying why. Your key is kept. If editing was on, its sign-in is kept too, so editing carries on without any new setup',
+      'Fixes — with one photo viewer opened over another, the arrows and Escape now work only the top one. Edit tag from Health Check keeps a suggested tag that has a comma in it as one tag. A tag clicked in a pop-over viewer shows all its photos, a page at a time. A missing tag parked on your plan stays there when you change the numbers in Tune checks'
     ]
   },
   {

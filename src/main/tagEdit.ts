@@ -5,7 +5,7 @@ import { requireEditing } from './editing'
 import { ownerNsid } from './owner'
 import { getTagsForEdit, setPhotoTags } from './flickr'
 import { TagEditor, StopEdit, OTHERS_TAGS_NOTE, type EditStore, type EditRow, type EditFlickr } from './tagEditRun'
-import { cleanTag, listNames } from '../shared/tags'
+import { cleanTag, editNames } from '../shared/tags'
 import { previewReplace, needsListUpdate, leftAloneTags, respellNeeded, respellTooBig } from '../shared/tagEdit'
 import { startTagScan } from './tagIndex'
 import type { TagEditPreview, TagEditProgress, TagEditState, LeftAlone } from '../shared/types'
@@ -39,6 +39,8 @@ function db(): Database.Database {
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS idx_tag_edit_row_next ON tag_edit_row(run_id, status, seq);
   `)
+  // When a run last changed state, so the corrections log can tell which run did something since it last looked (added after 3.17)
+  if (!(d.prepare('PRAGMA table_info(tag_edit_run)').all() as { name: string }[]).some(c => c.name === 'touched')) d.exec('ALTER TABLE tag_edit_run ADD COLUMN touched INTEGER')
   return d
 }
 
@@ -79,7 +81,7 @@ export const dbStore: EditStore = {
     return { total: rows.reduce((a, r) => a + r.n, 0), changed: n('changed'), skipped: n('skipped'), tooMany: n('toomany'), failed: n('failed'), undone: n('undone'), othersTags: others }
   },
   setState(runId, state, message) {
-    db().prepare('UPDATE tag_edit_run SET state = ?, message = ? WHERE id = ?').run(state, message ?? '', runId)
+    db().prepare('UPDATE tag_edit_run SET state = ?, message = ?, touched = ? WHERE id = ?').run(state, message ?? '', Date.now(), runId)
   }
 }
 
@@ -111,7 +113,7 @@ function needsRespell(from: string[], to: string[]): boolean {
 }
 
 export function previewEdit(from: string[], to: string[]): TagEditPreview {
-  return previewReplace(photosCarrying(from.flatMap(listNames)).values(), from, to, needsRespell(from, to))
+  return previewReplace(photosCarrying(from.flatMap(editNames)).values(), from, to, needsRespell(from, to))
 }
 
 // ── The run in progress ──────────────────────────────────────────────────────
@@ -187,7 +189,7 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
     try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
     if (current && ['running', 'undoing'].includes(dbStore.getRun(current.runId)?.state ?? '')) return { ok: false, message: 'Another edit is still running.' }
     // One photo (the viewer's "on this photo"): just that photo, whether or not the local list has it yet; the run reads its real tags first
-    const ids = onlyPhotoId ? [onlyPhotoId] : [...photosCarrying(from.flatMap(listNames)).keys()]
+    const ids = onlyPhotoId ? [onlyPhotoId] : [...photosCarrying(from.flatMap(editNames)).keys()]
     if (ids.length === 0) return { ok: false, message: 'No photos have that tag in your library list.' }
     const tooBig = onlyPhotoId ? null : respellTooBig(needsRespell(from, to), ids.length)   // the card checks this too; the engine does not rely on it
     if (tooBig) return { ok: false, message: tooBig }

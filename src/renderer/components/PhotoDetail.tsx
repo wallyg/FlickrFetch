@@ -8,6 +8,7 @@ import DescriptionView from './DescriptionView'
 import MoreMenu from '../ui/MoreMenu'
 import TagMenu from './TagMenu'
 import { useTagPeek } from './useTagPeek'
+import { joinViewers, type ViewerSeat } from '../ui/viewerStack'
 import { hasKeptSymbol, listNames } from '../../shared/tags'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
 
@@ -300,10 +301,15 @@ export default function PhotoDetail({
     return unsub
   }, [])
 
-  // Keyboard navigation (←/→/Esc handled here so they work without mouse focus)
+  // Keyboard navigation (←/→/Esc handled here so they work without mouse focus). With viewers stacked, only the top one answers; it marks the
+  // key as taken, so a viewer underneath that hears the same press after the top one has closed leaves it alone too.
+  const seat = useRef<ViewerSeat | null>(null)
+  useEffect(() => { const mine = joinViewers(); seat.current = mine; return () => mine.leave() }, [])
   const handleKey = useCallback((e: KeyboardEvent): void => {
+    if (e.defaultPrevented || (seat.current && !seat.current.isTop())) return
     const tag = (document.activeElement as HTMLElement)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Escape') e.preventDefault()
     if (e.key === 'ArrowLeft' && canGoPrev) onPrev()
     if (e.key === 'ArrowRight' && canGoNext) onNext()
     if (e.key === 'Escape') onClose()

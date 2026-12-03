@@ -6,7 +6,7 @@ import BatchEditButton from './BatchEditButton'
 import { headingDialog, primaryBtn, quietBtn, chipRemovable, tabMark } from '../ui/kit'
 import EditingSetup from './EditingSetup'
 import { addTypedTags, parseTypedEntry, photosWord, staysOnPhotos, finishLines, runFraction, stillToDo, replaceOnPhoto, respellTooBig, longRunNotice, isVeryLongRun } from '../../shared/tagEdit'
-import { cleanTag } from '../../shared/tags'
+import { sameTag } from '../../shared/tags'
 import type { EditingStatus, KeyStatus, LeftAlone, TagEditPreview, TagEditProgress } from '../../shared/types'
 
 // The Edit tag card (#311): replace a tag with other tags (or delete it, #309), on every photo that has it, or on one photo (the viewer's menu). One card, four steps: choose, preview ("N photos will
@@ -62,7 +62,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   useEffect(() => {
     if (step !== 'choose') return
     if (fromAll.length === 0) { setCount(null); return }
-    if (scope) { setCount(scope.tags.some(t => fromAll.some(f => cleanTag(f) === cleanTag(t))) ? 1 : 0); return }
+    if (scope) { setCount(scope.tags.some(t => fromAll.some(f => sameTag(t, f))) ? 1 : 0); return }
     let alive = true
     const timer = setTimeout(() => { void window.flickrAPI.previewTagEdit(fromAll, toAll).then(p => { if (alive) setCount(p.photos) }).catch(() => { if (alive) setCount(null) }) }, 250)
     return () => { alive = false; clearTimeout(timer) }
@@ -70,7 +70,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
 
   const toPreview = (): void => {
     if (scope) {   // one photo: its own tags tell exactly what would change
-      const carries = scope.tags.some(t => fromAll.some(f => cleanTag(f) === cleanTag(t)))
+      const carries = scope.tags.some(t => fromAll.some(f => sameTag(t, f)))   // the same rule the run uses
       const changes = carries && replaceOnPhoto(scope.tags, fromAll, toAll).changed
       setPreview({ photos: carries ? 1 : 0, willChange: changes ? 1 : 0, alreadyHave: carries && !changes ? 1 : 0 }); setStep('preview')
       return
