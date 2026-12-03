@@ -48,12 +48,15 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
   const [limitText, setLimitText] = useState<string>('65')   // what is typed in the box; it is checked and saved when you click away or press Enter
   const [fine, setFine] = useState<FineReasonSummaryRow[]>([])   // why you marked things fine, by check
   const [fineSaved, setFineSaved] = useState<string | null>(null)
+  const [corrections, setCorrections] = useState(0)   // tag corrections kept for calibrating the checks (#322)
+  const [correctionsSaved, setCorrectionsSaved] = useState<string | null>(null)
   const [open, setOpen] = useState<Record<string, boolean>>(remembered.open)   // which checks are unfolded
   useEffect(() => { remembered.open = open }, [open])
   const [current, setCurrent] = useState<Report>('photos')   // the group in view, for the jump chips
   const heads = useRef<Record<string, HTMLDivElement | null>>({})
   const root = useRef<HTMLDivElement | null>(null)
   useEffect(() => { void window.flickrAPI.getFineSummary().then(setFine).catch(() => { /* only a hint */ }) }, [])
+  useEffect(() => { void window.flickrAPI.getCorrectionCount().then(setCorrections).catch(() => { /* only a hint */ }) }, [])
   const [words, setWords] = useState<string>(DEFAULT_GENERIC_WORDS.join('\n'))
   useEffect(() => { void window.flickrAPI.getSettings().then(s => { setLimitText(String(s.healthTagLimit ?? 65)); setWords((s.auditGenericWords ?? DEFAULT_GENERIC_WORDS).join('\n')) }) }, [])
   // The list of generic words: saved when you click away, one word per line
@@ -184,6 +187,13 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
           {fineSaved && <> Saved to {fineSaved.split('/').pop()}.</>}
         </div>
       )}
+      <div style={styles.small}>
+        {corrections === 0
+          ? 'When a tag a check flagged is fixed, FlickrFetch keeps a note of what the check suggested and what you used, to help tune the checks. Nothing is kept yet.'
+          : <>FlickrFetch has kept {corrections.toLocaleString()} tag correction{corrections === 1 ? '' : 's'}: what the check suggested and what you used. They stay on this computer.{' '}
+            <button style={styles.resetBtn} onClick={async () => setCorrectionsSaved(await window.flickrAPI.saveCorrectionsCsv())}>Save them as a spreadsheet</button>
+            {correctionsSaved && <> Saved to {correctionsSaved.split('/').pop()}.</>}</>}
+      </div>
     </div>
   )
 }

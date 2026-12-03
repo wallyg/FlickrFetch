@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
-import type { DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInCheck } from '../shared/types'
+import type { LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInCheck } from '../shared/types'
 
 // Expose a safe, limited API surface to the renderer process.
 // The renderer cannot access Node.js or Electron directly — only these methods.
@@ -83,8 +83,9 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   useBuiltInKey: (): Promise<KeyResult> => ipcRenderer.invoke('credentials:reset'),
   previewTagEdit: (from: string[], to: string[]): Promise<TagEditPreview> => ipcRenderer.invoke('tagEdit:preview', from, to),
   getTagEditStatus: (): Promise<TagEditProgress | null> => ipcRenderer.invoke('tagEdit:status'),
-  startTagEdit: (from: string[], to: string[]): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:start', from, to),
+  startTagEdit: (from: string[], to: string[], onlyPhotoId?: string): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:start', from, to, onlyPhotoId),
   discardTagEdit: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:discard', runId),
+  getTagEditLeftAlone: (runId: number): Promise<LeftAlone> => ipcRenderer.invoke('tagEdit:leftAlone', runId),
   pauseTagEdit: (): Promise<void> => ipcRenderer.invoke('tagEdit:pause'),
   stopTagEdit: (): Promise<void> => ipcRenderer.invoke('tagEdit:stop'),
   resumeTagEdit: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:resume', runId),
@@ -130,11 +131,14 @@ contextBridge.exposeInMainWorld('flickrAPI', {
 
   // Metadata health
   getHealthPhotoIds: (query: HealthExportQuery): Promise<string[]> => ipcRenderer.invoke('health:ids', query),
+  getTagFlickrUrl: (tag: string): Promise<string> => ipcRenderer.invoke('tags:flickrUrl', tag),
   getAuditPhotoIds: (tag: string, category?: AuditCategory): Promise<string[]> => ipcRenderer.invoke('audit:photoIds', tag, category),
   getPhotoCards: (ids: string[]): Promise<AlbumFitPhoto[]> => ipcRenderer.invoke('photos:cards', ids),
   setFineReason: (req: FineReasonRequest): Promise<void> => ipcRenderer.invoke('fine:setReason', req),
   getFineSummary: (): Promise<FineReasonSummaryRow[]> => ipcRenderer.invoke('fine:summary'),
   saveFineReasonsCsv: (): Promise<string | null> => ipcRenderer.invoke('fine:saveCsv'),
+  getCorrectionCount: (): Promise<number> => ipcRenderer.invoke('corrections:count'),
+  saveCorrectionsCsv: (): Promise<string | null> => ipcRenderer.invoke('corrections:saveCsv'),
   getDuplicateGroups: (q: DuplicateQuery): Promise<DuplicatePage> => ipcRenderer.invoke('health:duplicates', q),
   getDuplicateStats: (): Promise<DuplicateStats> => ipcRenderer.invoke('health:duplicateStats'),
   getLocationHintStats: (): Promise<LocationHintStats> => ipcRenderer.invoke('health:hintStats'),

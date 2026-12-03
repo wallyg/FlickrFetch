@@ -485,7 +485,7 @@ export interface AlbumItem {
   count?: number         // May be missing rows: how many photos are suggested for this album
 }
 export interface AlbumListPage { rows: AlbumItem[]; total: number; reasons?: Record<'all' | MisfitReason, number> }   // reasons: May not fit only, how many rows each reason has (before the reason filter)
-export interface AlbumFitPhoto { photoId: string; title: string; thumbUrl: string; flickrUrl: string; privacy?: number; dateTaken?: string }   // privacy (0 public, 1 friends, 2 family, 3 both, 4 private) and dateTaken are given when the list knows them, so the viewer can show them
+export interface AlbumFitPhoto { photoId: string; title: string; thumbUrl: string; flickrUrl: string; privacy?: number; dateTaken?: string; media?: 'photo' | 'video' }   // privacy (0 public, 1 friends, 2 family, 3 both, 4 private) and dateTaken are given when the list knows them, so the viewer can show them; media is given when the list knows it, so a video opens with its play button (#323)
 // One album in Settings > Album Checks (How each album is judged)
 export interface AlbumKindRow { albumId: string; title: string; photos: number; kind: AlbumKind; pick: AlbumKind; overridden: boolean; why: string }
 export interface AlbumSetRequest { id: string; condition: AlbumCondition; status: 'open' | 'fine' }
@@ -748,9 +748,13 @@ export interface TagEditProgress {
   tooMany: number            // would pass Flickr's 75 tags on a photo, so left alone
   failed: number
   undone: number
+  othersTags?: number         // how many of the skipped photos carry tags added by someone else (the rest were already right)
+  removing?: boolean          // true when the run takes the tag off and puts nothing in its place (a delete)
 }
+/** The photos a run left alone because they carry someone else's tags, and the names of those tags (a few, for the finished screen). */
+export interface LeftAlone { ids: string[]; tags: string[] }
 /** What an edit would do, worked out from the local tag list before anything is sent to Flickr. */
-export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number }
+export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number; respell?: boolean }   // respell: the edit only changes how a tag is spelled, so every photo that has it is read and only those with another spelling change
 
 /** What Flickr says about the sign-in right now (App health, owner only). */
 export type SignInCheck =

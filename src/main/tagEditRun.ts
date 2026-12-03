@@ -5,6 +5,7 @@ import type { TagEditProgress, TagEditState } from '../shared/types'
 // in the log, write the new list, mark it done. The log is what makes Undo exact, and what lets a run stop and pick up where it left off
 // (after Pause, a slow-down from Flickr, or quitting the app). Flickr and the log are passed in, so this logic is tested without either.
 
+export const OTHERS_TAGS_NOTE = 'Has tags added by someone else'   // why a photo is left alone (the names of those tags follow it); also how the finished screen finds those photos
 export type RowStatus = 'pending' | 'writing' | 'changed' | 'skipped' | 'toomany' | 'failed' | 'undone'
 export interface EditRow { photoId: string; status: RowStatus; before?: string[]; after?: string[]; note?: string }
 export interface EditableTag { raw: string; machine: boolean; author: string }
@@ -19,7 +20,7 @@ export interface EditStore {
   nextRow(runId: number): EditRow | null                      // the next photo still to do (pending, or left half-done in 'writing')
   saveRow(runId: number, row: EditRow): void
   changedRows(runId: number): EditRow[]
-  counts(runId: number): { total: number; changed: number; skipped: number; tooMany: number; failed: number; undone: number }
+  counts(runId: number): { total: number; changed: number; skipped: number; tooMany: number; failed: number; undone: number; othersTags?: number }   // othersTags: how many of the skipped carry tags added by someone else
   setState(runId: number, state: TagEditState, message?: string): void
 }
 export interface EditFlickr {
@@ -47,7 +48,7 @@ export class TagEditor {
   progress(runId: number): TagEditProgress {
     const run = this.store.getRun(runId)
     const c = this.store.counts(runId)
-    return { runId, state: run?.state ?? 'done', message: this.message, ...c, done: c.changed + c.skipped + c.tooMany + c.failed }
+    return { runId, state: run?.state ?? 'done', message: this.message, ...c, done: c.changed + c.skipped + c.tooMany + c.failed, removing: run ? run.to.length === 0 : false }
   }
   private emit(runId: number): void { this.opts.onProgress?.(this.progress(runId)) }
 
@@ -89,7 +90,8 @@ export class TagEditor {
       return
     }
     // Tags put on a photo by other people are not ours to rewrite
-    if (tags.some(t => !t.machine && t.author && t.author !== this.opts.ownerNsid)) { save({ status: 'skipped', note: 'Has tags added by someone else.' }); return }
+    const others = tags.filter(t => !t.machine && t.author && t.author !== this.opts.ownerNsid)
+    if (others.length > 0) { save({ status: 'skipped', note: `${OTHERS_TAGS_NOTE}: ${others.map(t => t.raw).slice(0, 8).join(', ')}.` }); return }
     const current = tags.map(t => t.raw)
     // Picking up a photo that was left half-done: the write may or may not have gone through
     if (row.status === 'writing' && row.after && sameList(row.after, current)) { save({ status: 'changed' }); return }

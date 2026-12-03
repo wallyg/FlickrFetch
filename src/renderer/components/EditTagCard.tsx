@@ -2,12 +2,14 @@ import React, { useEffect, useState } from 'react'
 import Dialog from '../ui/Dialog'
 import CloseButton from '../ui/CloseButton'
 import { TagBox } from '../ui/TagBox'
-import { headingDialog, primaryBtn, quietBtn, chipRemovable } from '../ui/kit'
+import BatchEditButton from './BatchEditButton'
+import { headingDialog, primaryBtn, quietBtn, chipRemovable, tabMark } from '../ui/kit'
 import EditingSetup from './EditingSetup'
-import { addTypedTags, parseTypedEntry, photosWord, editMinutes, LONG_RUN_MINUTES, staysOnPhotos, finishLines, runFraction, stillToDo } from '../../shared/tagEdit'
-import type { EditingStatus, KeyStatus, TagEditPreview, TagEditProgress } from '../../shared/types'
+import { addTypedTags, parseTypedEntry, photosWord, staysOnPhotos, finishLines, runFraction, stillToDo, replaceOnPhoto, respellTooBig, longRunNotice, isVeryLongRun } from '../../shared/tagEdit'
+import { cleanTag } from '../../shared/tags'
+import type { EditingStatus, KeyStatus, LeftAlone, TagEditPreview, TagEditProgress } from '../../shared/types'
 
-// The Edit tag card (#311): replace a tag with other tags, on every photo that has it. One card, four steps: choose, preview ("N photos will
+// The Edit tag card (#311): replace a tag with other tags (or delete it, #309), on every photo that has it, or on one photo (the viewer's menu). One card, four steps: choose, preview ("N photos will
 // change", Before and After), run (paced, can pause and pick up again), done (with Undo all). The first time it also holds the steps that turn
 // editing on. Every other tag on a photo stays as it is. The work itself is in the main process; this card only asks and shows.
 
@@ -15,22 +17,28 @@ type Step = 'loading' | 'unavailable' | 'setup' | 'choose' | 'preview' | 'run'
 
 const withDraft = (tags: string[], draft: string): string[] => addTypedTags(tags, parseTypedEntry(draft)).list
 
-export default function EditTagCard({ initialFrom, onClose }: { initialFrom?: string[]; onClose: () => void }): React.JSX.Element {
+/** What the card can be opened with: tags to replace, tags to put in their place (a Health Check suggestion), whether it opens on Delete, and one photo to limit it to (id and its tags as the viewer shows them). */
+export interface EditTagStart { from?: string[]; to?: string[]; deleting?: boolean; photo?: { id: string; tags: string[] } }
+
+export default function EditTagCard({ initialFrom, initialTo, startDeleting, onlyPhoto, onClose }: { initialFrom?: string[]; initialTo?: string[]; startDeleting?: boolean; onlyPhoto?: { id: string; tags: string[] }; onClose: () => void }): React.JSX.Element {
   const [step, setStep] = useState<Step>('loading')
   const [editing, setEditing] = useState<EditingStatus | null>(null)
   const [keyStatus, setKeyStatus] = useState<KeyStatus | null>(null)
   const [from, setFrom] = useState<string[]>(initialFrom ?? [])
   const [fromDraft, setFromDraft] = useState('')
-  const [to, setTo] = useState<string[]>([])
+  const [to, setTo] = useState<string[]>(initialTo ?? [])
+  const [deleting, setDeleting] = useState(!!startDeleting)   // Delete instead of Replace: nothing is put in the tags' place (#309)
+  const [scope, setScope] = useState(onlyPhoto ?? null)        // one photo, or null for every photo that has the tag
   const [toDraft, setToDraft] = useState('')
   const [count, setCount] = useState<number | null>(null)       // photos in your list that have the tag(s) to replace
   const [preview, setPreview] = useState<TagEditPreview | null>(null)
   const [progress, setProgress] = useState<TagEditProgress | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [leftAlone, setLeftAlone] = useState<LeftAlone | null>(null)   // the photos a finished run left alone for someone else's tags, and those tags
 
   const fromAll = withDraft(from, fromDraft)
-  const toAll = withDraft(to, toDraft)
+  const toAll = deleting ? [] : withDraft(to, toDraft)
 
   // Open on what is going on: an edit still running (or left paused) is shown; otherwise, setup if editing is off, else the choice
   const load = (): void => {
@@ -45,23 +53,34 @@ export default function EditTagCard({ initialFrom, onClose }: { initialFrom?: st
   // After the sign-in that allows changes: show "Editing is on" and let the person carry on when ready
   const refreshSetup = (): void => { void Promise.all([window.flickrAPI.getEditingStatus(), window.flickrAPI.getKeyStatus()]).then(([e, k]) => { setEditing(e); setKeyStatus(k) }).catch(() => undefined) }
   useEffect(() => window.flickrAPI.onTagEditProgress(setProgress), [])
+  useEffect(() => {
+    if (progress?.state === 'done' && (progress.othersTags ?? 0) > 0) void window.flickrAPI.getTagEditLeftAlone(progress.runId).then(setLeftAlone).catch(() => undefined)
+    else setLeftAlone(null)
+  }, [progress?.runId, progress?.state, progress?.othersTags])
 
   // How many photos have the tag(s), as you type
   useEffect(() => {
     if (step !== 'choose') return
     if (fromAll.length === 0) { setCount(null); return }
+    if (scope) { setCount(scope.tags.some(t => fromAll.some(f => cleanTag(f) === cleanTag(t))) ? 1 : 0); return }
     let alive = true
     const timer = setTimeout(() => { void window.flickrAPI.previewTagEdit(fromAll, toAll).then(p => { if (alive) setCount(p.photos) }).catch(() => { if (alive) setCount(null) }) }, 250)
     return () => { alive = false; clearTimeout(timer) }
-  }, [step, fromAll.join('\u0000'), toAll.join('\u0000')])
+  }, [step, scope, fromAll.join('\u0000'), toAll.join('\u0000')])
 
   const toPreview = (): void => {
+    if (scope) {   // one photo: its own tags tell exactly what would change
+      const carries = scope.tags.some(t => fromAll.some(f => cleanTag(f) === cleanTag(t)))
+      const changes = carries && replaceOnPhoto(scope.tags, fromAll, toAll).changed
+      setPreview({ photos: carries ? 1 : 0, willChange: changes ? 1 : 0, alreadyHave: carries && !changes ? 1 : 0 }); setStep('preview')
+      return
+    }
     setBusy(true); setMessage('')
     void window.flickrAPI.previewTagEdit(fromAll, toAll).then(p => { setPreview(p); setStep('preview') }).catch(() => setMessage("Couldn't work out what would change. Nothing was changed.")).finally(() => setBusy(false))
   }
   const begin = (): void => {
     setBusy(true); setMessage('')
-    void window.flickrAPI.startTagEdit(fromAll, toAll).then(async r => {
+    void window.flickrAPI.startTagEdit(fromAll, toAll, scope?.id).then(async r => {
       if (!r.ok) { setMessage(r.message); return }
       setProgress(await window.flickrAPI.getTagEditStatus())
       setStep('run')
@@ -74,7 +93,7 @@ export default function EditTagCard({ initialFrom, onClose }: { initialFrom?: st
       setProgress(await window.flickrAPI.getTagEditStatus())
     }).catch(() => setMessage('Something went wrong. Try again.'))
   }
-  const newEdit = (): void => { setFrom([]); setFromDraft(''); setTo([]); setToDraft(''); setPreview(null); setProgress(null); setMessage(''); setStep('choose') }
+  const newEdit = (): void => { setScope(null); setDeleting(false); setFrom([]); setFromDraft(''); setTo([]); setToDraft(''); setPreview(null); setProgress(null); setMessage(''); setStep('choose') }
 
   const chips = (tags: string[]): React.JSX.Element => <span style={styles.chips}>{tags.map(t => <span key={t} style={styles.chip}>{t}</span>)}</span>
   const stays = staysOnPhotos(fromAll, toAll)
@@ -94,37 +113,53 @@ export default function EditTagCard({ initialFrom, onClose }: { initialFrom?: st
   } else if (step === 'choose') {
     body = (
       <>
+        <div style={styles.tabBar} role="tablist" aria-label="What to do with the tag">
+          {([[false, 'Replace'], [true, 'Delete']] as [boolean, string][]).map(([isDelete, name]) => (
+            <button key={name} role="tab" style={{ ...styles.tab, ...(deleting === isDelete ? styles.tabActive : {}) }} aria-selected={deleting === isDelete} onClick={() => setDeleting(isDelete)}>{name}</button>
+          ))}
+        </div>
+        {scope && <span style={styles.hint}>Only this photo changes.</span>}
         <div style={styles.line}>
-          <span style={styles.word}>Replace</span>
+          <span style={styles.word}>{deleting ? 'Delete' : 'Replace'}</span>
           <TagBox tags={from} onChange={setFrom} draft={fromDraft} onDraft={setFromDraft} placeholder="The tag to replace" ariaLabel="Tags to replace" autoFocus={from.length === 0} style={{ flex: 1 }} />
         </div>
         {fromAll.length > 0 && count !== null && (
-          <span style={styles.hint}>{count === 0 ? 'No photos in your Tags list have this tag. Update the list from Library data, then try again.' : `${photosWord(count)} in your Tags list ${count === 1 ? 'has' : 'have'} ${fromAll.length === 1 ? 'it' : 'one of them'}.`}</span>
+          <span style={styles.hint}>{scope
+            ? (count === 0 ? 'This photo does not have this tag.' : 'This photo has it.')
+            : count === 0 ? 'No photos in your Tags list have this tag. Update the list from Library data, then try again.' : `${photosWord(count)} in your Tags list ${count === 1 ? 'has' : 'have'} ${fromAll.length === 1 ? 'it' : 'one of them'}.`}</span>
         )}
-        <div style={styles.line}>
-          <span style={styles.word}>with</span>
-          <TagBox tags={to} onChange={setTo} draft={toDraft} onDraft={setToDraft} placeholder="Type or paste tags" ariaLabel="New tags" autoFocus={from.length > 0} style={{ flex: 1 }} />
-        </div>
-        <span style={styles.hint}>Press Return, Tab or comma after each tag, or paste a list. Every other tag on those photos stays as it is.</span>
-        {stays.length > 0 && <span style={styles.hint}>{stays.map(t => `“${t}”`).join(', ')} stays on these photos; the new tags are added.</span>}
+        {!deleting && (
+          <>
+            <div style={styles.line}>
+              <span style={styles.word}>with</span>
+              <TagBox tags={to} onChange={setTo} draft={toDraft} onDraft={setToDraft} placeholder="Type or paste tags" ariaLabel="New tags" autoFocus={from.length > 0} style={{ flex: 1 }} />
+            </div>
+            <span style={styles.hint}>Press Return, Tab or comma after each tag, or paste a list. Every other tag on {scope ? 'this photo' : 'those photos'} stays as it is.</span>
+          </>
+        )}
+        {deleting && <span style={styles.hint}>Every other tag on {scope ? 'this photo' : 'those photos'} stays as it is. You can undo it until you close the finished screen.</span>}
+        {!deleting && stays.length > 0 && <span style={styles.hint}>{stays.map(t => `“${t}”`).join(', ')} stays on these photos; the new tags are added.</span>}
         {message && <div style={styles.error} role="alert">{message}</div>}
       </>
     )
-    foot = <><button style={quietBtn} onClick={onClose}>Cancel</button><button style={{ ...primaryBtn, opacity: fromAll.length && toAll.length && !busy ? 1 : 0.5 }} disabled={!fromAll.length || !toAll.length || busy} onClick={toPreview}>Preview</button></>
+    foot = <><button style={quietBtn} onClick={onClose}>Cancel</button><button style={{ ...primaryBtn, opacity: fromAll.length && (deleting || toAll.length) && !busy ? 1 : 0.5 }} disabled={!fromAll.length || (!deleting && !toAll.length) || busy} onClick={toPreview}>Preview</button></>
   } else if (step === 'preview' && preview) {
-    const slow = editMinutes(preview.willChange) > LONG_RUN_MINUTES
+    const notice = scope ? null : longRunNotice(preview.willChange)   // one photo is never a long run
+    const tooBig = scope ? null : respellTooBig(preview.respell, preview.photos)   // one photo is never too big
     body = (
       <>
-        <div style={styles.big}>{preview.willChange === 0 ? 'No photos need to change' : `${photosWord(preview.willChange)} will change`}</div>
+        <div style={styles.big}>{tooBig ? 'Too many photos for one run' : preview.willChange === 0 ? 'No photos need to change' : deleting ? `${photosWord(preview.willChange)} will lose ${fromAll.length > 1 ? 'these tags' : 'this tag'}` : `${photosWord(preview.willChange)} will change`}</div>
         {preview.alreadyHave > 0 && <span style={styles.hint}>{photosWord(preview.alreadyHave)} already {preview.alreadyHave === 1 ? 'has' : 'have'} these tags and {preview.alreadyHave === 1 ? 'is' : 'are'} skipped.</span>}
-        {slow && <span style={styles.hint}>About {editMinutes(preview.willChange)} minutes. You can pause it, and it picks up where it left off.</span>}
+        {tooBig && <div style={styles.error} role="alert">{tooBig}</div>}
+        {!tooBig && preview.respell && preview.willChange > 0 && <span style={styles.hint}>This only changes how the tag is spelled. Every photo that has it is read, and only the ones with another spelling change; the rest are left as they are.</span>}
+        {notice && !tooBig && <div style={styles.warn} role="note">{notice}</div>}
         <div style={styles.ba}><span style={styles.label}>Before</span>{chips(fromAll)}</div>
-        <div style={styles.ba}><span style={styles.label}>After</span>{chips(toAll)}</div>
+        <div style={styles.ba}><span style={styles.label}>After</span>{deleting ? <span style={styles.hint}>Deleted. Every other tag stays.</span> : chips(toAll)}</div>
         <span style={styles.hint}>The counts come from your Tags list. Each photo is checked on Flickr as it is changed, so the final number can be a little lower.</span>
         {message && <div style={styles.error} role="alert">{message}</div>}
       </>
     )
-    foot = <><button style={quietBtn} onClick={() => setStep('choose')}>Back</button><button style={{ ...primaryBtn, opacity: preview.willChange && !busy ? 1 : 0.5 }} disabled={preview.willChange === 0 || busy} onClick={begin}>Change {photosWord(preview.willChange)}</button></>
+    foot = <><button style={quietBtn} onClick={() => setStep('choose')}>Back</button><button style={{ ...primaryBtn, opacity: preview.willChange && !busy && !tooBig ? 1 : 0.5 }} disabled={preview.willChange === 0 || busy || !!tooBig} onClick={begin}>{tooBig ? 'Change' : <>{deleting ? 'Delete from' : 'Change'} {photosWord(preview.willChange)}{!scope && isVeryLongRun(preview.willChange) ? ' anyway' : ''}</>}</button></>
   } else if (step === 'run' && progress) {
     const p = progress
     const going = p.state === 'running' || p.state === 'undoing'
@@ -135,7 +170,11 @@ export default function EditTagCard({ initialFrom, onClose }: { initialFrom?: st
         <>
           {finishLines(p).map((l, i) => <div key={i} style={i === 0 ? styles.ok : styles.hint}>{l}</div>)}
           {p.state === 'done' && p.changed > 0 && <span style={styles.hint}>Undo puts every photo's tags back as they were before this change. It is here until you close this.</span>}
-          <span style={styles.hint}>To see the change in your Tags list, open Library data and choose Update now.</span>
+          {p.state === 'done' && (p.othersTags ?? 0) > 0 && (
+            <div><BatchEditButton label={`Open ${(p.othersTags ?? 0) === 1 ? 'it' : 'them'} in Flickr's organizer`} style={styles.organizerBtn} getIds={async () => (await window.flickrAPI.getTagEditLeftAlone(p.runId)).ids} /></div>
+          )}
+          {leftAlone && leftAlone.tags.length > 0 && <span style={styles.hint}>Added by someone else: {leftAlone.tags.join(', ')}.</span>}
+          <span style={styles.hint}>Your Tags list updates from Flickr by itself in a moment, so the change shows there. If it does not, open Library data and choose Update now.</span>
         </>
       )
       foot = <>{p.state === 'done' && p.changed > 0 && <button style={quietBtn} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Undo all</button>}<button style={quietBtn} onClick={newEdit}>Edit another tag</button><button style={primaryBtn} onClick={onClose}>Close</button></>
@@ -173,8 +212,14 @@ const styles: Record<string, React.CSSProperties> = {
   grow: { flex: 1, fontSize: 12, color: 'var(--ff-text-secondary)' },
   line: { display: 'flex', alignItems: 'flex-start', gap: 8 },
   word: { minWidth: 56, paddingTop: 4, fontWeight: 700, color: 'var(--ff-navy)' },
+  // The same tabs as the screens (grey words, a pink underline under the one you are on), not a pink box: a pink box above the pink tag chips read as one more tag
+  tabBar: { display: 'flex', gap: 0, borderBottom: '1px solid var(--ff-border)' },
+  tab: { ...tabMark, background: 'none', border: 'none', borderBottom: '2px solid transparent', padding: '8px 16px', fontSize: 14, fontWeight: 400, color: 'var(--ff-text-secondary)', cursor: 'pointer' },
+  tabActive: { color: 'var(--ff-pink)', borderBottom: '2px solid var(--ff-pink)' },
+  organizerBtn: { ...quietBtn },
   hint: { fontSize: 12, color: 'var(--ff-text-secondary)' },
   error: { fontSize: 12, color: 'var(--ff-error-ink)' },
+  warn: { fontSize: 12, color: 'var(--ff-warning-text)', background: 'var(--ff-warning-bg)', border: '1px solid var(--ff-warning)', borderRadius: 6, padding: '8px 12px' },
   big: { fontSize: 18, fontWeight: 700, color: 'var(--ff-navy)' },
   ba: { display: 'flex', alignItems: 'baseline', gap: 8 },
   label: { minWidth: 56, fontSize: 12, textTransform: 'uppercase', letterSpacing: 0.5, color: 'var(--ff-text-secondary)' },

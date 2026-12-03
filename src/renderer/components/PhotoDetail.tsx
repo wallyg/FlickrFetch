@@ -6,6 +6,10 @@ import { descriptionToPlainText } from '../../shared/description'
 import { buildAttribution, canCopyAttribution, LICENSE_MAP } from '../../shared/licenses'
 import DescriptionView from './DescriptionView'
 import MoreMenu from '../ui/MoreMenu'
+import TagMenu from './TagMenu'
+import { useTagPeek } from './useTagPeek'
+import { hasKeptSymbol, listNames } from '../../shared/tags'
+import EditTagCard, { type EditTagStart } from './EditTagCard'
 
 const PANEL_WIDTH_KEY = 'flickrfetch:detail-panel-width'
 const PANEL_MIN = 240
@@ -162,11 +166,29 @@ interface PhotoDetailProps {
   onTagClick?: (tag: string) => void
 }
 
+// A tag on one of your own photos: the name still shows the photos with that tag; a small arrow beside it (shown when the tag is pointed at or has focus), or a
+// right-click, opens the tag menu (#310).
+function ViewerTag({ tag, photo, onTagClick, onEdit }: { tag: string; photo: { id: string; tags: string[] }; onTagClick: (tag: string) => void; onEdit: (start: EditTagStart) => void }): React.JSX.Element {
+  const [hover, setHover] = useState(false)
+  const [signal, setSignal] = useState(0)
+  const { show: showInViewer, peekNode } = useTagPeek()
+  // A tag with a symbol Flickr keeps (a garbled "Yaxcabã¡") cannot be found by Flickr's search, so its photos open from the library list instead
+  const showTag = (): void => { if (hasKeptSymbol(tag)) showInViewer([listNames(tag)], 'any', `Tag ${tag}`, () => onTagClick(tag)); else onTagClick(tag) }
+  return (
+    <span style={styles.tagCell} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} onContextMenu={e => { e.preventDefault(); setSignal(n => n + 1) }}>
+      <button style={styles.tagButton} title={`Show photos tagged "${tag}"`} onClick={showTag}>{tag}</button>
+      {peekNode}
+      <TagMenu where="viewer" tag={tag} photo={photo} faded={!hover} openSignal={signal} onShow={() => onTagClick(tag)} onEdit={onEdit} />
+    </span>
+  )
+}
+
 export default function PhotoDetail({
   photo, index, total, hasMore, canGoPrev, canGoNext, onPrev, onNext, onClose, sourceName, discoverMode = false, onTagClick
 }: PhotoDetailProps): React.JSX.Element {
   const [sizes, setSizes] = useState<PhotoSize[]>([])
   const [info, setInfo] = useState<PhotoInfo | null>(null)
+  const [editCard, setEditCard] = useState<EditTagStart | null>(null)   // the Edit tag card, opened from a tag's menu (#310)
   const [exif, setExif] = useState<CameraExif | null>(null)
   const [previewUrl, setPreviewUrl] = useState(photo.thumbnailUrl)
   const [loadingDetail, setLoadingDetail] = useState(true)
@@ -223,6 +245,13 @@ export default function PhotoDetail({
       .then(s => { setDownloadSize(s.downloadSize) })
       .catch(() => {})
   }, [])
+
+  // When the Edit tag card closes, read this photo's tags again, so a change made from a tag's menu shows here
+  const closeEditCard = (): void => {
+    setEditCard(null)
+    const id = photo.id
+    void window.flickrAPI.getPhotoDetail(id).then(r => { if (shownId.current === id) setInfo(r.info) }).catch(() => undefined)
+  }
 
   // Fetch sizes + info when photo changes
   useEffect(() => {
@@ -564,7 +593,7 @@ export default function PhotoDetail({
               </div>
               {info.tags.length > 0
                 ? <div style={styles.tagWrap}>{info.tags.map(tag => onTagClick
-                    ? <button key={tag} style={styles.tagButton} title={`Show photos tagged "${tag}"`} onClick={() => onTagClick(tag)}>{tag}</button>
+                    ? <ViewerTag key={tag} tag={tag} photo={{ id: photo.id, tags: info.tags }} onTagClick={onTagClick} onEdit={setEditCard} />
                     : <span key={tag} style={styles.tag}>{tag}</span>
                   )}</div>
                 : <p style={{ ...styles.fieldValue, margin: 0, color: 'var(--ff-text-secondary)' }}>No tags</p>
@@ -714,6 +743,7 @@ export default function PhotoDetail({
           )}
         </div>
       </div>
+      {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} onClose={closeEditCard} />}
     </div>
   )
 }
@@ -909,6 +939,7 @@ const styles: Record<string, React.CSSProperties> = {
     color: 'var(--ff-text-secondary)',
     userSelect: 'text' as const,
   },
+  tagCell: { display: 'inline-flex', alignItems: 'center', gap: '0px' },
   tagButton: {
     fontSize: '11px',
     padding: '2px 8px',

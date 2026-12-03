@@ -4,10 +4,11 @@ import { getDb } from './database'
 import { requireEditing } from './editing'
 import { ownerNsid } from './owner'
 import { getTagsForEdit, setPhotoTags } from './flickr'
-import { TagEditor, StopEdit, type EditStore, type EditRow, type EditFlickr } from './tagEditRun'
-import { cleanTag } from '../shared/tags'
-import { previewReplace } from '../shared/tagEdit'
-import type { TagEditPreview, TagEditProgress, TagEditState } from '../shared/types'
+import { TagEditor, StopEdit, OTHERS_TAGS_NOTE, type EditStore, type EditRow, type EditFlickr } from './tagEditRun'
+import { cleanTag, listNames } from '../shared/tags'
+import { previewReplace, needsListUpdate, leftAloneTags, respellNeeded, respellTooBig } from '../shared/tagEdit'
+import { startTagScan } from './tagIndex'
+import type { TagEditPreview, TagEditProgress, TagEditState, LeftAlone } from '../shared/types'
 
 // Tag edits (#311): the saved log of each run (what every photo's tags were, and became), the preview from the local tag list, and the
 // runner's hookup to Flickr and the window. The logic of a run itself is in tagEditRun.ts. Every Flickr call here starts with requireEditing().
@@ -74,7 +75,8 @@ export const dbStore: EditStore = {
   counts(runId) {
     const rows = db().prepare('SELECT status, COUNT(*) AS n FROM tag_edit_row WHERE run_id = ? GROUP BY status').all(runId) as { status: string; n: number }[]
     const n = (s: string): number => rows.find(r => r.status === s)?.n ?? 0
-    return { total: rows.reduce((a, r) => a + r.n, 0), changed: n('changed'), skipped: n('skipped'), tooMany: n('toomany'), failed: n('failed'), undone: n('undone') }
+    const others = (db().prepare("SELECT COUNT(*) AS n FROM tag_edit_row WHERE run_id = ? AND status = 'skipped' AND note LIKE ?").get(runId, `${OTHERS_TAGS_NOTE}%`) as { n: number }).n
+    return { total: rows.reduce((a, r) => a + r.n, 0), changed: n('changed'), skipped: n('skipped'), tooMany: n('toomany'), failed: n('failed'), undone: n('undone'), othersTags: others }
   },
   setState(runId, state, message) {
     db().prepare('UPDATE tag_edit_run SET state = ?, message = ? WHERE id = ?').run(state, message ?? '', runId)
@@ -103,14 +105,13 @@ function needsRespell(from: string[], to: string[]): boolean {
   return to.some(t => {
     const c = cleanTag(t)
     if (!fromClean.has(c)) return false
-    const row = d.prepare('SELECT 1 AS x FROM tag_raw r JOIN tag_names n ON n.id = r.tag_id WHERE n.name = ? AND r.raw = ?').get(c, t)
-    return !row
+    const raws = (d.prepare('SELECT r.raw AS raw FROM tag_raw r JOIN tag_names n ON n.id = r.tag_id WHERE n.name = ?').all(c) as { raw: string }[]).map(r => r.raw)
+    return respellNeeded(raws, t)
   })
 }
 
 export function previewEdit(from: string[], to: string[]): TagEditPreview {
-  const fromClean = from.map(cleanTag).filter(Boolean)
-  return previewReplace(photosCarrying(fromClean).values(), from, to, needsRespell(from, to))
+  return previewReplace(photosCarrying(from.flatMap(listNames)).values(), from, to, needsRespell(from, to))
 }
 
 // ── The run in progress ──────────────────────────────────────────────────────
@@ -130,11 +131,27 @@ const flickrSide: EditFlickr = {
   }
 }
 
+// When a run (or an Undo) finishes having changed photos, the library's tag list is updated from Flickr by itself, once per run, so Health Check and the Tags
+// screen show the change without anyone pressing Update now. It reads only the photos changed since the last update (the ones just edited) and runs quietly.
+// A moment first, because Flickr is slow to list a photo it has just changed (2 s; 5 s was slower than it needed to be). Albums are not read: an edit changes none. If an update is already running, or none can be made, nothing happens.
+const UPDATE_DELAY_MS = 2000
+const updateAsked = new Set<string>()
+function updateListAfter(p: TagEditProgress, getWindow: () => BrowserWindow | null): void {
+  if (!needsListUpdate(p)) return
+  const key = `${p.runId}:${p.state}`
+  if (updateAsked.has(key)) return
+  updateAsked.add(key)
+  setTimeout(() => { try { startTagScan('refresh', getWindow, true, true) } catch { /* no sign-in, or no list yet: Update now still works by hand */ } }, UPDATE_DELAY_MS)
+}
+
 function editorFor(getWindow: () => BrowserWindow | null): TagEditor {
   return new TagEditor(dbStore, flickrSide, {
     ownerNsid: ownerNsid() ?? '',
     paceMs: PACE_MS,
-    onProgress: p => getWindow()?.webContents.send('tagEdit:progress', p)
+    onProgress: p => {
+      getWindow()?.webContents.send('tagEdit:progress', p)
+      updateListAfter(p, getWindow)
+    }
   })
 }
 
@@ -158,7 +175,7 @@ export function latestProgress(): TagEditProgress | null {
     if (!info) return null
   }
   const c = dbStore.counts(run.id)
-  return { runId: run.id, state: info.state, message: run.message, ...c, done: c.changed + c.skipped + c.tooMany + c.failed }
+  return { runId: run.id, state: info.state, message: run.message, ...c, done: c.changed + c.skipped + c.tooMany + c.failed, removing: info.to.length === 0 }
 }
 
 type Reply = { ok: true; runId: number } | { ok: false; message: string }
@@ -166,11 +183,14 @@ type Reply = { ok: true; runId: number } | { ok: false; message: string }
 export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[]): TagEditPreview => previewEdit(from, to))
   ipcMain.handle('tagEdit:status', (): TagEditProgress | null => { try { return latestProgress() } catch { return null } })
-  ipcMain.handle('tagEdit:start', (_e, from: string[], to: string[]): Reply => {
+  ipcMain.handle('tagEdit:start', (_e, from: string[], to: string[], onlyPhotoId?: string): Reply => {
     try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
     if (current && ['running', 'undoing'].includes(dbStore.getRun(current.runId)?.state ?? '')) return { ok: false, message: 'Another edit is still running.' }
-    const ids = [...photosCarrying(from.map(cleanTag).filter(Boolean)).keys()]
+    // One photo (the viewer's "on this photo"): just that photo, whether or not the local list has it yet; the run reads its real tags first
+    const ids = onlyPhotoId ? [onlyPhotoId] : [...photosCarrying(from.flatMap(listNames)).keys()]
     if (ids.length === 0) return { ok: false, message: 'No photos have that tag in your library list.' }
+    const tooBig = onlyPhotoId ? null : respellTooBig(needsRespell(from, to), ids.length)   // the card checks this too; the engine does not rely on it
+    if (tooBig) return { ok: false, message: tooBig }
     const runId = dbStore.createRun(from, to, ids)
     current = { editor: editorFor(getWindow), runId }
     void current.editor.run(runId).catch(err => { console.error('Tag edit stopped:', err); dbStore.setState(runId, 'paused', "Something went wrong. Pick up where it left off.") })
@@ -183,6 +203,13 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
     if (dbStore.counts(runId).changed > 0) return { ok: false, message: 'Some photos were already changed. Undo them first.' }
     dbStore.setState(runId, 'done')
     return { ok: true, runId }
+  })
+  // The photos a run left alone because they carry someone else's tags, so the finished screen can open them in Flickr's organizer to be changed there
+  ipcMain.handle('tagEdit:leftAlone', (_e, runId: number): LeftAlone => {
+    try {
+      const rows = db().prepare("SELECT photo_id, note FROM tag_edit_row WHERE run_id = ? AND status = 'skipped' AND note LIKE ? ORDER BY seq").all(runId, `${OTHERS_TAGS_NOTE}%`) as { photo_id: string; note: string }[]
+      return { ids: rows.map(r => r.photo_id), tags: leftAloneTags(rows.map(r => r.note)) }
+    } catch { return { ids: [], tags: [] } }
   })
   ipcMain.handle('tagEdit:pause', () => { current?.editor.pause() })
   ipcMain.handle('tagEdit:stop', () => { current?.editor.stop() })

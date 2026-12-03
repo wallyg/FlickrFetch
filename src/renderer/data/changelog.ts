@@ -7,6 +7,25 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.18',
+    date: 'November 2026',
+    highlights: [
+      'One menu on every tag — a ⋯ at the right of each row on the Tags screen, a small arrow beside each tag in the photo viewer (or right-click it), and an Open button on each Health Check finding. The same lines everywhere: Open in FlickrFetch, Open on Flickr, Open in Flickr\'s organizer, then Edit and Delete',
+      'Edit tag from Health Check — each finding that has a fix now has an Edit tag… button. It opens the Edit tag card with the fix already filled in, still yours to change. Add to plan is still there if you would rather do it on Flickr yourself',
+      'Delete a tag — the Edit tag card can delete a tag from every photo that has it, with nothing put in its place. You see how many photos will lose it first, and Undo all puts them back',
+      'On one photo — from a tag in the photo viewer, Edit on this photo and Delete from this photo change just that photo',
+      'Moved on Health Check — View photos, Open in Flickr\'s organizer and Open on Flickr now sit in the Open menu on each finding. Edit tag… is the main button; This one is fine and Add to plan stay',
+      'A long tag in your plan — a pasted caption used to be squeezed into a narrow column and run to twenty lines. It is now cut to one readable line, with the whole tag on hover and in Copy as checklist',
+      'A kept record of tag corrections — when a tag a Health Check flagged is fixed (from your plan, with Edit tag, or on Flickr itself), FlickrFetch keeps a note of what the check suggested and what you used, on this computer, so the checks can be tuned. Settings, Tune checks shows how many and can save them as a spreadsheet',
+      'Your plan, reworked — each line is now the thing to do, then one row of buttons under it: Edit tag… (fix it here), an Open menu, and a clearly labeled Remove from plan. It no longer runs off the edge of a narrow window. A Photos missing a tag row can now be added to your plan too, so anything fixable can be parked until you have done it',
+      'Long edits, said plainly — Edit tag now tells you before a long run how long it will take, in hours when it is long, and that you can pause and undo. A change that only fixes spelling (like JAsper to Jasper) works by reading every photo with the tag, so it is limited to 200 photos at a time; the card says so and nothing is changed. Use Edit on this photo for a single photo at any size',
+      'Tags with odd characters now open their photos — a tag with a garbled character in it (like Yaxcabã¡) used to open nothing from In FlickrFetch, On Flickr or the organizer. Each now opens the photos that have it',
+      'The tag menu in every photo viewer — the photo viewer you reach from Health Check, On This Day, the Timeline, the Map and Suggested photos now has the same tag menu as the Photostream, including Edit on this photo',
+      'A video plays from On This Day and the Timeline — it opens in the photo viewer with a play button',
+      'Menus open upward when they would run off the bottom of a list'
+    ]
+  },
+  {
     version: '3.17',
     date: 'November 2026',
     highlights: [

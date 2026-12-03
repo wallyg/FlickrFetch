@@ -1,3 +1,4 @@
+import { noteCorrections } from './correctionLog'
 import { ipcMain, clipboard } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { readFileSync } from 'fs'
@@ -6,7 +7,8 @@ import { getDb, onDatabaseChange } from './database'
 import { ownerNsid } from './owner'
 import enableWords from './data/enable1.txt?raw'
 import { csvCell, saveCsvFile } from './csv'
-import { cleanTag, foldLatinAccents, GLUE_BOUNDARY_SOURCE } from '../shared/tags'
+import { cleanTag, foldLatinAccents, GLUE_BOUNDARY_SOURCE, CASE_ONLY_KIND } from '../shared/tags'
+import { planLine } from '../shared/planLine'
 import { decodeEntities } from '../shared/description'
 import { loadSettings } from './settings'
 import { photoCards } from './photoCards'
@@ -291,7 +293,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
   for (const t of tags) {
     if (t.raws.length < 2 || isMachine(t)) continue
     const lowers = new Set(t.raws.map(r => r.split(/\s+/).filter(Boolean).join(' ').toLowerCase()))
-    const kind = lowers.size === 1 ? 'capitalization only' : 'spacing or punctuation differs'
+    const kind = lowers.size === 1 ? CASE_ONLY_KIND : 'spacing or punctuation differs'
     add(t, 'spelling', t.display, `${t.raws.length} spellings, ${kind}`, lowers.size === 1 ? 'low' : 'medium')
   }
 
@@ -401,11 +403,15 @@ function currentFindings(db: Database.Database): Finding[] | null {
   const drop = db.prepare('DELETE FROM tag_audit_state WHERE tag_name = ? AND category = ?')
   // These checks depend on rules and on other tags, so they drop off only when the tag itself is gone; a rule that merely stops flagging a tag is not a fix
   const names = new Set(records.map(r => r.name))
+  const dropped: StateRow[] = []
   for (const s of states.values()) {
     if (s.status !== 'plan' || live.has(`${s.tag_name}|${s.category}`)) continue
     if (RULE_DEPENDENT.has(s.category) && names.has(s.tag_name)) continue
     drop.run(s.tag_name, s.category)
+    dropped.push(s)
   }
+  // What a plan item or a tag fixed elsewhere looked like, kept for good so the checks can be calibrated (#322). Never lets a failure here stop the checks.
+  try { noteCorrections(db, drafts.map(d => ({ tag: d.tag, category: d.category, display: d.display, suggested: d.replacement, count: d.count })), names, wordsKey, dropped) } catch (err) { console.error('Failed to log corrections:', err) }
   cache = { builtFor: stamp, words: fullKey, computedAt: Date.now(), findings, ids: new Map(records.map(r => [r.name, r.id])), missingIds: missing.photoIds, missingSuggestions: missing.suggestions }
   return findings
 }
@@ -560,11 +566,6 @@ export function auditSet(req: AuditSetRequest): void {
   finding.replacement = replacement
 }
 
-const planLine = (display: string, replacement: string, count: number, category: AuditCategory): string =>
-  category === 'spelling'
-    ? `Use "${replacement}" for every spelling of "${display}" (${count.toLocaleString('en-US')} photo${count === 1 ? '' : 's'})`
-    : `Replace "${display}" with ${replacement || 'nothing (delete it)'} (${count.toLocaleString('en-US')} photo${count === 1 ? '' : 's'})`
-
 // Every photo that carries this tag, for the batch editor; for the "missing" check, the photos that should have it but do not
 export function auditPhotoIds(tag: string, category?: AuditCategory): string[] {
   const db = auditDb()
@@ -615,6 +616,7 @@ export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('audit:list', (_event, q: AuditListQuery) => auditList(q))
   ipcMain.handle('audit:set', (_event, req: AuditSetRequest) => auditSet(req))
   ipcMain.handle('audit:photoIds', (_event, tag: string, category?: AuditCategory) => (typeof tag === 'string' ? auditPhotoIds(tag, category === 'missing' ? 'missing' : undefined) : []))
+  ipcMain.handle('tags:flickrUrl', (_event, tag: string) => (typeof tag === 'string' ? tagUrl(cleanTag(tag)) : ''))
   ipcMain.handle('photos:cards', (_event, ids: string[]) => (Array.isArray(ids) ? photoCards(ids) : []))
   ipcMain.handle('audit:missingStats', () => missingStats())
   ipcMain.handle('audit:plan', () => auditPlan())

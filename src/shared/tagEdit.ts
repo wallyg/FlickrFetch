@@ -1,4 +1,4 @@
-import { cleanTag } from './tags'
+import { cleanTag, listNames, sameTag } from './tags'
 import type { TagEditPreview, TagEditProgress } from './types'
 
 // What an edit does to ONE photo's tags (#311). Flickr treats "New York", "newyork" and "NewYork" as the same tag (see cleanTag), but each
@@ -54,10 +54,10 @@ export interface PhotoEdit {
 
 /** What a replace does to one photo whose tags (raw spellings, machine tags included) are `current`. */
 export function replaceOnPhoto(current: readonly string[], from: readonly string[], to: readonly string[]): PhotoEdit {
-  const fromClean = new Set(from.map(cleanTag).filter(Boolean))
-  const carries = current.some(t => fromClean.has(cleanTag(t)))
+  const isFrom = (t: string): boolean => from.some(f => sameTag(t, f))
+  const carries = current.some(isFrom)
   if (!carries) return { next: current.slice(), changed: false, overLimit: false }
-  const kept = current.filter(t => !fromClean.has(cleanTag(t)))
+  const kept = current.filter(t => !isFrom(t))
   const next = kept.slice()
   const seen = new Set(kept.map(cleanTag))
   for (const t of to) {
@@ -84,7 +84,7 @@ export function tagsParam(tags: readonly string[]): string {
  * This is an estimate: the run reads each photo's real tags first, and the count it ends with can be a little lower.
  */
 export function previewReplace(photoTags: Iterable<readonly string[]>, from: readonly string[], to: readonly string[], needsRespell: boolean): TagEditPreview {
-  const fromClean = new Set(from.map(cleanTag).filter(Boolean))
+  const fromClean = new Set(from.flatMap(listNames))   // the names the library's list can hold them under, symbols kept
   const toClean = to.map(cleanTag).filter(Boolean)
   let photos = 0
   let willChange = 0
@@ -97,7 +97,7 @@ export function previewReplace(photoTags: Iterable<readonly string[]>, from: rea
     const same = before.size === after.size && [...before].every(t => after.has(t))
     if (!same || needsRespell) willChange++
   }
-  return { photos, willChange, alreadyHave: photos - willChange }
+  return { photos, willChange, alreadyHave: photos - willChange, ...(needsRespell ? { respell: true } : {}) }
 }
 
 // ── Words for the Edit tag card (#311), kept here so they can be tested ─────────────────────────────────────────────────────────────
@@ -107,6 +107,26 @@ export const photosWord = (n: number): string => `${n.toLocaleString('en-US')} p
 /** About how many minutes a run over this many photos takes: two requests a photo, paced at about a photo a second. Shown only when it is long. */
 export const editMinutes = (photos: number): number => Math.max(1, Math.round((photos * 2) / 60))
 export const LONG_RUN_MINUTES = 10
+export const VERY_LONG_RUN_MINUTES = 60
+
+/** A spelling-only change (the tag stays, only its capitals or spacing change) cannot be aimed at the photos that differ, because the local list keeps one entry per
+ *  tag, not per spelling. So every photo that has the tag is read. Past this many photos that is too long a run, and the card says so instead of starting it. */
+export const RESPELL_MAX_PHOTOS = 200
+/** A time in plain words: minutes up to an hour and a half, then hours ("about 4 hours"). */
+export const timeWord = (minutes: number): string => minutes < 90 ? `${minutes} minutes` : `${Math.round(minutes / 6) / 10} hours`
+/** The notice on the preview for a run that takes a while (over LONG_RUN_MINUTES): the time, and that it can be paused and undone. Null for a short run. */
+export function longRunNotice(photos: number): string | null {
+  const minutes = editMinutes(photos)
+  if (minutes <= LONG_RUN_MINUTES) return null
+  return `This is a long run: about ${timeWord(minutes)}. You can pause it and it picks up where it left off, and Undo all puts every photo back.`
+}
+/** From an hour up, the run button also says "anyway", so a long run takes a deliberate click. */
+export const isVeryLongRun = (photos: number): boolean => editMinutes(photos) >= VERY_LONG_RUN_MINUTES
+export function respellTooBig(respell: boolean | undefined, photos: number): string | null {
+  if (!respell || photos <= RESPELL_MAX_PHOTOS) return null
+  return `This only changes how the tag is spelled, and FlickrFetch would have to read all ${photosWord(photos)} that have it, about ${timeWord(editMinutes(photos))}, to find the ones that differ. `
+    + `That is too many for one run (the limit is ${RESPELL_MAX_PHOTOS}). Open the photos that need it and use Edit on this photo, or change it on Flickr. Nothing was changed.`
+}
 
 /** The from tags that are also in the to list (by clean form): they stay on the photos, and the card says so. */
 export function staysOnPhotos(from: readonly string[], to: readonly string[]): string[] {
@@ -114,12 +134,47 @@ export function staysOnPhotos(from: readonly string[], to: readonly string[]): s
   return from.filter(t => toClean.has(cleanTag(t)))
 }
 
+/** The names of the tags added by someone else, read back from the notes of the photos a run left alone ("Has tags added by someone else: a, b."). Each name once, at most `max`. */
+export function leftAloneTags(notes: readonly string[], max = 10): string[] {
+  const out: string[] = []
+  for (const note of notes) {
+    const at = note.indexOf(': ')
+    if (at < 0) continue
+    for (const t of note.slice(at + 2).replace(/\.$/, '').split(', ')) {
+      const name = t.trim()
+      if (name && !out.includes(name)) out.push(name)
+      if (out.length >= max) return out
+    }
+  }
+  return out
+}
+
+/**
+ * Whether an edit that puts back a tag it is also taking off (a fix of spelling: JAsper to Jasper) has to read every photo with the tag. The library's list knows a tag's
+ * spellings but not which photo has which, so unless the tag has only the one spelling typed, any photo could be carrying another one.
+ */
+export function respellNeeded(rawSpellings: readonly string[], typed: string): boolean {
+  return !rawSpellings.includes(typed) || rawSpellings.length > 1
+}
+
+/** Whether the library's tag list should be updated now: a run has finished having changed photos, or an Undo has finished putting some back. Nothing to read when nothing changed. */
+export function needsListUpdate(p: TagEditProgress): boolean {
+  return (p.state === 'done' && p.changed > 0) || (p.state === 'undone' && p.undone > 0)
+}
+
 /** What happened in a run, one line for each thing worth saying, for the finished screen. */
 export function finishLines(p: TagEditProgress): string[] {
   const lines: string[] = []
   if (p.state === 'undone') lines.push(`Undone. ${photosWord(p.undone)} ${p.undone === 1 ? 'has' : 'have'} the earlier tags back.`)
+  else if (p.removing) lines.push(`Deleted from ${photosWord(p.changed)}.`)
   else lines.push(`${photosWord(p.changed)} changed.`)
-  if (p.skipped) lines.push(`${photosWord(p.skipped)} left alone: already right, or carrying tags added by someone else.`)
+  if (p.othersTags === undefined) {
+    if (p.skipped) lines.push(`${photosWord(p.skipped)} left alone: already right, or carrying tags added by someone else.`)
+  } else {
+    const already = p.skipped - p.othersTags
+    if (already > 0) lines.push(`${photosWord(already)} already ${already === 1 ? 'has' : 'have'} the right tags.`)
+    if (p.othersTags > 0) lines.push(`${photosWord(p.othersTags)} left alone: ${p.othersTags === 1 ? 'it carries a tag' : 'they carry tags'} added by someone else, and changing the list here could remove ${p.othersTags === 1 ? 'it' : 'them'}. Change ${p.othersTags === 1 ? 'it' : 'them'} on Flickr instead.`)
+  }
   if (p.tooMany) lines.push(`${photosWord(p.tooMany)} left alone: the change would pass Flickr's limit of 75 tags on a photo.`)
   if (p.failed) lines.push(`${photosWord(p.failed)} couldn't be saved. ${p.failed === 1 ? 'It is as it was.' : 'They are as they were.'}`)
   return lines

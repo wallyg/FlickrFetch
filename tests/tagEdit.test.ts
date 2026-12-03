@@ -81,7 +81,7 @@ test('the preview counts the photos that carry the tag and how many would change
   // keeping the old tag among the new ones: only photos missing one of the new tags change
   assert.deepEqual(previewReplace([['kantō', 'kanto'], ['kantō']], ['kantō'], ['kantō', 'kanto'], false), { photos: 2, willChange: 1, alreadyHave: 1 })
   // a spelling fix changes every photo that carries the tag
-  assert.deepEqual(previewReplace([['sunsetbeach'], ['sunsetbeach', 'a']], ['sunsetbeach'], ['sunsetbeach'], true), { photos: 2, willChange: 2, alreadyHave: 0 })
+  assert.deepEqual(previewReplace([['sunsetbeach'], ['sunsetbeach', 'a']], ['sunsetbeach'], ['sunsetbeach'], true), { photos: 2, willChange: 2, alreadyHave: 0, respell: true })
   assert.deepEqual(previewReplace([], ['nyc'], ['x'], false), { photos: 0, willChange: 0, alreadyHave: 0 })
 })
 
@@ -147,4 +147,199 @@ test('the bar counts photos done, or photos put back while undoing, and a stoppe
   assert.equal(runFraction(prog({ state: 'undoing', undone: 1, changed: 3 })), 0.25)
   assert.equal(stillToDo(prog({ total: 10, changed: 4, skipped: 1, done: 5 })), 5)
   assert.equal(stillToDo(prog({ total: 10, changed: 0, undone: 4 })), 6)
+})
+
+// ── Delete a tag (#309): a replace with nothing in the tags' place ──
+import { previewReplace } from '../src/shared/tagEdit'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+test('a delete takes the tag off in whatever spelling and leaves every other tag, in order', () => {
+  const e = replaceOnPhoto(['sunset', 'New York', 'beach'], ['newyork'], [])
+  assert.deepEqual(e.next, ['sunset', 'beach'])
+  assert.equal(e.changed, true)
+  assert.equal(e.overLimit, false)
+})
+
+test('a delete on a photo that does not carry the tag changes nothing', () => {
+  const e = replaceOnPhoto(['sunset', 'beach'], ['paris'], [])
+  assert.deepEqual(e.next, ['sunset', 'beach'])
+  assert.equal(e.changed, false)
+})
+
+test('a photo whose only tag is deleted ends with an empty list (the case to try on a photo of your own before relying on it)', () => {
+  assert.deepEqual(replaceOnPhoto(['paris'], ['paris'], []).next, [])
+  assert.equal(tagsParam([]), '')
+})
+
+test('the preview counts a delete from the local list: every photo that has the tag will change', () => {
+  const photos = [['paris', 'trip'], ['paris'], ['rome']]
+  assert.deepEqual(previewReplace(photos, ['paris'], [], false), { photos: 2, willChange: 2, alreadyHave: 0 })
+})
+
+test('the finished screen says a delete was a delete', () => {
+  assert.deepEqual(finishLines(prog({ changed: 12, removing: true })), ['Deleted from 12 photos.'])
+  assert.deepEqual(finishLines(prog({ changed: 1, removing: true })), ['Deleted from 1 photo.'])
+  assert.deepEqual(finishLines(prog({ state: 'undone', changed: 0, undone: 3, removing: true })), ['Undone. 3 photos have the earlier tags back.'])
+})
+
+// The class of mistake this prevents: a delete that quietly turns into a replace, or the one-photo scope being dropped on the way to main
+test('the card offers Delete, never lets a replace run with an empty box, and passes the one photo to main', () => {
+  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
+  assert.match(card, /disabled=\{!fromAll\.length \|\| \(!deleting && !toAll\.length\) \|\| busy\}/)
+  assert.match(card, /const toAll = deleting \? \[\] : withDraft\(to, toDraft\)/)
+  assert.match(card, /startTagEdit\(fromAll, toAll, scope\?\.id\)/)
+  const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
+  assert.match(main, /onlyPhotoId \? \[onlyPhotoId\]/)
+})
+
+test('the card has a Replace | Delete switch at the top (not a hidden checkbox), and the title does not change with it', () => {
+  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
+  assert.match(card, /role="tablist" aria-label="What to do with the tag"/)
+  assert.match(card, /\[\[false, 'Replace'\], \[true, 'Delete'\]\]/)
+  assert.doesNotMatch(card, /type="checkbox"/)
+  assert.match(card, /let title = 'Edit tag'/)
+  assert.match(card, /tabActive: \{ color: 'var\(--ff-pink\)', borderBottom: '2px solid var\(--ff-pink\)' \}/)   // the screens' own tabs (a pink underline), not a pink box that looks like a tag beside the tag chips
+  assert.doesNotMatch(card, /segGroup|selectedOn/)
+})
+
+// ── The Tags list updates by itself after an edit ──
+import { needsListUpdate } from '../src/shared/tagEdit'
+
+test('the tag list is updated after a run that changed photos, and after an undo that put some back, and not otherwise', () => {
+  assert.equal(needsListUpdate(prog({ state: 'done', changed: 3 })), true)
+  assert.equal(needsListUpdate(prog({ state: 'undone', changed: 0, undone: 3 })), true)
+  assert.equal(needsListUpdate(prog({ state: 'done', changed: 0, skipped: 3 })), false)
+  assert.equal(needsListUpdate(prog({ state: 'paused', changed: 3 })), false)
+  assert.equal(needsListUpdate(prog({ state: 'running', changed: 3 })), false)
+  assert.equal(needsListUpdate(prog({ state: 'undone', undone: 0 })), false)
+})
+
+test('a finished run starts one quiet update of the tag list, a few seconds later', () => {
+  const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
+  assert.match(main, /updateListAfter\(p, getWindow\)/)
+  assert.match(main, /startTagScan\('refresh', getWindow, true, true\)/)   // 'refresh' reads only the changed photos; the first true keeps it quiet, the second leaves albums alone
+  assert.match(main, /updateAsked\.has\(key\)/)                      // once for each run and state, not once for each progress message
+  assert.match(main, /const UPDATE_DELAY_MS = 2000/)
+})
+
+// ── A photo left alone because of someone else's tags is said plainly, with a way on ──
+test('the finished screen tells photos that were already right from photos with someone else\'s tags, and says what to do', () => {
+  assert.deepEqual(finishLines(prog({ changed: 0, skipped: 1, othersTags: 1 })), [
+    '0 photos changed.', '1 photo left alone: it carries a tag added by someone else, and changing the list here could remove it. Change it on Flickr instead.'
+  ])
+  assert.deepEqual(finishLines(prog({ changed: 2, skipped: 3, othersTags: 1 })).slice(1), [
+    '2 photos already have the right tags.', '1 photo left alone: it carries a tag added by someone else, and changing the list here could remove it. Change it on Flickr instead.'
+  ])
+  assert.deepEqual(finishLines(prog({ changed: 5, skipped: 2, othersTags: 0 })).slice(1), ['2 photos already have the right tags.'])
+})
+
+test('the finished screen offers those photos in the organizer, and main can list them', () => {
+  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
+  assert.match(card, /getTagEditLeftAlone\(p\.runId\)\)\.ids/)
+  assert.match(card, /Added by someone else: \{leftAlone\.tags\.join/)
+  const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
+  assert.match(main, /ipcMain\.handle\('tagEdit:leftAlone'/)
+  assert.match(main, /note LIKE \?/)
+})
+
+// ── A tag with a symbol in it (a garbled "musã©e") is found, and only it ──
+import { sameTag, listNames, flickrForm } from '../src/shared/tags'
+
+test('a tag with a symbol in it is found in the library list under the name it is kept by, as well as its clean form', () => {
+  assert.deepEqual(listNames('musã©e'), ['musãe', 'musã©e'])
+  assert.deepEqual(listNames('New York'), ['newyork'])
+  assert.equal(flickrForm('Musã©e'), 'musã©e')
+})
+
+test('the preview counts photos that carry a garbled tag: it was 0 photos, because the symbol was dropped before looking it up', () => {
+  const photos = [['musã©e', 'paris'], ['musã©e'], ['musee']]
+  assert.deepEqual(previewReplace(photos, ['musã©e'], ['musée'], false), { photos: 2, willChange: 2, alreadyHave: 0 })
+})
+
+test('replacing or deleting a garbled tag leaves a plain tag that only looks like it, and changes the garbled one', () => {
+  assert.deepEqual(replaceOnPhoto(['musã©e', 'musãe', 'x'], ['musã©e'], ['musée']).next, ['musãe', 'x', 'musée'])
+  assert.deepEqual(replaceOnPhoto(['musã©e', 'x'], ['musã©e'], []).next, ['x'])
+  assert.equal(sameTag('Musã©e', 'musã©e'), true)
+  assert.equal(sameTag('musãe', 'musã©e'), false)
+})
+
+test('plain tags still match by their clean form, whatever their spelling', () => {
+  assert.equal(sameTag('New York', 'newyork'), true)
+  assert.equal(sameTag("Don't", 'dont'), true)
+  assert.equal(sameTag('Paris', 'London'), false)
+})
+
+import { leftAloneTags } from '../src/shared/tagEdit'
+test('the tags added by someone else are read back from the notes, each once', () => {
+  assert.deepEqual(leftAloneTags(['Has tags added by someone else: Columbus, Ohio.', 'Has tags added by someone else: Ohio, USA.']), ['Columbus', 'Ohio', 'USA'])
+  assert.deepEqual(leftAloneTags(['Has tags added by someone else']), [])   // an older note with no names
+  assert.deepEqual(leftAloneTags(['Has tags added by someone else: a, b, c.'], 2), ['a', 'b'])
+})
+
+// ── A fix of spelling ("JAsper" to "Jasper") can be run: the preview used to say no photo needed to change ──
+import { respellNeeded } from '../src/shared/tagEdit'
+
+test('a fix of spelling needs every photo read unless the tag has only the one spelling that was typed', () => {
+  assert.equal(respellNeeded(['JAsper', 'Jasper', 'jasper'], 'Jasper'), true)    // the spelling exists, but others do too: some photos carry them
+  assert.equal(respellNeeded(['Jasper'], 'Jasper'), false)                       // already one spelling, nothing to fix
+  assert.equal(respellNeeded(['jasper'], 'Jasper'), true)                        // the typed spelling is not on any photo yet
+  assert.equal(respellNeeded([], 'Jasper'), true)
+})
+
+test('the preview of a fix of spelling counts every photo with the tag, and says so', () => {
+  const photos = [['jasper'], ['jasper', 'x'], ['jasper']]
+  assert.deepEqual(previewReplace(photos, ['JAsper'], ['Jasper'], true), { photos: 3, willChange: 3, alreadyHave: 0, respell: true })
+  assert.deepEqual(previewReplace(photos, ['JAsper'], ['Jasper'], false), { photos: 3, willChange: 0, alreadyHave: 3 })
+})
+
+test('the card says a fix of spelling reads every photo and changes only some', () => {
+  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
+  assert.match(card, /preview\.respell && preview\.willChange > 0/)
+  assert.match(readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8'), /return respellNeeded\(raws, t\)/)
+})
+
+import { respellTooBig, RESPELL_MAX_PHOTOS } from '../src/shared/tagEdit'
+test('a spelling-only run over 200 photos is refused with a plain reason; smaller runs and ordinary replaces are not', () => {
+  assert.equal(respellTooBig(true, RESPELL_MAX_PHOTOS), null)
+  assert.match(respellTooBig(true, 7148) ?? '', /all 7,148 photos that have it, about 4 hours/)
+  assert.match(respellTooBig(true, 7148) ?? '', /Edit on this photo/)
+  assert.equal(respellTooBig(false, 7148), null)       // a normal replace or delete knows exactly which photos, and shows its time
+  assert.equal(respellTooBig(undefined, 7148), null)
+  assert.match(respellTooBig(true, 201) ?? '', /about 7 minutes/)
+})
+
+import { flickrForm } from '../src/shared/tags'
+test("a tag's Flickr form keeps marks and symbols that are not on the keyboard, so a garbled tag is found under its own name", () => {
+  assert.equal(flickrForm('YaxcabÃ¡'), 'yaxcabã¡')            // ¡ stays: this is the name the library holds
+  assert.equal(flickrForm('Musée du Louvre'), 'muséedulouvre')
+  assert.equal(flickrForm('Cycle de Marie de MÃ©dicis'), 'cycledemariedemã©dicis')
+  assert.equal(flickrForm('Al’Hotel des Invalides'), 'al’hoteldesinvalides')   // a curly apostrophe stays
+  assert.equal(flickrForm('Skolnick + Design, Inc.'), 'skolnickdesigninc')     // + , . and spaces go
+  assert.equal(flickrForm('Christ $9.98'), 'christ998')
+  assert.equal(flickrForm('Brooklyn: DUMBO'), 'brooklyndumbo')
+})
+
+import { longRunNotice, isVeryLongRun, timeWord } from '../src/shared/tagEdit'
+test('a run over 10 minutes gets a plain notice with its time; from an hour up the button says anyway', () => {
+  assert.equal(longRunNotice(314), null)                                  // 10 minutes: not long
+  assert.match(longRunNotice(315) ?? '', /about 11 minutes/)
+  assert.match(longRunNotice(7148) ?? '', /about 4 hours\. You can pause it .* Undo all puts every photo back\./)
+  assert.equal(isVeryLongRun(1784), false)
+  assert.equal(isVeryLongRun(1785), true)                                 // 60 minutes, as the card rounds it
+  assert.equal(timeWord(75), '75 minutes')
+  assert.equal(timeWord(90), '1.5 hours')
+})
+test('the card shows the notice in the warning look and adds anyway to the button, but never for one photo', () => {
+  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
+  assert.match(card, /const notice = scope \? null : longRunNotice\(preview\.willChange\)/)
+  assert.match(card, /notice && !tooBig && <div style=\{styles\.warn\} role="note">/)
+  assert.match(card, /!scope && isVeryLongRun\(preview\.willChange\) \? ' anyway' : ''/)
+  assert.match(card, /warn: \{[^}]*var\(--ff-warning-text\)[^}]*var\(--ff-warning-bg\)/)
+})
+
+test('a blocked spelling-only run says so in the headline and its button, instead of "will change" and "anyway"', () => {
+  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
+  assert.match(card, /tooBig \? 'Too many photos for one run' : preview\.willChange === 0/)
+  assert.match(card, /\{tooBig \? 'Change' : <>/)
 })

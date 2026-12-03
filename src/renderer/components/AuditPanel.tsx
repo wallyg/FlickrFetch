@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
 import { createPortal } from 'react-dom'
 import AuditOverview from './AuditOverview'
@@ -8,11 +8,15 @@ import { forgetOverview } from './LibraryOverview'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
 import { GLUE_BOUNDARY_SOURCE } from '../../shared/tags'
+import { parseTypedEntry } from '../../shared/tagEdit'
+import { planLine, cutLong } from '../../shared/planLine'
 import { logicOf, ruleById } from '../../shared/cleanupRules'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import type { AlbumFitPhoto, AuditCategory, AuditClue, AuditFinding, AuditPlanRow, AuditSort, AuditStatus, AuditSummary, TagMode } from '../../shared/types'
 import { quietBtn, primaryBtn, selectedOn, filterInput, fieldBox, selectBox, linkBtn, chip as kitChip, headingCard } from '../ui/kit'
 import BatchEditButton from './BatchEditButton'
+import EditTagCard, { type EditTagStart } from './EditTagCard'
+import TagMenu from './TagMenu'
 import PhotoStrip from './PhotoStrip'
 import HoverNote from '../ui/HoverNote'
 import { askFineReason } from '../ui/fineReason'
@@ -134,10 +138,11 @@ function MissingRow({ f, onChange }: { f: AuditFinding; onChange: (f: AuditFindi
               ? <span style={styles.muted}>{photos && photos.length === 0 ? 'Couldn\'t load the photos.' : 'Tick a photo to add the tag in Flickr\'s organizer'}</span>
               : <BatchEditButton key={`${f.tag}|${picking ? ticked.size : 'all'}`} label={picking ? `Add "${f.display}" to ${ticked.size.toLocaleString()} in Flickr's organizer` : `Add "${f.display}" in Flickr's organizer`} style={styles.secondaryBtn}
                   getIds={() => (picking ? Promise.resolve([...ticked]) : window.flickrAPI.getAuditPhotoIds(f.tag, 'missing'))} />}
+            <button style={styles.secondaryBtn} title="Park it on your plan until you have added the tag. It drops off the plan by itself after an Update once no photo needs it." onClick={() => onChange(f, 'plan')}>Add to plan</button>
             <button style={styles.secondaryBtn} onClick={() => onChange(f, 'fine')}>This one is fine</button>
           </>
         )}
-        {f.status === 'fine' && <button style={styles.secondaryBtn} onClick={() => onChange(f, 'open')}>Undo</button>}
+        {(f.status === 'fine' || f.status === 'plan') && <button style={styles.secondaryBtn} onClick={() => onChange(f, 'open')}>{f.status === 'plan' ? 'Remove from plan' : 'Undo'}</button>}
         {f.flickrUrl && <button style={styles.secondaryBtn} title="Open this tag's page on your Flickr account" onClick={() => window.flickrAPI.openExternal(f.flickrUrl)}>Open on Flickr <Icon name="external" /></button>}
       </div>
     </div>
@@ -162,6 +167,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
+  const [editCard, setEditCard] = useState<EditTagStart | null>(null)   // the Edit tag card, opened from a finding with its fix filled in (#312)
   const [plan, setPlan] = useState<AuditPlanRow[] | null>(null)   // null = plan box closed
   const [copied, setCopied] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)          // last plan spreadsheet
@@ -169,6 +175,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
   const requestRef = useRef(0)
   const pickedStart = useRef(false)
   const planRef = useRef<HTMLSpanElement>(null)
+  const [planLeft, setPlanLeft] = useState(0)   // where the Plan box sits across from its button, kept inside the window on both sides (#326)
   const filterRef = useRef<HTMLInputElement | null>(null)
   useFindShortcut(!!toolbarLeft && section === 'lists', filterRef)   // Cmd+F while this list is showing goes to the Filter box
 
@@ -233,13 +240,28 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
   // The plan panel hangs from its button; a click elsewhere or Esc closes it
   useEffect(() => {
     if (!plan) return
-    const away = (e: MouseEvent): void => { if (planRef.current && !planRef.current.contains(e.target as Node)) setPlan(null) }
+    // a click inside a photo viewer opened from a plan line (a garbled tag's photos) is not a click away: closing the box would close the viewer with it
+    const away = (e: MouseEvent): void => { if (planRef.current && !planRef.current.contains(e.target as Node) && !(e.target as Element).closest?.('[data-ff-viewer]')) setPlan(null) }
     const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape') setPlan(null) }
     document.addEventListener('mousedown', away); document.addEventListener('keydown', esc)
     return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc) }
   }, [plan !== null])
 
   const refreshPlan = useCallback(async () => { setPlan(await window.flickrAPI.getAuditPlan()) }, [])
+
+  // The Plan box is 600 px wide and hangs from its button. In a narrow window the toolbar wraps and the button sits at the left, so it is placed by where the button is, not pinned to the button's right edge (#326)
+  useLayoutEffect(() => {
+    if (!plan || !planRef.current) return
+    const place = (): void => {
+      const r = planRef.current?.getBoundingClientRect()
+      if (!r) return
+      const w = Math.min(600, window.innerWidth - 48)
+      setPlanLeft(Math.min(Math.max(r.right - w, 16), window.innerWidth - w - 16) - r.left)
+    }
+    place()
+    window.addEventListener('resize', place)
+    return () => window.removeEventListener('resize', place)
+  }, [plan !== null])
 
   // The ✕ on a line in the Plan box: back to Open, without hunting for the list it came from
   const removeFromPlan = async (p: AuditPlanRow): Promise<void> => {
@@ -251,6 +273,11 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
   }
 
   const keyOf = (f: AuditFinding): string => `${f.category}|${f.tag}`
+  // What Edit tag… opens with: this tag to replace, the fix in the box (as edited) in its place; a fix of nothing opens on Delete (#312)
+  const editStart = (f: { display: string }, fix: string): EditTagStart => {
+    const to = parseTypedEntry(fix)
+    return to.length === 0 ? { from: [f.display], deleting: true } : { from: [f.display], to }
+  }
   const change = async (f: AuditFinding, next: 'open' | 'plan' | 'fine'): Promise<void> => {
     await window.flickrAPI.setAuditStatus({ tag: f.tag, category: f.category, status: next, replacement: drafts[keyOf(f)] ?? f.replacement })
     if (next === 'fine') askFineReason({ checkId: `tags:${f.category}`, key: `${f.category}|${f.tag}`, label: f.display })
@@ -267,22 +294,29 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
 
   const sectionSwitch = <SectionSwitch section={section} onChange={setSection} />
   const planPanel = plan && (
-    <div style={styles.planPop} role="dialog" aria-label="Your plan">
+    <div style={{ ...styles.planPop, left: planLeft }} role="dialog" aria-label="Your plan">
           <div style={styles.planTitle}>Your plan{planCount > 0 ? ` · ${planCount} to do on Flickr` : ''}</div>
           {plan.length === 0 ? <div style={styles.muted}>Your plan is empty. Press Add to plan on a row to start it.</div> : (
             <>
               <div style={{ ...styles.muted, marginBottom: 6 }}>
-                Do these on Flickr (your Flickr page, Tags section, or the Organizr). After an Update, the ones you have done drop off this list by themselves.
+                Fix these here with Edit tag…, or do them on Flickr (your Flickr page, Tags section, or the Organizr). After an Update, the ones you have done drop off this list by themselves.
               </div>
               {plan.map(p => (
-                <div key={`${p.category}|${p.tag}`} style={styles.planLine}>
-                  <span style={{ color: 'var(--ff-text-muted)' }}>○</span>
-                  <span>{p.line}</span>
-                  <span style={styles.planType} title="The kind of problem this came from">{CATEGORY_INFO[p.category].name}</span>
-                  {p.flickrUrl && <button style={styles.viewBtn} onClick={() => { setPlan(null); window.flickrAPI.openExternal(p.flickrUrl) }}>Open on Flickr <Icon name="external" /></button>}
-                  <button style={{ ...styles.viewBtn, marginLeft: 0 }} onClick={() => { setPlan(null); onViewPhotos([p.display], 'any') }}>View photos</button>
-                  <BatchEditButton inline key={`${p.category}|${p.tag}`} style={{ ...styles.viewBtn, marginLeft: 0 }} getIds={() => window.flickrAPI.getAuditPhotoIds(p.tag, p.category)} />
-                  <button style={styles.planRemove} title="Remove from plan" aria-label="Remove from plan" onClick={() => void removeFromPlan(p)}><Icon name="close" /></button>
+                <div key={`${p.category}|${p.tag}`} style={styles.planRow}>
+                  <div style={styles.planLine}>
+                    <span style={{ color: 'var(--ff-text-muted)' }}>○</span>
+                    <span style={styles.planText} title={p.line}>{planLine(p.display, p.replacement, p.count, p.category, true)}</span>
+                  </div>
+                  <div style={styles.planActs}>
+                    <span style={styles.planType} title="The kind of problem this came from">{CATEGORY_INFO[p.category].name}</span>
+                    {p.category === 'missing'
+                      ? <BatchEditButton label={`Add "${cutLong(p.display, 30)}" in Flickr's organizer`} style={styles.primaryBtn} getIds={() => window.flickrAPI.getAuditPhotoIds(p.tag, 'missing')} />
+                      : <>
+                        <button style={styles.primaryBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => { setPlan(null); setEditCard(editStart(p, p.replacement)) }}>Edit tag…</button>
+                        <TagMenu where="health" tag={p.display} flickrUrl={p.flickrUrl} onShow={() => { setPlan(null); onViewPhotos([p.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(p.tag, p.category)} />
+                      </>}
+                    <button style={{ ...styles.secondaryBtn, marginLeft: 'auto' }} onClick={() => void removeFromPlan(p)}>Remove from plan</button>
+                  </div>
                 </div>
               ))}
               <div style={styles.actions}>
@@ -313,6 +347,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
 
   return (
     <div style={styles.wrap}>
+      {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} onClose={() => setEditCard(null)} />}
       {toolbarLeft ? createPortal(sectionSwitch, toolbarLeft) : <div style={dash.switchRow}>{sectionSwitch}</div>}
       {toolbarRight ? createPortal(planButton, toolbarRight) : <div style={styles.top}><div style={{ flex: 1 }} />{planButton}</div>}
 
@@ -387,16 +422,15 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
                     <div style={styles.actions}>
                       {f.status === 'open' && (
                         <>
-                          <button style={styles.primaryBtn} onClick={() => void change(f, 'plan')}>Add to plan</button>
+                          <button style={styles.primaryBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => setEditCard(editStart(f, drafts[key] ?? f.replacement))}>Edit tag…</button>
+                          <button style={styles.secondaryBtn} onClick={() => void change(f, 'plan')}>Add to plan</button>
                           <button style={styles.secondaryBtn} onClick={() => void change(f, 'fine')}>This one is fine</button>
                         </>
                       )}
                       {(f.status === 'plan' || f.status === 'fine') && (
                         <button style={styles.secondaryBtn} onClick={() => void change(f, 'open')}>{f.status === 'plan' ? 'Remove from plan' : 'Undo'}</button>
                       )}
-                      <button style={styles.secondaryBtn} onClick={() => onViewPhotos([f.display], 'any')}>View photos</button>
-                      <BatchEditButton key={`${f.tag}|${f.category}`} style={styles.secondaryBtn} getIds={() => window.flickrAPI.getAuditPhotoIds(f.tag, f.category)} />
-                      {f.flickrUrl && <button style={styles.secondaryBtn} title="Open this tag's page on your Flickr account, to fix it there" onClick={() => window.flickrAPI.openExternal(f.flickrUrl)}>Open on Flickr <Icon name="external" /></button>}
+                      <TagMenu where="health" tag={f.display} flickrUrl={f.flickrUrl} onShow={() => onViewPhotos([f.display], 'any')} getIds={() => window.flickrAPI.getAuditPhotoIds(f.tag, f.category)} />
                     </div>
                   </div>
                 )
@@ -446,10 +480,12 @@ const styles: Record<string, React.CSSProperties> = {
   planBtn: { ...quietBtn, padding: '4px 12px' },
   viewBtn: { ...linkBtn, whiteSpace: 'nowrap', marginLeft: 'auto' },
   moreBtn: { width: '100%', padding: 8, background: 'none', border: '1px dashed var(--ff-line-strong)', borderRadius: 8, color: 'var(--ff-text-secondary)', fontSize: 13, cursor: 'pointer', marginBottom: 12 },
-  planPop: { position: 'absolute', top: 'calc(100% + 6px)', right: 0, width: 600, maxWidth: 'calc(100vw - 48px)', maxHeight: '62vh', overflowY: 'auto', background: 'var(--ff-surface)', border: '1px solid var(--ff-line-strong)', borderRadius: 12, boxShadow: '0 10px 30px var(--ff-shadow-mid)', padding: '12px 16px', zIndex: 'var(--ff-z-menu)' },
+  planPop: { position: 'absolute', top: 'calc(100% + 6px)', width: 600, maxWidth: 'calc(100vw - 48px)', maxHeight: '62vh', overflowY: 'auto', background: 'var(--ff-surface)', border: '1px solid var(--ff-line-strong)', borderRadius: 12, boxShadow: '0 10px 30px var(--ff-shadow-mid)', padding: '12px 16px', zIndex: 'var(--ff-z-menu)' },
   planBadge: { background: 'var(--ff-pink-action)', color: 'var(--ff-white)', borderRadius: 8, padding: '0 6px', fontSize: 12, fontWeight: 700 },
   planTitle: { ...headingCard, marginBottom: 4 },
-  planType: { fontSize: 11, borderRadius: 8, padding: '0px 8px', background: 'var(--ff-tint)', color: 'var(--ff-pink-action)', whiteSpace: 'nowrap', marginLeft: 'auto' },
-  planRemove: { background: 'none', border: 'none', color: 'var(--ff-text-muted)', fontSize: 13, cursor: 'pointer', padding: '0 2px', width: 18 },
-  planLine: { display: 'flex', alignItems: 'baseline', gap: 8, fontSize: 13, padding: '2px 0', color: 'var(--ff-text)' }
+  planType: { fontSize: 11, borderRadius: 8, padding: '0px 8px', background: 'var(--ff-tint)', color: 'var(--ff-pink-action)', whiteSpace: 'nowrap' },
+  planRow: { padding: '8px 0', borderTop: '1px solid var(--ff-border)' },
+  planActs: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 6, paddingLeft: 16 },
+  planLine: { display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 8, fontSize: 13, padding: '2px 0', color: 'var(--ff-text)' },
+  planText: { flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' }   // a long tag wraps inside its own room instead of being squeezed beside the badge and buttons (#321)
 }

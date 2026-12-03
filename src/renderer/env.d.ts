@@ -1,4 +1,4 @@
-import type { DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInCheck } from '../shared/types'
+import type { LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInCheck } from '../shared/types'
 
 
 // Tells TypeScript about the window.flickrAPI object injected by the preload script
@@ -36,6 +36,8 @@ declare global {
       setFineReason: (req: FineReasonRequest) => Promise<void>
       getFineSummary: () => Promise<FineReasonSummaryRow[]>
       saveFineReasonsCsv: () => Promise<string | null>
+      getCorrectionCount: () => Promise<number>
+      saveCorrectionsCsv: () => Promise<string | null>
       getDuplicateGroups: (q: DuplicateQuery) => Promise<DuplicatePage>
       getDuplicateStats: () => Promise<DuplicateStats>
       getLocationHintStats: () => Promise<LocationHintStats>
@@ -99,8 +101,10 @@ declare global {
       useBuiltInKey: () => Promise<KeyResult>
       previewTagEdit: (from: string[], to: string[]) => Promise<TagEditPreview>
       getTagEditStatus: () => Promise<TagEditProgress | null>
-      startTagEdit: (from: string[], to: string[]) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
+      startTagEdit: (from: string[], to: string[], onlyPhotoId?: string) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
       discardTagEdit: (runId: number) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
+      getTagFlickrUrl: (tag: string) => Promise<string>
+      getTagEditLeftAlone: (runId: number) => Promise<LeftAlone>
       pauseTagEdit: () => Promise<void>
       stopTagEdit: () => Promise<void>
       resumeTagEdit: (runId: number) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>

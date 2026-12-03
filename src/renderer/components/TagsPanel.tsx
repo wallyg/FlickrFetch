@@ -6,7 +6,10 @@ import { ScanLine, ScanProgressCard } from './TagScanParts'
 import { useTagScan } from '../hooks/useTagScan'
 import { quietBtn, selectedOn, segGroup, segBtn, primaryBtn as mainBtn, fieldBox, selectBox, linkBtn, chip as kitChip, chipLabel, chipRemovable, chipCount as chipCountLook, headingCard } from '../ui/kit'
 import BackToTop from '../ui/BackToTop'
-import EditTagCard from './EditTagCard'
+import EditTagCard, { type EditTagStart } from './EditTagCard'
+import TagMenu from './TagMenu'
+import { useTagPeek } from './useTagPeek'
+import { hasKeptSymbol } from '../../shared/tags'
 
 // The Tags tab: browse every tag you have used, narrow by letter or by typing, pick some,
 // and jump to the photos that have them. Everything here reads the local tag index, so it is
@@ -54,6 +57,9 @@ function spellingTip(row: TagRow): string {
   return `Typed ${row.variants} ways:\n${shown.map(s => `• ${s}`).join('\n')}${more > 0 ? `\n…and ${more} more` : ''}`
 }
 
+// With two or more rows ticked a row's menu is off: its lines work on one tag, and the Edit tag… and View photos buttons at the bottom work on the ticked ones
+const SEVERAL_TICKED = 'Several tags are ticked. Use Edit tag… or View photos below, or untick them first.'
+
 export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsPanelProps): React.JSX.Element {
   const { status, progress, scanError, scanning, startScan, startFullRescan } = useTagScan()
 
@@ -78,8 +84,15 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
 
   // Selection (kept when the filter changes, so tags can be gathered from several letters)
   const [selected, setSelected] = useState<Map<string, string>>(new Map())   // clean name → display
-  const [editCard, setEditCard] = useState<string[] | null>(null)   // the Edit tag card, open with these tags to replace (#311)
+  const [editCard, setEditCard] = useState<EditTagStart | null>(null)   // the Edit tag card, open with these tags to replace, or to delete (#311, #309)
   const [selectMode, setSelectMode] = useState<TagMode>('any')
+  const { show: showInViewer, peekNode } = useTagPeek()
+  // A tag with a symbol Flickr keeps (a garbled "Yaxcabã¡") cannot be found by Flickr's search, so a ticked set that has one opens from the library list in the viewer
+  const viewTicked = (): void => {
+    const tags = [...selected.values()]
+    if (tags.some(hasKeptSymbol)) showInViewer([...selected.keys()].map(k => [k]), selectMode, `Tags: ${tags.join(', ')}`, () => onViewPhotos(tags, selectMode))
+    else onViewPhotos(tags, selectMode)
+  }
   const [matchCount, setMatchCount] = useState<number | null>(null)
 
   // Cmd+F (Ctrl+F on Windows) jumps to the find box. The list only draws the rows on screen,
@@ -272,6 +285,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
         )}
         <span style={{ flex: 1 }} />
         <span style={styles.count}>{row.count.toLocaleString()} photo{row.count === 1 ? '' : 's'}</span>
+        <TagMenu where="tags" tag={row.display} count={row.count} offNote={selected.size >= 2 ? SEVERAL_TICKED : undefined} onShow={() => onViewPhotos([row.display], 'any')} onEdit={setEditCard} />
       </div>
     )
   }
@@ -314,7 +328,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
           <label style={styles.checkLabel} title={"Machine tags look like namespace:key=value.\nThey are added by apps."}>
             <input type="checkbox" checked={includeMachine} onChange={e => setIncludeMachine(e.target.checked)} /> Machine tags
           </label>
-          <button style={styles.editBtn} onClick={() => setEditCard([...selected.values()])} title={"Replace a tag with other tags, on every photo that has it.\nYou see what will change first, and can undo it."}>Edit tag…</button>
+          <button style={styles.editBtn} onClick={() => setEditCard({ from: [...selected.values()] })} title={"Replace a tag with other tags, on every photo that has it.\nYou see what will change first, and can undo it."}>Edit tag…</button>
         </div>
       </div>
 
@@ -380,11 +394,13 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
             )}
             <span style={styles.muted}>{matchCount === null ? '' : `${matchCount.toLocaleString()} photo${matchCount === 1 ? '' : 's'}`}</span>
             <button style={styles.linkBtn} onClick={() => setSelected(new Map())}>Clear</button>
-            <button style={styles.primaryBtn} onClick={() => onViewPhotos([...selected.values()], selectMode)}>View photos</button>
+            <button style={styles.secondaryBtn} onClick={() => setEditCard({ from: [...selected.values()] })} title={"Replace the ticked tags with other tags, or delete them, on every photo that has them.\nYou see what will change first."}>Edit tag…</button>
+            <button style={styles.primaryBtn} onClick={viewTicked}>View photos</button>
           </div>
         </div>
       )}
-      {editCard && <EditTagCard initialFrom={editCard} onClose={() => setEditCard(null)} />}
+      {peekNode}
+      {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} onClose={() => setEditCard(null)} />}
     </div>
   )
 }

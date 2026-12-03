@@ -393,12 +393,19 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
   send({ mode: 'full', phase: 'done', page: pages, pages, photos: photosDone, total })
 }
 
-async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, send: Sender): Promise<void> {
+// A stopwatch: each call gives the milliseconds since the one before
+function timer(): () => number {
+  let last = Date.now()
+  return () => { const now = Date.now(); const ms = now - last; last = now; return ms }
+}
+
+async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, send: Sender, skipAlbums = false): Promise<void> {
   const lastStart = metaNumber(db, 'last_scan_start')
   const scanId = metaNumber(db, 'scan_id')
   if (lastStart === null || scanId === null) throw new Error('Build the tag list first')
   const startedAt = Date.now()
   const minDate = Math.floor((lastStart - REFRESH_MARGIN_MS) / 1000)
+  const lap = timer()   // how long each part of an Update takes, written to the log, so a slow one can be traced
   const tagIds = loadTagIds(db)
   let page = 1
   let pages = 1
@@ -423,11 +430,15 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
     page++
   }
 
+  const tChanged = lap()
   send({ mode: 'refresh', phase: 'finishing', page: pages, pages, photos: photosDone, total: photosDone })
   // Photos that look untagged (new or changed ones, and the first time any older ones) are asked for one by one
   if (!(await verifyUntagged(db, tokenData, tagIds))) { recomputeCounts(db); send({ mode: 'refresh', phase: 'cancelled', page: pages, pages, photos: photosDone, total: photosDone }); return }
+  const tUntagged = lap()
   recomputeCounts(db)
+  const tCounts = lap()
   setMeta(db, 'has_spellings', (await syncRawSpellings(db, tokenData)) ? 1 : 0)
+  const tSpellings = lap()
 
   // Ask Flickr for the current photo total so the tab can flag new or removed photos
   const totalData = await flickrCall(tokenData, 'flickr.people.getPhotos', { user_id: 'me', per_page: 1, page: 1 })
@@ -435,13 +446,16 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
   setMeta(db, 'last_scan_start', startedAt)
   setMeta(db, 'last_scan_at', Date.now())
   clearTagSearchMemory()
+  const tTotal = lap()
   // Albums that changed since the last read (only once a Rebuild has read them all). A problem here must not spoil the Update.
-  if (metaNumber(db, 'has_albums_37') === 1) {
+  if (!skipAlbums && metaNumber(db, 'has_albums_37') === 1) {   // skipped after a tag edit: an edit changes no album
     try {
       const read = await syncAlbums(db, (m, p) => flickrCall(tokenData, m, p), { nsid: tokenData.nsid, mode: 'refresh', cancelled: () => cancelRequested, progress: () => undefined })
       if (read) setMeta(db, 'albums_scanned_at', Date.now())
     } catch (err) { process.stderr.write(`[flickrfetch] Album update failed: ${err}\n`) }
   }
+  const tAlbums = lap()
+  process.stderr.write(`[flickrfetch] Update took ${((Date.now() - startedAt) / 1000).toFixed(1)}s for ${photosDone} changed photos: changed list ${tChanged}ms, untagged check ${tUntagged}ms, counts ${tCounts}ms, spellings ${tSpellings}ms, total ${tTotal}ms, albums ${tAlbums}ms\n`)
   send({ mode: 'refresh', phase: 'done', page: pages, pages, photos: photosDone, total: photosDone })
 }
 
@@ -456,7 +470,7 @@ export async function stopTagScan(): Promise<void> {
   for (let i = 0; i < 100 && scanning; i++) await new Promise(r => setTimeout(r, 100))
 }
 
-export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserWindow | null, silent = false): { started: boolean } {
+export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserWindow | null, silent = false, skipAlbums = false): { started: boolean } {
   if (scanning) {
     // The user pressed Update or Rebuild while the quiet one was running: let them see it from here on
     if (quiet && !silent) {
@@ -475,7 +489,7 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
   quiet = silent
   runningMode = mode
   cancelRequested = false
-  const run = mode === 'full' ? runFullScan : runRefresh
+  const run = mode === 'full' ? runFullScan : (d: Database.Database, t: FlickrTokenData, s: Sender) => runRefresh(d, t, s, skipAlbums)
   run(db, tokenData, send)
     .catch(err => {
       const message = err instanceof Error ? err.message : String(err)

@@ -4,6 +4,36 @@ export function cleanTag(s: string): string {
   return s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
 }
 
+/** What the Typed more than one way check says when the spellings differ only in capital letters (the check's evidence, and how a row knows). */
+export const CASE_ONLY_KIND = 'capitalization only'
+
+/** A tag as Flickr keeps it in its own list: lower case, with spaces and plain keyboard punctuation gone. Everything else stays, so a symbol (© in "musã©e"),
+ *  a mark such as ¡ in a garbled "Yaxcabã¡", and a curly quote all remain, as the 98,000 spellings in one real library showed (cleanTag drops those too).
+ *  Kept from the keyboard set: = | ~ { }. */
+export function flickrForm(s: string): string {
+  return s.toLowerCase().replace(/[\u0000-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u007f]/g, ch => '=|~{}'.includes(ch) ? ch : '')
+}
+
+/** Whether the tag has a symbol or mark in it that Flickr keeps but cleanTag drops (the © in "musã©e", the ¡ in a garbled "Yaxcabã¡"). Flickr's own tag search,
+ *  signed in as you, finds none of these, so a screen that wants their photos reads them from the library list instead. */
+export function hasKeptSymbol(tag: string): boolean {
+  return flickrForm(tag) !== cleanTag(tag)
+}
+
+/** The names a tag can have in the library's tag list: its clean form and, when it has a symbol in it ("musã©e"), the form with the symbol kept. */
+export function listNames(tag: string): string[] {
+  return [...new Set([cleanTag(tag), flickrForm(tag)].filter(Boolean))]
+}
+
+const HAS_SYMBOL = /[\p{S}\p{M}]/u
+
+/** Whether a photo's tag is the tag asked for. A tag with a symbol in it (a garbled "musã©e") matches only itself, so a plain "musãe" on the same photo is left alone; any other matches by its clean form, as always. */
+export function sameTag(photoTag: string, wanted: string): boolean {
+  if (flickrForm(photoTag) === flickrForm(wanted)) return true
+  if (HAS_SYMBOL.test(wanted) || HAS_SYMBOL.test(photoTag)) return false
+  return cleanTag(photoTag) === cleanTag(wanted)
+}
+
 /** The tags typed in a filter box: separated by commas, each in Flickr's own form, so "New York, Paris" is two tags, "newyork" and "paris". */
 export function parseTagInput(input: string): string[] {
   return input.split(',').map(cleanTag).filter(Boolean)

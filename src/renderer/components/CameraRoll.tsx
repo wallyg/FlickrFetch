@@ -69,7 +69,7 @@ export default function CameraRoll({ from, to, title, scope, extra, extraText, o
 
   useEffect(() => { setSelected(new Map()); setSelectMode(false); setPeek(null); void load(0) }, [load])
   // The photos the viewer steps through: every photo on the page, in the order shown
-  const peekList = useMemo<AlbumFitPhoto[]>(() => days.flatMap(d => d.photos).map(p => ({ photoId: p.id, title: p.title, thumbUrl: p.thumbUrl, flickrUrl: '', privacy: p.privacy, dateTaken: p.dateTaken })), [days])
+  const peekList = useMemo<AlbumFitPhoto[]>(() => days.flatMap(d => d.photos).map(p => ({ photoId: p.id, title: p.title, thumbUrl: p.thumbUrl, flickrUrl: '', privacy: p.privacy, dateTaken: p.dateTaken, media: p.media })), [days])
 
   const scopeNote = (scope === 'public' ? ' (public only)' : scope === 'notpublic' ? ' (not public only)' : '') + (extraText ?? '')
   const toggle = (p: DayPhoto): void => setSelected(prev => { const n = new Map(prev); if (n.has(p.id)) n.delete(p.id); else n.set(p.id, p); return n })

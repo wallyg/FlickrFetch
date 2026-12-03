@@ -130,7 +130,7 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
   }
 
   // The photos the viewer steps through, in the order they are on the page (newest year first)
-  const peekList = useMemo<AlbumFitPhoto[]>(() => (data ? data.years.flatMap(y => expanded[y.year] ?? y.photos).map(p => ({ photoId: p.id, title: p.title, thumbUrl: p.thumbUrl, flickrUrl: '', privacy: p.privacy, dateTaken: p.dateTaken })) : []), [data, expanded])
+  const peekList = useMemo<AlbumFitPhoto[]>(() => (data ? data.years.flatMap(y => expanded[y.year] ?? y.photos).map(p => ({ photoId: p.id, title: p.title, thumbUrl: p.thumbUrl, flickrUrl: '', privacy: p.privacy, dateTaken: p.dateTaken, media: p.media })) : []), [data, expanded])
 
   // One list that only changes when the photos do, so the collage maker is not restarted by every redraw of the page
   const candidates = useMemo(() => (data ? data.years.flatMap(y => expanded[y.year] ?? y.photos).filter(p => p.media !== 'video') : []), [data, expanded])

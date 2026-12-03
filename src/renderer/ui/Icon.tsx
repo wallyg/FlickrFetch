@@ -10,6 +10,7 @@ const B = ({ x, y, w, h, rx }: { x: number; y: number; w: number; h: number; rx:
 
 const PATHS: Record<string, React.JSX.Element> = {
   close: <P d="M4 4l8 8M12 4l-8 8" />,
+  more: <P d="M3.5 8v.1M8 8v.1M12.5 8v.1" />,
   check: <P d="M3.5 8.5l3 3 6-6.5" />,
   arrowDown: <P d="M8 2.5v10.5M4 9l4 4 4-4" />,
   arrowUp: <P d="M8 13.5V3M4 7l4-4 4 4" />,

@@ -22,6 +22,7 @@ import { registerTagEditIpc } from './tagEdit'
 import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerFineIpc } from './fineReasons'
+import { registerCorrectionIpc } from './correctionLog'
 import { registerAlbumsIpc } from './albumChecks'
 import { registerLibraryStatsIpc } from './libraryStats'
 import { registerDashboardPdfIpc } from './dashboardPdf'
@@ -442,6 +443,7 @@ registerTagEditIpc(() => mainWindow)
 registerAuditIpc(() => mainWindow)
 registerHealthIpc(() => mainWindow)
 registerFineIpc(() => mainWindow)
+registerCorrectionIpc(() => mainWindow)
 registerAlbumsIpc(() => mainWindow)
 registerLibraryStatsIpc()
 registerDashboardPdfIpc(() => mainWindow)

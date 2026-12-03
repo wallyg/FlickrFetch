@@ -1,0 +1,124 @@
+import { ipcMain } from 'electron'
+import type { BrowserWindow } from 'electron'
+import type Database from 'better-sqlite3'
+import { getDb } from './database'
+import { csvCell, saveCsvFile } from './csv'
+import { ruleById } from '../shared/cleanupRules'
+import { cleanTag } from '../shared/tags'
+
+// A permanent log of tag corrections (#322), kept to calibrate the tag checks later. "This one is fine" shows where a check was wrong; a
+// correction shows where it was right, and what you did instead of what it suggested. A correction is noticed when a tag a check had flagged
+// is gone after the next scan of your tags: you fixed it with a plan item, with Edit tag, or on Flickr itself. Nothing here is ever deleted
+// by the checks, and nothing leaves this computer.
+
+export const SOURCE_PLAN = 'plan item'
+export const SOURCE_EDIT = 'edit run'
+export const SOURCE_OUTSIDE = 'outside the app, or the tag was removed'
+
+// Checks that stop flagging a tag for reasons other than a fix (a rule or number changed, the tag got more photos), so for these a tag counts as
+// corrected only when it is gone altogether. 'missing' is not logged at all: its answer moves with the album scan, not with a correction.
+const NEEDS_TAG_GONE: ReadonlySet<string> = new Set(['glued', 'runon', 'plural', 'possessive', 'generic', 'usedonce'])
+const NOT_LOGGED: ReadonlySet<string> = new Set(['missing'])
+
+export interface Flagged { tag: string; category: string; display: string; suggested: string; count: number }
+export interface PlanDropped { tag_name: string; category: string; replacement: string | null; display: string | null; photo_count: number | null }
+
+export function ensureCorrectionTables(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tag_correction (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      at INTEGER NOT NULL,
+      check_id TEXT NOT NULL,        -- the tag check: glued, typo, noaccent ...
+      tag_name TEXT NOT NULL,        -- the tag in its plain form
+      display TEXT,                  -- the tag as it was shown
+      suggested TEXT,                -- what the check suggested ('' when it suggested nothing)
+      used TEXT,                     -- what you used instead ('' when not known)
+      source TEXT NOT NULL,
+      photo_count INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS tag_finding_seen (
+      tag_name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      display TEXT,
+      suggested TEXT,
+      photo_count INTEGER,
+      settings_key TEXT NOT NULL,
+      PRIMARY KEY (tag_name, category)
+    );
+  `)
+}
+
+function usedByEditRun(db: Database.Database, tagName: string): string | null {
+  let rows: { from_json: string; to_json: string }[]
+  try { rows = db.prepare("SELECT from_json, to_json FROM tag_edit_run WHERE state IN ('done', 'paused', 'stopped') ORDER BY id DESC").all() as { from_json: string; to_json: string }[] } catch { return null }   // no edit has ever run
+  for (const r of rows) {
+    try {
+      if ((JSON.parse(r.from_json) as string[]).some(t => cleanTag(t) === tagName)) return (JSON.parse(r.to_json) as string[]).join(', ')
+    } catch { /* an unreadable run is skipped */ }
+  }
+  return null
+}
+
+/**
+ * Notes which tags a check had flagged that are now corrected, then remembers what is flagged now. Called after the checks are worked out.
+ * `flagged` is what the checks found this time (with the suggestion as the check made it, not as edited), `tagNames` every tag that still has
+ * photos, `settingsKey` identifies the rules and numbers the checks ran with, and `planDropped` the plan items that just dropped off the plan.
+ * When the rules or numbers changed since the last time, nothing is logged: a changed answer is not a correction.
+ */
+export function noteCorrections(db: Database.Database, flagged: Flagged[], tagNames: ReadonlySet<string>, settingsKey: string, planDropped: PlanDropped[], now: number = Date.now()): number {
+  ensureCorrectionTables(db)
+  const before = db.prepare('SELECT tag_name, category, display, suggested, photo_count, settings_key FROM tag_finding_seen').all() as { tag_name: string; category: string; display: string | null; suggested: string | null; photo_count: number | null; settings_key: string }[]
+  const seen = new Map(before.map(b => [`${b.tag_name}|${b.category}`, b]))
+  const stillFlagged = new Set(flagged.map(f => `${f.tag}|${f.category}`))
+  const insert = db.prepare('INSERT INTO tag_correction (at, check_id, tag_name, display, suggested, used, source, photo_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  let logged = 0
+  const done = new Set<string>()
+  const write = (check: string, tag: string, display: string | null, suggested: string | null, used: string, source: string, count: number | null): void => {
+    insert.run(now, check, tag, display ?? tag, suggested ?? '', used, source, count)
+    done.add(`${tag}|${check}`); logged++
+  }
+  db.transaction(() => {
+    // A plan item that dropped off: what you put in the plan is what you used
+    for (const p of planDropped) {
+      if (NOT_LOGGED.has(p.category)) continue
+      const prev = seen.get(`${p.tag_name}|${p.category}`)
+      write(p.category, p.tag_name, p.display ?? prev?.display ?? null, prev?.suggested ?? null, p.replacement ?? '', SOURCE_PLAN, p.photo_count ?? prev?.photo_count ?? null)
+    }
+    // A tag that was flagged and is not now: corrected, when the checks ran with the same rules as last time
+    if (before.length && before[0].settings_key === settingsKey) {
+      for (const b of before) {
+        const key = `${b.tag_name}|${b.category}`
+        if (done.has(key) || stillFlagged.has(key) || NOT_LOGGED.has(b.category)) continue
+        const gone = !tagNames.has(b.tag_name)
+        if (NEEDS_TAG_GONE.has(b.category) && !gone) continue
+        const run = usedByEditRun(db, b.tag_name)
+        write(b.category, b.tag_name, b.display, b.suggested, run ?? '', run !== null ? SOURCE_EDIT : SOURCE_OUTSIDE, b.photo_count)
+      }
+    }
+    db.prepare('DELETE FROM tag_finding_seen').run()
+    const add = db.prepare('INSERT OR REPLACE INTO tag_finding_seen (tag_name, category, display, suggested, photo_count, settings_key) VALUES (?, ?, ?, ?, ?, ?)')
+    for (const f of flagged) if (!NOT_LOGGED.has(f.category)) add.run(f.tag, f.category, f.display, f.suggested, f.count, settingsKey)
+  })()
+  return logged
+}
+
+function corrDb(): Database.Database {
+  const db = getDb()
+  if (!db) throw new Error('Database is not open')
+  ensureCorrectionTables(db)
+  return db
+}
+
+export function correctionCount(): number {
+  return (corrDb().prepare('SELECT COUNT(*) AS n FROM tag_correction').get() as { n: number }).n
+}
+
+export function correctionRows(db: Database.Database = corrDb()): string[][] {
+  const rows = db.prepare('SELECT at, check_id, display, tag_name, suggested, used, source, photo_count FROM tag_correction ORDER BY at DESC, id DESC').all() as { at: number; check_id: string; display: string | null; tag_name: string; suggested: string | null; used: string | null; source: string; photo_count: number | null }[]
+  return rows.map(r => [new Date(r.at).toISOString().slice(0, 10), csvCell(ruleById(`tags:${r.check_id}`)?.name ?? r.check_id), csvCell(r.display || r.tag_name), csvCell(r.suggested ?? ''), csvCell(r.used ?? ''), csvCell(r.source), String(r.photo_count ?? ''), csvCell(r.check_id)])
+}
+
+export function registerCorrectionIpc(getWindow: () => BrowserWindow | null): void {
+  ipcMain.handle('corrections:count', () => correctionCount())
+  ipcMain.handle('corrections:saveCsv', () => saveCsvFile(getWindow, 'tag-corrections.csv', ['Date', 'Check', 'Tag', 'What the check suggested', 'What you used', 'How it was fixed', 'Photos', 'Check id'], correctionRows()))
+}
