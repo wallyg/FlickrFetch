@@ -4,11 +4,14 @@ import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs'
 import * as crypto from 'crypto'
 import OAuth from 'oauth-1.0a'
 import axios from 'axios'
-import { credentials, credentialProblem, keyPrint, forgetCredentialsCache } from './credentials'
+import { credentials, editCredentials, credentialProblem, keyPrint, forgetCredentialsCache } from './credentials'
 import { USER_AGENT } from './userAgent'
 import type { FlickrTokenData } from '../shared/types'
 
-const TOKEN_FILE = join(app.getPath('userData'), 'token.enc')
+// Two sign-ins (#318). 'read' is the one you make at the start, with the key built into the app: it is used for every look at Flickr.
+// 'edit' is the one that allows changes, made with your own key: it is used only to save tag edits.
+export type Identity = 'read' | 'edit'
+const TOKEN_FILES: Record<Identity, string> = { read: join(app.getPath('userData'), 'token.enc'), edit: join(app.getPath('userData'), 'token-edit.enc') }
 
 // A request that gets no answer for this long fails instead of hanging
 const HTTP_TIMEOUT_MS = 30000
@@ -28,21 +31,41 @@ let pendingRequestToken: string | null = null
 let pendingRequestTokenSecret: string | null = null
 let pendingPerms: 'read' | 'write' = 'read'   // what the sign-in in progress asks Flickr for
 let pendingKeyPrint = ''   // which key the sign-in in progress started with
+let pendingIdentity: Identity = 'read'   // which of the two sign-ins is in progress
 
-// A sign-in belongs to the key that made it (#317). When the key in use is not that key, Flickr would only answer "Invalid auth token", so the
-// call is not made at all: the one place that cares signs the person out and says what happened.
+// A sign-in belongs to the key that made it (#317). When the key for its job is not that key, Flickr would only answer "Invalid auth token", so the
+// call is not made at all. For the viewing sign-in, the one place that cares signs the person out and says what happened; the editing sign-in
+// just stops being usable (editing shows as off).
 export class KeyMismatchError extends Error {
   constructor() { super("This sign-in was made with a different Flickr key than the one in use."); this.name = 'KeyMismatchError' }
 }
 let mismatchHandler: ((token: string) => void) | null = null
 export function onKeyMismatch(handler: (token: string) => void): void { mismatchHandler = handler }
 
-/** Throws KeyMismatchError when this sign-in was made with another key than the one in use. Sign-ins from before 3.17 carry no fingerprint and are trusted. */
-export function assertKeyMatches(tokenData: FlickrTokenData): void {
-  if (!tokenData.keyPrint || tokenData.keyPrint === keyPrint(credentials().key)) return
+/** The key and secret for a job: the built-in key for viewing, your own for editing (an error in plain words when there is none). */
+function credentialsFor(identity: Identity): { key: string; secret: string } {
+  if (identity === 'read') return credentials()
+  const own = editCredentials()
+  if (!own) throw new Error('Editing needs a Flickr key of your own. Add one first.')
+  return own
+}
+
+/** Whether this sign-in was made with the key that does its job. Viewing sign-ins from before 3.17 carry no fingerprint and are trusted. */
+export function signInMatchesKey(tokenData: FlickrTokenData, identity: Identity = 'read'): boolean {
+  if (!tokenData.keyPrint && identity === 'read') return true
+  const matches = (): boolean => {
+    const c = identity === 'read' ? credentials() : editCredentials()
+    return !!c && tokenData.keyPrint === keyPrint(c.key)
+  }
+  if (matches()) return true
   forgetCredentialsCache()   // another copy of the app may have saved a new key since this one read it: look again before deciding
-  if (tokenData.keyPrint === keyPrint(credentials().key)) return
-  mismatchHandler?.(tokenData.accessToken)
+  return matches()
+}
+
+/** Throws KeyMismatchError when this sign-in was made with another key than the one for its job. */
+export function assertKeyMatches(tokenData: FlickrTokenData, identity: Identity = 'read'): void {
+  if (signInMatchesKey(tokenData, identity)) return
+  if (identity === 'read') mismatchHandler?.(tokenData.accessToken)
   throw new KeyMismatchError()
 }
 
@@ -56,13 +79,14 @@ function oauthFor(c: { key: string; secret: string }): OAuth {
   })
 }
 
-// Signs with whichever key is in use now (the built-in one, or the one saved in Settings); rebuilt when that changes
-let oauthCache: { id: string; oauth: OAuth } | null = null
-function getOAuth(): OAuth {
-  const c = credentials()
+// Signs with the key for the job (the built-in one for viewing, the one saved in Settings for editing); rebuilt when that changes
+const oauthCache: Partial<Record<Identity, { id: string; oauth: OAuth }>> = {}
+function getOAuth(identity: Identity = 'read'): OAuth {
+  const c = credentialsFor(identity)
   const id = `${c.key}:${c.secret}`
-  if (!oauthCache || oauthCache.id !== id) oauthCache = { id, oauth: oauthFor(c) }
-  return oauthCache.oauth
+  const cached = oauthCache[identity]
+  if (!cached || cached.id !== id) oauthCache[identity] = { id, oauth: oauthFor(c) }
+  return oauthCache[identity]!.oauth
 }
 
 /** Tries a key and secret with Flickr (the first step of a sign-in is signed with both), without signing anyone in or saving anything. */
@@ -84,14 +108,15 @@ export async function checkCredentials(key: string, secret: string): Promise<{ o
 }
 
 // Step 1: Get a request token and return the Flickr authorization URL
-export async function startOAuthFlow(perms: 'read' | 'write' = 'read'): Promise<string> {
+export async function startOAuthFlow(perms: 'read' | 'write' = 'read', identity: Identity = 'read'): Promise<string> {
   const requestData = {
     url: REQUEST_TOKEN_URL,
     method: 'POST',
     data: { oauth_callback: CALLBACK_URL }
   }
 
-  const headers = getOAuth().toHeader(getOAuth().authorize(requestData))
+  const oauth = getOAuth(identity)
+  const headers = oauth.toHeader(oauth.authorize(requestData))
 
   const response = await axios.post(REQUEST_TOKEN_URL, null, {
     timeout: HTTP_TIMEOUT_MS,
@@ -114,7 +139,8 @@ export async function startOAuthFlow(perms: 'read' | 'write' = 'read'): Promise<
   pendingRequestToken = oauthToken
   pendingRequestTokenSecret = oauthTokenSecret
   pendingPerms = perms
-  pendingKeyPrint = keyPrint(credentials().key)
+  pendingIdentity = identity
+  pendingKeyPrint = keyPrint(credentialsFor(identity).key)
 
   return `${AUTHORIZE_URL}?oauth_token=${oauthToken}&perms=${perms}`
 }
@@ -122,7 +148,7 @@ export async function startOAuthFlow(perms: 'read' | 'write' = 'read'): Promise<
 // Step 2: Exchange the verifier code (typed by user) for an access token, and keep it
 export async function verifyOAuth(verifierCode: string): Promise<FlickrTokenData> {
   const tokenData = await exchangeVerifier(verifierCode)
-  persistToken(tokenData)
+  persistToken(tokenData, pendingIdentity)
   return tokenData
 }
 
@@ -148,7 +174,8 @@ export async function exchangeVerifier(verifierCode: string): Promise<FlickrToke
   }
 
   const token = { key: oauthToken, secret: tokenSecret }
-  const headers = getOAuth().toHeader(getOAuth().authorize(requestData, token))
+  const oauth = getOAuth(pendingIdentity)
+  const headers = oauth.toHeader(oauth.authorize(requestData, token))
 
   let response
   try {
@@ -188,37 +215,37 @@ export async function exchangeVerifier(verifierCode: string): Promise<FlickrToke
     username: decodeURIComponent(username),
     realname: fullname ? decodeURIComponent(fullname) : decodeURIComponent(username),
     perms: pendingPerms,
-    keyPrint: pendingKeyPrint || keyPrint(credentials().key)
+    keyPrint: pendingKeyPrint || keyPrint(credentialsFor(pendingIdentity).key)
   }
 
   return tokenData
 }
 
-/** Keeps a sign-in (encrypted) in place of the one stored now. */
-export function saveToken(tokenData: FlickrTokenData): void { persistToken(tokenData) }
+/** Keeps a sign-in (encrypted) in place of the one stored now for its job. */
+export function saveToken(tokenData: FlickrTokenData, identity: Identity = 'read'): void { persistToken(tokenData, identity) }
 
 // Kept in memory only when this computer cannot encrypt it (then it is never written to disk)
-let memoryToken: FlickrTokenData | null = null
+const memoryTokens: Partial<Record<Identity, FlickrTokenData>> = {}
 
 // Encrypt and save the token to disk, readable by this user only
-function persistToken(tokenData: FlickrTokenData): void {
+function persistToken(tokenData: FlickrTokenData, identity: Identity = 'read'): void {
   if (!safeStorage.isEncryptionAvailable()) {
     console.warn('safeStorage not available: the sign-in is kept for this session only and not saved')
-    memoryToken = tokenData
+    memoryTokens[identity] = tokenData
     return
   }
-  memoryToken = null
+  delete memoryTokens[identity]
   const encrypted = safeStorage.encryptString(JSON.stringify(tokenData))
-  writeFileSync(TOKEN_FILE, encrypted.toString('base64'), { encoding: 'utf-8', mode: 0o600 })
+  writeFileSync(TOKEN_FILES[identity], encrypted.toString('base64'), { encoding: 'utf-8', mode: 0o600 })
 }
 
-// Read and decrypt the stored token, or return null if not found
-export function loadToken(): FlickrTokenData | null {
-  if (memoryToken) return memoryToken
-  if (!existsSync(TOKEN_FILE)) return null
-
+function readTokenFile(identity: Identity): FlickrTokenData | null {
+  const memory = memoryTokens[identity]
+  if (memory) return memory
+  const file = TOKEN_FILES[identity]
+  if (!existsSync(file)) return null
   try {
-    const buf = Buffer.from(readFileSync(TOKEN_FILE, 'utf-8'), 'base64')
+    const buf = Buffer.from(readFileSync(file, 'utf-8'), 'base64')
     if (!safeStorage.isEncryptionAvailable()) return null   // an old unencrypted file is not trusted
     return JSON.parse(safeStorage.decryptString(buf)) as FlickrTokenData
   } catch (err) {
@@ -227,21 +254,54 @@ export function loadToken(): FlickrTokenData | null {
   }
 }
 
-// Delete the stored token (sign out)
+// Read and decrypt the sign-in used for viewing, or return null if not found
+export function loadToken(): FlickrTokenData | null { return readTokenFile('read') }
+
+/** The sign-in that allows changes (made with your own key), or null when editing has not been turned on. */
+export function loadEditToken(): FlickrTokenData | null { return readTokenFile('edit') }
+
+// Delete the stored viewing sign-in (sign out)
 export function clearToken(): void {
-  memoryToken = null
-  if (existsSync(TOKEN_FILE)) {
-    unlinkSync(TOKEN_FILE)
+  delete memoryTokens.read
+  if (existsSync(TOKEN_FILES.read)) {
+    unlinkSync(TOKEN_FILES.read)
   }
   pendingRequestToken = null
   pendingRequestTokenSecret = null
 }
 
+/** Forgets the sign-in that allows changes. Viewing is not affected. */
+export function clearEditToken(): void {
+  delete memoryTokens.edit
+  if (existsSync(TOKEN_FILES.edit)) unlinkSync(TOKEN_FILES.edit)
+}
+
+/** Before 3.19 there was one sign-in, made with your own key when you had one, and it did every job. It is split once: a write sign-in made with your own
+ *  key becomes the editing sign-in, and the sign-in for viewing is dropped, because it was made with a key that no longer views (you sign in once more,
+ *  with the shared key). Returns whether the viewing sign-in was dropped, so the app can say why. Does nothing when no key of your own is saved. */
+export function splitOldSignIn(): boolean {
+  const own = editCredentials()
+  if (!own || !existsSync(TOKEN_FILES.read)) return false
+  const old = readTokenFile('read')
+  if (!old) return false
+  if (old.keyPrint && old.keyPrint !== keyPrint(own.key)) return false   // made with another key (the shared one): already a viewing sign-in
+  if (old.perms === 'write') persistToken({ ...old, keyPrint: keyPrint(own.key) }, 'edit')   // the sign-in in use until now is the newest: it replaces any older editing one
+  writeFileSync(SPLIT_NOTICE_FILE, '1', { encoding: 'utf-8', mode: 0o600 })   // the sign-in page says why, until someone signs in
+  clearToken()   // last, so that if anything above fails the old sign-in is still there to split next time
+  return true
+}
+
+const SPLIT_NOTICE_FILE = join(app.getPath('userData'), 'key-split-notice')
+/** Whether the sign-in page should say that FlickrFetch now views with its shared key, so the person signs in once more (#318). */
+export function splitNoticePending(): boolean { return existsSync(SPLIT_NOTICE_FILE) }
+export function clearSplitNotice(): void { if (existsSync(SPLIT_NOTICE_FILE)) unlinkSync(SPLIT_NOTICE_FILE) }
+
 // Like getOAuthHeader, for a POST whose form fields are part of the signature (Flickr's write calls)
-export function getOAuthHeaderForPost(url: string, fields: Record<string, string>, tokenData: FlickrTokenData): Record<string, string> {
-  assertKeyMatches(tokenData)
+export function getOAuthHeaderForPost(url: string, fields: Record<string, string>, tokenData: FlickrTokenData, identity: Identity = 'read'): Record<string, string> {
+  assertKeyMatches(tokenData, identity)
   const token = { key: tokenData.accessToken, secret: tokenData.accessTokenSecret }
-  const header = getOAuth().toHeader(getOAuth().authorize({ url, method: 'POST', data: fields }, token))
+  const oauth = getOAuth(identity)
+  const header = oauth.toHeader(oauth.authorize({ url, method: 'POST', data: fields }, token))
   return { Authorization: header.Authorization }
 }
 
@@ -249,11 +309,13 @@ export function getOAuthHeaderForPost(url: string, fields: Record<string, string
 export function getOAuthHeader(
   url: string,
   method: string,
-  tokenData: FlickrTokenData
+  tokenData: FlickrTokenData,
+  identity: Identity = 'read'
 ): Record<string, string> {
-  assertKeyMatches(tokenData)
+  assertKeyMatches(tokenData, identity)
   const token = { key: tokenData.accessToken, secret: tokenData.accessTokenSecret }
   const requestData = { url, method }
-  const header = getOAuth().toHeader(getOAuth().authorize(requestData, token))
+  const oauth = getOAuth(identity)
+  const header = oauth.toHeader(oauth.authorize(requestData, token))
   return { Authorization: header.Authorization }
 }

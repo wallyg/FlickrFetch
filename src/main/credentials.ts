@@ -4,9 +4,13 @@ import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs'
 import { createHash } from 'crypto'
 import { FLICKR_API_KEY, FLICKR_API_SECRET } from './config'
 
-// The one place that knows which Flickr key and secret the app signs its calls with (#124): the key you saved in Settings, or else the
-// one built into the app. Nothing else in the app reads config.ts for them (a test keeps it so), so a key you add takes effect everywhere.
-// Your own secret is kept the way your Flickr sign-in is: encrypted with the system keychain, in a file only you can read.
+// The one place that knows which Flickr key and secret the app signs its calls with. There are two jobs, and two keys (#318):
+//   viewing  every look at Flickr (your photos, your scans, Discover) is signed with the key built into the app, shared by all its users.
+//            A key of your own cannot do this job: Flickr lets a personal key search only your own photos, so Discover would break.
+//   editing  saving a tag change is signed with the key you saved in Settings (#124), which gives editing a request limit that is yours alone.
+//            Without a key of your own, editing is off.
+// Nothing else in the app reads config.ts for them (a test keeps it so). Your own secret is kept the way your Flickr sign-in is: encrypted
+// with the system keychain, in a file only you can read.
 
 export interface Credentials { key: string; secret: string }
 
@@ -26,23 +30,28 @@ function readOwn(): Credentials | null {
   }
 }
 
-/** The key and secret to use right now. */
+/** The key and secret for viewing: always the one built into the app, whatever key of your own is saved. */
 export function credentials(): Credentials {
-  if (own === undefined) own = readOwn()
-  return own ?? { key: FLICKR_API_KEY, secret: FLICKR_API_SECRET }
+  return { key: FLICKR_API_KEY, secret: FLICKR_API_SECRET }
 }
 export const apiKey = (): string => credentials().key
 export const apiSecret = (): string => credentials().secret
 
-/** Whether a key of your own is in use (not the one built into the app). */
-export function usingOwnKey(): boolean {
+/** The key and secret for saving tag changes: the one you saved in Settings; null when you have not added one. */
+export function editCredentials(): Credentials | null {
   if (own === undefined) own = readOwn()
-  return own !== null
+  return own
 }
 
-/** The last four characters of your own key, to show which one is in use; null when the built-in key is in use. */
+/** Whether a key of your own is saved (it is used for editing only). */
+export function hasEditingKey(): boolean {
+  return editCredentials() !== null
+}
+
+/** The last four characters of your own key, to show which one is saved; null when there is none. */
 export function ownKeyHint(): string | null {
-  return usingOwnKey() ? credentials().key.slice(-4) : null
+  const c = editCredentials()
+  return c ? c.key.slice(-4) : null
 }
 
 /** A short fingerprint of a key, kept next to a sign-in to say which key made it (#317). It is one-way, so the key itself is never stored there. */
@@ -69,7 +78,7 @@ export function saveOwnKey(key: string, secret: string): void {
   own = { key, secret }
 }
 
-/** Goes back to the key built into the app. */
+/** Forgets your own key (editing turns off). Viewing was never using it. */
 export function clearOwnKey(): void {
   if (existsSync(KEY_FILE())) unlinkSync(KEY_FILE())
   own = null

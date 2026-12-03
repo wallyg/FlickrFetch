@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import axios from 'axios'
 import { safeStorage, app } from 'electron'
 import { keyPrint, saveOwnKey, clearOwnKey, forgetCredentialsCache } from '../src/main/credentials'
+import { FLICKR_API_KEY } from '../src/main/config'
 import { getOAuthHeader, getOAuthHeaderForPost, onKeyMismatch, KeyMismatchError, startOAuthFlow, exchangeVerifier } from '../src/main/auth'
 import { checkSignIn } from '../src/main/flickr'
 import type { FlickrTokenData } from '../src/shared/types'
@@ -31,33 +32,47 @@ test('a fingerprint is short, the same for the same key whatever its capitals, d
   assert.ok(!KEY1.includes(keyPrint(KEY1)))
 })
 
-test('a sign-in made with the key in use is signed as usual; one from before 3.17 has no fingerprint and is trusted', () => {
+const SHARED = keyPrint(FLICKR_API_KEY)   // what a viewing sign-in is stamped with: viewing always uses the built-in key (#318)
+
+test('a viewing sign-in made with the shared key is signed as usual, even with a key of your own saved; one from before 3.17 has no fingerprint and is trusted', () => {
   clearOwnKey(); saveOwnKey(KEY1, SECRET); told.length = 0
-  assert.ok(getOAuthHeader('https://example.test/a', 'GET', tokenOf(keyPrint(KEY1))).Authorization)
+  assert.ok(getOAuthHeader('https://example.test/a', 'GET', tokenOf(SHARED)).Authorization)
   assert.ok(getOAuthHeader('https://example.test/a', 'GET', tokenOf(undefined)).Authorization)
   assert.deepEqual(told, [])
+  clearOwnKey(); forgetCredentialsCache()
 })
 
-test('a sign-in made with another key is refused before any call, for reads and for writes, and the one place that cares is told which sign-in', () => {
-  clearOwnKey(); saveOwnKey(KEY1, SECRET); told.length = 0
+test('a viewing sign-in made with another key is refused before any call, for reads and for writes, and the one place that cares is told which sign-in', () => {
+  clearOwnKey(); told.length = 0
   assert.throws(() => getOAuthHeader('https://example.test/a', 'GET', tokenOf(keyPrint(KEY2))), KeyMismatchError)
   assert.throws(() => getOAuthHeaderForPost('https://example.test/a', { a: 'b' }, tokenOf(keyPrint(KEY2))), KeyMismatchError)
   assert.deepEqual(told, ['tok', 'tok'])
 })
 
-test('when another copy of the app saved a new key since this one read it, the file is read again and the sign-in is fine', () => {
+test('an editing sign-in is signed with your own key: made with it, fine; made with another key, or with no key saved, refused without signing anyone out', () => {
+  clearOwnKey(); saveOwnKey(KEY1, SECRET); told.length = 0
+  assert.ok(getOAuthHeader('https://example.test/a', 'GET', tokenOf(keyPrint(KEY1)), 'edit').Authorization)
+  assert.ok(getOAuthHeaderForPost('https://example.test/a', { a: 'b' }, tokenOf(keyPrint(KEY1)), 'edit').Authorization)
+  assert.throws(() => getOAuthHeader('https://example.test/a', 'GET', tokenOf(keyPrint(KEY2)), 'edit'), KeyMismatchError)
+  assert.throws(() => getOAuthHeader('https://example.test/a', 'GET', tokenOf(undefined), 'edit'), KeyMismatchError, 'an editing sign-in always carries its fingerprint')
+  clearOwnKey(); forgetCredentialsCache()
+  assert.throws(() => getOAuthHeader('https://example.test/a', 'GET', tokenOf(keyPrint(KEY1)), 'edit'), KeyMismatchError)
+  assert.deepEqual(told, [], 'only a viewing sign-in signs you out')
+})
+
+test('when another copy of the app saved a new editing key since this one read it, the file is read again and the editing sign-in is fine', () => {
   clearOwnKey(); saveOwnKey(KEY2, SECRET)
   const keyTwoFile = readFileSync(keyFile(), 'utf-8')
   saveOwnKey(KEY1, SECRET)   // this copy remembers key 1
   writeFileSync(keyFile(), keyTwoFile, { encoding: 'utf-8', mode: 0o600 })   // the other copy then saved key 2 and signed in with it
   told.length = 0
-  assert.ok(getOAuthHeader('https://example.test/a', 'GET', tokenOf(keyPrint(KEY2))).Authorization)
+  assert.ok(getOAuthHeader('https://example.test/a', 'GET', tokenOf(keyPrint(KEY2)), 'edit').Authorization)
   assert.deepEqual(told, [])
   clearOwnKey(); forgetCredentialsCache()
 })
 
 test('App health says the key and sign-in do not match, without asking Flickr', async () => {
-  clearOwnKey(); saveOwnKey(KEY1, SECRET)
+  clearOwnKey()
   const post = axios.post
   let asked = false
   ;(axios as unknown as { post: unknown }).post = async () => { asked = true; return { data: '' } }
@@ -68,24 +83,25 @@ test('App health says the key and sign-in do not match, without asking Flickr', 
   } finally { ;(axios as unknown as { post: unknown }).post = post }
 })
 
-test('a new sign-in is stamped with the key it started with', async () => {
+test('a new sign-in is stamped with the key it started with: the shared key for viewing, your own for editing', async () => {
   clearOwnKey(); saveOwnKey(KEY1, SECRET)
   const post = axios.post
   let step = 0
   ;(axios as unknown as { post: unknown }).post = async () => ({
-    data: step++ === 0 ? 'oauth_callback_confirmed=true&oauth_token=rt&oauth_token_secret=rs' : 'oauth_token=at&oauth_token_secret=as&user_nsid=1%40N00&username=u&fullname=U'
+    data: step++ % 2 === 0 ? 'oauth_callback_confirmed=true&oauth_token=rt&oauth_token_secret=rs' : 'oauth_token=at&oauth_token_secret=as&user_nsid=1%40N00&username=u&fullname=U'
   })
   try {
     await startOAuthFlow('read')
-    const token = await exchangeVerifier('123-456-789')
-    assert.equal(token.keyPrint, keyPrint(KEY1))
+    assert.equal((await exchangeVerifier('123-456-789')).keyPrint, SHARED)
+    await startOAuthFlow('write', 'edit')
+    assert.equal((await exchangeVerifier('123-456-789')).keyPrint, keyPrint(KEY1))
   } finally { ;(axios as unknown as { post: unknown }).post = post; clearOwnKey(); forgetCredentialsCache() }
 })
 
 // The class of mistake this prevents: a new way of signing a call that skips the check, so a mismatched sign-in reaches Flickr again
 test('every signed call goes through the two signing functions that check, and nothing else signs with a token', () => {
   const auth = readFileSync(join(process.cwd(), 'src/main/auth.ts'), 'utf8')
-  assert.equal((auth.match(/assertKeyMatches\(tokenData\)/g) ?? []).length, 2)
+  assert.equal((auth.match(/assertKeyMatches\(tokenData, identity\)/g) ?? []).length, 2)
   const main = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
   assert.match(main, /app:signInKeyMismatch/)
   assert.match(main, /keyMismatch: true/)

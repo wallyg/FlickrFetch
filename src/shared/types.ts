@@ -719,13 +719,13 @@ export interface RequestStats {
   top: { method: string; count: number }[]           // the Flickr methods asked for most, since FlickrFetch opened
 }
 
-/** Which Flickr key the app is using (Settings, General): the built-in one, or one you saved. `hint` is the last four characters of your own key. */
+/** Whether you saved a key of your own (Settings, General). It is used for editing only; viewing always uses the built-in key. `hint` is the last four characters of your own key. */
 export interface KeyStatus { own: boolean; hint: string | null }
 /** The answer to using or dropping a key of your own. */
 export type KeyResult = { ok: true } | { ok: false; message: string }
 
-/** Whether FlickrFetch may change tags on your Flickr account (#95): a sign-in with permission to edit, made with a key of your own. */
-export interface EditingStatus { on: boolean; hasOwnKey: boolean; available: boolean; hasWriteSignIn: boolean }   // hasWriteSignIn: Flickr still lets this sign-in edit, so it can be revoked even when editing is not offered   // available: false while editing is not part of this version
+/** Whether FlickrFetch may change tags on your Flickr account (#95): a second sign-in with permission to edit, made with a key of your own. */
+export interface EditingStatus { on: boolean; hasOwnKey: boolean; available: boolean; hasWriteSignIn: boolean }   // hasWriteSignIn: a write sign-in made with the saved key is stored, so it can be turned off even when editing is not offered   // available: false while editing is not part of this version
 
 /** What the App health screen shows (#314): this computer's requests to Flickr, which key is in use, and what the sign-in may do. Owner only. */
 export interface AppHealth {

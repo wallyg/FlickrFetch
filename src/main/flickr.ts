@@ -1,8 +1,7 @@
 import axios, { type AxiosRequestConfig } from 'axios'
-import { apiKey, usingOwnKey } from './credentials'
-import { getOAuthHeader, getOAuthHeaderForPost, loadToken, KeyMismatchError } from './auth'
+import { apiKey, editCredentials } from './credentials'
+import { getOAuthHeader, getOAuthHeaderForPost, loadToken, loadEditToken, clearEditToken, KeyMismatchError, type Identity } from './auth'
 import { USER_AGENT } from './userAgent'
-import { ownKeyLimitMessage } from './keyLimit'
 import { SignInRevokedError, isSignInRevoked, tokenOfRequest } from './signInCheck'
 import { parsePerms } from './editing'
 import { StopEdit, type EditableTag } from './tagEditRun'
@@ -37,30 +36,25 @@ http.interceptors.response.use(
   res => { noticeTakenBack(res.config, res.status, res.data); return res },
   (err: unknown) => { const e = err as { config?: { headers?: unknown }; response?: { status?: number; data?: unknown } }; noticeTakenBack(e.config, e.response?.status, e.response?.data); throw err }
 )
-// A key of your own cannot search other people's photos: say so in plain words wherever Flickr's message would have been shown
-http.interceptors.response.use(res => {
-  const plain = ownKeyLimitMessage(res.data, usingOwnKey(), res.config?.url)
-  if (plain) res.data = { ...res.data, message: plain }
-  return res
-})
-type Retryable = AxiosRequestConfig & { __slowDownTries?: number }
+type Retryable = AxiosRequestConfig & { __slowDownTries?: number; __identity?: Identity }
 http.interceptors.response.use(undefined, async (err: unknown) => {
   const e = err as { config?: Retryable; response?: { status?: number; headers?: Record<string, string> } }
   if (!e.config || !isSlowDown(e.response?.status)) throw err
   requestLog.recordSlowDown()
   const attempt = e.config.__slowDownTries ?? 0
   if (attempt >= MAX_SLOW_DOWN_RETRIES) {
-    const stopped = new Error(`Flickr is asking us to slow down. Wait a minute, then try again.${usingOwnKey() ? '' : ' Your own Flickr key (Settings, General) gives you a limit of your own.'}`) as Error & { response?: unknown }
+    const stopped = new Error(`Flickr is asking us to slow down. Wait a minute, then try again.`) as Error & { response?: unknown }
     stopped.response = e.response   // the status stays readable for code that looks at it
     throw stopped
   }
   await new Promise(r => setTimeout(r, slowDownWaitMs(attempt, e.response?.headers?.['retry-after'])))
   // A signed request carries a one-time number, so the same request is signed again rather than sent as it was
   const retry: Retryable = { ...e.config, __slowDownTries: attempt + 1 }
-  const token = loadToken()
+  const identity = e.config.__identity ?? 'read'
+  const token = identity === 'edit' ? loadEditToken() : loadToken()
   if (e.config.headers && 'Authorization' in e.config.headers) {
     if (!token || typeof e.config.url !== 'string') throw err   // signed out while waiting
-    retry.headers = { ...e.config.headers, ...getOAuthHeader(e.config.url, (e.config.method ?? 'get').toUpperCase(), token) } as typeof e.config.headers
+    retry.headers = { ...e.config.headers, ...getOAuthHeader(e.config.url, (e.config.method ?? 'get').toUpperCase(), token, identity) } as typeof e.config.headers
   }
   return http(retry)
 })
@@ -89,21 +83,41 @@ function buildAvatarUrl(person: FlickrPersonResponse): string {
   return `https://farm${person.iconfarm}.staticflickr.com/${person.iconserver}/buddyicons/${person.nsid}.jpg`
 }
 
+/** The key a call is made with: the built-in one for viewing, the one saved in Settings for editing. */
+function keyFor(identity: Identity): string {
+  if (identity === 'read') return apiKey()
+  const own = editCredentials()
+  if (!own) throw new Error('Editing needs a Flickr key of your own. Add one first.')
+  return own.key
+}
+
 /** What Flickr allows this sign-in to do, or null when Flickr could not be asked or the answer was not understood. */
-export async function checkTokenPerms(tokenData: FlickrTokenData): Promise<'read' | 'write' | null> {
+export async function checkTokenPerms(tokenData: FlickrTokenData, identity: Identity = 'read'): Promise<'read' | 'write' | null> {
   try {
     const url =
       `${FLICKR_API_BASE}` +
       `?method=flickr.auth.oauth.checkToken` +
-      `&api_key=${encodeURIComponent(apiKey())}` +
+      `&api_key=${encodeURIComponent(keyFor(identity))}` +
       `&oauth_token=${encodeURIComponent(tokenData.accessToken)}` +
       `&format=json` +
       `&nojsoncallback=1`
-    const response = await http.get(url, { headers: { ...getOAuthHeader(url, 'GET', tokenData), 'User-Agent': USER_AGENT } })
+    const response = await http.get(url, { headers: { ...getOAuthHeader(url, 'GET', tokenData, identity), 'User-Agent': USER_AGENT }, __identity: identity } as Retryable)
     return parsePerms(response.data)
   } catch {
     return null
   }
+}
+
+const EDIT_KEY_CHANGED = 'Your key and your editing sign-in no longer match, so editing is off. Turn on editing again in Settings, then pick up where it left off.'
+
+/** Flickr refused a call made with the editing sign-in. If Flickr confirms that this sign-in can no longer edit, it is forgotten, so Settings shows editing
+ *  as off and offers to turn it on again (signing out would not help: the editing sign-in is kept through it). One odd answer is not enough to drop it. */
+async function editRefused(tokenData: FlickrTokenData): Promise<StopEdit> {
+  const check = await checkSignIn(tokenData, 'edit')
+  const gone = check.state === 'taken-back' || (check.state === 'valid' && check.perms === 'read')
+  if (!gone) return new StopEdit('Flickr refused the editing sign-in. Wait a minute, then pick up where it left off.')
+  if (loadEditToken()?.accessToken === tokenData.accessToken) clearEditToken()
+  return new StopEdit('Flickr has taken back the permission to edit, so editing is now off. Turn on editing again in Settings, then pick up where it left off.')
 }
 
 /** Every tag on a photo as Flickr has it: the spelling it was given, machine tags included, and who added it. Editing needs all of them, because writing a list replaces the whole list. */
@@ -111,13 +125,13 @@ export async function getTagsForEdit(photoId: string, tokenData: FlickrTokenData
   const url =
     `${FLICKR_API_BASE}` +
     `?method=flickr.photos.getInfo` +
-    `&api_key=${encodeURIComponent(apiKey())}` +
+    `&api_key=${encodeURIComponent(keyFor('edit'))}` +
     `&photo_id=${encodeURIComponent(photoId)}` +
     `&format=json` +
     `&nojsoncallback=1`
   try {
-    const response = await http.get(url, { headers: { ...getOAuthHeader(url, 'GET', tokenData), 'User-Agent': USER_AGENT } })
-    if (isSignInRevoked(response.status, response.data)) throw new StopEdit('Flickr has taken back the sign-in. Sign in again, then pick up where it left off.')
+    const response = await http.get(url, { headers: { ...getOAuthHeader(url, 'GET', tokenData, 'edit'), 'User-Agent': USER_AGENT }, __identity: 'edit' } as Retryable)
+    if (isSignInRevoked(response.status, response.data)) throw await editRefused(tokenData)
     if (response.data.stat !== 'ok') throw new Error(`Flickr said: ${response.data.message ?? 'no answer'}`)
     const tags = response.data.photo?.tags?.tag
     return Array.isArray(tags)
@@ -125,8 +139,9 @@ export async function getTagsForEdit(photoId: string, tokenData: FlickrTokenData
       : []
   } catch (err) {
     if (err instanceof StopEdit) throw err
+    if (err instanceof KeyMismatchError) throw new StopEdit(EDIT_KEY_CHANGED)
     const e = err as { response?: { status?: number; data?: unknown } }
-    if (isSignInRevoked(e.response?.status, e.response?.data)) throw new StopEdit('Flickr has taken back the sign-in. Sign in again, then pick up where it left off.')
+    if (isSignInRevoked(e.response?.status, e.response?.data)) throw await editRefused(tokenData)
     if (e.response?.status === 429) throw new StopEdit('Flickr is asking us to slow down. Wait a minute, then pick up where it left off.')
     throw err
   }
@@ -135,25 +150,26 @@ export async function getTagsForEdit(photoId: string, tokenData: FlickrTokenData
 /** Writes a photo's whole tag list (flickr.photos.setTags replaces the list). Signed again on each try, since a signed request carries a one-time number. */
 export async function setPhotoTags(photoId: string, tags: readonly string[], tokenData: FlickrTokenData): Promise<void> {
   const fields: Record<string, string> = {
-    method: 'flickr.photos.setTags', api_key: apiKey(), photo_id: photoId, tags: tagsParam(tags), format: 'json', nojsoncallback: '1'
+    method: 'flickr.photos.setTags', api_key: keyFor('edit'), photo_id: photoId, tags: tagsParam(tags), format: 'json', nojsoncallback: '1'
   }
   for (let attempt = 0; ; attempt++) {
     requestLog.record(`${FLICKR_API_BASE}?method=flickr.photos.setTags`)
     try {
       const response = await axios.post(FLICKR_API_BASE, new URLSearchParams(fields).toString(), {
         timeout: 30000,
-        headers: { ...getOAuthHeaderForPost(FLICKR_API_BASE, fields, tokenData), 'User-Agent': USER_AGENT, 'Content-Type': 'application/x-www-form-urlencoded' }
+        headers: { ...getOAuthHeaderForPost(FLICKR_API_BASE, fields, tokenData, 'edit'), 'User-Agent': USER_AGENT, 'Content-Type': 'application/x-www-form-urlencoded' }
       })
-      if (isSignInRevoked(response.status, response.data)) throw new StopEdit('Flickr has taken back the sign-in. Sign in again, then pick up where it left off.')
+      if (isSignInRevoked(response.status, response.data)) throw await editRefused(tokenData)
       const data = response.data as { stat?: string; code?: number; message?: string }
       if (data.stat === 'ok') return
-      if (data.code === 99 || data.code === 98) throw new StopEdit('Flickr says FlickrFetch no longer has permission to edit. Turn on editing again in Settings.')
+      if (data.code === 99 || data.code === 98) throw await editRefused(tokenData)
       if (data.code === 2) throw new Error('This photo already has 75 tags, the most Flickr allows.')
       throw new Error(`Flickr said: ${data.message ?? 'no answer'}`)
     } catch (err) {
       if (err instanceof StopEdit) throw err
+      if (err instanceof KeyMismatchError) throw new StopEdit(EDIT_KEY_CHANGED)
       const e = err as { response?: { status?: number; data?: unknown; headers?: Record<string, string> } }
-      if (isSignInRevoked(e.response?.status, e.response?.data)) throw new StopEdit('Flickr has taken back the sign-in. Sign in again, then pick up where it left off.')
+      if (isSignInRevoked(e.response?.status, e.response?.data)) throw await editRefused(tokenData)
       if (isSlowDown(e.response?.status)) {
         requestLog.recordSlowDown()
         if (attempt >= MAX_SLOW_DOWN_RETRIES) throw new StopEdit('Flickr is asking us to slow down. Wait a minute, then pick up where it left off.')
@@ -166,17 +182,18 @@ export async function setPhotoTags(photoId: string, tags: readonly string[], tok
 }
 
 /** Asks Flickr whether this sign-in is still good, and says why in words when it is not (for App health). */
-export async function checkSignIn(tokenData: FlickrTokenData): Promise<SignInCheck> {
-  const keyHint = apiKey().slice(-4)
+export async function checkSignIn(tokenData: FlickrTokenData, identity: Identity = 'read'): Promise<SignInCheck> {
+  const key = keyFor(identity)
+  const keyHint = key.slice(-4)
   const url =
     `${FLICKR_API_BASE}` +
     `?method=flickr.auth.oauth.checkToken` +
-    `&api_key=${encodeURIComponent(apiKey())}` +
+    `&api_key=${encodeURIComponent(key)}` +
     `&oauth_token=${encodeURIComponent(tokenData.accessToken)}` +
     `&format=json` +
     `&nojsoncallback=1`
   try {
-    const response = await http.get(url, { headers: { ...getOAuthHeader(url, 'GET', tokenData), 'User-Agent': USER_AGENT } })
+    const response = await http.get(url, { headers: { ...getOAuthHeader(url, 'GET', tokenData, identity), 'User-Agent': USER_AGENT }, __identity: identity } as Retryable)
     if (isSignInRevoked(response.status, response.data)) return { state: 'taken-back', keyHint }
     const perms = parsePerms(response.data)
     if (perms) return { state: 'valid', perms, keyHint }

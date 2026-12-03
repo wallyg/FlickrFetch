@@ -57,17 +57,15 @@ export default function AppHealthModal({ onClose }: { onClose: () => void }): Re
             </p>
           </div>
           <div style={styles.group}>
-            <p style={styles.label}>Flickr key</p>
-            <p style={styles.line}>{health.key.own ? `Your own key (ends ${health.key.hint ?? ''})` : 'The shared key built into the app'}</p>
-          </div>
-          <div style={styles.group}>
-            <p style={styles.label}>Sign-in</p>
-            <p style={styles.line}><button style={smallBtn} onClick={askFlickr} disabled={check === 'asking'}>Check with Flickr</button></p>
+            <p style={styles.label}>Viewing</p>
+            <p style={styles.line}>Key: the shared key built into the app</p>
+            <p style={styles.line}>Sign-in: <button style={smallBtn} onClick={askFlickr} disabled={check === 'asking'}>Check with Flickr</button></p>
             {check !== null && <p style={styles.muted}>{checkText(check)}</p>}
           </div>
           <div style={styles.group}>
             <p style={styles.label}>Editing</p>
-            <p style={styles.line}>{health.editing.on ? 'On: this sign-in may change tags' : 'Off: this sign-in only reads'}</p>
+            <p style={styles.line}>Key: {health.key.own ? `your own key (ends ${health.key.hint ?? ''})` : 'none saved'}</p>
+            <p style={styles.line}>Sign-in: {health.editing.on ? 'On: FlickrFetch can change your tags' : 'Off: FlickrFetch only reads'}</p>
           </div>
           <div style={styles.group}>
             <p style={styles.label}>Version</p>

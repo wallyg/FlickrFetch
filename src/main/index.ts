@@ -5,11 +5,11 @@ import { join, basename } from 'path'
 import { tmpdir } from 'os'
 import { readFileSync, mkdirSync, rmSync, createWriteStream } from 'fs'
 import archiver from 'archiver'
-import { startOAuthFlow, verifyOAuth, exchangeVerifier, saveToken, loadToken, clearToken, checkCredentials, onKeyMismatch, KeyMismatchError } from './auth'
+import { startOAuthFlow, verifyOAuth, exchangeVerifier, saveToken, loadToken, clearToken, clearEditToken, checkCredentials, onKeyMismatch, KeyMismatchError, splitOldSignIn, splitNoticePending, clearSplitNotice } from './auth'
 import { editingStatus } from './editing'
 import { EDITING_AVAILABLE } from '../shared/features'
 import { isAppOwner } from './appOwner'
-import { usingOwnKey, ownKeyHint, saveOwnKey, clearOwnKey } from './credentials'
+import { hasEditingKey, ownKeyHint, saveOwnKey, clearOwnKey } from './credentials'
 import { SignInRevokedError } from './signInCheck'
 import { getUserInfo, getPhotos, getPhotoSizes, getPhotoInfo, getPhotoExif, getAlbums, getAlbumPhotos, getPublicAlbumPhotos, getCollectionTree, getDiscoverCollectionTree, resolveVideoUrl, getRecentlyUpdated, findDiscoverUser, getPublicPhotos, getUserPublicAlbums, getContacts, getUserGroups, getGroupPhotos, getInterestingness, requestLog, checkTokenPerms, checkSignIn, onSignInTakenBack } from './flickr'
 import { downloadPhoto, downloadToFolder, describeSize } from './downloader'
@@ -213,6 +213,7 @@ ipcMain.handle('auth:verify', async (_event, verifierCode: string) => {
     const tokenData = await verifyOAuth(verifierCode.trim())
     const user = await getUserInfo(tokenData)
     openAccountDatabase(tokenData.nsid)   // this account's own library list and download records
+    clearSplitNotice()
     process.stderr.write(`[flickrfetch] auth:verify SUCCESS: ${user.username}\n`)
     return { user }
   } catch (err: unknown) {
@@ -225,15 +226,15 @@ ipcMain.handle('auth:verify', async (_event, verifierCode: string) => {
   }
 })
 
-// Editing (#95): off unless you turn it on. Turning it on, and revoking it, are each a new Flickr sign-in for the account you are already
-// signed in with: the first asks Flickr for permission to edit, the second for read only. The sign-in is checked with Flickr before it is kept.
+// Editing (#95): off unless you turn it on. Turning it on is a second Flickr sign-in, made with your own key, that asks Flickr for permission to edit (#318):
+// the sign-in you use for viewing is not touched. The new sign-in is checked with Flickr before it is kept. Revoking forgets it (nothing is asked of Flickr).
 ipcMain.handle('editing:status', (): EditingStatus => editingStatus())
-ipcMain.handle('editing:start', async (_e, turnOn: boolean): Promise<KeyResult> => {
+ipcMain.handle('editing:start', async (): Promise<KeyResult> => {
   if (!loadToken()) return { ok: false, message: 'Sign in to Flickr first.' }
-  if (turnOn && !EDITING_AVAILABLE) return { ok: false, message: "Editing isn't available yet." }
-  if (turnOn && !usingOwnKey()) return { ok: false, message: 'Editing needs a Flickr key of your own. Add one first.' }
+  if (!EDITING_AVAILABLE) return { ok: false, message: "Editing isn't available yet." }
+  if (!hasEditingKey()) return { ok: false, message: 'Editing needs a Flickr key of your own. Add one first.' }
   try {
-    shell.openExternal(await startOAuthFlow(turnOn ? 'write' : 'read'))
+    shell.openExternal(await startOAuthFlow('write', 'edit'))
     return { ok: true }
   } catch (err: unknown) {
     return { ok: false, message: describeStartError(err) }
@@ -250,15 +251,14 @@ ipcMain.handle('editing:finish', async (_e, code: string): Promise<KeyResult> =>
     return { ok: false, message: status === 401 ? 'That code is not right. Check it and try again.' : 'Couldn\'t check the code. Open Flickr and try again.' }
   }
   if (fresh.nsid !== current.nsid) return { ok: false, message: 'That was a different Flickr account. Sign in with the account you use in FlickrFetch.' }
-  const asked = fresh.perms ?? 'read'
-  const granted = await checkTokenPerms(fresh)
-  // What Flickr says it allowed is what is kept. If that cannot be checked, nothing more than reading is assumed.
-  saveToken({ ...fresh, perms: granted ?? 'read' })
+  const granted = await checkTokenPerms(fresh, 'edit')
+  // What Flickr says it allowed is what is kept. If that cannot be checked, nothing is kept and editing stays off.
   if (granted === null) return { ok: false, message: 'Couldn\'t check with Flickr what it allowed, so editing stays off. Try again.' }
-  if (asked === 'write' && granted !== 'write') return { ok: false, message: 'Flickr did not give permission to edit. Try again and choose to allow it.' }
-  if (asked === 'read' && granted === 'write') return { ok: false, message: 'Flickr kept the permission to edit. To take it back, remove FlickrFetch on Flickr, then try again.' }
+  if (granted !== 'write') return { ok: false, message: 'Flickr did not give permission to edit. Try again and choose to allow it.' }
+  saveToken({ ...fresh, perms: 'write' }, 'edit')
   return { ok: true }
 })
+ipcMain.handle('editing:revoke', (): KeyResult => { clearEditToken(); return { ok: true } })
 
 // Return the current auth state (user info if logged in, null if not)
 // Any signed call that Flickr refuses because the sign-in was taken back signs you out and shows the sign-in page with a note (#316). The token
@@ -301,7 +301,7 @@ function signOutKeyMismatch(token: string): Promise<void> {
 onKeyMismatch(token => { void signOutKeyMismatch(token) })
 ipcMain.handle('auth:getState', async () => {
   const tokenData = loadToken()
-  if (!tokenData) return { user: null }
+  if (!tokenData) return splitNoticePending() ? { user: null, keySplit: true, editKept: editingStatus().hasWriteSignIn } : { user: null }
 
   try {
     const user = await getUserInfo(tokenData)
@@ -410,29 +410,24 @@ ipcMain.handle('app:checkSignIn', async (): Promise<SignInCheck | null> => {
 })
 ipcMain.handle('app:health', (): AppHealth | null => {
   if (!isAppOwner()) return null
-  return { stats: requestLog.stats(), key: { own: usingOwnKey(), hint: ownKeyHint() }, editing: editingStatus(), version: app.getVersion() }
+  return { stats: requestLog.stats(), key: { own: hasEditingKey(), hint: ownKeyHint() }, editing: editingStatus(), version: app.getVersion() }
 })
 
-// Your own Flickr key (#124). A sign-in belongs to the key that made it, so using a different key (or going back to the built-in one) signs you out
-async function signOutForKeyChange(): Promise<void> {
-  await endAccountSession()
-  clearToken()
-  forgetOwnerNsid()
-  mainWindow?.webContents.send('app:signOut')   // the same signal as File > Sign out: the screen goes to the sign-in page
-}
-ipcMain.handle('credentials:status', (): KeyStatus => ({ own: usingOwnKey(), hint: ownKeyHint() }))
+// Your own Flickr key (#124). It is used only to save tag edits (#318), so adding, replacing or forgetting it never signs you out of viewing.
+// A sign-in that allows changes belongs to the key that made it, so a different key (or none) means editing has to be turned on again.
+ipcMain.handle('credentials:status', (): KeyStatus => ({ own: hasEditingKey(), hint: ownKeyHint() }))
 ipcMain.handle('credentials:use', async (_event, key: string, secret: string): Promise<KeyResult> => {
   const k = String(key ?? '').trim()
   const s = String(secret ?? '').trim()
-  const checked = await checkCredentials(k, s)   // Flickr must accept both before anything is saved or anyone is signed out
+  const checked = await checkCredentials(k, s)   // Flickr must accept both before anything is saved
   if (!checked.ok) return checked
   try { saveOwnKey(k, s) } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Couldn\'t save the key.' } }
-  await signOutForKeyChange()
+  clearEditToken()
   return { ok: true }
 })
-ipcMain.handle('credentials:reset', async (): Promise<KeyResult> => {
+ipcMain.handle('credentials:reset', (): KeyResult => {
   clearOwnKey()
-  await signOutForKeyChange()
+  clearEditToken()
   return { ok: true }
 })
 ipcMain.handle('video:resolveUrl', (_event, sourceUrl: string) => resolveVideoUrl(sourceUrl))
@@ -1475,6 +1470,8 @@ ipcMain.handle('db:deleteDiscoverRecords', (_event, photoIds: string[]) => delet
 ipcMain.handle('db:clearDiscoverRecords', (_event, beforeMs?: number, afterMs?: number) => clearDiscoverRecords(beforeMs, afterMs))
 
 app.whenReady().then(() => {
+  // Before 3.19 one sign-in did every job; with a key of your own saved it is split once (#318). A failure here must never stop the window opening.
+  try { splitOldSignIn() } catch (err) { console.error('Failed to split the old sign-in:', err) }
   const signedIn = loadToken()
   if (signedIn) openAccountDatabase(signedIn.nsid)   // nobody signed in: no database until someone does
   // Build the macOS app menu with a proper About item

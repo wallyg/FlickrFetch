@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('flickrAPI', {
     ipcRenderer.invoke('auth:verify', code),
 
   // Ask the main process for the current auth state (reads stored token)
-  getAuthState: (): Promise<{ user: FlickrUser | null; takenBack?: boolean; keyMismatch?: boolean }> => ipcRenderer.invoke('auth:getState'),
+  getAuthState: (): Promise<{ user: FlickrUser | null; takenBack?: boolean; keyMismatch?: boolean; keySplit?: boolean; editKept?: boolean }> => ipcRenderer.invoke('auth:getState'),
 
   // Flickr took the sign-in back while the app was open: the screen goes to the sign-in page and says so
   onSignInTakenBack: (cb: () => void): (() => void) => {
@@ -80,7 +80,7 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   getAppHealth: (): Promise<AppHealth | null> => ipcRenderer.invoke('app:health'),
   getKeyStatus: (): Promise<KeyStatus> => ipcRenderer.invoke('credentials:status'),
   useOwnKey: (key: string, secret: string): Promise<KeyResult> => ipcRenderer.invoke('credentials:use', key, secret),
-  useBuiltInKey: (): Promise<KeyResult> => ipcRenderer.invoke('credentials:reset'),
+  forgetOwnKey: (): Promise<KeyResult> => ipcRenderer.invoke('credentials:reset'),
   previewTagEdit: (from: string[], to: string[]): Promise<TagEditPreview> => ipcRenderer.invoke('tagEdit:preview', from, to),
   getTagEditStatus: (): Promise<TagEditProgress | null> => ipcRenderer.invoke('tagEdit:status'),
   startTagEdit: (from: string[], to: string[], onlyPhotoId?: string): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:start', from, to, onlyPhotoId),
@@ -96,7 +96,8 @@ contextBridge.exposeInMainWorld('flickrAPI', {
     return () => ipcRenderer.removeListener('tagEdit:progress', handler)
   },
   getEditingStatus: (): Promise<EditingStatus> => ipcRenderer.invoke('editing:status'),
-  startEditingSignIn: (turnOn: boolean): Promise<KeyResult> => ipcRenderer.invoke('editing:start', turnOn),
+  startEditingSignIn: (): Promise<KeyResult> => ipcRenderer.invoke('editing:start'),
+  revokeEditing: (): Promise<KeyResult> => ipcRenderer.invoke('editing:revoke'),
   finishEditingSignIn: (code: string): Promise<KeyResult> => ipcRenderer.invoke('editing:finish', code),
   setSettings: (settings: Partial<AppSettings>): Promise<void> => ipcRenderer.invoke('settings:set', settings),
   resetSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:reset'),

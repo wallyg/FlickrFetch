@@ -16,14 +16,17 @@ export default function App(): React.JSX.Element {
   const [notice, setNotice] = useState('')
   const TAKEN_BACK = 'Flickr took back FlickrFetch\'s sign-in, so you are signed out. Sign in again to carry on.'
   const KEY_MISMATCH = 'This sign-in was made with a different Flickr key than the one FlickrFetch is using now, so you are signed out. Sign in again to carry on.'
+  const KEY_SPLIT = 'FlickrFetch now uses its shared key for viewing, so sign in once more. Your own key is kept, for editing tags only.'
+  const KEY_SPLIT_EDITING = 'FlickrFetch now uses its shared key for viewing, so sign in once more. Your own key and your sign-in for editing are kept for editing tags.'
   useEffect(() => window.flickrAPI.onSignInTakenBack(() => setNotice(TAKEN_BACK)), [])
   useEffect(() => window.flickrAPI.onSignInKeyMismatch(() => setNotice(KEY_MISMATCH)), [])
 
   // On mount: check if already authenticated (token on disk from a previous session)
   useEffect(() => {
-    window.flickrAPI.getAuthState().then(({ user, takenBack, keyMismatch }) => {
+    window.flickrAPI.getAuthState().then(({ user, takenBack, keyMismatch, keySplit, editKept }) => {
       if (takenBack) setNotice(TAKEN_BACK)
       if (keyMismatch) setNotice(KEY_MISMATCH)
+      if (keySplit) setNotice(editKept ? KEY_SPLIT_EDITING : KEY_SPLIT)
       setAuthState({
         status: user ? 'authenticated' : 'unauthenticated',
         user,

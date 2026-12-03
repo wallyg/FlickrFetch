@@ -7,7 +7,7 @@ declare global {
     flickrAPI: {
       startAuth: () => Promise<void>
       verifyAuth: (code: string) => Promise<{ user: FlickrUser }>
-      getAuthState: () => Promise<{ user: FlickrUser | null; takenBack?: boolean; keyMismatch?: boolean }>
+      getAuthState: () => Promise<{ user: FlickrUser | null; takenBack?: boolean; keyMismatch?: boolean; keySplit?: boolean; editKept?: boolean }>
       signOut: () => Promise<void>
       getPhotos: (page: number, sort?: string, search?: PhotoSearchParams) => Promise<PhotoPage>
       getSizes: (photoId: string) => Promise<PhotoSize[]>
@@ -98,7 +98,7 @@ declare global {
       getAppHealth: () => Promise<AppHealth | null>
       getKeyStatus: () => Promise<KeyStatus>
       useOwnKey: (key: string, secret: string) => Promise<KeyResult>
-      useBuiltInKey: () => Promise<KeyResult>
+      forgetOwnKey: () => Promise<KeyResult>
       previewTagEdit: (from: string[], to: string[]) => Promise<TagEditPreview>
       getTagEditStatus: () => Promise<TagEditProgress | null>
       startTagEdit: (from: string[], to: string[], onlyPhotoId?: string) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
@@ -111,7 +111,8 @@ declare global {
       undoTagEdit: (runId: number) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
       onTagEditProgress: (cb: (p: TagEditProgress) => void) => () => void
       getEditingStatus: () => Promise<EditingStatus>
-      startEditingSignIn: (turnOn: boolean) => Promise<KeyResult>
+      startEditingSignIn: () => Promise<KeyResult>
+      revokeEditing: () => Promise<KeyResult>
       finishEditingSignIn: (code: string) => Promise<KeyResult>
       setSettings: (settings: Partial<AppSettings>) => Promise<void>
       resetSettings: () => Promise<AppSettings>

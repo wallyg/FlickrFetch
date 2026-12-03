@@ -5,10 +5,11 @@ import { join } from 'node:path'
 import axios from 'axios'
 import { safeStorage, app } from 'electron'
 import { FLICKR_API_KEY, FLICKR_API_SECRET } from '../src/main/config'
-import { apiKey, apiSecret, credentials, credentialProblem, isBuiltInKey, saveOwnKey, clearOwnKey, usingOwnKey, ownKeyHint, forgetCredentialsCache } from '../src/main/credentials'
+import { apiKey, apiSecret, credentials, credentialProblem, isBuiltInKey, saveOwnKey, clearOwnKey, hasEditingKey, editCredentials, ownKeyHint, forgetCredentialsCache } from '../src/main/credentials'
 import { checkCredentials } from '../src/main/auth'
 
-// Your own Flickr key (#124): which key the app uses, how it is kept, how it is checked, and that nothing else reads the built-in one.
+// Your own Flickr key (#124, #318): which key does which job, how it is kept, how it is checked, and that nothing else reads the built-in one.
+// Viewing always uses the built-in key; a key of your own is used for editing only.
 
 const KEY = '0123456789abcdef0123456789abcdef'
 const SECRET = '0123456789abcdef'
@@ -25,9 +26,10 @@ function keychain(available: boolean): void {
 const keyFile = (): string => join(app.getPath('userData') as string, 'key.enc')
 const fresh = (): void => { clearOwnKey(); forgetCredentialsCache() }
 
-test('without a key of your own, the built-in key is used', () => {
+test('without a key of your own, viewing uses the built-in key and there is no editing key', () => {
   keychain(true); fresh()
-  assert.equal(usingOwnKey(), false)
+  assert.equal(hasEditingKey(), false)
+  assert.equal(editCredentials(), null)
   assert.equal(ownKeyHint(), null)
   assert.equal(apiKey(), FLICKR_API_KEY)
   assert.equal(apiSecret(), FLICKR_API_SECRET)
@@ -48,28 +50,30 @@ test('the key built into the app is recognized, with any capital letters, and no
   if (/^[0-9a-f]{32}$/i.test(FLICKR_API_KEY)) assert.match(credentialProblem(FLICKR_API_KEY, SECRET) ?? '', /already uses/)
 })
 
-test('your own key is used everywhere once saved, kept encrypted, and forgotten when you go back to the built-in one', () => {
+test('your own key is kept encrypted for editing only: viewing keeps the built-in key even after it is saved, and forgetting it removes the file', () => {
   keychain(true); fresh()
   saveOwnKey(KEY, SECRET)
-  assert.equal(usingOwnKey(), true)
-  assert.equal(apiKey(), KEY)
-  assert.equal(apiSecret(), SECRET)
+  assert.equal(hasEditingKey(), true)
+  assert.deepEqual(editCredentials(), { key: KEY, secret: SECRET })
+  assert.equal(apiKey(), FLICKR_API_KEY, 'viewing never uses it')
+  assert.equal(apiSecret(), FLICKR_API_SECRET)
+  assert.deepEqual(credentials(), { key: FLICKR_API_KEY, secret: FLICKR_API_SECRET })
   assert.equal(ownKeyHint(), KEY.slice(-4))
   const onDisk = readFileSync(keyFile(), 'utf-8')
   assert.ok(!onDisk.includes(KEY) && !onDisk.includes(SECRET), 'neither is written as plain text')
   forgetCredentialsCache()   // as after a restart: read from the file again
-  assert.deepEqual(credentials(), { key: KEY, secret: SECRET })
+  assert.deepEqual(editCredentials(), { key: KEY, secret: SECRET })
   clearOwnKey()
   assert.equal(existsSync(keyFile()), false)
-  assert.equal(usingOwnKey(), false)
+  assert.equal(hasEditingKey(), false)
   assert.equal(apiKey(), FLICKR_API_KEY)
 })
 
-test('where the keychain cannot be used, nothing is saved and the built-in key stays', () => {
+test('where the keychain cannot be used, nothing is saved and editing has no key', () => {
   keychain(false); fresh()
   assert.throws(() => saveOwnKey(KEY, SECRET), /not saved/)
   assert.equal(existsSync(keyFile()), false)
-  assert.equal(usingOwnKey(), false)
+  assert.equal(hasEditingKey(), false)
   assert.equal(apiKey(), FLICKR_API_KEY)
 })
 
@@ -78,11 +82,11 @@ test('a saved file that cannot be read or is not a key is ignored, not trusted',
   saveOwnKey(KEY, SECRET)
   storage.decryptString = () => { throw new Error('keychain locked') }
   forgetCredentialsCache()
-  assert.equal(usingOwnKey(), false)
+  assert.equal(hasEditingKey(), false)
   assert.equal(apiKey(), FLICKR_API_KEY)
   storage.decryptString = () => JSON.stringify({ key: 'nope', secret: 'nope' })
   forgetCredentialsCache()
-  assert.equal(usingOwnKey(), false)
+  assert.equal(hasEditingKey(), false)
   keychain(true); fresh()
 })
 
