@@ -2,15 +2,15 @@ import { ipcMain, clipboard } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { getDb } from './database'
 import { csvCell, saveCsvFile } from './csv'
-import { healthAll, healthIds, healthList, healthSet, photoFlagged, titleSpellingKnown } from './photoHealth'
-import { albumAll, albumFlagged, albumList, albumPhotoIds, albumSet } from './albumChecks'
+import { healthAll, healthIds, healthSet, photoFlagged, titleSpellingKnown } from './photoHealth'
+import { albumAll, albumFlagged, albumPhotoIds, albumSet } from './albumChecks'
 import { fitFlagged } from './albumFit'
 import { planCsvRows, planText } from './tagAudit'
-import { noteHealthFixes, observe, plannedKeys, setHealthLooker, type Found } from './fixRecord'
+import { markedKeys, noteHealthFixes, observe, plannedKeys, setHealthLooker, type Found } from './fixRecord'
 import { scanRunning } from './tagIndex'
 import { HEALTH_CONDITIONS, ALBUM_CONDITIONS } from '../shared/healthChecks'
 import { ruleById } from '../shared/cleanupRules'
-import { healthJob } from '../shared/planLine'
+import { healthJob, NOT_FLAGGED } from '../shared/planLine'
 import type { AlbumCondition, AlbumItem, HealthCondition, HealthPhoto, HealthPlan, HealthPlanGroup, HealthPlanItem, PlanItemsRequest, PlanReport } from '../shared/types'
 
 // The plan for the photo and album checks (#343), shown in one Plan box with the tag fixes, and the look for fixed findings that follows each scan (#344).
@@ -51,11 +51,17 @@ setHealthLooker(() => { lookForFixes() })
 
 const albumTitle = (id: string): string => (getDb()!.prepare('SELECT title FROM album WHERE id = ?').get(id) as { title: string } | undefined)?.title.trim() || '(no title)'
 
-const photoItem = (p: HealthPhoto): HealthPlanItem => ({ id: p.photoId, title: p.title.trim() || `(no title)${p.dateTaken ? ` taken ${p.dateTaken.slice(0, 10)}` : ''}`, thumbUrl: p.thumbUrl, flickrUrl: p.flickrUrl })
+const photoItem = (p: HealthPhoto): HealthPlanItem => ({ ...(p.unflagged ? { unflagged: true } : {}), id: p.photoId, title: p.title.trim() || `(no title)${p.dateTaken ? ` taken ${p.dateTaken.slice(0, 10)}` : ''}`, thumbUrl: p.thumbUrl, flickrUrl: p.flickrUrl })
 function albumItem(condition: AlbumCondition, a: AlbumItem): HealthPlanItem {
   const name = a.title.trim() || '(no title)'
   const title = condition === 'misfit' ? `${name} — in ${albumTitle(a.albumId)}` : condition === 'missing' ? `${name} — ${a.detail}` : name
-  return { id: a.id, title, thumbUrl: a.thumbUrl, flickrUrl: a.flickrUrl }
+  return { id: a.id, title, thumbUrl: a.thumbUrl, flickrUrl: a.flickrUrl, ...(a.unflagged ? { unflagged: true } : {}) }
+}
+
+// The first few of a group, those no longer flagged first so they are not hidden below the cut, and how many there are of those
+const shownOf = (items: HealthPlanItem[]): { items: HealthPlanItem[]; unflagged: number } => {
+  const gone = items.filter(i => i.unflagged)
+  return { items: [...gone, ...items.filter(i => !i.unflagged)].slice(0, SHOWN), unflagged: gone.length }
 }
 
 /** Your plan for photos and albums: one group per check, with the first few of its items. */
@@ -67,17 +73,17 @@ export function healthPlan(): HealthPlan {
   for (const condition of HEALTH_CONDITIONS) {
     const check = `photos:${condition}`
     if (!plannedKeys(db, check).length) continue
-    const page = healthList({ condition, status: 'plan', offset: 0, limit: SHOWN })
-    if (page.total) groups.push({ report: 'photos', condition, name: ruleById(check)?.name ?? condition, unit: 'photo', count: page.total, items: page.rows.map(photoItem), organizer: true })
+    const rows = healthAll({ condition, status: 'plan' })
+    if (rows.length) groups.push({ report: 'photos', condition, name: ruleById(check)?.name ?? condition, unit: 'photo', count: rows.length, ...shownOf(rows.map(photoItem)), organizer: true })
   }
   for (const condition of ALBUM_CONDITIONS) {
     const check = `albums:${condition}`
     if (!plannedKeys(db, check).length) continue
-    const page = albumList({ condition, status: 'plan', offset: 0, limit: SHOWN })
-    if (!page.total) continue
+    const rows = albumAll({ condition, status: 'plan' })
+    if (!rows.length) continue
     groups.push({
       report: 'albums', condition, name: ruleById(check)?.name ?? condition, unit: ALBUM_ONLY.includes(condition) || condition === 'missing' ? 'album' : 'photo',
-      count: page.total, items: page.rows.map(a => albumItem(condition, a)), organizer: condition === 'noAlbum' || condition === 'misfit'
+      count: rows.length, ...shownOf(rows.map(a => albumItem(condition, a))), organizer: condition === 'noAlbum' || condition === 'misfit'
     })
   }
   return { groups, total: groups.reduce((n, g) => n + g.count, 0) }
@@ -96,8 +102,12 @@ export function planItems(req: PlanItemsRequest): void {
   const db = getDb()
   if (!db) return
   if (req.status === 'plan') noteHealthFixes()
+  // Adding to the plan passes over anything marked fine, and removing from it touches only what is planned: a ticked photo's own Marked fine stays
+  const check = `${req.report}:${req.condition}`
+  const marked = new Set(markedKeys(db, check, req.status === 'plan' ? 'fine' : 'plan'))
+  const ids = req.ids.filter(id => marked.has(id) === (req.status === 'open'))
   db.transaction(() => {
-    for (const id of req.ids) {
+    for (const id of ids) {
       if (req.report === 'photos') healthSet({ photoId: id, condition: req.condition as HealthCondition, status: req.status })
       else albumSet({ id, condition: req.condition as AlbumCondition, status: req.status })
     }
@@ -109,14 +119,16 @@ export function removePlanGroup(report: PlanReport, condition: string): void {
   if (db) planItems({ report, condition, ids: plannedKeys(db, `${report}:${condition}`), status: 'open' })
 }
 
+const noted = (unflagged?: boolean): string => (unflagged ? ` (${NOT_FLAGGED.toLowerCase()})` : '')
+
 interface Line { report: PlanReport; check: string; title: string; job: string; url: string }
 function planLines(): Line[] {
   return healthPlan().groups.flatMap((g): Line[] => {
     const check = `${g.report}:${g.condition}`
-    if (g.report === 'photos') return healthAll({ condition: g.condition as HealthCondition, status: 'plan' }).map(p => ({ report: g.report, check, title: p.title, job: healthJob(check, p.title), url: p.flickrUrl }))
+    if (g.report === 'photos') return healthAll({ condition: g.condition as HealthCondition, status: 'plan' }).map(p => ({ report: g.report, check, title: p.title, job: healthJob(check, p.title) + noted(p.unflagged), url: p.flickrUrl }))
     return albumAll({ condition: g.condition as AlbumCondition, status: 'plan' }).map(a => ({
       report: g.report, check, title: a.title,
-      job: healthJob(check, a.title, g.condition === 'misfit' ? albumTitle(a.albumId) : '', a.count ?? 0), url: a.flickrUrl
+      job: healthJob(check, a.title, g.condition === 'misfit' ? albumTitle(a.albumId) : '', a.count ?? 0) + noted(a.unflagged), url: a.flickrUrl
     }))
   })
 }

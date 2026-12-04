@@ -5,7 +5,7 @@ import { TagBox } from '../ui/TagBox'
 import BatchEditButton from './BatchEditButton'
 import { headingDialog, primaryBtn, quietBtn, chipRemovable, tabMark } from '../ui/kit'
 import EditingSetup from './EditingSetup'
-import { addTypedTags, parseTypedEntry, photosWord, staysOnPhotos, finishLines, runFraction, stillToDo, replaceOnPhoto, respellTooBig, longRunNotice, isVeryLongRun } from '../../shared/tagEdit'
+import { addTypedTags, parseTypedEntry, photosWord, staysOnPhotos, finishLines, runFraction, stillToDo, replaceOnPhoto, respellTooBig, longRunNotice, isVeryLongRun, NOT_COUNTED } from '../../shared/tagEdit'
 import { sameTag } from '../../shared/tags'
 import type { EditingStatus, KeyStatus, LeftAlone, TagEditPreview, TagEditProgress } from '../../shared/types'
 
@@ -69,7 +69,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     if (fromAll.length === 0) { setCount(null); return }
     if (scope) { setCount(scope.tags.some(t => fromAll.some(f => sameTag(t, f))) ? 1 : 0); return }
     let alive = true
-    const timer = setTimeout(() => { void window.flickrAPI.previewTagEdit(fromAll, toAll, limit).then(p => { if (alive) setCount(p.photos) }).catch(() => { if (alive) setCount(null) }) }, 250)
+    const timer = setTimeout(() => { void window.flickrAPI.previewTagEdit(fromAll, toAll, limit).then(p => { if (alive) { setCount(p.needsCount ? null : p.photos); if (p.needsCount) setMessage(NOT_COUNTED) } }).catch(() => { if (alive) setCount(null) }) }, 250)
     return () => { alive = false; clearTimeout(timer) }
   }, [step, scope, limit, fromAll.join('\u0000'), toAll.join('\u0000')])
 
@@ -81,7 +81,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
       return
     }
     setBusy(true); setMessage('')
-    void window.flickrAPI.previewTagEdit(fromAll, toAll, limit).then(p => { setPreview(p); setStep('preview') }).catch(() => setMessage("Couldn't work out what would change. Nothing was changed.")).finally(() => setBusy(false))
+    void window.flickrAPI.previewTagEdit(fromAll, toAll, limit).then(p => { if (p.needsCount) { setMessage(NOT_COUNTED); return } setPreview(p); setStep('preview') }).catch(() => setMessage("Couldn't work out what would change. Nothing was changed.")).finally(() => setBusy(false))
   }
   const begin = (): void => {
     setBusy(true); setMessage('')

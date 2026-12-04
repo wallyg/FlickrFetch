@@ -3,6 +3,7 @@ import Icon from '../ui/Icon'
 import BatchEditButton from './BatchEditButton'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
 import TagMenu from './TagMenu'
+import { NotFlaggedPill } from './NotFlagged'
 import PhotoPeek from './PhotoPeek'
 import { forgetOverview } from './LibraryOverview'
 import { planLine, cutLong } from '../../shared/planLine'
@@ -107,7 +108,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
         <div style={styles.head}>
           <button style={styles.group} aria-expanded={isOpen} onClick={() => toggle(key)}>
             <span aria-hidden style={styles.chev}><Icon name={isOpen ? 'chevronDown' : 'chevronRight'} /></span>
-            <span style={styles.planText}>{g.name} · {n(g.count, g.unit)}</span>
+            <span style={styles.planText}>{g.name} · {n(g.count, g.unit)}{g.unflagged > 0 ? ` · ${g.unflagged.toLocaleString()} no longer flagged` : ''}</span>
           </button>
           {!g.organizer && removeButtons(g, key)}
         </div>
@@ -123,6 +124,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
               <div key={item.id} style={styles.kid}>
                 {item.thumbUrl ? <img src={item.thumbUrl} alt="" loading="lazy" style={styles.thumb} /> : <span style={styles.thumb} />}
                 <span style={styles.kidText} title={item.title}>{cutLong(item.title)}</span>
+                {item.unflagged && <NotFlaggedPill />}
                 {g.condition === 'missing' && <BatchEditButton inline key={item.id} style={styles.fixBtn} label="Open the photos in Flickr's organizer" getIds={() => window.flickrAPI.getAlbumFitPhotoIds(item.id)} />}
                 <button style={styles.link} onClick={() => window.flickrAPI.openExternal(item.flickrUrl)}>Open on Flickr <Icon name="external" /></button>
                 <button style={styles.link} aria-label={`Remove ${item.title} from plan`} onClick={() => void removeItem(g, item.id)}>Remove</button>
@@ -161,6 +163,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
                 </div>
                 <div style={styles.planActs}>
                   <span style={styles.planType} title="The kind of problem this came from">{ruleById(`tags:${p.category}`)?.name ?? p.category}</span>
+                  {p.unflagged && <NotFlaggedPill />}
                   {p.category === 'missing'
                     ? <BatchEditButton label={`Add "${cutLong(p.display, 30)}" in Flickr's organizer`} style={styles.primaryBtn} getIds={() => window.flickrAPI.getAuditPhotoIds(p.tag, 'missing')} />
                     : <>

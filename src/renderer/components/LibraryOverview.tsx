@@ -63,6 +63,7 @@ export default function LibraryOverview({ refreshKey, offCount, onGoTags, onGoPh
     })()
     return () => { cancelled = true }
   }, [refreshKey, attempt])
+  useEffect(() => window.flickrAPI.onSpellingChecked(() => { forgetOverview(); setAttempt(n => n + 1) }), [])   // a slow spell check finished
 
   // Save as PDF: the page is marked for printing (the print styles in index.html leave the dashboard alone on the page), then the main process asks where to save it
   const savePdf = async (): Promise<void> => {

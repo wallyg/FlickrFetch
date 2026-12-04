@@ -46,11 +46,13 @@ function stateTable(check: string): { table: string; key: string; condition: str
   return { table: 'album_health_state', key: 'album_id', condition }
 }
 
-/** The keys in your plan for one check. */
-export function plannedKeys(db: Database.Database, check: string): string[] {
+/** The keys carrying one of your marks for one check. */
+export function markedKeys(db: Database.Database, check: string, status: 'plan' | 'fine'): string[] {
   const s = stateTable(check)
-  try { return (db.prepare(`SELECT ${s.key} AS k FROM ${s.table} WHERE condition = ? AND status = 'plan'`).all(s.condition) as { k: string }[]).map(r => r.k) } catch { return [] }   // the table is made with the first mark
+  try { return (db.prepare(`SELECT ${s.key} AS k FROM ${s.table} WHERE condition = ? AND status = ?`).all(s.condition, status) as { k: string }[]).map(r => r.k) } catch { return [] }   // the table is made with the first mark
 }
+/** The keys in your plan for one check. */
+export const plannedKeys = (db: Database.Database, check: string): string[] => markedKeys(db, check, 'plan')
 
 const short = (s: string): string => (s.length > 300 ? `${s.slice(0, 299)}…` : s)
 const named = (title: string): string => title.trim() || '(no title)'
@@ -147,6 +149,8 @@ export function observe(db: Database.Database, found: Found[], now: number = Dat
     for (const { check, keys, suggested } of found) {
       const current = new Set(keys)
       const planned = new Set(plannedKeys(db, check))
+      const done = new Set<string>()      // planned, no longer found, and its own details changed (or it is gone): that is the fix
+      const kept = new Map<string, { label: string; facts: string }>()   // planned and no longer found, though nothing about it changed: it stays on your plan
       for (const was of earlier.all(check) as { key: string; label: string; facts: string; planned: number }[]) {
         const parked = was.planned === 1 || planned.has(was.key) ? 1 : 0
         const facts = JSON.parse(was.facts) as Facts
@@ -158,14 +162,24 @@ export function observe(db: Database.Database, found: Found[], now: number = Dat
           if (added) change = { before: `${count(ids.length, 'photo')} suggested`, after: `${added.toLocaleString('en-US')} of them added` }
         } else if (!current.has(was.key)) change = whatChanged(check, facts, look(check, was.key)?.facts ?? null)
         if (change) { insert.run(now, check, was.key, was.label, change.before, change.after, parked); logged++ }
+        if (planned.has(was.key) && !current.has(was.key)) { if (change) done.add(was.key); else kept.set(was.key, was) }
       }
-      // A planned item the check no longer finds is done: it drops off the plan
+      // A planned item leaves the plan only when it was fixed or is gone. A check can stop finding it for other reasons (a setting, a rule, a
+      // neighboring photo), and then it stays where you put it.
       const s = stateTable(check)
-      for (const key of planned) if (!current.has(key)) db.prepare(`DELETE FROM ${s.table} WHERE ${s.key} = ? AND condition = ? AND status = 'plan'`).run(key, s.condition)
+      for (const key of planned) {
+        if (!current.has(key) && (done.has(key) || !look(check, key))) db.prepare(`DELETE FROM ${s.table} WHERE ${s.key} = ? AND condition = ? AND status = 'plan'`).run(key, s.condition)
+      }
       forget.run(check)
       for (const key of current) {
         const l = look(check, key)
         if (l) keep.run(check, key, l.label, JSON.stringify(suggested ? { ids: suggested.get(key) ?? [] } : l.facts), planned.has(key) ? 1 : 0)
+      }
+      // Still on the plan though not found: keep watching it, so a fix made later is noticed
+      for (const key of planned) {
+        if (current.has(key) || done.has(key)) continue
+        const l = look(check, key)
+        if (l) keep.run(check, key, l.label, check === 'albums:missing' ? kept.get(key)?.facts ?? JSON.stringify({ ids: [] }) : JSON.stringify(l.facts), 1)
       }
     }
   })()

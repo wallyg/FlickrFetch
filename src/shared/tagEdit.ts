@@ -110,6 +110,9 @@ export function previewReplace(photoTags: Iterable<readonly string[]>, from: rea
   return { photos, willChange, alreadyHave: photos - willChange, ...(needsRespell ? { respell: true } : {}) }
 }
 
+/** Said when an edit limited to the oddly spelled photos cannot be limited, because some photo needs counting again. Nothing is widened to the whole tag. */
+export const NOT_COUNTED = 'The photos with this spelling need counting again. Close this, press Count odd spellings, then try again. Nothing was changed.'
+
 /** What a replace would do when it is limited to the photos counted with an odd spelling (#338): each of them changes, unless the one new tag is the only odd spelling there is. */
 export function previewTyped(photos: number, spellings: readonly string[], to: readonly string[]): TagEditPreview {
   const same = to.length === 1 && spellings.length === 1 && spellings[0].trim() === to[0].trim()

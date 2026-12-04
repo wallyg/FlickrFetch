@@ -104,8 +104,8 @@ export function albumSummary(): AlbumSummary {
 const month = (seconds: number | null): string => (seconds ? new Date(seconds * 1000).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : '')
 const plural = (n: number, one: string, many: string): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
 
-interface PhotoRow { photo_id: string; title: string; thumb_url: string; date_taken: string; status: string | null }
-interface AlbumRow { id: string; title: string; thumb_url: string; photo_count: number; date_create: number | null; same: number; status: string | null }
+interface PhotoRow { photo_id: string; title: string; thumb_url: string; date_taken: string; status: string | null; unflagged?: number }
+interface AlbumRow { id: string; title: string; thumb_url: string; photo_count: number; date_create: number | null; same: number; status: string | null; unflagged?: number }
 
 function query(q: AlbumExportQuery, limit: number, offset: number): AlbumListPage {
   if (q.condition === 'misfit' || q.condition === 'missing') return fitQuery(q, limit, offset)
@@ -117,19 +117,21 @@ function query(q: AlbumExportQuery, limit: number, offset: number): AlbumListPag
   // In plan lists what you parked, whether or not the check still finds it
   const found = (test: string): string => (q.status === 'plan' ? '1 = 1' : test)
   const sort = q.sort ?? 'newest'
+  const judged = (test: string): string => (q.status === 'plan' ? `, CASE WHEN ${test} THEN 0 ELSE 1 END AS unflagged` : '')
+  const mark = (n: number | undefined): { unflagged?: boolean } => (n ? { unflagged: true } : {})
 
   if (q.condition === NO_ALBUM) {
     const base = `FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${found(PHOTO_WHERE)} AND ${statusSql}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}`
     const params: string[] = [q.condition, ...(search ? [like] : [])]
     const total = (db.prepare(`SELECT COUNT(*) AS n ${base}`).get(...params) as { n: number }).n
-    const raw = db.prepare(`SELECT p.photo_id, p.title, p.thumb_url, p.date_taken, s.status ${base} ORDER BY ${PHOTO_ORDER[sort]} LIMIT ? OFFSET ?`).all(...params, limit, offset) as PhotoRow[]
+    const raw = db.prepare(`SELECT p.photo_id, p.title, p.thumb_url, p.date_taken, s.status${judged(PHOTO_WHERE)} ${base} ORDER BY ${PHOTO_ORDER[sort]} LIMIT ? OFFSET ?`).all(...params, limit, offset) as PhotoRow[]
     return {
       total,
       rows: raw.map((r): AlbumItem => ({
         id: r.photo_id, title: r.title, thumbUrl: r.thumb_url, isPhoto: true, why: '', albumId: '', albumUrl: '', kind: '', kindGuessed: false,
         detail: r.date_taken ? `Taken ${r.date_taken.slice(0, 10)}` : 'No date taken',
         flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/${r.photo_id}` : `https://www.flickr.com/photo.gne?id=${r.photo_id}`,
-        status: asStatus(r.status)
+        status: asStatus(r.status), ...mark(r.unflagged)
       }))
     }
   }
@@ -138,19 +140,19 @@ function query(q: AlbumExportQuery, limit: number, offset: number): AlbumListPag
   const params: string[] = [q.condition, ...(search ? [like] : [])]
   const total = (db.prepare(`SELECT COUNT(*) AS n ${base}`).get(...params) as { n: number }).n
   const raw = db.prepare(`SELECT a.id, a.title, a.thumb_url, a.photo_count, a.date_create,
-      (SELECT COUNT(*) FROM album b WHERE lower(trim(b.title)) = lower(trim(a.title))) AS same, s.status ${base} ORDER BY ${ALBUM_ORDER[sort]} LIMIT ? OFFSET ?`).all(...params, limit, offset) as AlbumRow[]
+      (SELECT COUNT(*) FROM album b WHERE lower(trim(b.title)) = lower(trim(a.title))) AS same, s.status${judged(ALBUM_WHERE[q.condition])} ${base} ORDER BY ${ALBUM_ORDER[sort]} LIMIT ? OFFSET ?`).all(...params, limit, offset) as AlbumRow[]
   return {
     total,
     rows: raw.map((r): AlbumItem => {
       const parts = [plural(r.photo_count, 'photo', 'photos')]
       if (r.date_create) parts.push(`created ${month(r.date_create)}`)
-      if (q.condition === 'noCollection') parts.push('not in a collection')
-      if (q.condition === 'noDesc') parts.push('no description')
-      if (q.condition === 'dupTitle') parts.push(`${r.same} albums share this title`)
+      if (q.condition === 'noCollection' && !r.unflagged) parts.push('not in a collection')
+      if (q.condition === 'noDesc' && !r.unflagged) parts.push('no description')
+      if (q.condition === 'dupTitle' && !r.unflagged) parts.push(`${r.same} albums share this title`)
       return {
         id: r.id, title: r.title || '(no title)', thumbUrl: r.thumb_url, isPhoto: false, detail: parts.join(' · '), why: '', albumId: '', albumUrl: '', kind: '', kindGuessed: false,
         flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/albums/${r.id}` : `https://www.flickr.com/photos/me/albums/${r.id}`,
-        status: asStatus(r.status), album: { id: r.id, title: r.title || '(no title)', photos: r.photo_count }
+        status: asStatus(r.status), ...mark(r.unflagged), album: { id: r.id, title: r.title || '(no title)', photos: r.photo_count }
       }
     })
   }

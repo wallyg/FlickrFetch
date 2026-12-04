@@ -243,6 +243,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const exitAlbumSelect = useCallback((): void => {
     setAlbumSelectMode(false); setAlbumSelectedIds(new Set()); setAlbumLastClickedId(null)
   }, [])
+  // Another album never inherits ticks from the last one, however it was reached (#351): the grid itself is also new for each album, so its filters are too
+  const openAlbumId = selectedAlbum?.id ?? null
+  useEffect(() => { exitAlbumSelect() }, [openAlbumId, exitAlbumSelect])
 
   const exitPhotostreamSelect = useCallback((): void => {
     setPhotostreamSelectMode(false); setPhotostreamSelectedIds(new Set()); setPhotostreamLastClickedId(null)
@@ -954,6 +957,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         {selectedAlbum && (
           <div style={view === 'album-detail' ? styles.tabPane : styles.tabPaneHidden}>
             <AlbumPhotoGrid
+              key={selectedAlbum.id}
               albumId={selectedAlbum.id}
               findActive={appMode === 'you' && view === 'album-detail'}
               onPhotoSelect={handleAlbumPhotoSelect}

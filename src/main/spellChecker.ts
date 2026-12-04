@@ -12,7 +12,9 @@ function run() {
   const languages = ['en', 'fr', 'es', 'it', 'de', 'nl', 'pt_BR', 'pt_PT'].filter(l => have.includes(l))
   if (!languages.includes('en')) throw new Error('no English spell checker')
   return words.map(w => {
-    const forms = [w, w.toLowerCase(), w[0].toUpperCase() + w.slice(1).toLowerCase()]
+    // The checker lets some words through just for being all capitals (MUESUM), so such a word is not asked about that way
+    const shouted = w.length > 1 && w === w.toUpperCase()
+    const forms = (shouted ? [] : [w]).concat(w.toLowerCase(), w[0].toUpperCase() + w.slice(1).toLowerCase())
     const known = languages.some(l => forms.some(f => checker.checkSpellingOfStringStartingAtLanguageWrapInSpellDocumentWithTagWordCount($(f), 0, $(l), false, 0, null).length == 0))
     return w + '\\t' + (known ? 'ok' : 'bad')
   }).join('\\n')

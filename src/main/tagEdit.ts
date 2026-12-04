@@ -6,7 +6,7 @@ import { ownerNsid } from './owner'
 import { getTagsForEdit, setPhotoTags } from './flickr'
 import { TagEditor, StopEdit, OTHERS_TAGS_NOTE, type EditStore, type EditRow, type EditFlickr } from './tagEditRun'
 import { cleanTag, editNames } from '../shared/tags'
-import { previewReplace, previewTyped, needsListUpdate, leftAloneTags, respellNeeded, respellTooBig } from '../shared/tagEdit'
+import { previewReplace, previewTyped, needsListUpdate, leftAloneTags, respellNeeded, respellTooBig, NOT_COUNTED } from '../shared/tagEdit'
 import { oddPhotoIds, oddSpellingsOf } from './tagAudit'
 import { startTagScan } from './tagIndex'
 import type { TagEditPreview, TagEditProgress, TagEditState, LeftAlone } from '../shared/types'
@@ -115,11 +115,10 @@ function needsRespell(from: string[], to: string[]): boolean {
 
 /** The photos an edit of an oddly typed tag is limited to (#338): the ones counted with that spelling. Null when the row has not been counted, or is gone. */
 function typedPhotos(oddTag: string | undefined): string[] | null { return oddTag ? oddPhotoIds(oddTag) : null }
-const NOT_COUNTED = 'The photos with this spelling need counting again. Close this, press Count odd spellings, then try again. Nothing was changed.'
 
 export function previewEdit(from: string[], to: string[], oddTag?: string): TagEditPreview {
   const typed = typedPhotos(oddTag)
-  if (oddTag && typed) return previewTyped(typed.length, oddSpellingsOf(oddTag), to)
+  if (oddTag) return typed ? previewTyped(typed.length, oddSpellingsOf(oddTag), to) : { photos: 0, willChange: 0, alreadyHave: 0, needsCount: true }
   return previewReplace(photosCarrying(from.flatMap(editNames)).values(), from, to, needsRespell(from, to))
 }
 

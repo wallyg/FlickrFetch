@@ -52,7 +52,7 @@ test('under Open, FlickrFetch comes first and the organizer last, whatever order
 
 test('every kind of Health Check row offers a way to look in FlickrFetch', () => {
   for (const f of ['HealthPanel', 'AlbumsPanel', 'AuditPanel', 'DuplicatesList']) assert.match(src(`src/renderer/components/${f}.tsx`), /inApp: true/, f)
-  assert.match(src('src/renderer/components/AlbumFitRows.tsx'), /places=\{\[\.\.\.here, /)
+  assert.match(src('src/renderer/components/AlbumFitRows.tsx'), /places=\{count === 0 \? here : \[\.\.\.here, albumPage\]\}/)
   assert.match(src('src/renderer/components/AuditPanel.tsx'), /<TagMenu where="health"/)   // other tag rows: In FlickrFetch is the tag menu's first line
   assert.match(src('src/renderer/components/CleanupPanel.tsx'), /<AlbumsPanel refreshKey=\{refreshKey\} onOpenAlbum=\{onOpenAlbum\}/)
 })

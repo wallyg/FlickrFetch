@@ -10,7 +10,9 @@ What changed in one line: a new check for garbled titles, a wider net for typos,
 
 **Round 4:** only section H is new: the same buttons on every list. Nothing in it writes to Flickr. Passed on 4 Dec.
 
-**Round 5:** only section I is new: misspelled titles. In I5 you change a title on Flickr yourself; FlickrFetch writes nothing in this section.
+**Round 5:** only section I is new: misspelled titles. In I5 you change a title on Flickr yourself; FlickrFetch writes nothing in this section. Passed on 4 Dec.
+
+**Round 6:** only section J is new: fixes from a code review. Nothing in it writes to Flickr.
 
 Mark each item you disagree with as a **defect** (it does not do what it says) or a **design change** (it does, and you want something else).
 
@@ -94,10 +96,27 @@ Every row reads: the place to fix it, **Add to plan**, **This one is fine**, **O
 
 ## Misspelled titles (Health Check, Photos)
 
-- [ ] I1 Under **Titles and descriptions** there is a new list, **Misspelled title**, about **340** photos. It is a Warning, so it sits with the Warnings, just above **No description**. The first count after opening the app takes a few seconds.
-- [ ] I2 Each row is marked **Spelling** and shows **Should read:**. Where the word is on more than one photo, the line says on how many.
-- [ ] I3 Read about 30 rows. How many are real mistakes? (My estimate: about 7 in 10. Examples of ones that are not: Ktown, Chief Ouray.)
-- [ ] I4 **This spelling is fine** on a word that is on several photos: they all leave **Open**. **Marked fine** lists them all, and **Undo** on one brings them all back.
-- [ ] I5 **Add to plan** on one row, retype that title on Flickr, then **Update**: it leaves the list and drops off **Plan**.
-- [ ] I6 **Tune checks**: **Misspelled title** can be switched off or made an Issue, like any check. The **Overview** counts it.
+- [x] I1 Under **Titles and descriptions** there is a new list, **Misspelled title**, about **340** photos. It is a Warning, so it sits with the Warnings, just above **No description**. The first count after opening the app takes a few seconds.
+- [x] I2 Each row is marked **Spelling** and shows **Should read:**. Where the word is on more than one photo, the line says on how many.
+- [x] I3 Read about 30 rows. How many are real mistakes? (My estimate: about 7 in 10. Examples of ones that are not: Ktown, Chief Ouray.)
+- [x] I4 **This spelling is fine** on a word that is on several photos: they all leave **Open**. **Marked fine** lists them all, and **Undo** on one brings them all back.
+- [x] I5 **Add to plan** on one row, retype that title on Flickr, then **Update**: it leaves the list and drops off **Plan**.
+- [x] I6 **Tune checks**: **Misspelled title** can be switched off or made an Issue, like any check. The **Overview** counts it.
+
+## Fixes from the code review
+
+- [x] J1 **Photos**, **Misspelled title**: about **353** photos in all. **Asbhury** is new (a slip copied through a numbered series), and **FBAIR** is new (capital words are checked properly now; mark it fine if it is a name).
+- [x] J2 Add a photo to your plan from **Too many tags**. In **Tune checks**, raise that check's limit so the photo is no longer flagged, press **Update**: it is **still** in your plan. Put the limit back and remove it.
+- [x] J3 **Possible duplicates**: tick a few photos, **Add to plan**, then **Remove from plan**: nothing you had marked fine changes.
+- [x] J4 **Health Check** counts appear promptly after opening the app.
+- [x] J5 **Plan**, **Save as spreadsheet**: the **Type** column names each check in words, tags included.
+- [x] J6 **Photos**, **Too many tags**: each row says how many tags the photo carries, beside the date taken. Check your tag limit in **Tune checks** is where you want it.
+- [x] J7 Open an album, press **Select photos** and tick some. Without going back, click the **Health Check** tab and open a different album from there: it opens with nothing selected and no filters.
+- [x] J8 Repeat J2: the planned photo stays, now labeled **No longer flagged** on its **In plan** row and in the **Plan** box, where the group line says how many. Put the limit back: the label goes. **Remove from plan** works either way.
+
+## Duplicate sizes (Health Check, Photos, Possible duplicates)
+
+- [x] K1 Each card shows the **whole picture** (not a square cut) and its size in pixels. A group says **Same size** or **Different sizes**; where they differ, one card is marked **Largest**.
+- [x] K2 Scroll to the bottom and press **Show more**: the new cards fill in their sizes after a moment. Leave the list and come back: sizes show at once.
+- [x] K3 Press **Not duplicates** on a group of crops: the quick reasons include **A cropped or resized version**.
 

@@ -6,6 +6,9 @@ import type { BrowserWindow } from 'electron'
 import type Database from 'better-sqlite3'
 import { getDb } from './database'
 import { ownerNsid } from './owner'
+import { loadToken } from './auth'
+import { getPhotoSizes } from './flickr'
+import { pixelSizes } from './photoSizes'
 import { csvCell, saveCsvFile } from './csv'
 import { PHOTO_META_DDL, addPhotoMetaColumns } from './tagIndex'
 import { foldAccents } from '../shared/tags'
@@ -87,7 +90,7 @@ function catalogSaved(db: Database.Database): boolean {
 const dupReal = (): string => `length(p.date_taken) >= 19 AND substr(p.date_taken, 12, 8) <> '00:00:00' AND p.date_upload IS NOT NULL${scopeSql('duplicates', scopeNow(), true)}`
 const dupGroupsSql = (): string => `(SELECT p.date_taken FROM photo_meta p WHERE ${dupReal()} GROUP BY p.date_taken HAVING COUNT(*) > 1 AND MAX(p.date_upload) - MIN(p.date_upload) >= ${dupGapSeconds()})`
 
-interface DupRow { taken: string; n: number; gap: number; fine: number; plan: number }
+interface DupRow { taken: string; n: number; gap: number; fine: number; plan: number; photos?: string[] }   // photos: planned ones the check no longer groups
 function dupGroupRows(db: Database.Database, search: string): DupRow[] {
   const pattern = search ? `%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%` : null
   const sql = `SELECT p.date_taken AS taken, COUNT(*) AS n, MAX(p.date_upload) - MIN(p.date_upload) AS gap,
@@ -95,6 +98,17 @@ function dupGroupRows(db: Database.Database, search: string): DupRow[] {
     FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = 'duplicates'
     WHERE ${dupReal()} GROUP BY p.date_taken HAVING COUNT(*) > 1 AND gap >= ${dupGapSeconds()}${pattern ? ' AND hit = 1' : ''}`
   return (pattern ? db.prepare(sql).all(pattern) : db.prepare(sql).all()) as DupRow[]
+}
+
+/** Planned photos that are in no group the check finds now, by date taken. */
+function ungroupedPlanned(db: Database.Database, search: string): DupRow[] {
+  const pattern = search ? `%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%` : null
+  const rows = db.prepare(`SELECT p.photo_id AS id, p.date_taken AS taken FROM photo_health_state s JOIN photo_meta p ON p.photo_id = s.photo_id
+    WHERE s.condition = 'duplicates' AND s.status = 'plan' AND NOT COALESCE((${dupReal()}) AND p.date_taken IN ${dupGroupsSql()}, 0)${pattern ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}`)
+    .all(...(pattern ? [pattern] : [])) as { id: string; taken: string }[]
+  const by = new Map<string, string[]>()
+  for (const r of rows) by.set(r.taken, [...(by.get(r.taken) ?? []), r.id])
+  return [...by].map(([taken, ids]) => ({ taken, n: ids.length, gap: 0, fine: 0, plan: ids.length, photos: ids }))
 }
 
 export function duplicateStats(): DuplicateStats {
@@ -106,17 +120,22 @@ export function duplicateGroups(q: DuplicateQuery): DuplicatePage {
   const db = healthDb()
   // A group is in one list: Marked fine when every photo is, else In plan when any photo is, else Open
   const listOf = (r: DupRow): string => (r.fine === r.n ? 'fine' : r.plan > 0 ? 'plan' : 'open')
-  const rows = dupGroupRows(db, (q.search ?? '').trim()).filter(r => listOf(r) === q.status)
+  const search = (q.search ?? '').trim()
+  const rows: DupRow[] = dupGroupRows(db, search).filter(r => listOf(r) === q.status)
+  if (q.status === 'plan') rows.push(...ungroupedPlanned(db, search))
   const sort = q.sort ?? 'gap'
   rows.sort(sort === 'oldest' ? (a, b) => (a.taken < b.taken ? -1 : 1) : sort === 'newest' ? (a, b) => (a.taken < b.taken ? 1 : -1) : (a, b) => b.gap - a.gap || (a.taken < b.taken ? 1 : -1))
   const page = rows.slice(Math.max(q.offset, 0), Math.max(q.offset, 0) + Math.min(Math.max(q.limit, 1), 100))
   const out: DuplicateGroup[] = []
+  const grouped = page.filter(r => !r.photos)
   if (page.length) {
-    const marks = page.map(() => '?').join(',')
+    const marks = grouped.map(() => '?').join(',')
+    const loose = page.flatMap(r => r.photos ?? [])
+    const wanted = [grouped.length ? `(${dupReal()} AND p.date_taken IN (${marks}))` : '', loose.length ? `p.photo_id IN (${loose.map(() => '?').join(',')})` : ''].filter(Boolean).join(' OR ')
     const photos = db.prepare(`SELECT p.photo_id, p.title, p.thumb_url, p.date_taken, p.date_upload, p.privacy, s.status,
         (SELECT COUNT(*) FROM tag_photo t WHERE t.photo_id = p.photo_id) AS tags
       FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = 'duplicates'
-      WHERE ${dupReal()} AND p.date_taken IN (${marks}) ORDER BY p.date_taken, p.date_upload, p.photo_id`).all(...page.map(r => r.taken)) as { photo_id: string; title: string; thumb_url: string; date_taken: string; date_upload: number; privacy: number; status: string | null; tags: number }[]
+      WHERE ${wanted} ORDER BY p.date_taken, p.date_upload, p.photo_id`).all(...grouped.map(r => r.taken), ...loose) as { photo_id: string; title: string; thumb_url: string; date_taken: string; date_upload: number; privacy: number; status: string | null; tags: number }[]
     // How many albums each photo is in (null until the album list has been read)
     const albumCount = new Map<string, number>()
     let albumsKnown = true
@@ -129,16 +148,17 @@ export function duplicateGroups(q: DuplicateQuery): DuplicatePage {
     const owner = ownerNsid()
     const byTaken = new Map<string, DuplicatePhoto[]>()
     for (const p of photos) {
-      const list = byTaken.get(p.date_taken) ?? []
+      const key = loose.includes(p.photo_id) ? `loose|${p.date_taken}` : p.date_taken
+      const list = byTaken.get(key) ?? []
       list.push({
         photoId: p.photo_id, title: p.title, thumbUrl: p.thumb_url, uploadedAt: p.date_upload, tags: p.tags,
         albums: albumsKnown ? (albumCount.get(p.photo_id) ?? 0) : null, privacy: p.privacy,
         flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/${p.photo_id}` : `https://www.flickr.com/photo.gne?id=${p.photo_id}`,
         status: asStatus(p.status)
       })
-      byTaken.set(p.date_taken, list)
+      byTaken.set(key, list)
     }
-    for (const r of page) out.push({ taken: r.taken, gapSeconds: r.gap, photos: byTaken.get(r.taken) ?? [] })
+    for (const r of page) out.push({ taken: r.taken, gapSeconds: r.gap, photos: byTaken.get(r.photos ? `loose|${r.taken}` : r.taken) ?? [], ...(r.photos ? { unflagged: true } : {}) })
   }
   return { groups: out, total: rows.length, photos: rows.reduce((n, r) => n + r.n, 0) }
 }
@@ -228,11 +248,22 @@ export function photoFlagged(condition: HealthCondition): string[] {
 /** Whether Misspelled title is the whole list: false while words are still to be put to the Mac's spell checker. */
 export const titleSpellingKnown = (): boolean => spellingKnown(healthDb())
 
-/** Puts any new title words to the spell checker before the counts are read, unless the check is off. */
+/** Puts any new title words to the spell checker, unless the check is off. */
 export async function titleSpellingReady(): Promise<void> {
   if (ruleState(loadSettings().cleanupRules, 'photos:titleSpelling') === 'off') return
   const db = healthDb()
   if (hasData(db)) await askAboutTitles(db)
+}
+
+const SPELLING_WAIT_MS = 2500   // usually about a second
+
+/** Waits a moment for the spell checker, so counts come whole. If it takes longer, the counts are given without it and `late` is called when it is done: nothing else waits on it. */
+export async function spellingSoon(late: () => void, waitMs: number = SPELLING_WAIT_MS): Promise<void> {
+  const asked = titleSpellingReady().catch(err => { console.error('Failed to check title spelling:', err) })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const slow = await Promise.race([asked.then(() => false), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), waitMs) })])
+  clearTimeout(timer)
+  if (slow) void asked.then(late)
 }
 
 function hasData(db: Database.Database): boolean {
@@ -269,10 +300,11 @@ export function healthSummary(): HealthSummary {
     const plan = (db.prepare("SELECT COUNT(*) AS n FROM photo_health_state s JOIN photo_meta p ON p.photo_id = s.photo_id WHERE s.condition = ? AND s.status = 'plan'").get(condition) as { n: number }).n
     return { condition, open: count('s.status IS NULL'), fine: count("s.status = 'fine'"), plan }
   })
-  return { hasData: true, photos, rows, ...(spellingFailed(db) ? { spelling: 'unavailable' as const } : {}) }
+  const spelling = spellingFailed(db) ? 'unavailable' as const : !spellingKnown(db) && ruleState(loadSettings().cleanupRules, 'photos:titleSpelling') !== 'off' ? 'checking' as const : undefined
+  return { hasData: true, photos, rows, ...(spelling ? { spelling } : {}) }
 }
 
-interface Row { photo_id: string; title: string; thumb_url: string; date_taken: string; latitude: number | null; longitude: number | null; status: string | null }
+interface Row { photo_id: string; title: string; thumb_url: string; date_taken: string; latitude: number | null; longitude: number | null; status: string | null; tags?: number; unflagged?: number }
 
 // Empty titles go last when sorting by title
 const HEALTH_ORDER: Record<HealthSort, string> = {
@@ -299,7 +331,11 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
   const db = healthDb()
   const { base, params } = listBase(db, q)
   const total = (db.prepare(`SELECT COUNT(*) AS n ${base}`).get(...params) as { n: number }).n
-  const raw = db.prepare(`SELECT p.photo_id, p.title, p.thumb_url, p.date_taken, p.latitude, p.longitude, s.status ${base} ORDER BY ${HEALTH_ORDER[q.sort ?? 'newest']} LIMIT ? OFFSET ?`)
+  const tagCount = q.condition === 'tagsMany' ? ', (SELECT COUNT(*) FROM tag_photo tp WHERE tp.photo_id = p.photo_id) AS tags' : ''
+  // In plan: which of these the check would not list now. Misspelled title is only judged once every word has been asked about.
+  const judge = q.status === 'plan' && (q.condition !== 'titleSpelling' || spellingKnown(db))
+  const unflagged = judge ? `, CASE WHEN ${whereFor(db, q.condition)} THEN 0 ELSE 1 END AS unflagged` : ''
+  const raw = db.prepare(`SELECT p.photo_id, p.title, p.thumb_url, p.date_taken, p.latitude, p.longitude, s.status${tagCount}${unflagged} ${base} ORDER BY ${HEALTH_ORDER[q.sort ?? 'newest']} LIMIT ? OFFSET ?`)
     .all(...params, limit, offset) as Row[]
   const owner = ownerNsid()
   const kind = ruleById(`photos:${q.condition}`)?.kind ?? ''
@@ -325,6 +361,8 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
       title: r.title,
       thumbUrl: r.thumb_url,
       dateTaken: r.date_taken,
+      ...(r.tags === undefined ? {} : { tags: r.tags }),
+      ...(r.unflagged ? { unflagged: true } : {}),
       kind: spelling ? 'Spelling' : garbled ? garbled.kind : q.condition === 'title' ? (r.title.trim() === '' ? 'No title' : 'Camera-file title') : kind,
       flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/${r.photo_id}` : `https://www.flickr.com/photo.gne?id=${r.photo_id}`,
       status: asStatus(r.status)
@@ -425,17 +463,23 @@ export function healthOverview(): HealthOverview {
 }
 
 export function healthCsvRows(q: HealthExportQuery): string[][] {
-  return queryRows(q, 1_000_000, 0).rows.map(r => [csvCell(r.title || '(no title)'), r.dateTaken, csvCell((q.condition === 'titleSpelling' ? r.hint : r.kind) || ''), csvCell(r.flickrUrl)])
+  return queryRows(q, 1_000_000, 0).rows.map(r => [csvCell(r.title || '(no title)'), r.dateTaken, csvCell((q.condition === 'titleSpelling' ? r.hint : r.tags === undefined ? r.kind : `${r.tags} tags`) || ''), csvCell(r.flickrUrl)])
 }
 
 export function registerHealthIpc(getWindow: () => BrowserWindow | null): void {
-  ipcMain.handle('health:summary', async () => { await titleSpellingReady(); noteHealthFixes(); return healthSummary() })
+  const soon = (): Promise<void> => spellingSoon(() => getWindow()?.webContents.send('health:spelling'))
+  ipcMain.handle('health:summary', async () => { await soon(); noteHealthFixes(); return healthSummary() })
   ipcMain.handle('health:hintStats', () => hintStats(healthDb()))
   ipcMain.handle('health:duplicates', (_event, q: DuplicateQuery) => duplicateGroups(q))
   ipcMain.handle('health:duplicateStats', () => duplicateStats())
-  ipcMain.handle('health:overview', async () => { await titleSpellingReady(); return healthOverview() })
+  ipcMain.handle('health:photoSizes', (_event, ids: string[]) => {
+    const token = loadToken()
+    return pixelSizes(healthDb(), ids.slice(0, 200), token ? id => getPhotoSizes(id, token) : null)
+  })
+  ipcMain.handle('health:overview', async () => { await soon(); return healthOverview() })
+  // Sending the whole list somewhere (the organizer, a spreadsheet) does wait: it should not go out half made
   const waitFor = async (q: { condition: string }): Promise<void> => { if (q.condition === 'titleSpelling') await titleSpellingReady() }
-  ipcMain.handle('health:list', async (_event, q: HealthListQuery) => { await waitFor(q); return healthList(q) })
+  ipcMain.handle('health:list', async (_event, q: HealthListQuery) => { if (q.condition === 'titleSpelling') await soon(); return healthList(q) })
   ipcMain.handle('health:ids', async (_event, q: HealthExportQuery) => { await waitFor(q); return healthIds(q) })
   ipcMain.handle('health:set', (_event, req: HealthSetRequest) => healthSet(req))
   ipcMain.handle('health:saveCsv', async (_event, q: HealthExportQuery) => (await waitFor(q),

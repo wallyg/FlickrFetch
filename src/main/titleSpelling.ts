@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { clearFineReason } from './fineReasons'
 import { askSpellChecker } from './spellChecker'
 import { respelled, suspectWords, titleWords, wordKey, type Suspect } from '../shared/titleSpelling'
 
@@ -102,11 +103,13 @@ export function spellingFix(db: Database.Database, title: string): TitleSpelling
 const acceptedWords = (db: Database.Database): Set<string> => new Set((db.prepare('SELECT word FROM title_spelling_ok').all() as { word: string }[]).map(r => r.word))
 
 // A photo is Marked fine exactly when every flagged word in its title is an accepted spelling. This puts the marks in line, new photos included.
-function syncAccepted(db: Database.Database, s: State): void {
-  if (s.titles.size === 0) return
+// Returns the photos that lost the mark.
+function syncAccepted(db: Database.Database, s: State): string[] {
+  const lost: string[] = []
+  if (s.titles.size === 0) return lost
   const accepted = acceptedWords(db)
   const fineNow = new Set((db.prepare("SELECT photo_id AS id FROM photo_health_state WHERE condition = 'titleSpelling' AND status = 'fine'").all() as { id: string }[]).map(r => r.id))
-  if (accepted.size === 0 && fineNow.size === 0) return
+  if (accepted.size === 0 && fineNow.size === 0) return lost
   const mark = db.prepare(`INSERT INTO photo_health_state (photo_id, condition, status, updated_at) VALUES (?, 'titleSpelling', 'fine', ?)
     ON CONFLICT(photo_id, condition) DO UPDATE SET status = 'fine', updated_at = excluded.updated_at`)
   const unmark = db.prepare("DELETE FROM photo_health_state WHERE photo_id = ? AND condition = 'titleSpelling' AND status = 'fine'")
@@ -117,9 +120,10 @@ function syncAccepted(db: Database.Database, s: State): void {
       const keys = titleWords(title).map(wordKey).filter(k => s.flagged.has(k))
       const fine = keys.length > 0 && keys.every(k => accepted.has(k))
       if (fine && !fineNow.has(id)) mark.run(id, Date.now())
-      else if (!fine && fineNow.has(id)) unmark.run(id)
+      else if (!fine && fineNow.has(id)) { unmark.run(id); lost.push(id) }
     }
   })()
+  return lost
 }
 
 /** Accepts (or takes back) the spellings flagged in one photo's title, everywhere they appear. */
@@ -131,5 +135,7 @@ export function acceptSpelling(db: Database.Database, photoId: string, accept: b
   const add = db.prepare('INSERT OR REPLACE INTO title_spelling_ok (word, at) VALUES (?, ?)')
   const drop = db.prepare('DELETE FROM title_spelling_ok WHERE word = ?')
   db.transaction(() => { for (const w of fix.words) if (accept) add.run(w.key, Date.now()); else drop.run(w.key) })()
-  syncAccepted(db, s)
+  const lost = syncAccepted(db, s)
+  // Taking a spelling back also takes back the reason you gave, whichever photo you gave it on
+  if (!accept) for (const id of lost) clearFineReason('photos:titleSpelling', id)
 }

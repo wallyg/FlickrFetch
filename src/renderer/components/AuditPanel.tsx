@@ -17,6 +17,7 @@ import { quietBtn, primaryBtn, selectedOn, filterInput, fieldBox, selectBox, lin
 import EditTagCard, { type EditTagStart } from './EditTagCard'
 import TagMenu from './TagMenu'
 import RowActions from './RowActions'
+import NotFlagged from './NotFlagged'
 import { useTagPeek } from './useTagPeek'
 import PhotoStrip from './PhotoStrip'
 import PhotoPeek from './PhotoPeek'
@@ -134,18 +135,18 @@ function MissingRow({ f, onChange, onShow }: { f: AuditFinding; onChange: (f: Au
       <div style={faded(f.status)}>
       <div style={styles.l1}>
         <span style={styles.tagName}>{f.display}</span>
-        {CONF_VARIES.includes('missing') && <span title={confHint('missing', f.confidence)} style={{ ...styles.pill, ...(f.confidence === 'high' ? styles.confVery : f.confidence === 'low' ? styles.pillLow : styles.confPossible) }}>{confLabel('missing', f.confidence)}</span>}
-        <span style={styles.count}>{f.count.toLocaleString()} photo{f.count === 1 ? '' : 's'} may need it</span>
+        {!f.unflagged && CONF_VARIES.includes('missing') && <span title={confHint('missing', f.confidence)} style={{ ...styles.pill, ...(f.confidence === 'high' ? styles.confVery : f.confidence === 'low' ? styles.pillLow : styles.confPossible) }}>{confLabel('missing', f.confidence)}</span>}
+        {!f.unflagged && <span style={styles.count}>{f.count.toLocaleString()} photo{f.count === 1 ? '' : 's'} may need it</span>}
       </div>
-      <div style={styles.ev}><HoverNote text={why} block={false}>Why these photos?</HoverNote></div>
+      {f.unflagged ? <NotFlagged /> : <div style={styles.ev}><HoverNote text={why} block={false}>Why these photos?</HoverNote></div>}
       {open && (!photos ? <div style={{ ...styles.muted, marginTop: 8 }}>Loading photos…</div> : <PhotoStrip photos={photos} ticked={ticked} onToggle={toggle} />)}
       </div>
       <div style={styles.actions}>
         <RowActions status={f.status} onStatus={next => onChange(f, next)}
           planTitle="Park it on your plan until you have added the tag. It drops off the plan by itself after an Update once no photo needs it."
-          lead={<button style={styles.secondaryBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</button>}
+          lead={f.unflagged ? undefined : <button style={styles.secondaryBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</button>}
           noFix={picking && ticked.size === 0 ? (photos && photos.length === 0 ? 'Couldn\'t load the photos.' : 'Tick a photo to add the tag in Flickr\'s organizer') : undefined}
-          fix={{
+          fix={f.unflagged ? undefined : {
             line: f.count === 1 ? "The photo in Flickr's organizer" : `The ${f.count.toLocaleString()} photos in Flickr's organizer`,
             button: picking ? `Add "${f.display}" to ${ticked.size.toLocaleString()} in Flickr's organizer` : `Add "${f.display}" in Flickr's organizer`,
             key: `${f.tag}|${picking ? ticked.size : 'all'}`,
@@ -364,7 +365,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                     <div style={faded(f.status)}>
                     <div style={styles.l1}>
                       <span style={styles.tagName}>{category === 'glued' ? <GluedName text={f.display} /> : f.display}</span>
-                      {CONF_VARIES.includes(category) && <span title={confHint(category, f.confidence)} style={{ ...styles.pill, ...(f.confidence === 'high' ? styles.confVery : f.confidence === 'low' ? styles.pillLow : styles.confPossible) }}>{confLabel(category, f.confidence)}</span>}
+                      {!f.unflagged && CONF_VARIES.includes(category) && <span title={confHint(category, f.confidence)} style={{ ...styles.pill, ...(f.confidence === 'high' ? styles.confVery : f.confidence === 'low' ? styles.pillLow : styles.confPossible) }}>{confLabel(category, f.confidence)}</span>}
                       {category === 'junk' && <span style={styles.reasonLabel}>{f.evidence}</span>}
                       <span style={f.odd ? styles.countLong : styles.count}>{f.odd ? oddCountLabel(f.odd) : `${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</span>
                     </div>
@@ -379,7 +380,8 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                       />
                       {category === 'plural' && <span style={styles.muted}>{f.evidence}</span>}
                     </div>
-                    {SHOWS_EVIDENCE.includes(category) && <div style={styles.ev}>{f.evidence}{f.spellings.length > 1 && category === 'spelling' ? ` · ${f.spellings.join(' · ')}` : ''}</div>}
+                    {f.unflagged && <NotFlagged />}
+                    {SHOWS_EVIDENCE.includes(category) && !f.unflagged && <div style={styles.ev}>{f.evidence}{f.spellings.length > 1 && category === 'spelling' ? ` · ${f.spellings.join(' · ')}` : ''}</div>}
                     </div>
                     <div style={styles.actions}>
                       <RowActions status={f.status} onStatus={next => void change(f, next)}

@@ -3,11 +3,12 @@ import { titleProblem } from './garbled'
 
 // Which words in photo titles look like typos (#347). No dictionary decides this on its own: a dictionary does not know places or names, and
 // rejects thousands of good words. A word is suspected only when your own titles say so:
-//   it is in one or two titles, and is one letter off a word that is in at least 25 times as many.
+//   it is in one or two titles (or in a short numbered series, which counts as one), and is one letter off a word that is in at least 25 times as many.
 // The Mac's spell checker then has the last word (src/main/spellChecker.ts): a suspected word it knows, in any of several languages, is let be.
 
 export const COMMON_TITLES = 20   // a word others can be a typo of is in at least this many different titles
 export const RARE_TITLES = 2      // a typo is in at most this many
+export const SERIES_TITLES = 8    // or in a numbered series up to this long; a word in a longer one is a name you meant
 export const TIMES_AS_COMMON = 25
 const SHORTEST_TYPO = 5
 const SHORTEST_COMMON = 4
@@ -44,15 +45,22 @@ export function oneEdit(a: string, b: string): boolean {
 
 const stem = (w: string): string => w.replace(/'?s+$/, '')
 
+// "Phialdelphia 1", "Phialdelphia 2" ... are one title copied with its number changed, so one slip, not many uses of a word
+const series = (title: string): string => title.toLowerCase().replace(/[^\p{L}\p{M}]+/gu, ' ').trim()
+
 /** The suspected typos in a set of titles. Each title counts once, however many photos carry it. */
 export function suspectWords(titles: Iterable<string>): Suspect[] {
   const seen = new Map<string, number>()
   const typed = new Map<string, Map<string, number>>()
+  const apart = new Map<string, Set<string>>()   // by word: the series it is in
   for (const title of new Set(titles)) {
     const inTitle = new Map<string, string>()
     for (const w of titleWords(title)) inTitle.set(wordKey(w), w.normalize('NFC'))
     for (const [key, w] of inTitle) {
       seen.set(key, (seen.get(key) ?? 0) + 1)
+      const own = apart.get(key) ?? new Set<string>()
+      if (own.size <= RARE_TITLES) own.add(series(title))
+      apart.set(key, own)
       const forms = typed.get(key) ?? new Map<string, number>()
       forms.set(w, (forms.get(w) ?? 0) + 1)
       typed.set(key, forms)
@@ -66,7 +74,9 @@ export function suspectWords(titles: Iterable<string>): Suspect[] {
     for (const part of new Set([key, ...deletes(key)])) { const list = near.get(part); if (list) list.push(key); else near.set(part, [key]) }
   }
   const out: Suspect[] = []
-  for (const [key, n] of seen) {
+  for (const [key, titlesWith] of seen) {
+    // How many times you really wrote it: its titles, or for a short numbered series the series
+    const n = titlesWith <= RARE_TITLES ? titlesWith : titlesWith <= SERIES_TITLES ? apart.get(key)!.size : titlesWith
     if (n > RARE_TITLES || key.length < SHORTEST_TYPO || !/^[a-z']+$/.test(key)) continue
     let best = ''
     for (const part of new Set([key, ...deletes(key)])) {

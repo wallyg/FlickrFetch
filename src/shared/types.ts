@@ -363,6 +363,7 @@ export interface AuditFinding {
   flickrUrl: string       // this tag's page on your Flickr account (a handy place to fix it by hand)
   clues?: AuditClue[]     // Photos missing a tag: how many of the photos each clue points to
   odd?: AuditOdd          // Odd characters, where the tag is also typed normally
+  unflagged?: boolean     // in your plan, though the check no longer flags it
 }
 // Flickr counts a tag typed oddly ("MoMA:") and normally ("MoMA") as one, so the odd photos are counted by reading each one (#338). `found` photos are
 // known to carry an odd spelling and `unread` are still to be read; once none are, the row's count is `found`, else it is the whole tag's (`tagCount`).
@@ -406,6 +407,7 @@ export interface AuditPlanRow {
   flickrUrl: string
   line: string            // "Replace "Kantō" with Kantō, Kanto (1,133 photos)"
   odd?: AuditOdd
+  unflagged?: boolean     // the check no longer flags it
 }
 
 // ── Metadata health (photos with missing or weak metadata) ───────────────────
@@ -417,7 +419,7 @@ export type HealthCondition =
   | 'tagsMany'                                                                 // too many tags
 
 export interface HealthSummaryRow { condition: HealthCondition; open: number; fine: number; plan: number }   // plan: parked on your plan (#343), not counted in open
-export interface HealthSummary { hasData: boolean; photos: number; rows: HealthSummaryRow[]; spelling?: 'unavailable' }   // spelling: the Mac's spell checker could not be asked, so Misspelled title is not complete
+export interface HealthSummary { hasData: boolean; photos: number; rows: HealthSummaryRow[]; spelling?: 'unavailable' | 'checking' }   // spelling: why Misspelled title is not complete yet (the Mac's spell checker could not be asked, or has not answered)
 
 export type HealthSort = 'newest' | 'oldest' | 'title' | 'titleDesc'   // by date taken, or by title
 export interface HealthListQuery {
@@ -438,6 +440,8 @@ export interface HealthPhoto {
   thumbUrl: string
   dateTaken: string
   kind: string          // for titles: 'No title' or 'Camera-file title'
+  tags?: number         // Too many tags only: how many this photo carries, so the limit can be judged
+  unflagged?: boolean   // in your plan, though the check no longer flags it
   flickrUrl: string
   status: PlanStatus
   hint?: string         // a suggestion worked out from the photos taken beside it (a location, a title start), with why
@@ -454,7 +458,7 @@ export interface DuplicatePhoto {
   privacy: number           // 0 public, 1 friends, 2 family, 3 friends and family, 4 private
   flickrUrl: string; status: PlanStatus
 }
-export interface DuplicateGroup { taken: string; gapSeconds: number; photos: DuplicatePhoto[] }
+export interface DuplicateGroup { taken: string; gapSeconds: number; photos: DuplicatePhoto[]; unflagged?: boolean }   // unflagged: planned photos the check no longer groups
 export type DuplicateSort = 'gap' | 'newest' | 'oldest'
 export interface DuplicateQuery { status: PlanStatus; search?: string; sort?: DuplicateSort; offset: number; limit: number }
 export interface DuplicatePage { groups: DuplicateGroup[]; total: number; photos: number }   // total: groups in this list; photos: photos in them
@@ -492,6 +496,7 @@ export interface AlbumItem {
   description?: string   // the album's own description, on May be missing rows (only when it has one)
   count?: number         // May be missing rows: how many photos are suggested for this album
   album?: { id: string; title: string; photos: number }   // the album this row is about, so it can be opened in FlickrFetch (#346)
+  unflagged?: boolean    // in your plan, though the check no longer flags it
 }
 export interface AlbumListPage { rows: AlbumItem[]; total: number; reasons?: Record<'all' | MisfitReason, number> }   // reasons: May not fit only, how many rows each reason has (before the reason filter)
 export interface AlbumFitPhoto { photoId: string; title: string; thumbUrl: string; flickrUrl: string; privacy?: number; dateTaken?: string; media?: 'photo' | 'video' }   // privacy (0 public, 1 friends, 2 family, 3 both, 4 private) and dateTaken are given when the list knows them, so the viewer can show them; media is given when the list knows it, so a video opens with its play button (#323)
@@ -503,8 +508,8 @@ export interface AlbumKindRequest { albumId: string; kind: AlbumKind | 'auto' }
 export type PlanStatus = 'open' | 'plan' | 'fine'
 export type PlanReport = 'photos' | 'albums'
 export interface PlanItemsRequest { report: PlanReport; condition: string; ids: string[]; status: 'open' | 'plan' }   // ids: photo ids, album ids or May not fit's "photo|album"
-export interface HealthPlanItem { id: string; title: string; thumbUrl: string; flickrUrl: string }
-export interface HealthPlanGroup { report: PlanReport; condition: string; name: string; unit: 'photo' | 'album'; count: number; items: HealthPlanItem[]; organizer: boolean }   // items: the first few only
+export interface HealthPlanItem { id: string; title: string; thumbUrl: string; flickrUrl: string; unflagged?: boolean }
+export interface HealthPlanGroup { report: PlanReport; condition: string; name: string; unit: 'photo' | 'album'; count: number; items: HealthPlanItem[]; organizer: boolean; unflagged: number }   // items: the first few only
 export interface HealthPlan { groups: HealthPlanGroup[]; total: number }
 
 // Why something was marked "This one is fine" (#189)
@@ -771,7 +776,7 @@ export interface TagEditProgress {
 /** The photos a run left alone because they carry someone else's tags, and the names of those tags (a few, for the finished screen). */
 export interface LeftAlone { ids: string[]; tags: string[] }
 /** What an edit would do, worked out from the local tag list before anything is sent to Flickr. */
-export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number; respell?: boolean; typedOnly?: boolean }   // respell: the edit only changes how a tag is spelled, so every photo that has it is read and only those with another spelling change. typedOnly: limited to the photos counted with an odd spelling (#338)
+export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number; respell?: boolean; typedOnly?: boolean; needsCount?: boolean }   // needsCount: limited to the oddly typed photos, and one needs counting again, so nothing is offered. respell: the edit only changes how a tag is spelled, so every photo that has it is read and only those with another spelling change. typedOnly: limited to the photos counted with an odd spelling (#338)
 
 /** What Flickr says about the two sign-ins right now: the viewing one, and the editing one when there is one (App health, owner only). */
 export interface SignInChecks { viewing: SignInCheck; editing: SignInCheck | null }

@@ -10,6 +10,7 @@ import { forgetOverview } from './LibraryOverview'
 import { quietBtn, primaryBtn, selectedOn, filterInput, linkBtn, chip as kitChip, headingCard, faded } from '../ui/kit'
 import BatchEditButton from './BatchEditButton'
 import RowActions, { type RowPlace } from './RowActions'
+import NotFlagged from './NotFlagged'
 import { useTagPeek } from './useTagPeek'
 import BackToTop from '../ui/BackToTop'
 import LoadFailed from './LoadFailed'
@@ -138,6 +139,10 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     planChanged('photos')
   }
   const ticksPlan = status === 'open' ? { label: 'Add to plan', run: () => void planTicked('plan') } : status === 'plan' ? { label: 'Remove from plan', run: () => void planTicked('open') } : undefined
+  // A slow spell check finished: the counts, and this list if it is that one, are read again
+  const spelled = useRef<() => void>(() => undefined)
+  spelled.current = () => { forgetOverview(); void loadSummary(); if (condition === 'titleSpelling') void loadRows(0) }
+  useEffect(() => window.flickrAPI.onSpellingChecked(() => spelled.current()), [])
   usePlanChanged(['box'], () => { setPlanTick(t => t + 1); void loadSummary(); void loadRows(0) })
 
   if (summary && !summary.hasData) {
@@ -229,7 +234,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           {condition !== 'duplicates' && <div style={styles.list}>
             {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : loading && rows.length === 0 ? <div style={styles.muted}>Checking your photos…</div>
-              : rows.length === 0 ? <div style={styles.muted}>{condition === 'titleSpelling' && summary?.spelling === 'unavailable' ? 'Couldn\'t reach your Mac\'s spell checker, so this list isn\'t complete. It tries again in a few minutes.' : needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? 'This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.' : status === 'open' ? 'Nothing left to fix.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
+              : rows.length === 0 ? <div style={styles.muted}>{condition === 'titleSpelling' && summary?.spelling === 'unavailable' ? 'Couldn\'t reach your Mac\'s spell checker, so this list isn\'t complete. It tries again in a few minutes.' : condition === 'titleSpelling' && summary?.spelling === 'checking' ? 'Still checking spelling. The list fills in when it\'s done.' : needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? 'This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.' : status === 'open' ? 'Nothing left to fix.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
               : rows.map(p => (
                 <div key={p.photoId} style={styles.card}>
                   <input type="checkbox" style={styles.tick} checked={selected.has(p.photoId)} aria-label="Select this photo"
@@ -241,8 +246,9 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                       <span style={styles.title}>{p.title || '(no title)'}</span>
                       {p.kind && <span style={styles.pill}>{p.kind}</span>}
                     </div>
-                    <div style={styles.muted}>{p.dateTaken ? `Taken ${p.dateTaken.slice(0, 10)}` : 'No date taken'}</div>
+                    <div style={styles.muted}>{p.dateTaken ? `Taken ${p.dateTaken.slice(0, 10)}` : 'No date taken'}{p.tags === undefined ? '' : ` · ${p.tags} tag${p.tags === 1 ? '' : 's'}`}</div>
                     {p.hint && <div style={{ ...styles.muted, marginTop: 2 }}>{p.hint}</div>}
+                    {p.unflagged && <NotFlagged />}
                     </div>
                     <div style={styles.actions}>
                       <RowActions status={p.status} onStatus={next => void mark(p, next)} fix={photoPage(p)} places={otherPlaces(p)} fineLabel={condition === 'titleSpelling' ? 'This spelling is fine' : undefined} />

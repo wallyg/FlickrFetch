@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import type { AlbumFitPhoto, AlbumItem, AlbumKind, PlanStatus } from '../../shared/types'
 import RowActions, { type RowPlace } from './RowActions'
+import NotFlagged from './NotFlagged'
 import { quietBtn, selectCompact, headingCard, faded } from '../ui/kit'
 import PhotoStrip from './PhotoStrip'
 
@@ -50,6 +51,7 @@ export function MissingRow({ item, ticked: selected, onTick, onStatus, onKind, h
     return () => { alive = false }
   }, [open, photos, item.albumId])
 
+  const albumPage: RowPlace = { line: 'The album on Flickr', button: 'Open album', external: true, go: () => window.flickrAPI.openExternal(item.flickrUrl) }
   const first = item.why.split('. ')[0].replace(/\.$/, '') + '.'
   const toggle = (id: string, on: boolean): void => setTicked(prev => { const n = new Set(prev); if (on) n.add(id); else n.delete(id); return n })
 
@@ -62,6 +64,7 @@ export function MissingRow({ item, ticked: selected, onTick, onStatus, onKind, h
         <div style={styles.title}>{item.title || '(no title)'}</div>
         <div style={styles.muted}>{item.detail}</div>
         <div style={{ ...styles.muted, marginTop: 2 }}>{open ? item.why : first}</div>
+        {item.unflagged && <NotFlagged />}
 
         {open && (
           <>
@@ -79,15 +82,15 @@ export function MissingRow({ item, ticked: selected, onTick, onStatus, onKind, h
 
         <div style={styles.actions}>
           <RowActions status={item.status} onStatus={onStatus}
-            lead={<button style={quietBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${count.toLocaleString()} photo${count === 1 ? '' : 's'}`}</button>}
+            lead={count === 0 ? undefined : <button style={quietBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${count.toLocaleString()} photo${count === 1 ? '' : 's'}`}</button>}
             noFix={open && photos && ticked.size === 0 ? (photos.length === 0 ? 'Couldn\'t load the photos.' : "Tick a photo to open it in Flickr's organizer") : undefined}
-            fix={{
+            fix={count === 0 ? albumPage : {
               line: count === 1 ? "The photo in Flickr's organizer" : `The ${count.toLocaleString()} photos in Flickr's organizer`,
               button: open && photos ? `Open ${ticked.size.toLocaleString()} in Flickr's organizer` : `Open all ${count.toLocaleString()} in Flickr's organizer`,
               key: `${item.albumId}|${open && photos ? ticked.size : 'all'}`,
               ids: () => (open && photos ? Promise.resolve([...ticked]) : window.flickrAPI.getAlbumFitPhotoIds(item.albumId))
             }}
-            places={[...here, { line: 'The album on Flickr', button: 'Open album', external: true, go: () => window.flickrAPI.openExternal(item.flickrUrl) }]} />
+            places={count === 0 ? here : [...here, albumPage]} />
         </div>
       </div>
     </div>

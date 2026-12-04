@@ -12,6 +12,7 @@ import { dash, SectionSwitch, RingParts, pctLabel, COLORS } from './DashboardPar
 import type { RingPart } from './DashboardParts'
 import { MissingRow, JudgedBy } from './AlbumFitRows'
 import RowActions, { type RowPlace } from './RowActions'
+import NotFlagged from './NotFlagged'
 import { useTagPeek } from './useTagPeek'
 import RuleRail, { RailHead, RailRow, ListHead, SortBox } from './RuleRail'
 import { quietBtn, primaryBtn, filterInput, selectBox, linkBtn, headingCard, faded } from '../ui/kit'
@@ -286,6 +287,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                       <div style={styles.title}>{item.title || '(no title)'}</div>
                       <div style={styles.muted}>{item.detail}</div>
                       {item.why && <div style={{ ...styles.muted, marginTop: 2 }}>{item.why}</div>}
+                      {item.unflagged && <NotFlagged />}
                       <JudgedBy item={item} onChange={kind => void changeKind(item.albumId, kind)} />
                       </div>
                       <div style={styles.actions}>

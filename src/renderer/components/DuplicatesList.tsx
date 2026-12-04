@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useState } from 'react'
 import Icon from '../ui/Icon'
 import SelectBar from './SelectBar'
 import RowActions from './RowActions'
+import NotFlagged from './NotFlagged'
+import { usePixelSizes } from './usePixelSizes'
+import { SIZE_LABEL, SIZE_NOTE, isLargest, sizeText, sizeVerdict, wholeThumb } from '../../shared/duplicateSizes'
 import { useTagPeek } from './useTagPeek'
 import { forgetOverview } from './LibraryOverview'
 import { askFineReason } from '../ui/fineReason'
@@ -60,6 +63,7 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
   const [notice, setNotice] = useState<string | null>(null)
   const { showList, peekNode } = useTagPeek()   // Open in FlickrFetch: the group's photos in the viewer
   const typed = useDebouncedValue(search, search ? DEBOUNCE.typing : 0)   // typing waits a moment so every key does not search; clearing the box is at once
+  const { sizes, asking } = usePixelSizes(groups)
 
   const load = useCallback(async (offset: number, stale: () => boolean): Promise<void> => {
     if (offset === 0) { setLoading(true); setFailed(false) }
@@ -96,7 +100,7 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
     }
     if (next === 'fine') askFineReason({ checkId: 'photos:duplicates', key: g.photos[0].photoId, label: g.photos[0].title || takenText(g.taken) })
     forgetOverview()
-    setGroups(prev => prev.filter(x => x.taken !== g.taken))
+    setGroups(prev => prev.filter(x => x !== g))
     setSelected(prev => { const n = new Set(prev); g.photos.forEach(p => n.delete(p.photoId)); return n })
     setTotal(t => Math.max(0, t - 1))
     onChanged()
@@ -116,30 +120,38 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
       <div style={styles.list}>
         {groups.map(g => {
           const first = g.photos[0]
+          const groupSizes = g.photos.map(p => sizes[p.photoId])
+          const verdict = sizeVerdict(groupSizes)
           return (
-            <section key={g.taken} style={styles.group}>
+            <section key={`${g.taken}|${g.unflagged ? 'gone' : ''}`} style={styles.group}>
               <div style={styles.ghead}>
                 <span style={{ ...styles.gtitle, ...faded(status) }}>Taken {takenText(g.taken)}</span>
-                <span style={{ ...styles.muted, ...faded(status) }}>{g.photos.length} photos · first to last upload {gapText(g.gapSeconds)} apart</span>
+                <span style={{ ...styles.muted, ...faded(status) }}>{g.photos.length} photo{g.photos.length === 1 ? '' : 's'}{g.unflagged ? '' : ` · first to last upload ${gapText(g.gapSeconds)} apart`}</span>
+                {verdict && <span style={{ ...styles.badge, ...faded(status) }} title={SIZE_NOTE[verdict]}>{SIZE_LABEL[verdict]}</span>}
                 <span style={styles.gact}>
                   <RowActions status={status} onStatus={next => void mark(g, next)} fineLabel="Not duplicates"
                     fix={{ line: "In Flickr's organizer", button: `Open in Flickr's organizer (${g.photos.length})`, key: g.taken, ids: async () => g.photos.map(p => p.photoId) }}
                     places={[{ line: 'In FlickrFetch', button: 'Open in FlickrFetch', inApp: true, go: () => showList(g.photos.map(p => p.photoId), 0, `Possible duplicates, taken ${takenText(g.taken)}`, () => window.flickrAPI.openExternal(first.flickrUrl)) }]} />
                 </span>
               </div>
+              {g.unflagged && <div style={{ marginBottom: 8 }}><NotFlagged /></div>}
               <div style={{ ...styles.tiles, ...faded(status) }}>
                 {g.photos.map((p: DuplicatePhoto, i) => (
                   <div key={p.photoId} style={{ ...styles.tile, ...(selected.has(p.photoId) ? styles.tileOn : {}) }}>
                     <div style={styles.top}>
                       <input type="checkbox" style={styles.tick} checked={selected.has(p.photoId)} aria-label="Select this photo" onChange={e => toggle(p.photoId, e.target.checked)} />
-                      {p.thumbUrl ? <img src={p.thumbUrl} alt="" loading="lazy" style={styles.thumb} /> : <div style={styles.thumb} />}
+                      {p.thumbUrl
+                        ? <img src={wholeThumb(p.thumbUrl)} alt="" loading="lazy" style={styles.thumb} onError={e => { if (e.currentTarget.src !== p.thumbUrl) e.currentTarget.src = p.thumbUrl }} />
+                        : <div style={styles.thumb} />}
                     </div>
                     <div style={styles.title}>{p.title || '(no title)'}</div>
+                    <div style={styles.size}>{sizes[p.photoId] ? `${sizeText(sizes[p.photoId])} pixels` : asking ? 'Checking size…' : 'Size not available'}</div>
                     <div style={styles.muted}>Uploaded {uploadedText(p.uploadedAt)}</div>
                     <div style={styles.muted}>{p.tags} tag{p.tags === 1 ? '' : 's'}{p.albums === null ? '' : ` · ${p.albums} album${p.albums === 1 ? '' : 's'}`} · {PRIVACY[p.privacy] ?? 'Private'}</div>
                     <div style={styles.foot}>
-                      {i === 0 && <span style={{ ...styles.badge, ...styles.badgeFirst }}>First upload</span>}
-                      {i > 0 && !sameTitle(p.title, first.title) && <span style={styles.badge}>Different title</span>}
+                      {isLargest(sizes[p.photoId], groupSizes) && <span style={styles.badge}>Largest</span>}
+                      {!g.unflagged && i === 0 && <span style={{ ...styles.badge, ...styles.badgeFirst }}>First upload</span>}
+                      {!g.unflagged && i > 0 && !sameTitle(p.title, first.title) && <span style={styles.badge}>Different title</span>}
                       <button style={styles.open} onClick={() => window.flickrAPI.openExternal(p.flickrUrl)}>Open on Flickr <Icon name="external" /></button>
                     </div>
                   </div>
@@ -167,7 +179,8 @@ const styles: Record<string, React.CSSProperties> = {
   tileOn: { border: '1px solid var(--ff-blue)', background: 'color-mix(in srgb, var(--ff-blue) 6%, transparent)' },
   top: { display: 'flex', gap: 8, alignItems: 'flex-start' },
   tick: { marginTop: 2, flexShrink: 0, cursor: 'pointer' },
-  thumb: { flex: 1, minWidth: 0, height: 90, borderRadius: 6, objectFit: 'cover', background: 'var(--ff-border)' },
+  thumb: { flex: 1, minWidth: 0, height: 160, borderRadius: 6, objectFit: 'contain', background: 'var(--ff-border)' },
+  size: { fontSize: 12, color: 'var(--ff-text)' },
   title: { fontSize: 13, fontWeight: 700, color: 'var(--ff-text)', marginTop: 6, overflowWrap: 'anywhere' },
   foot: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, flexWrap: 'wrap' },
   badge: { fontSize: 11, borderRadius: 8, padding: '0px 8px', background: 'var(--ff-border)', color: 'var(--ff-text-secondary)' },

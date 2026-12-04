@@ -502,8 +502,9 @@ export function fitCounts(): { misfit: FitCount; missing: FitCount } {
   const mf = fineKeys(db, 'misfit'), ms = fineKeys(db, 'missing'), mp = planKeys(db, 'misfit'), sp = planKeys(db, 'missing')
   const mfFine = f.misfits.filter(m => mf.has(`${m.photoId}|${m.albumId}`)).length
   const msFine = f.missing.filter(m => ms.has(m.albumId)).length
-  const mfPlan = f.misfits.filter(m => mp.has(`${m.photoId}|${m.albumId}`)).length
-  const msPlan = f.missing.filter(m => sp.has(m.albumId)).length
+  // Your plan counts what you parked, found or not, as long as the photo and album are still there
+  const mfPlan = [...mp].filter(k => { const [photo, album] = k.split('|'); return f.infos.has(photo) && f.profiles.has(album) }).length
+  const msPlan = [...sp].filter(album => f.profiles.has(album)).length
   const openM = f.misfits.filter(m => !mf.has(`${m.photoId}|${m.albumId}`) && !mp.has(`${m.photoId}|${m.albumId}`))
   const openS = f.missing.filter(m => !ms.has(m.albumId) && !sp.has(m.albumId))
   const o = fitOpen()
@@ -512,6 +513,8 @@ export function fitCounts(): { misfit: FitCount; missing: FitCount } {
     missing: { open: openS.length, fine: msFine, plan: msPlan, photos: new Set(openS.flatMap(m => m.photoIds)).size, albums: openS.length, allPhotos: o.missingPhotos.size, allAlbums: o.missingAlbums.size }
   }
 }
+
+const NOT_SUGGESTED = 'No longer suggested: a setting or a neighboring photo may have changed.'
 
 const albumUrl = (owner: string | null, id: string): string => `https://www.flickr.com/photos/${owner ?? 'me'}/albums/${id}`
 const photoUrl = (owner: string | null, id: string): string => (owner ? `https://www.flickr.com/photos/${owner}/${id}` : `https://www.flickr.com/photo.gne?id=${id}`)
@@ -533,9 +536,23 @@ export function fitQuery(q: AlbumExportQuery, limit: number, offset: number): Al
   const sizes = new Map(albums.map(r => [r.id, r.photo_count]))
   const albumOf = (id: string, title: string): { id: string; title: string; photos: number } => ({ id, title, photos: sizes.get(id) ?? 0 })
 
+  // In plan lists what you parked, whether or not it is still suggested
+  const parked = (found: Set<string>): string[] => (q.status === 'plan' ? [...planned].filter(k => !fine.has(k) && !found.has(k)) : [])
+
   if (q.condition === 'misfit') {
     const pool = f.misfits.filter(m => listOf(`${m.photoId}|${m.albumId}`) === q.status)
+    const loose = parked(new Set(f.misfits.map(m => `${m.photoId}|${m.albumId}`))).flatMap((key): Row[] => {
+      const [photoId, albumId] = key.split('|')
+      const info = f.infos.get(photoId), prof = f.profiles.get(albumId)
+      if (!info || !prof) return []
+      return [{
+        id: key, title: info.title, thumbUrl: info.thumb, isPhoto: true, status: q.status, unflagged: true,
+        detail: `In ${prof.title}${info.date ? ` · Taken ${info.date}` : ''}`, why: NOT_SUGGESTED, flickrUrl: photoUrl(owner, photoId),
+        albumId, albumUrl: albumUrl(owner, albumId), album: albumOf(albumId, prof.title), ...kindOf(albumId), sortDate: info.date, sortTitle: info.title.toLowerCase()
+      }]
+    })
     reasons = { all: pool.length, date: 0, place: 0, tag: 0, wrong: 0, double: 0 }
+    reasons.all += loose.length
     for (const m of pool) for (const t of new Set(m.types)) reasons[t]++
     rows = (q.reason ? pool.filter(m => m.types.includes(q.reason!)) : pool).map((m): Row => {
       const info = f.infos.get(m.photoId)!, prof = f.profiles.get(m.albumId)!
@@ -545,6 +562,7 @@ export function fitQuery(q: AlbumExportQuery, limit: number, offset: number): Al
         albumId: m.albumId, albumUrl: albumUrl(owner, m.albumId), album: albumOf(m.albumId, prof.title), ...kindOf(m.albumId), sortDate: info.date, sortTitle: info.title.toLowerCase()
       }
     })
+    if (!q.reason) rows = rows.concat(loose)
     if (search) rows = rows.filter(r => r.title.toLowerCase().includes(search) || r.detail.toLowerCase().includes(search))
   } else {
     rows = f.missing.filter(m => listOf(m.albumId) === q.status).map((m): Row => {
@@ -556,6 +574,15 @@ export function fitQuery(q: AlbumExportQuery, limit: number, offset: number): Al
         sortDate: String(prof.created ?? 0).padStart(12, '0'), sortTitle: prof.title.toLowerCase()
       }
     })
+    rows = rows.concat(parked(new Set(f.missing.map(m => m.albumId))).flatMap((id): Row[] => {
+      const prof = f.profiles.get(id)
+      if (!prof) return []
+      return [{
+        id, title: prof.title, thumbUrl: prof.thumb, isPhoto: false, status: q.status, unflagged: true, detail: 'No photos are suggested for it now', why: NOT_SUGGESTED,
+        flickrUrl: albumUrl(owner, id), albumId: id, albumUrl: albumUrl(owner, id), album: albumOf(id, prof.title), ...kindOf(id), description: descriptions.get(id) ?? '', count: 0,
+        sortDate: String(prof.created ?? 0).padStart(12, '0'), sortTitle: prof.title.toLowerCase()
+      }]
+    }))
     if (search) rows = rows.filter(r => r.title.toLowerCase().includes(search))
   }
   if (sort === 'title') rows.sort((a, b) => (a.sortTitle < b.sortTitle ? -1 : 1))

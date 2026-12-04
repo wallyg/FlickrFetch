@@ -40,6 +40,7 @@ declare global {
       saveCorrectionsCsv: () => Promise<string | null>
       getDuplicateGroups: (q: DuplicateQuery) => Promise<DuplicatePage>
       getDuplicateStats: () => Promise<DuplicateStats>
+      getPixelSizes: (ids: string[]) => Promise<Record<string, import('../shared/duplicateSizes').PixelSize>>
       getLocationHintStats: () => Promise<LocationHintStats>
       getMissingTagStats: () => Promise<MissingTagStats>
       openBatchEditor: (ids: string[], part: number) => Promise<{ parts: number; count: number }>
@@ -77,6 +78,7 @@ declare global {
       getOddCountStatus: () => Promise<OddCountStatus>
       startOddCount: () => Promise<{ ok: true } | { ok: false; message: string }>
       stopOddCount: () => Promise<void>
+      onSpellingChecked: (cb: () => void) => () => void
       onOddCountProgress: (cb: (s: OddCountStatus) => void) => () => void
       getHealthSummary: () => Promise<HealthSummary>
       getHealthOverview: () => Promise<HealthOverview>

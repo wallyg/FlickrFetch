@@ -8,7 +8,7 @@ import { ownerNsid } from './owner'
 import enableWords from './data/enable1.txt?raw'
 import { csvCell, saveCsvFile } from './csv'
 import { cleanTag, foldLatinAccents, hasKeptSymbol, GLUE_BOUNDARY_SOURCE, CASE_ONLY_KIND } from '../shared/tags'
-import { planLine } from '../shared/planLine'
+import { planLine, NOT_FLAGGED } from '../shared/planLine'
 import { decodeEntities } from '../shared/description'
 import { isGarbled, repairWhole } from '../shared/garbled'
 import { oddReason, splitSpellings } from '../shared/oddTags'
@@ -17,7 +17,7 @@ import { flickrCall } from './tagIndex'
 import { loadToken } from './auth'
 import { loadSettings } from './settings'
 import { photoCards } from './photoCards'
-import { ruleState, DEFAULT_GENERIC_WORDS } from '../shared/cleanupRules'
+import { ruleById, ruleState, DEFAULT_GENERIC_WORDS } from '../shared/cleanupRules'
 import { detectMissingTags, missingSettings } from './missingTags'
 import { detectPlurals } from './pluralTags'
 import { detectPossessives } from './possessiveTags'
@@ -553,7 +553,16 @@ function shownFindings(db: Database.Database): Finding[] | null {
     for (const f of done) { forget.run(f.tag, f.category); f.status = 'open' }
     try { noteDonePlan(db, rows) } catch (err) { console.error('Failed to log corrections:', err) }
   }
-  return shown
+  return shown.concat(unfoundPlanned(db, all))
+}
+
+// What you parked that its check no longer finds (a rule or another tag changed, so nothing says it was fixed): listed under In plan, and said so
+function unfoundPlanned(db: Database.Database, found: Finding[]): Finding[] {
+  const have = new Set(found.map(f => `${f.tag}|${f.category}`))
+  return (db.prepare("SELECT * FROM tag_audit_state WHERE status = 'plan'").all() as StateRow[]).filter(s => !have.has(`${s.tag_name}|${s.category}`)).map(s => ({
+    category: s.category, tag: s.tag_name, display: s.display ?? s.tag_name, count: s.photo_count ?? 0, confidence: 'low' as AuditConfidence,
+    replacement: s.replacement ?? '', evidence: '', spellings: [], status: 'plan' as AuditStatus, unflagged: true
+  }))
 }
 
 export function auditSummary(): AuditSummary {
@@ -602,7 +611,7 @@ const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'gl
 // The numbers behind the dashboard: how many tags and photos are affected, and how the work is going
 export function auditOverview(): AuditOverview {
   const db = auditDb()
-  const findings = shownFindings(db)
+  const findings = shownFindings(db)?.filter(f => !f.unflagged)
   const empty: AuditOverview = { hasIndex: false, totalTags: 0, totalPhotos: 0, flaggedTags: 0, flaggedPhotos: 0, optionalTags: 0, optionalPhotos: 0, plan: 0, fine: 0, byType: [] }
   if (!findings) return empty
   const totalTags = (db.prepare('SELECT COUNT(*) AS n FROM tag_names WHERE photo_count > 0').get() as { n: number }).n
@@ -703,7 +712,12 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
   const db = auditDb()
   const findings = currentFindings(db) ?? []
   const finding = findings.find(f => f.tag === req.tag && f.category === req.category)
-  if (!finding) return []
+  if (!finding) {
+    // Planned, and no longer found: it can still be taken off the plan, or marked fine
+    if (req.status === 'open') db.prepare("DELETE FROM tag_audit_state WHERE tag_name = ? AND category = ? AND status = 'plan'").run(req.tag, req.category)
+    else if (req.status === 'fine') db.prepare("UPDATE tag_audit_state SET status = 'fine', updated_at = ? WHERE tag_name = ? AND category = ?").run(Date.now(), req.tag, req.category)
+    return []
+  }
   const twins = sharesFine(req.category) ? findings.filter(f => f !== finding && f.category === req.category && twinKey(f.category, f.tag) === twinKey(req.category, req.tag)) : []
   const covered: { tag: string; display: string }[] = []
   const move = (f: Finding, status: AuditStatus): void => { if (f.status === status) return; f.status = status; covered.push({ tag: f.tag, display: f.display }) }
@@ -754,13 +768,15 @@ export function auditPlan(): AuditPlanRow[] {
   const findings = shownFindings(db) ?? []   // also makes sure items whose problem is gone have dropped off
   const live = new Map(findings.filter(f => f.category === 'junk').map(f => [f.tag, f]))
   const rows = db.prepare("SELECT * FROM tag_audit_state WHERE status = 'plan' ORDER BY category, photo_count DESC").all() as StateRow[]
+  const gone = new Set(findings.filter(f => f.unflagged).map(f => `${f.tag}|${f.category}`))
   return rows.map(s => {
     const f = s.category === 'junk' ? live.get(s.tag_name) : undefined
     const now = f ? linked(db, f) : undefined   // an oddly typed tag shows what has been counted since it was parked
     const display = s.display ?? s.tag_name, count = now?.count ?? s.photo_count ?? 0
     return {
       category: s.category, tag: s.tag_name, display, count, replacement: s.replacement ?? '', flickrUrl: now?.flickrUrl ?? tagUrl(s.tag_name),
-      line: planLine(display, s.replacement ?? '', count, s.category, false, !!now?.odd && now.odd.unread > 0),
+      line: planLine(display, s.replacement ?? '', count, s.category, false, !!now?.odd && now.odd.unread > 0) + (gone.has(`${s.tag_name}|${s.category}`) ? ` (${NOT_FLAGGED.toLowerCase()})` : ''),
+      ...(gone.has(`${s.tag_name}|${s.category}`) ? { unflagged: true } : {}),
       ...(now?.odd ? { odd: now.odd } : {})
     }
   })
@@ -782,7 +798,7 @@ export function planText(): string {
 const LIST_CSV_HEADER = ['Confidence', 'Tag', 'Photos', 'Replace with', 'Why flagged', 'Flickr page']
 
 export function planCsvRows(): string[][] {
-  return planForExport().map(r => ['To do', r.category, csvCell(r.display), String(r.count), csvCell(r.replacement), csvCell(r.flickrUrl)])
+  return planForExport().map(r => ['To do', csvCell(ruleById(`tags:${r.category}`)?.name ?? r.category), csvCell(r.display), String(r.count), csvCell(r.replacement), csvCell(r.flickrUrl)])
 }
 
 export function listCsvRows(q: AuditExportQuery): string[][] {

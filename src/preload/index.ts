@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
 import type { LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks } from '../shared/types'
+import type { PixelSize } from '../shared/duplicateSizes'
 
 // Expose a safe, limited API surface to the renderer process.
 // The renderer cannot access Node.js or Electron directly — only these methods.
@@ -136,6 +137,12 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   getOddCountStatus: (): Promise<OddCountStatus> => ipcRenderer.invoke('audit:oddStatus'),
   startOddCount: (): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('audit:oddStart'),
   stopOddCount: (): Promise<void> => ipcRenderer.invoke('audit:oddStop'),
+  // The Mac's spell checker answered after the counts had already been given (#347): read them again
+  onSpellingChecked: (cb: () => void): (() => void) => {
+    const handler = (): void => cb()
+    ipcRenderer.on('health:spelling', handler)
+    return () => ipcRenderer.removeListener('health:spelling', handler)
+  },
   onOddCountProgress: (cb: (s: OddCountStatus) => void): (() => void) => {
     const handler = (_evt: IpcRendererEvent, s: OddCountStatus): void => cb(s)
     ipcRenderer.on('audit:oddProgress', handler)
@@ -154,6 +161,7 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   saveCorrectionsCsv: (): Promise<string | null> => ipcRenderer.invoke('corrections:saveCsv'),
   getDuplicateGroups: (q: DuplicateQuery): Promise<DuplicatePage> => ipcRenderer.invoke('health:duplicates', q),
   getDuplicateStats: (): Promise<DuplicateStats> => ipcRenderer.invoke('health:duplicateStats'),
+  getPixelSizes: (ids: string[]): Promise<Record<string, PixelSize>> => ipcRenderer.invoke('health:photoSizes', ids),
   getLocationHintStats: (): Promise<LocationHintStats> => ipcRenderer.invoke('health:hintStats'),
   getMissingTagStats: (): Promise<MissingTagStats> => ipcRenderer.invoke('audit:missingStats'),
   openBatchEditor: (ids: string[], part: number): Promise<{ parts: number; count: number }> => ipcRenderer.invoke('batch:open', ids, part),

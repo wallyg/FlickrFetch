@@ -51,10 +51,15 @@ const JOBS: Record<string, (name: string) => string> = {
   'albums:dupTitle': n => `Rename the album ${n}`
 }
 
+// Said of anything in your plan that its check no longer flags: it stays until it is fixed or you remove it
+export const NOT_FLAGGED = 'No longer flagged'
+export const NOT_FLAGGED_NOTE = 'The check no longer flags this. It stays in your plan until you fix it or remove it.'
+
 /** One line of the checklist for a planned photo or album (#343). May not fit and May be missing name the album too. */
 export function healthJob(check: string, title: string, album = '', count = 0): string {
   const name = `"${cutLong(title.trim() || '(no title)')}"`
   if (check === 'albums:misfit') return `Check whether ${name} belongs in the album "${album}"`
+  if (check === 'albums:missing' && count === 0) return `Look for photos to add to the album ${name}`   // parked, and nothing is suggested for it now
   if (check === 'albums:missing') return `Add the ${count.toLocaleString('en-US')} suggested photo${count === 1 ? '' : 's'} to the album ${name}, if they belong`
   return (JOBS[check] ?? ((n: string) => `Fix ${n}`))(name)
 }
