@@ -1,4 +1,4 @@
-import type { LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInCheck } from '../shared/types'
+import type { LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks } from '../shared/types'
 
 
 // Tells TypeScript about the window.flickrAPI object injected by the preload script
@@ -65,11 +65,15 @@ declare global {
       getAuditSummary: () => Promise<AuditSummary>
       getAuditOverview: () => Promise<AuditOverview>
       listAuditFindings: (query: AuditListQuery) => Promise<AuditListPage>
-      setAuditStatus: (req: AuditSetRequest) => Promise<void>
+      setAuditStatus: (req: AuditSetRequest) => Promise<{ tag: string; display: string }[]>
       getAuditPlan: () => Promise<AuditPlanRow[]>
       copyAuditPlan: () => Promise<boolean>
       saveAuditPlanCsv: () => Promise<string | null>
       saveAuditListCsv: (query: AuditExportQuery) => Promise<string | null>
+      getOddCountStatus: () => Promise<OddCountStatus>
+      startOddCount: () => Promise<{ ok: true } | { ok: false; message: string }>
+      stopOddCount: () => Promise<void>
+      onOddCountProgress: (cb: (s: OddCountStatus) => void) => () => void
       getHealthSummary: () => Promise<HealthSummary>
       getHealthOverview: () => Promise<HealthOverview>
       getLibraryStats: () => Promise<LibraryStats>
@@ -94,14 +98,14 @@ declare global {
       onSignInTakenBack: (cb: () => void) => () => void
       onSignInKeyMismatch: (cb: () => void) => () => void
       isAppOwner: () => Promise<boolean>
-      checkSignIn: () => Promise<SignInCheck | null>
+      checkSignIn: () => Promise<SignInChecks | null>
       getAppHealth: () => Promise<AppHealth | null>
       getKeyStatus: () => Promise<KeyStatus>
       useOwnKey: (key: string, secret: string) => Promise<KeyResult>
       forgetOwnKey: () => Promise<KeyResult>
-      previewTagEdit: (from: string[], to: string[]) => Promise<TagEditPreview>
+      previewTagEdit: (from: string[], to: string[], oddTag?: string) => Promise<TagEditPreview>
       getTagEditStatus: () => Promise<TagEditProgress | null>
-      startTagEdit: (from: string[], to: string[], onlyPhotoId?: string) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
+      startTagEdit: (from: string[], to: string[], onlyPhotoId?: string, oddTag?: string) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
       discardTagEdit: (runId: number) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
       getTagFlickrUrl: (tag: string) => Promise<string>
       getTagEditLeftAlone: (runId: number) => Promise<LeftAlone>

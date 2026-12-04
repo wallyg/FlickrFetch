@@ -4,7 +4,7 @@ import Dialog from '../ui/Dialog'
 import InfoTip from '../ui/InfoTip'
 import { headingDialog } from '../ui/kit'
 import { smallBtn } from '../ui/kit'
-import type { AppHealth, SignInCheck } from '../../shared/types'
+import type { AppHealth, SignInCheck, SignInChecks } from '../../shared/types'
 
 // App health (#314): numbers about how FlickrFetch is doing on this computer. For the app's owner only; the menu item that opens it shows for
 // that account alone, and the main process gives the numbers to no one else. Refreshes every few seconds while open.
@@ -13,11 +13,9 @@ const TIP = '# About the request count\n- Counts the requests this computer sent
 export default function AppHealthModal({ onClose }: { onClose: () => void }): React.JSX.Element {
   const [health, setHealth] = useState<AppHealth | null>(null)
   const [failed, setFailed] = useState(false)
-  const [check, setCheck] = useState<SignInCheck | null | 'asking'>(null)
+  const [check, setCheck] = useState<SignInChecks | null | 'asking'>(null)
   const askFlickr = (): void => { setCheck('asking'); window.flickrAPI.checkSignIn().then(setCheck).catch(() => setCheck(null)) }
-  const checkText = (c: SignInCheck | null | 'asking'): string => {
-    if (c === null) return ''
-    if (c === 'asking') return 'Asking Flickr…'
+  const checkText = (c: SignInCheck): string => {
     if (c.state === 'valid') return `Flickr accepts this sign-in${c.perms ? ` (permission: ${c.perms})` : ''}, signed with the key ending ${c.keyHint}.`
     if (c.state === 'taken-back') return `Flickr says this sign-in was taken back, for the key ending ${c.keyHint}.`
     if (c.state === 'key-mismatch') return `This sign-in was made with a different key than the one in use (ending ${c.keyHint}). Flickr was not asked.`
@@ -60,12 +58,13 @@ export default function AppHealthModal({ onClose }: { onClose: () => void }): Re
             <p style={styles.label}>Viewing</p>
             <p style={styles.line}>Key: the shared key built into the app</p>
             <p style={styles.line}>Sign-in: <button style={smallBtn} onClick={askFlickr} disabled={check === 'asking'}>Check with Flickr</button></p>
-            {check !== null && <p style={styles.muted}>{checkText(check)}</p>}
+            {check !== null && <p style={styles.muted}>{check === 'asking' ? 'Asking Flickr…' : checkText(check.viewing)}</p>}
           </div>
           <div style={styles.group}>
             <p style={styles.label}>Editing</p>
             <p style={styles.line}>Key: {health.key.own ? `your own key (ends ${health.key.hint ?? ''})` : 'none saved'}</p>
             <p style={styles.line}>Sign-in: {health.editing.on ? 'On: FlickrFetch can change your tags' : 'Off: FlickrFetch only reads'}</p>
+            {check !== null && <p style={styles.muted}>{check === 'asking' ? 'Asking Flickr…' : check.editing ? checkText(check.editing) : 'No editing sign-in is saved, so Flickr was not asked about one.'}</p>}
           </div>
           <div style={styles.group}>
             <p style={styles.label}>Version</p>

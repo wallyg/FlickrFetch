@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
-import type { LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInCheck } from '../shared/types'
+import type { LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks } from '../shared/types'
 
 // Expose a safe, limited API surface to the renderer process.
 // The renderer cannot access Node.js or Electron directly — only these methods.
@@ -76,14 +76,14 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   // App settings
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:get'),
   isAppOwner: (): Promise<boolean> => ipcRenderer.invoke('app:isOwner'),
-  checkSignIn: (): Promise<SignInCheck | null> => ipcRenderer.invoke('app:checkSignIn'),
+  checkSignIn: (): Promise<SignInChecks | null> => ipcRenderer.invoke('app:checkSignIn'),
   getAppHealth: (): Promise<AppHealth | null> => ipcRenderer.invoke('app:health'),
   getKeyStatus: (): Promise<KeyStatus> => ipcRenderer.invoke('credentials:status'),
   useOwnKey: (key: string, secret: string): Promise<KeyResult> => ipcRenderer.invoke('credentials:use', key, secret),
   forgetOwnKey: (): Promise<KeyResult> => ipcRenderer.invoke('credentials:reset'),
-  previewTagEdit: (from: string[], to: string[]): Promise<TagEditPreview> => ipcRenderer.invoke('tagEdit:preview', from, to),
+  previewTagEdit: (from: string[], to: string[], oddTag?: string): Promise<TagEditPreview> => ipcRenderer.invoke('tagEdit:preview', from, to, oddTag),
   getTagEditStatus: (): Promise<TagEditProgress | null> => ipcRenderer.invoke('tagEdit:status'),
-  startTagEdit: (from: string[], to: string[], onlyPhotoId?: string): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:start', from, to, onlyPhotoId),
+  startTagEdit: (from: string[], to: string[], onlyPhotoId?: string, oddTag?: string): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:start', from, to, onlyPhotoId, oddTag),
   discardTagEdit: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:discard', runId),
   getTagEditLeftAlone: (runId: number): Promise<LeftAlone> => ipcRenderer.invoke('tagEdit:leftAlone', runId),
   pauseTagEdit: (): Promise<void> => ipcRenderer.invoke('tagEdit:pause'),
@@ -124,11 +124,19 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   getAuditSummary: (): Promise<AuditSummary> => ipcRenderer.invoke('audit:summary'),
   getAuditOverview: (): Promise<AuditOverview> => ipcRenderer.invoke('audit:overview'),
   listAuditFindings: (query: AuditListQuery): Promise<AuditListPage> => ipcRenderer.invoke('audit:list', query),
-  setAuditStatus: (req: AuditSetRequest): Promise<void> => ipcRenderer.invoke('audit:set', req),
+  setAuditStatus: (req: AuditSetRequest): Promise<{ tag: string; display: string }[]> => ipcRenderer.invoke('audit:set', req),
   getAuditPlan: (): Promise<AuditPlanRow[]> => ipcRenderer.invoke('audit:plan'),
   copyAuditPlan: (): Promise<boolean> => ipcRenderer.invoke('audit:copyPlan'),
   saveAuditPlanCsv: (): Promise<string | null> => ipcRenderer.invoke('audit:savePlanCsv'),
   saveAuditListCsv: (query: AuditExportQuery): Promise<string | null> => ipcRenderer.invoke('audit:saveListCsv', query),
+  getOddCountStatus: (): Promise<OddCountStatus> => ipcRenderer.invoke('audit:oddStatus'),
+  startOddCount: (): Promise<{ ok: true } | { ok: false; message: string }> => ipcRenderer.invoke('audit:oddStart'),
+  stopOddCount: (): Promise<void> => ipcRenderer.invoke('audit:oddStop'),
+  onOddCountProgress: (cb: (s: OddCountStatus) => void): (() => void) => {
+    const handler = (_evt: IpcRendererEvent, s: OddCountStatus): void => cb(s)
+    ipcRenderer.on('audit:oddProgress', handler)
+    return () => ipcRenderer.removeListener('audit:oddProgress', handler)
+  },
 
   // Metadata health
   getHealthPhotoIds: (query: HealthExportQuery): Promise<string[]> => ipcRenderer.invoke('health:ids', query),

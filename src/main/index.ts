@@ -6,7 +6,7 @@ import { tmpdir } from 'os'
 import { readFileSync, mkdirSync, rmSync, createWriteStream } from 'fs'
 import archiver from 'archiver'
 import { startOAuthFlow, verifyOAuth, exchangeVerifier, saveToken, loadToken, clearToken, clearEditToken, checkCredentials, onKeyMismatch, KeyMismatchError, splitOldSignIn, splitNoticePending, clearSplitNotice } from './auth'
-import { editingStatus } from './editing'
+import { editSignIn, editingStatus } from './editing'
 import { EDITING_AVAILABLE } from '../shared/features'
 import { isAppOwner } from './appOwner'
 import { hasEditingKey, ownKeyHint, saveOwnKey, clearOwnKey } from './credentials'
@@ -39,7 +39,7 @@ import { privacyLevelOf } from '../shared/privacy'
 import { collectionAlbums } from '../shared/collections'
 import { ownerNsid, forgetOwnerNsid } from './owner'
 import { openDatabase, closeDatabase, writeBatchLog, writePhotoRecord, getPhotoRecord, getPhotoRecordsBatch, getBatchLog, clearBatchLog, searchPhotoRecords, deletePhotoRecord, deletePhotoRecords, clearPhotoRecords, writeDiscoverRecord, getDiscoverRecordsBatch, searchDiscoverRecords, deleteDiscoverRecord, deleteDiscoverRecords, clearDiscoverRecords } from './database'
-import type { KeyStatus, KeyResult, EditingStatus, AppHealth, SignInCheck, AppSettings, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, MetadataSettings, DiscoverUser, DiscoverContact, DiscoverGroup } from '../shared/types'
+import type { KeyStatus, KeyResult, EditingStatus, AppHealth, SignInChecks, AppSettings, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, MetadataSettings, DiscoverUser, DiscoverContact, DiscoverGroup } from '../shared/types'
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
@@ -403,10 +403,12 @@ ipcMain.handle('settings:set', (_event, settings: Partial<AppSettings>) => saveS
 ipcMain.handle('settings:reset', () => resetSettings())
 // The App health screen is for the app's owner only (#314): both answers come from the main process, which checks the signed-in account
 ipcMain.handle('app:isOwner', (): boolean => isAppOwner())
-ipcMain.handle('app:checkSignIn', async (): Promise<SignInCheck | null> => {
+ipcMain.handle('app:checkSignIn', async (): Promise<SignInChecks | null> => {
   const token = loadToken()
   if (!token || !isAppOwner()) return null
-  return checkSignIn(token)
+  const edit = editSignIn()
+  const [viewing, editing] = await Promise.all([checkSignIn(token), edit ? checkSignIn(edit, 'edit') : Promise.resolve(null)])
+  return { viewing, editing }
 })
 ipcMain.handle('app:health', (): AppHealth | null => {
   if (!isAppOwner()) return null

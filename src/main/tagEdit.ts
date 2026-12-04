@@ -6,7 +6,8 @@ import { ownerNsid } from './owner'
 import { getTagsForEdit, setPhotoTags } from './flickr'
 import { TagEditor, StopEdit, OTHERS_TAGS_NOTE, type EditStore, type EditRow, type EditFlickr } from './tagEditRun'
 import { cleanTag, editNames } from '../shared/tags'
-import { previewReplace, needsListUpdate, leftAloneTags, respellNeeded, respellTooBig } from '../shared/tagEdit'
+import { previewReplace, previewTyped, needsListUpdate, leftAloneTags, respellNeeded, respellTooBig } from '../shared/tagEdit'
+import { oddPhotoIds, oddSpellingsOf } from './tagAudit'
 import { startTagScan } from './tagIndex'
 import type { TagEditPreview, TagEditProgress, TagEditState, LeftAlone } from '../shared/types'
 
@@ -112,7 +113,13 @@ function needsRespell(from: string[], to: string[]): boolean {
   })
 }
 
-export function previewEdit(from: string[], to: string[]): TagEditPreview {
+/** The photos an edit of an oddly typed tag is limited to (#338): the ones counted with that spelling. Null when the row has not been counted, or is gone. */
+function typedPhotos(oddTag: string | undefined): string[] | null { return oddTag ? oddPhotoIds(oddTag) : null }
+const NOT_COUNTED = 'The photos with this spelling need counting again. Close this, press Count odd spellings, then try again. Nothing was changed.'
+
+export function previewEdit(from: string[], to: string[], oddTag?: string): TagEditPreview {
+  const typed = typedPhotos(oddTag)
+  if (oddTag && typed) return previewTyped(typed.length, oddSpellingsOf(oddTag), to)
   return previewReplace(photosCarrying(from.flatMap(editNames)).values(), from, to, needsRespell(from, to))
 }
 
@@ -183,15 +190,17 @@ export function latestProgress(): TagEditProgress | null {
 type Reply = { ok: true; runId: number } | { ok: false; message: string }
 
 export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void {
-  ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[]): TagEditPreview => previewEdit(from, to))
+  ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string): TagEditPreview => previewEdit(from, to, oddTag))
   ipcMain.handle('tagEdit:status', (): TagEditProgress | null => { try { return latestProgress() } catch { return null } })
-  ipcMain.handle('tagEdit:start', (_e, from: string[], to: string[], onlyPhotoId?: string): Reply => {
+  ipcMain.handle('tagEdit:start', (_e, from: string[], to: string[], onlyPhotoId?: string, oddTag?: string): Reply => {
     try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
     if (current && ['running', 'undoing'].includes(dbStore.getRun(current.runId)?.state ?? '')) return { ok: false, message: 'Another edit is still running.' }
     // One photo (the viewer's "on this photo"): just that photo, whether or not the local list has it yet; the run reads its real tags first
-    const ids = onlyPhotoId ? [onlyPhotoId] : [...photosCarrying(from.flatMap(editNames)).keys()]
+    const typed = onlyPhotoId ? null : typedPhotos(oddTag)
+    if (!onlyPhotoId && oddTag && !typed) return { ok: false, message: NOT_COUNTED }   // never widen a limited edit to the whole tag
+    const ids = onlyPhotoId ? [onlyPhotoId] : typed ?? [...photosCarrying(from.flatMap(editNames)).keys()]
     if (ids.length === 0) return { ok: false, message: 'No photos have that tag in your library list.' }
-    const tooBig = onlyPhotoId ? null : respellTooBig(needsRespell(from, to), ids.length)   // the card checks this too; the engine does not rely on it
+    const tooBig = onlyPhotoId || typed ? null : respellTooBig(needsRespell(from, to), ids.length)   // the card checks this too; the engine does not rely on it
     if (tooBig) return { ok: false, message: tooBig }
     const runId = dbStore.createRun(from, to, ids)
     current = { editor: editorFor(getWindow), runId }

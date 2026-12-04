@@ -1,16 +1,18 @@
 // Photo viewers can sit on top of one another (a tag clicked inside a viewer opens another viewer). Each listens for keys on the whole page, so
-// only the one on top may answer: otherwise the arrows move both and Escape closes both.
+// only the one on top may answer: otherwise the arrows move both and Escape closes both. A viewer left open on a tab you have moved away from is
+// still there but out of sight, and answers nothing (#331: Escape on another tab used to close it and jump back to the Photostream).
 
-const open: symbol[] = []
+interface Seat { shown: () => boolean }
+const open: Seat[] = []
 
 export interface ViewerSeat { isTop: () => boolean; leave: () => void }
 
-/** A viewer takes the top seat when it opens, and gives it up when it closes. */
-export function joinViewers(): ViewerSeat {
-  const me = Symbol('viewer')
+/** A viewer takes the top seat when it opens, and gives it up when it closes. shown says whether it is on screen right now. */
+export function joinViewers(shown: () => boolean = () => true): ViewerSeat {
+  const me: Seat = { shown }
   open.push(me)
   return {
-    isTop: () => open[open.length - 1] === me,
+    isTop: () => [...open].reverse().find(s => s.shown()) === me,
     leave: () => { const at = open.indexOf(me); if (at >= 0) open.splice(at, 1) }
   }
 }

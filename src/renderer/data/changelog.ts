@@ -7,6 +7,18 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.20',
+    date: 'December 2026',
+    highlights: [
+      'Garbled titles — Health Check, Photos has a new check, Garbled title: titles that show a web code such as &#39;, have three or more question marks, or have scrambled letters. Where the whole title can be put right, the row shows how it should read. You fix it on Flickr',
+      'More possible typos — Possible typos now looks a little wider, and lists the extra finds last, marked Less certain',
+      'Fewer false alarms — Run-ons leaves alone a tag you also typed with a space. Sentence tags that are mostly capitalized come last, marked Maybe a long name. Possessive on its own is now off unless you turn it on in Tune checks. This one is fine also covers the same tag spelled with or without accents',
+      'More garbled tags — Odd characters now catches more scrambled letters, such as a long vowel (ī)',
+      'True counts for odd spellings — Flickr treats MoMA: and MoMA as one tag, so an Odd characters row used to show the count for both. Count odd spellings now reads those photos and shows how many are really spelled the odd way, and how many are spelled normally. The row\'s photos, its plan line and Edit tag then cover only those, and your other photos keep their spelling. A row where no photo is spelled that way drops off by itself',
+      'Fixes — Escape and the arrow keys no longer reach a photo left open on another tab. The plan checklist and the spreadsheets link a tag with an odd character to one of its photos, because Flickr\'s tag page shows no matches for it'
+    ]
+  },
+  {
     version: '3.19',
     date: 'December 2026',
     highlights: [

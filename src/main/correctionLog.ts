@@ -100,6 +100,8 @@ export function noteCorrections(db: Database.Database, flagged: Flagged[], tagNa
         if (done.has(key) || stillFlagged.has(key) || NOT_LOGGED.has(b.category)) continue
         const gone = !tagNames.has(b.tag_name)
         if (NEEDS_TAG_GONE.has(b.category) && !gone) continue
+        // An odd spelling already logged as a finished plan item is not logged again when Flickr later drops it from your list (#338)
+        if (b.category === 'junk' && db.prepare("SELECT 1 FROM tag_correction WHERE check_id = 'junk' AND tag_name = ? AND display = ? AND source = ?").get(b.tag_name, b.display ?? b.tag_name, SOURCE_PLAN)) continue
         const run = usedByEditRun(db, b.tag_name, since)
         write(b.category, b.tag_name, b.display, b.suggested, run ?? '', run !== null ? SOURCE_EDIT : SOURCE_OUTSIDE, b.photo_count)
       }
@@ -110,6 +112,16 @@ export function noteCorrections(db: Database.Database, flagged: Flagged[], tagNa
     for (const f of flagged) if (!NOT_LOGGED.has(f.category)) add.run(f.tag, f.category, f.display, f.suggested, f.count, settingsKey)
   })()
   return logged
+}
+
+/** A plan item finished without the check changing its mind: its photos were counted and none is typed that way any more (#338). */
+export function noteDonePlan(db: Database.Database, planDone: PlanDropped[], now: number = Date.now()): void {
+  ensureCorrectionTables(db)
+  const seen = db.prepare('SELECT suggested FROM tag_finding_seen WHERE tag_name = ? AND category = ?')
+  const insert = db.prepare('INSERT INTO tag_correction (at, check_id, tag_name, display, suggested, used, source, photo_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+  db.transaction(() => {
+    for (const p of planDone) insert.run(now, p.category, p.tag_name, p.display ?? p.tag_name, (seen.get(p.tag_name, p.category) as { suggested: string | null } | undefined)?.suggested ?? '', p.replacement ?? '', SOURCE_PLAN, p.photo_count)
+  })()
 }
 
 function corrDb(): Database.Database {

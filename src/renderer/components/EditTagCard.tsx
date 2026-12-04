@@ -18,9 +18,11 @@ type Step = 'loading' | 'unavailable' | 'setup' | 'choose' | 'preview' | 'run'
 const withDraft = (tags: string[], draft: string): string[] => addTypedTags(tags, parseTypedEntry(draft)).list
 
 /** What the card can be opened with: tags to replace, tags to put in their place (a Health Check suggestion), whether it opens on Delete, and one photo to limit it to (id and its tags as the viewer shows them). */
-export interface EditTagStart { from?: string[]; to?: string[]; deleting?: boolean; photo?: { id: string; tags: string[] } }
+export interface EditTagStart { from?: string[]; to?: string[]; deleting?: boolean; photo?: { id: string; tags: string[] }; typed?: TypedTag }
+/** An oddly typed tag from Health Check that is also typed normally (#338). Once its photos are counted, the edit is limited to the ones typed that way. */
+export interface TypedTag { tag: string; spelled: string; counted: boolean }
 
-export default function EditTagCard({ initialFrom, initialTo, startDeleting, onlyPhoto, onClose }: { initialFrom?: string[]; initialTo?: string[]; startDeleting?: boolean; onlyPhoto?: { id: string; tags: string[] }; onClose: () => void }): React.JSX.Element {
+export default function EditTagCard({ initialFrom, initialTo, startDeleting, onlyPhoto, typed, onClose }: { initialFrom?: string[]; initialTo?: string[]; startDeleting?: boolean; onlyPhoto?: { id: string; tags: string[] }; typed?: TypedTag; onClose: () => void }): React.JSX.Element {
   const [step, setStep] = useState<Step>('loading')
   const [editing, setEditing] = useState<EditingStatus | null>(null)
   const [keyStatus, setKeyStatus] = useState<KeyStatus | null>(null)
@@ -39,6 +41,9 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
 
   const fromAll = withDraft(from, fromDraft)
   const toAll = deleting ? [] : withDraft(to, toDraft)
+  // The limit to the oddly typed photos holds only while the tag being replaced is the one the card was opened with
+  const asOpened = !scope && !!typed && fromAll.length === 1 && fromAll[0] === initialFrom?.[0]
+  const limit = asOpened && typed.counted ? typed.tag : undefined
 
   // Open on what is going on: an edit still running (or left paused) is shown; otherwise, setup if editing is off, else the choice
   const load = (): void => {
@@ -64,9 +69,9 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     if (fromAll.length === 0) { setCount(null); return }
     if (scope) { setCount(scope.tags.some(t => fromAll.some(f => sameTag(t, f))) ? 1 : 0); return }
     let alive = true
-    const timer = setTimeout(() => { void window.flickrAPI.previewTagEdit(fromAll, toAll).then(p => { if (alive) setCount(p.photos) }).catch(() => { if (alive) setCount(null) }) }, 250)
+    const timer = setTimeout(() => { void window.flickrAPI.previewTagEdit(fromAll, toAll, limit).then(p => { if (alive) setCount(p.photos) }).catch(() => { if (alive) setCount(null) }) }, 250)
     return () => { alive = false; clearTimeout(timer) }
-  }, [step, scope, fromAll.join('\u0000'), toAll.join('\u0000')])
+  }, [step, scope, limit, fromAll.join('\u0000'), toAll.join('\u0000')])
 
   const toPreview = (): void => {
     if (scope) {   // one photo: its own tags tell exactly what would change
@@ -76,11 +81,11 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
       return
     }
     setBusy(true); setMessage('')
-    void window.flickrAPI.previewTagEdit(fromAll, toAll).then(p => { setPreview(p); setStep('preview') }).catch(() => setMessage("Couldn't work out what would change. Nothing was changed.")).finally(() => setBusy(false))
+    void window.flickrAPI.previewTagEdit(fromAll, toAll, limit).then(p => { setPreview(p); setStep('preview') }).catch(() => setMessage("Couldn't work out what would change. Nothing was changed.")).finally(() => setBusy(false))
   }
   const begin = (): void => {
     setBusy(true); setMessage('')
-    void window.flickrAPI.startTagEdit(fromAll, toAll, scope?.id).then(async r => {
+    void window.flickrAPI.startTagEdit(fromAll, toAll, scope?.id, limit).then(async r => {
       if (!r.ok) { setMessage(r.message); return }
       setProgress(await window.flickrAPI.getTagEditStatus())
       setStep('run')
@@ -97,6 +102,8 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
 
   const chips = (tags: string[]): React.JSX.Element => <span style={styles.chips}>{tags.map(t => <span key={t} style={styles.chip}>{t}</span>)}</span>
   const stays = staysOnPhotos(fromAll, toAll)
+  const spellingOnly = stays.length > 0 && stays.length === fromAll.length && !stays.some(t => toAll.includes(t))   // the same tag, typed another way
+  const limitNote = limit && typed ? `Only the photos spelled ${typed.spelled} change. Your other photos with this tag keep their spelling.` : ''
 
   let title = 'Edit tag'
   let body: React.ReactNode = null
@@ -126,6 +133,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
         {fromAll.length > 0 && count !== null && (
           <span style={styles.hint}>{scope
             ? (count === 0 ? 'This photo does not have this tag.' : 'This photo has it.')
+            : limit ? (count === 0 ? `No photos are spelled ${typed?.spelled}.` : `${photosWord(count)} ${count === 1 ? 'is' : 'are'} spelled ${typed?.spelled}.`)
             : count === 0 ? 'No photos in your Tags list have this tag. Update the list from Library data, then try again.' : `${photosWord(count)} in your Tags list ${count === 1 ? 'has' : 'have'} ${fromAll.length === 1 ? 'it' : 'one of them'}.`}</span>
         )}
         {!deleting && (
@@ -138,7 +146,8 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
           </>
         )}
         {deleting && <span style={styles.hint}>Every other tag on {scope ? 'this photo' : 'those photos'} stays as it is. You can undo it until you close the finished screen.</span>}
-        {!deleting && stays.length > 0 && <span style={styles.hint}>{stays.map(t => `“${t}”`).join(', ')} stays on these photos; the new tags are added.</span>}
+        {!deleting && stays.length > 0 && <span style={styles.hint}>{spellingOnly ? 'The tag stays on these photos; only its spelling changes.' : `${stays.map(t => `“${t}”`).join(', ')} stays on these photos; the new tags are added.`}</span>}
+        {limitNote && <span style={styles.hint}>{limitNote}</span>}
         {message && <div style={styles.error} role="alert">{message}</div>}
       </>
     )
@@ -146,12 +155,15 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   } else if (step === 'preview' && preview) {
     const notice = scope ? null : longRunNotice(preview.willChange)   // one photo is never a long run
     const tooBig = scope ? null : respellTooBig(preview.respell, preview.photos)   // one photo is never too big
+    const upTo = preview.respell ? 'up to ' : ''   // which photos are spelled otherwise is only known as each one is read
     body = (
       <>
-        <div style={styles.big}>{tooBig ? 'Too many photos for one run' : preview.willChange === 0 ? 'No photos need to change' : deleting ? `${photosWord(preview.willChange)} will lose ${fromAll.length > 1 ? 'these tags' : 'this tag'}` : `${photosWord(preview.willChange)} will change`}</div>
+        <div style={styles.big}>{tooBig ? 'Too many photos for one run' : preview.willChange === 0 ? 'No photos need to change' : deleting ? `${photosWord(preview.willChange)} will lose ${fromAll.length > 1 ? 'these tags' : 'this tag'}` : `${upTo ? 'Up to ' : ''}${photosWord(preview.willChange)} will change`}</div>
         {preview.alreadyHave > 0 && <span style={styles.hint}>{photosWord(preview.alreadyHave)} already {preview.alreadyHave === 1 ? 'has' : 'have'} these tags and {preview.alreadyHave === 1 ? 'is' : 'are'} skipped.</span>}
         {tooBig && <div style={styles.error} role="alert">{tooBig}</div>}
         {!tooBig && preview.respell && preview.willChange > 0 && <span style={styles.hint}>This only changes how the tag is spelled. Every photo that has it is read, and only the ones with another spelling change; the rest are left as they are.</span>}
+        {limitNote && <span style={styles.hint}>{limitNote}</span>}
+        {asOpened && !typed.counted && <span style={styles.hint}>FlickrFetch hasn't counted which photos are spelled {typed.spelled}. To change only those, close this and press Count odd spellings on the list first.</span>}
         {notice && !tooBig && <div style={styles.warn} role="note">{notice}</div>}
         <div style={styles.ba}><span style={styles.label}>Before</span>{chips(fromAll)}</div>
         <div style={styles.ba}><span style={styles.label}>After</span>{deleting ? <span style={styles.hint}>Deleted. Every other tag stays.</span> : chips(toAll)}</div>
@@ -159,7 +171,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
         {message && <div style={styles.error} role="alert">{message}</div>}
       </>
     )
-    foot = <><button style={quietBtn} onClick={() => setStep('choose')}>Back</button><button style={{ ...primaryBtn, opacity: preview.willChange && !busy && !tooBig ? 1 : 0.5 }} disabled={preview.willChange === 0 || busy || !!tooBig} onClick={begin}>{tooBig ? 'Change' : <>{deleting ? 'Delete from' : 'Change'} {photosWord(preview.willChange)}{!scope && isVeryLongRun(preview.willChange) ? ' anyway' : ''}</>}</button></>
+    foot = <><button style={quietBtn} onClick={() => setStep('choose')}>Back</button><button style={{ ...primaryBtn, opacity: preview.willChange && !busy && !tooBig ? 1 : 0.5 }} disabled={preview.willChange === 0 || busy || !!tooBig} onClick={begin}>{tooBig ? 'Change' : <>{deleting ? 'Delete from' : 'Change'} {upTo}{photosWord(preview.willChange)}{!scope && isVeryLongRun(preview.willChange) ? ' anyway' : ''}</>}</button></>
   } else if (step === 'run' && progress) {
     const p = progress
     const going = p.state === 'running' || p.state === 'undoing'

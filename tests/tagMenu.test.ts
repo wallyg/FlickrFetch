@@ -81,7 +81,7 @@ test('a Health Check finding row has Edit tag… and Open ▾, and its old View 
 
 test('a fix of nothing opens Edit tag on Delete, and a fix with tags fills the with box', () => {
   const audit = src('src/renderer/components/AuditPanel.tsx')
-  assert.match(audit, /to\.length === 0 \? \{ from: \[f\.display\], deleting: true \} : \{ from: \[f\.display\], to \}/)
+  assert.match(audit, /to\.length === 0 \? \{ from: \[f\.display\], deleting: true, \.\.\.typed \} : \{ from: \[f\.display\], to, \.\.\.typed \}/)
   assert.match(audit, /fixTags\(fix, f\.category\)/)
 })
 
@@ -109,8 +109,8 @@ test('a long tag is cut with an ellipsis on the plan screen and kept whole in th
 test('the plan screen gives the text its own room and the checklist keeps the whole tag', () => {
   const audit = src('src/renderer/components/AuditPanel.tsx')
   assert.match(audit, /planText: \{ flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' \}/)
-  assert.match(audit, /planLine\(p\.display, p\.replacement, p\.count, p\.category, true\)/)
-  assert.match(src('src/main/tagAudit.ts'), /line: planLine\(s\.display \?\? s\.tag_name, s\.replacement \?\? '', s\.photo_count \?\? 0, s\.category\)/)
+  assert.match(audit, /planLine\(p\.display, p\.replacement, p\.count, p\.category, true, !!p\.odd && p\.odd\.unread > 0\)/)
+  assert.match(src('src/main/tagAudit.ts'), /line: planLine\(display, s\.replacement \?\? '', count, s\.category, false, /)
 })
 
 // ── A video opened from On This Day or the Timeline (#323) ──
@@ -133,7 +133,7 @@ test('every Typed more than one way finding has a working Edit tag…, whatever 
 test('the photo limit for a spelling-only run lives in the card and in the engine, so no door skips it', () => {
   assert.match(src('src/renderer/components/EditTagCard.tsx'), /const tooBig = scope \? null : respellTooBig\(preview\.respell, preview\.photos\)/)
   assert.match(src('src/renderer/components/EditTagCard.tsx'), /disabled=\{preview\.willChange === 0 \|\| busy \|\| !!tooBig\}/)
-  assert.match(src('src/main/tagEdit.ts'), /onlyPhotoId \? null : respellTooBig\(needsRespell\(from, to\), ids\.length\)/)
+  assert.match(src('src/main/tagEdit.ts'), /onlyPhotoId \|\| typed \? null : respellTooBig\(needsRespell\(from, to\), ids\.length\)/)
 })
 
 // ── A tag with a symbol in it (a garbled "Yaxcabã¡") opens from the library list, because Flickr's signed search cannot find it ──
@@ -228,6 +228,19 @@ test('only the top photo viewer answers the keyboard', () => {
   under.leave()
   const detail = src('src/renderer/components/PhotoDetail.tsx')
   assert.match(detail, /if \(e\.defaultPrevented \|\| \(seat\.current && !seat\.current\.isTop\(\)\)\) return/)
+})
+
+test('a viewer out of sight on another tab answers nothing, and does not block the one on screen', () => {
+  let hidden = false
+  const left = joinViewers(() => !hidden)
+  assert.ok(left.isTop())
+  hidden = true                       // you moved to another tab without closing it
+  assert.equal(left.isTop(), false)
+  const seen = joinViewers()
+  hidden = false; const later = joinViewers(() => false)   // opened above, but out of sight
+  assert.ok(seen.isTop() && !later.isTop() && !left.isTop())
+  later.leave(); seen.leave(); left.leave()
+  assert.match(src('src/renderer/components/PhotoDetail.tsx'), /joinViewers\(\(\) => \(rootRef\.current\?\.getClientRects\(\)\.length \?\? 0\) > 0\)/)
 })
 
 test('a tag on thousands of photos is loaded a page at a time in the pop-over viewer, not cut at the first page', () => {

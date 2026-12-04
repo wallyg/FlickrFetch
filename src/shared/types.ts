@@ -362,7 +362,13 @@ export interface AuditFinding {
   status: AuditStatus
   flickrUrl: string       // this tag's page on your Flickr account (a handy place to fix it by hand)
   clues?: AuditClue[]     // Photos missing a tag: how many of the photos each clue points to
+  odd?: AuditOdd          // Odd characters, where the tag is also typed normally
 }
+// Flickr counts a tag typed oddly ("MoMA:") and normally ("MoMA") as one, so the odd photos are counted by reading each one (#338). `found` photos are
+// known to carry an odd spelling and `unread` are still to be read; once none are, the row's count is `found`, else it is the whole tag's (`tagCount`).
+export interface AuditOdd { spellings: string[]; tagCount: number; found: number; unread: number }
+export interface OddCountStatus { running: boolean; done: number; total: number; message: string; rows: number; toRead: number }   // rows and toRead: Odd characters rows not yet counted, and the photos that would be read for them
+export type OddProgress = Pick<OddCountStatus, 'running' | 'done' | 'total' | 'message'>
 // habit: a tag it always travels with (top: the most common one); album; titlePlace: the place its title starts with; near: photos taken right beside it; titleName: the title contains the tag's name
 export interface AuditClue { key: 'habit' | 'album' | 'titlePlace' | 'near' | 'titleName'; n: number; top?: string }
 
@@ -399,11 +405,12 @@ export interface AuditPlanRow {
   replacement: string
   flickrUrl: string
   line: string            // "Replace "Kantō" with Kantō, Kanto (1,133 photos)"
+  odd?: AuditOdd
 }
 
 // ── Metadata health (photos with missing or weak metadata) ───────────────────
 export type HealthCondition =
-  | 'title' | 'description' | 'tags' | 'tagsOne' | 'location'                  // missing
+  | 'title' | 'titleGarbled' | 'description' | 'tags' | 'tagsOne' | 'location'                  // missing
   | 'dateFuture' | 'dateAfterUpload' | 'datePlaceholder'                       // dates
   | 'descLink' | 'descCopy' | 'descMarkup' | 'descTags'                        // descriptions that are not real descriptions
   | 'locNull' | 'locVague' | 'locFar' | 'locTitle' | 'duplicates'                                                       // locations that look wrong
@@ -754,9 +761,11 @@ export interface TagEditProgress {
 /** The photos a run left alone because they carry someone else's tags, and the names of those tags (a few, for the finished screen). */
 export interface LeftAlone { ids: string[]; tags: string[] }
 /** What an edit would do, worked out from the local tag list before anything is sent to Flickr. */
-export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number; respell?: boolean }   // respell: the edit only changes how a tag is spelled, so every photo that has it is read and only those with another spelling change
+export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number; respell?: boolean; typedOnly?: boolean }   // respell: the edit only changes how a tag is spelled, so every photo that has it is read and only those with another spelling change. typedOnly: limited to the photos counted with an odd spelling (#338)
 
-/** What Flickr says about the sign-in right now (App health, owner only). */
+/** What Flickr says about the two sign-ins right now: the viewing one, and the editing one when there is one (App health, owner only). */
+export interface SignInChecks { viewing: SignInCheck; editing: SignInCheck | null }
+/** What Flickr says about one sign-in. */
 export type SignInCheck =
   | { state: 'valid'; perms: 'read' | 'write' | null; keyHint: string }
   | { state: 'taken-back'; keyHint: string }

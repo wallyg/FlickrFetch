@@ -151,7 +151,7 @@ const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(r
 
 // ── Flickr calls (read-only, signed with the user's stored sign-in) ──────────
 
-async function flickrCall(tokenData: FlickrTokenData, method: string, params: Record<string, string | number>): Promise<Record<string, unknown>> {
+export async function flickrCall(tokenData: FlickrTokenData, method: string, params: Record<string, string | number>): Promise<Record<string, unknown>> {
   const query = Object.entries({ method, api_key: apiKey(), format: 'json', nojsoncallback: 1, ...params })
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
     .join('&')

@@ -9,6 +9,7 @@ import { csvCell, saveCsvFile } from './csv'
 import { PHOTO_META_DDL, addPhotoMetaColumns } from './tagIndex'
 import { foldAccents } from '../shared/tags'
 import { isCameraTitle } from '../shared/cameraNames'
+import { titleProblem } from '../shared/garbled'
 import { loadSettings } from './settings'
 import { ruleState, ruleById } from '../shared/cleanupRules'
 import { HEALTH_CONDITIONS } from '../shared/healthChecks'
@@ -47,6 +48,7 @@ function healthDb(): Database.Database {
     // Lower-case and accent-free, so the title filter finds "Québec" when you type "quebec" (SQLite's own LIKE only ignores case for plain English letters)
     db.function('ff_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? foldAccents(t).toLowerCase() : ''))
     db.function('ff_camera_title', { deterministic: true }, (t: unknown) => (typeof t === 'string' && isCameraTitle(t) ? 1 : 0))
+    db.function('ff_garbled_title', { deterministic: true }, (t: unknown) => (typeof t === 'string' && titleProblem(t) ? 1 : 0))
     addPhotoMetaColumns(db)
     farKey = ''; titleFarStamp = ''   // the temporary tables above start empty on a new connection
     ready = db
@@ -143,6 +145,7 @@ function whereFor(db: Database.Database, c: HealthCondition): string {
 function conditionSql(db: Database.Database, c: HealthCondition): string {
   switch (c) {
     case 'title': return "(p.title = '' OR ff_camera_title(p.title) = 1)"
+    case 'titleGarbled': return 'ff_garbled_title(p.title) = 1'
     case 'description': return 'p.has_description = 0'
     case 'tags': return 'p.has_tags = 0'
     case 'tagsOne': return '(p.has_tags = 1 AND (SELECT COUNT(*) FROM tag_photo tp WHERE tp.photo_id = p.photo_id) = 1)'
@@ -285,13 +288,14 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
     total,
     rows: raw.map(r => {
       const hint = hintFor(db, q.condition, r.photo_id, r.date_taken, r.latitude !== null && r.longitude !== null ? { lat: r.latitude, lon: r.longitude } : null)
+      const garbled = q.condition === 'titleGarbled' ? titleProblem(r.title) : null
       return {
-      hint: hint?.text, hintMapUrl: hint?.mapUrl, hintGeo: hint?.geo ?? ownPlace(q.condition, r.latitude, r.longitude),
+      hint: garbled?.shouldRead ? `Should read: ${garbled.shouldRead}` : hint?.text, hintMapUrl: hint?.mapUrl, hintGeo: hint?.geo ?? ownPlace(q.condition, r.latitude, r.longitude),
       photoId: r.photo_id,
       title: r.title,
       thumbUrl: r.thumb_url,
       dateTaken: r.date_taken,
-      kind: q.condition === 'title' ? (r.title.trim() === '' ? 'No title' : 'Camera-file title') : kind,
+      kind: garbled ? garbled.kind : q.condition === 'title' ? (r.title.trim() === '' ? 'No title' : 'Camera-file title') : kind,
       flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/${r.photo_id}` : `https://www.flickr.com/photo.gne?id=${r.photo_id}`,
       status: (r.status === 'fine' ? 'fine' : 'open') as 'fine' | 'open'
     } })

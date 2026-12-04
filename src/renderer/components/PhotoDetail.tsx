@@ -304,7 +304,8 @@ export default function PhotoDetail({
   // Keyboard navigation (←/→/Esc handled here so they work without mouse focus). With viewers stacked, only the top one answers; it marks the
   // key as taken, so a viewer underneath that hears the same press after the top one has closed leaves it alone too.
   const seat = useRef<ViewerSeat | null>(null)
-  useEffect(() => { const mine = joinViewers(); seat.current = mine; return () => mine.leave() }, [])
+  const rootRef = useRef<HTMLDivElement>(null)
+  useEffect(() => { const mine = joinViewers(() => (rootRef.current?.getClientRects().length ?? 0) > 0); seat.current = mine; return () => mine.leave() }, [])
   const handleKey = useCallback((e: KeyboardEvent): void => {
     if (e.defaultPrevented || (seat.current && !seat.current.isTop())) return
     const tag = (document.activeElement as HTMLElement)?.tagName
@@ -435,7 +436,7 @@ export default function PhotoDetail({
   }, [bestVideoSource, videoResolving])
 
   return (
-    <div style={styles.container}>
+    <div ref={rootRef} style={styles.container}>
       <style>{`@keyframes ff-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } } @keyframes ff-pop { 0% { transform: scale(0.5); opacity: 0 } 65% { transform: scale(1.2) } 100% { transform: scale(1); opacity: 1 } }`}</style>
       {/* Left: dark image panel */}
       <div style={styles.imagePanel}>

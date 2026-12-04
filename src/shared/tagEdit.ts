@@ -110,6 +110,12 @@ export function previewReplace(photoTags: Iterable<readonly string[]>, from: rea
   return { photos, willChange, alreadyHave: photos - willChange, ...(needsRespell ? { respell: true } : {}) }
 }
 
+/** What a replace would do when it is limited to the photos counted with an odd spelling (#338): each of them changes, unless the one new tag is the only odd spelling there is. */
+export function previewTyped(photos: number, spellings: readonly string[], to: readonly string[]): TagEditPreview {
+  const same = to.length === 1 && spellings.length === 1 && spellings[0].trim() === to[0].trim()
+  return { photos, willChange: same ? 0 : photos, alreadyHave: same ? photos : 0, typedOnly: true }
+}
+
 // ── Words for the Edit tag card (#311), kept here so they can be tested ─────────────────────────────────────────────────────────────
 
 export const photosWord = (n: number): string => `${n.toLocaleString('en-US')} photo${n === 1 ? '' : 's'}`

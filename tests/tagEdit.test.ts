@@ -188,7 +188,7 @@ test('the card offers Delete, never lets a replace run with an empty box, and pa
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
   assert.match(card, /disabled=\{!fromAll\.length \|\| \(!deleting && !toAll\.length\) \|\| busy\}/)
   assert.match(card, /const toAll = deleting \? \[\] : withDraft\(to, toDraft\)/)
-  assert.match(card, /startTagEdit\(fromAll, toAll, scope\?\.id\)/)
+  assert.match(card, /startTagEdit\(fromAll, toAll, scope\?\.id, limit\)/)
   const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
   assert.match(main, /onlyPhotoId \? \[onlyPhotoId\]/)
 })

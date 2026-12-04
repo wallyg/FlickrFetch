@@ -11,10 +11,11 @@ export function cutLong(text: string, max = PLAN_TAG_MAX): string {
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t
 }
 
-export function planLine(display: string, replacement: string, count: number, category: AuditCategory, short = false): string {
+export function planLine(display: string, replacement: string, count: number, category: AuditCategory, short = false, uncounted = false): string {
   const name = short ? cutLong(display) : display
   const rep = short ? cutLong(replacement) : replacement
-  const photos = `(${count.toLocaleString('en-US')} photo${count === 1 ? '' : 's'})`
+  // `uncounted`: an oddly typed tag whose photos have not been counted yet, so the number is for the whole tag (#338)
+  const photos = `(${uncounted ? 'up to ' : ''}${count.toLocaleString('en-US')} photo${count === 1 ? '' : 's'}${uncounted ? ', not counted yet' : ''})`
   if (category === 'missing') return `Add "${name}" to ${count.toLocaleString('en-US')} photo${count === 1 ? '' : 's'} that may need it`   // a missing tag: the job is adding it, not changing one
   return category === 'spelling'
     ? `Use "${rep}" for every spelling of "${name}" ${photos}`
