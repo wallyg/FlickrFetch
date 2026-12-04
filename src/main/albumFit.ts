@@ -2,10 +2,11 @@ import type Database from 'better-sqlite3'
 import { albumsDb } from './albumDb'
 import { onDatabaseChange } from './database'
 import { clearFineReason } from './fineReasons'
+import { setPlanned } from './fixRecord'
 import { ownerNsid } from './owner'
 import { foldAccents } from '../shared/tags'
 import { loadSettings } from './settings'
-import type { AlbumExportQuery, AlbumFitPhoto, AlbumFitSettings, AlbumFitStats, AlbumItem, AlbumKind, AlbumKindRow, AlbumListPage, AlbumSetRequest } from '../shared/types'
+import type { AlbumExportQuery, AlbumFitPhoto, AlbumFitSettings, AlbumFitStats, AlbumItem, AlbumKind, AlbumKindRow, AlbumListPage, AlbumSetRequest, PlanStatus } from '../shared/types'
 
 // Album fit (3.8): which photos may not belong in their album, and which albums may be missing photos. Worked out on this computer from the
 // library list and the album list (dates, places, tags). Suggestions only: nothing here changes Flickr.
@@ -432,8 +433,22 @@ function fit(): Fit {
   return cache.fit
 }
 
-const fineKeys = (db: Database.Database, condition: string): Set<string> =>
-  new Set((db.prepare("SELECT key FROM album_fit_state WHERE condition = ? AND status = 'fine'").all(condition) as { key: string }[]).map(r => r.key))
+const markedKeys = (db: Database.Database, condition: string, status: 'fine' | 'plan'): Set<string> =>
+  new Set((db.prepare('SELECT key FROM album_fit_state WHERE condition = ? AND status = ?').all(condition, status) as { key: string }[]).map(r => r.key))
+const fineKeys = (db: Database.Database, condition: string): Set<string> => markedKeys(db, condition, 'fine')
+const planKeys = (db: Database.Database, condition: string): Set<string> => markedKeys(db, condition, 'plan')
+
+/** What the two fit checks find, less those marked fine: what the fix record watches (#344). */
+export function fitFlagged(): { misfits: { key: string; photoId: string; albumId: string; albumTitle: string }[]; missing: { albumId: string; albumTitle: string; photoIds: string[] }[] } {
+  const db = albumsDb()
+  const f = fit()
+  const mf = fineKeys(db, 'misfit'), ms = fineKeys(db, 'missing')
+  const titleOf = (id: string): string => f.profiles.get(id)?.title ?? ''
+  return {
+    misfits: f.misfits.filter(m => !mf.has(`${m.photoId}|${m.albumId}`)).map(m => ({ key: `${m.photoId}|${m.albumId}`, photoId: m.photoId, albumId: m.albumId, albumTitle: titleOf(m.albumId) })),
+    missing: f.missing.filter(m => !ms.has(m.albumId)).map(m => ({ albumId: m.albumId, albumTitle: titleOf(m.albumId), photoIds: m.photoIds }))
+  }
+}
 
 // What the current numbers find, so they can be calibrated
 export function fitStats(): AlbumFitStats {
@@ -479,16 +494,22 @@ export function fitOpen(): {
   }
 }
 
-export function fitCounts(): { misfit: { open: number; fine: number; photos: number; albums: number }; missing: { open: number; fine: number; photos: number; albums: number } } {
+export interface FitCount { open: number; fine: number; plan: number; photos: number; albums: number; allPhotos: number; allAlbums: number }
+// open, photos and albums are what is left outside your plan; allPhotos and allAlbums include the plan, since it is still to fix
+export function fitCounts(): { misfit: FitCount; missing: FitCount } {
   const db = albumsDb()
   const f = fit()
-  const mf = fineKeys(db, 'misfit'), ms = fineKeys(db, 'missing')
+  const mf = fineKeys(db, 'misfit'), ms = fineKeys(db, 'missing'), mp = planKeys(db, 'misfit'), sp = planKeys(db, 'missing')
   const mfFine = f.misfits.filter(m => mf.has(`${m.photoId}|${m.albumId}`)).length
   const msFine = f.missing.filter(m => ms.has(m.albumId)).length
+  const mfPlan = f.misfits.filter(m => mp.has(`${m.photoId}|${m.albumId}`)).length
+  const msPlan = f.missing.filter(m => sp.has(m.albumId)).length
+  const openM = f.misfits.filter(m => !mf.has(`${m.photoId}|${m.albumId}`) && !mp.has(`${m.photoId}|${m.albumId}`))
+  const openS = f.missing.filter(m => !ms.has(m.albumId) && !sp.has(m.albumId))
   const o = fitOpen()
   return {
-    misfit: { open: f.misfits.length - mfFine, fine: mfFine, photos: o.misfitPhotos.size, albums: o.misfitAlbums.size },
-    missing: { open: f.missing.length - msFine, fine: msFine, photos: o.missingPhotos.size, albums: o.missingAlbums.size }
+    misfit: { open: openM.length, fine: mfFine, plan: mfPlan, photos: new Set(openM.map(m => m.photoId)).size, albums: new Set(openM.map(m => m.albumId)).size, allPhotos: o.misfitPhotos.size, allAlbums: o.misfitAlbums.size },
+    missing: { open: openS.length, fine: msFine, plan: msPlan, photos: new Set(openS.flatMap(m => m.photoIds)).size, albums: openS.length, allPhotos: o.missingPhotos.size, allAlbums: o.missingAlbums.size }
   }
 }
 
@@ -500,35 +521,38 @@ export function fitQuery(q: AlbumExportQuery, limit: number, offset: number): Al
   const f = fit()
   const owner = ownerNsid()
   const search = (q.search ?? '').trim().toLowerCase()
-  const fine = fineKeys(db, q.condition)
+  const fine = fineKeys(db, q.condition), planned = planKeys(db, q.condition)
   const sort = q.sort ?? 'newest'
-  const wantFine = q.status === 'fine'
+  const listOf = (key: string): PlanStatus => (fine.has(key) ? 'fine' : planned.has(key) ? 'plan' : 'open')
   const kindOf = (id: string): { kind: AlbumKind; kindGuessed: boolean } => { const p = f.profiles.get(id); return { kind: p?.kind ?? 'anything', kindGuessed: p?.guessed ?? true } }
   type Row = AlbumItem & { sortDate: string; sortTitle: string }
   let rows: Row[]
   let reasons: AlbumListPage['reasons']
-  const descriptions = new Map((db.prepare('SELECT id, description FROM album').all() as { id: string; description: string }[]).map(r => [r.id, r.description.trim()]))
+  const albums = db.prepare('SELECT id, description, photo_count FROM album').all() as { id: string; description: string; photo_count: number }[]
+  const descriptions = new Map(albums.map(r => [r.id, r.description.trim()]))
+  const sizes = new Map(albums.map(r => [r.id, r.photo_count]))
+  const albumOf = (id: string, title: string): { id: string; title: string; photos: number } => ({ id, title, photos: sizes.get(id) ?? 0 })
 
   if (q.condition === 'misfit') {
-    const pool = f.misfits.filter(m => fine.has(`${m.photoId}|${m.albumId}`) === wantFine)
+    const pool = f.misfits.filter(m => listOf(`${m.photoId}|${m.albumId}`) === q.status)
     reasons = { all: pool.length, date: 0, place: 0, tag: 0, wrong: 0, double: 0 }
     for (const m of pool) for (const t of new Set(m.types)) reasons[t]++
     rows = (q.reason ? pool.filter(m => m.types.includes(q.reason!)) : pool).map((m): Row => {
       const info = f.infos.get(m.photoId)!, prof = f.profiles.get(m.albumId)!
       return {
-        id: `${m.photoId}|${m.albumId}`, title: info.title, thumbUrl: info.thumb, isPhoto: true, status: wantFine ? 'fine' as const : 'open' as const,
+        id: `${m.photoId}|${m.albumId}`, title: info.title, thumbUrl: info.thumb, isPhoto: true, status: q.status,
         detail: `In ${prof.title}${info.date ? ` · Taken ${info.date}` : ''}`, why: m.why, flickrUrl: photoUrl(owner, m.photoId),
-        albumId: m.albumId, albumUrl: albumUrl(owner, m.albumId), ...kindOf(m.albumId), sortDate: info.date, sortTitle: info.title.toLowerCase()
+        albumId: m.albumId, albumUrl: albumUrl(owner, m.albumId), album: albumOf(m.albumId, prof.title), ...kindOf(m.albumId), sortDate: info.date, sortTitle: info.title.toLowerCase()
       }
     })
     if (search) rows = rows.filter(r => r.title.toLowerCase().includes(search) || r.detail.toLowerCase().includes(search))
   } else {
-    rows = f.missing.filter(m => fine.has(m.albumId) === wantFine).map((m): Row => {
+    rows = f.missing.filter(m => listOf(m.albumId) === q.status).map((m): Row => {
       const prof = f.profiles.get(m.albumId)!
       return {
-        id: m.albumId, title: prof.title, thumbUrl: prof.thumb, isPhoto: false, status: wantFine ? 'fine' as const : 'open' as const,
+        id: m.albumId, title: prof.title, thumbUrl: prof.thumb, isPhoto: false, status: q.status,
         detail: `${m.photoIds.length.toLocaleString('en-US')} photo${m.photoIds.length === 1 ? '' : 's'} may belong here`, why: m.why,
-        flickrUrl: albumUrl(owner, m.albumId), albumId: m.albumId, albumUrl: albumUrl(owner, m.albumId), ...kindOf(m.albumId), description: descriptions.get(m.albumId) ?? '', count: m.photoIds.length,
+        flickrUrl: albumUrl(owner, m.albumId), albumId: m.albumId, albumUrl: albumUrl(owner, m.albumId), album: albumOf(m.albumId, prof.title), ...kindOf(m.albumId), description: descriptions.get(m.albumId) ?? '', count: m.photoIds.length,
         sortDate: String(prof.created ?? 0).padStart(12, '0'), sortTitle: prof.title.toLowerCase()
       }
     })
@@ -571,8 +595,9 @@ export function fitPhotoIds(albumId: string): string[] {
 export function fitSetFine(req: AlbumSetRequest): void {
   const db = albumsDb()
   if (req.status === 'open') { db.prepare('DELETE FROM album_fit_state WHERE key = ? AND condition = ?').run(req.id, req.condition); clearFineReason(`albums:${req.condition}`, req.id) }
-  else db.prepare(`INSERT INTO album_fit_state (key, condition, status, updated_at) VALUES (?, ?, 'fine', ?)
-    ON CONFLICT(key, condition) DO UPDATE SET status = 'fine', updated_at = excluded.updated_at`).run(req.id, req.condition, Date.now())
+  else db.prepare(`INSERT INTO album_fit_state (key, condition, status, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(key, condition) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`).run(req.id, req.condition, req.status, Date.now())
+  setPlanned(`albums:${req.condition}`, [req.id], req.status === 'plan')
 }
 
 // 'auto' goes back to the guess

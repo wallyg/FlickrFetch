@@ -459,6 +459,9 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
   send({ mode: 'refresh', phase: 'done', page: pages, pages, photos: photosDone, total: photosDone })
 }
 
+/** Whether any scan, quiet or not, is writing the library list. */
+export const scanRunning = (): boolean => scanning
+
 // True while an automatic (background) Update is running: it sends no progress and the UI does not show it as a scan
 let quiet = false
 let runningMode: 'full' | 'refresh' = 'refresh'   // what the running scan is, so a different request is not mistaken for it

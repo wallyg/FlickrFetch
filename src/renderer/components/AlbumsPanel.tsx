@@ -1,17 +1,20 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import Icon from '../ui/Icon'
 import { createPortal } from 'react-dom'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import { ruleById, logicOf } from '../../shared/cleanupRules'
 import SelectBar from './SelectBar'
+import { planChanged, usePlanChanged } from '../ui/planBus'
+import { forgetOverview } from './LibraryOverview'
 import { askFineReason } from '../ui/fineReason'
 import { ALBUM_CONDITIONS } from '../../shared/healthChecks'
-import type { AlbumCondition, AlbumItem, AlbumKind, AlbumListPage, AlbumSort, AlbumSummary, MisfitReason } from '../../shared/types'
+import type { AlbumCondition, AlbumItem, AlbumKind, AlbumListPage, AlbumSort, AlbumSummary, MisfitReason, PlanStatus } from '../../shared/types'
 import { dash, SectionSwitch, RingParts, pctLabel, COLORS } from './DashboardParts'
 import type { RingPart } from './DashboardParts'
-import { MissingRow, JudgedBy, actionStyles } from './AlbumFitRows'
+import { MissingRow, JudgedBy } from './AlbumFitRows'
+import RowActions, { type RowPlace } from './RowActions'
+import { useTagPeek } from './useTagPeek'
 import RuleRail, { RailHead, RailRow, ListHead, SortBox } from './RuleRail'
-import { quietBtn, primaryBtn, filterInput, doThisBtn, selectBox, linkBtn, headingCard } from '../ui/kit'
+import { quietBtn, primaryBtn, filterInput, selectBox, linkBtn, headingCard, faded } from '../ui/kit'
 import { asButton } from '../ui/a11y'
 import BatchEditButton from './BatchEditButton'
 import BackToTop from '../ui/BackToTop'
@@ -23,6 +26,7 @@ import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
 // same title, in no collection), worked out from the local album list. Nothing here changes Flickr.
 
 interface Props {
+  onOpenAlbum: (id: string, title: string, items: number) => void   // Open in FlickrFetch: the album's own screen, with a way back here
   refreshKey: number       // changes when the library is rescanned or a check is switched
   onFullRescan: () => void // the albums are read as part of a Rebuild
   toolbarLeft?: HTMLElement | null   // where the Summary | Lists switch goes (the Health Check toolbar)
@@ -30,6 +34,7 @@ interface Props {
 }
 
 const PAGE = 100
+const STATUSES: { key: PlanStatus; label: string }[] = [{ key: 'open', label: 'Open' }, { key: 'plan', label: 'In plan' }, { key: 'fine', label: 'Marked fine' }]
 // The checks in the two groups of the summary and the rail
 const ALBUM_GROUP_ALBUMS: AlbumCondition[] = ['empty', 'noCollection', 'oneItem', 'noDesc', 'dupTitle']
 const ALBUM_GROUP_PHOTOS: AlbumCondition[] = ['noAlbum', 'misfit', 'missing']
@@ -39,11 +44,11 @@ const INFO = (c: AlbumCondition): { name: string; blurb: string } => {
   return { name: r?.name ?? c, blurb: r?.blurb ?? '' }
 }
 
-export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, stateOf }: Props): React.JSX.Element {
+export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, stateOf, onOpenAlbum }: Props): React.JSX.Element {
   const [summary, setSummary] = useState<AlbumSummary | null>(null)
   const [section, setSection] = useState<'overview' | 'lists'>('overview')
   const [condition, setCondition] = useState<AlbumCondition>('noAlbum')
-  const [status, setStatus] = useState<'open' | 'fine'>('open')
+  const [status, setStatus] = useState<PlanStatus>('open')
   const [sort, setSort] = useState<AlbumSort>('newest')
   const [reason, setReason] = useState<MisfitReason | ''>('')   // May not fit: show only one kind of reason
   const [reasons, setReasons] = useState<AlbumListPage['reasons']>(undefined)
@@ -51,7 +56,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const [search, setSearch] = useState('')
   const typed = useDebouncedValue(search, search ? DEBOUNCE.typing : 0)   // typing waits a moment so every key does not search; clearing the box is at once
   const [rows, setRows] = useState<AlbumItem[]>([])
-  const [selected, setSelected] = useState<Set<string>>(new Set())   // photos ticked for the batch editor (photo rows only)
+  const [selected, setSelected] = useState<Set<string>>(new Set())   // rows ticked: for the plan, and for the batch editor on photo rows
   useEffect(() => { setSelected(new Set()) }, [condition, status, search, sort, reason])
   useEffect(() => { setReason('') }, [condition, status])
   const photoIdOf = (item: AlbumItem): string => item.id.split('|')[0]
@@ -61,6 +66,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const [saved, setSaved] = useState<string | null>(null)
   const requestRef = useRef(0)
   const filterRef = useRef<HTMLInputElement | null>(null)
+  const { showList, peekNode } = useTagPeek()
   useFindShortcut(!!toolbarLeft && section === 'lists', filterRef)
 
   const loadSummary = useCallback(async () => { try { setSummary(await window.flickrAPI.getAlbumSummary()) } catch { /* the counts stay as they were */ } }, [])
@@ -101,14 +107,27 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     await Promise.all([loadRows(0), loadSummary()])
   }
 
-  const mark = async (item: AlbumItem, next: 'open' | 'fine'): Promise<void> => {
+  const mark = async (item: AlbumItem, next: PlanStatus): Promise<void> => {
     await window.flickrAPI.setAlbumStatus({ id: item.id, condition, status: next })
     if (next === 'fine') askFineReason({ checkId: `albums:${condition}`, key: item.id, label: item.title || '(no title)' })
     setRows(prev => prev.filter(r => r.id !== item.id))
     setSelected(prev => { if (!prev.has(item.id)) return prev; const next = new Set(prev); next.delete(item.id); return next })   // a row that left the list is no longer ticked
     setTotal(t => Math.max(0, t - 1))
+    forgetOverview()
     await loadSummary()
+    planChanged('albums')
   }
+  // Everything ticked goes into the plan, or comes out of it
+  const planTicked = async (next: 'open' | 'plan'): Promise<void> => {
+    await window.flickrAPI.setPlanItems({ report: 'albums', condition, ids: [...selected], status: next })
+    forgetOverview()
+    setSelected(new Set())
+    await Promise.all([loadRows(0), loadSummary()])
+    planChanged('albums')
+  }
+  const ticksPlan = status === 'open' ? { label: 'Add to plan', run: () => void planTicked('plan') } : status === 'plan' ? { label: 'Remove from plan', run: () => void planTicked('open') } : undefined
+  const tick = (id: string, on: boolean): void => setSelected(prev => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next })
+  usePlanChanged(['box'], () => { void loadSummary(); if (section === 'lists') void loadRows(0) })
 
   if (summary && !summary.hasData) {
     return (
@@ -120,17 +139,32 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     )
   }
 
+  const albumHere = (item: AlbumItem): RowPlace[] => {
+    const a = item.album
+    return a ? [{ line: 'The album in FlickrFetch', button: 'Open album in FlickrFetch', inApp: true, go: () => onOpenAlbum(a.id, a.title, a.photos) }] : []
+  }
+  // Where each row is fixed, and the other places to look: a photo goes to Flickr's organizer, an album to its own page
+  const rowPlaces = (item: AlbumItem): { fix: RowPlace; places: RowPlace[] } => {
+    const page = (line: string, button: string, url: string, title?: string): RowPlace => ({ line, button, title, external: true, go: () => window.flickrAPI.openExternal(url) })
+    if (!item.isPhoto) return { fix: page('The album on Flickr', 'Open on Flickr', item.flickrUrl), places: albumHere(item) }
+    const photoHere: RowPlace = { line: 'The photo in FlickrFetch', button: 'Open photo in FlickrFetch', inApp: true, go: () => { const ids = [...new Set(rows.map(photoIdOf))]; showList(ids, ids.indexOf(photoIdOf(item)), INFO(condition).name, () => window.flickrAPI.openExternal(item.flickrUrl)) } }
+    const places = [photoHere, ...albumHere(item), page('The photo on Flickr', condition === 'misfit' ? 'Open photo' : 'Open on Flickr', item.flickrUrl)]
+    if (condition === 'misfit') places.push(page('The album on Flickr', 'Open album', item.albumUrl, "Opens the album's page on Flickr. Click Edit there to change the album or take the photo out."))
+    return { fix: { line: "In Flickr's organizer", button: "Open in Flickr's organizer", key: item.id, ids: async () => [photoIdOf(item)] }, places }
+  }
+
   const row = summary?.rows.find(r => r.condition === condition)
   const switcher = <SectionSwitch section={section} onChange={setSection} />
   const open = (c: AlbumCondition): void => { setCondition(c); setStatus('open'); setSearch(''); setSection('lists') }
-  const countOf = (c: AlbumCondition): number => summary?.rows.find(r => r.condition === c)?.open ?? 0
+  const countOf = (c: AlbumCondition): number => { const r = summary?.rows.find(x => x.condition === c); return r ? r.open + r.plan : 0 }   // the summary: everything still to fix, planned or not
   // The summary and the rail count photos for the two fit checks (a photo flagged twice counts once); the list has one row per album or per photo in an album
-  const countShown = (c: AlbumCondition): number => { const r = summary?.rows.find(x => x.condition === c); return (c === 'misfit' || c === 'missing') && r?.photos !== undefined ? r.photos : r?.open ?? 0 }
+  const countShown = (c: AlbumCondition): number => { const r = summary?.rows.find(x => x.condition === c); return (c === 'misfit' || c === 'missing') && r?.photos !== undefined ? r.photos : r?.open ?? 0 }   // the rail: what is open, outside the plan
   const unitOf = (c: AlbumCondition): string => (c === 'noAlbum' || c === 'misfit' || c === 'missing' ? 'photos' : 'albums')
   const stateDot = (c: AlbumCondition): string => (stateOf(`albums:${c}`) === 'on' ? COLORS.open : COLORS.warn)
 
   return (
     <div style={styles.wrap}>
+      {peekNode}
       {toolbarLeft ? createPortal(switcher, toolbarLeft) : <div style={dash.switchRow}>{switcher}</div>}
 
       {section === 'overview' ? (
@@ -151,7 +185,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                 const live = grp.checks.filter(c => stateOf(`albums:${c}`) !== 'off').sort((x, y) => (stateOf(`albums:${x}`) === 'on' ? 0 : 1) - (stateOf(`albums:${y}`) === 'on' ? 0 : 1))
                 const valueOf = (c: AlbumCondition): string => {
                   const r = summary.rows.find(x => x.condition === c)
-                  if ((c === 'misfit' || c === 'missing') && r?.photos !== undefined) return `${r.photos.toLocaleString()} photos, in ${(r.albums ?? 0).toLocaleString()} album${r.albums === 1 ? '' : 's'}`
+                  if ((c === 'misfit' || c === 'missing') && r?.allPhotos !== undefined) return `${r.allPhotos.toLocaleString()} photos, in ${(r.allAlbums ?? 0).toLocaleString()} album${r.allAlbums === 1 ? '' : 's'}`
                   return `${countOf(c).toLocaleString()} ${unitOf(c) === 'photos' ? (countOf(c) === 1 ? 'photo' : 'photos') : (countOf(c) === 1 ? 'album' : 'albums')}`
                 }
                 return (
@@ -206,7 +240,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             </div>
             <div style={styles.rail}>
               <RailHead first>Show</RailHead>
-              {(['open', 'fine'] as const).map(st => <RailRow key={st} selected={status === st} label={st === 'open' ? 'Open' : 'Marked fine'} count={row ? row[st] : 0} onSelect={() => setStatus(st)} />)}
+              {STATUSES.map(st => <RailRow key={st.key} selected={status === st.key} label={st.label} count={row ? row[st.key] : 0} onSelect={() => setStatus(st.key)} />)}
               <RailHead>Filter</RailHead>
               <input ref={filterRef} style={filterInput} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />
               <RailHead>This list</RailHead>
@@ -234,31 +268,28 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
               { value: 'oldest', label: condition === 'noAlbum' ? 'Oldest taken first' : 'Oldest first' },
               { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} /></span>} tip={logicOf(`albums:${condition}`)}>{INFO(condition).blurb}</ListHead>
 
-            <SelectBar count={selected.size} shown={rows.filter(r => r.isPhoto).length} ids={() => [...new Set([...selected].map(k => k.split('|')[0]))]} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(rows.filter(r => r.isPhoto).map(r => r.id)))} />
+            <SelectBar count={selected.size} shown={rows.length} ids={condition === 'noAlbum' || condition === 'misfit' ? () => [...new Set([...selected].map(k => k.split('|')[0]))] : undefined} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(rows.map(r => r.id)))} />
 
             <div style={styles.list}>
               {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
                 : loading && rows.length === 0 ? <div style={styles.muted}>Checking your albums…</div>
-                : rows.length === 0 ? <div style={styles.muted}>{status === 'open' ? 'Nothing left to fix.' : 'Nothing marked fine yet.'}</div>
+                : rows.length === 0 ? <div style={styles.muted}>{status === 'open' ? 'Nothing left to fix.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
                 : rows.map(item => condition === 'missing' ? (
-                  <MissingRow key={item.id} item={item} onFine={next => void mark(item, next)} onKind={kind => void changeKind(item.albumId, kind)} />
+                  <MissingRow key={item.id} item={item} ticked={selected.has(item.id)} onTick={on => tick(item.id, on)} onStatus={next => void mark(item, next)} onKind={kind => void changeKind(item.albumId, kind)} here={albumHere(item)} />
                 ) : (
-                  <div key={item.id} style={{ ...styles.card, ...(item.status === 'fine' ? { opacity: 0.6 } : {}) }}>
-                    {item.isPhoto && <input type="checkbox" style={styles.tick} checked={selected.has(item.id)} aria-label="Select this photo"
-                      onChange={e => setSelected(prev => { const next = new Set(prev); if (e.target.checked) next.add(item.id); else next.delete(item.id); return next })} />}
-                    {item.thumbUrl ? <img src={item.thumbUrl} alt="" loading="lazy" style={styles.thumb} /> : <div style={styles.thumb} />}
+                  <div key={item.id} style={styles.card}>
+                    <input type="checkbox" style={styles.tick} checked={selected.has(item.id)} aria-label={item.isPhoto ? 'Select this photo' : 'Select this album'}
+                      onChange={e => tick(item.id, e.target.checked)} />
+                    {item.thumbUrl ? <img src={item.thumbUrl} alt="" loading="lazy" style={{ ...styles.thumb, ...faded(item.status) }} /> : <div style={{ ...styles.thumb, ...faded(item.status) }} />}
                     <div style={styles.cardBody}>
+                      <div style={faded(item.status)}>
                       <div style={styles.title}>{item.title || '(no title)'}</div>
                       <div style={styles.muted}>{item.detail}</div>
                       {item.why && <div style={{ ...styles.muted, marginTop: 2 }}>{item.why}</div>}
                       <JudgedBy item={item} onChange={kind => void changeKind(item.albumId, kind)} />
+                      </div>
                       <div style={styles.actions}>
-                        <button style={actionStyles.link} onClick={() => window.flickrAPI.openExternal(item.flickrUrl)}>{condition === 'misfit' ? <>Open photo <Icon name="external" /></> : <>Open on Flickr <Icon name="external" /></>}</button>
-                        {item.isPhoto && item.status === 'open' && <BatchEditButton inline key={`b${item.id}`} style={actionStyles.fix} label="Open in Flickr's organizer" getIds={async () => [photoIdOf(item)]} />}
-                        {condition === 'misfit' && <button style={actionStyles.link} title="Opens the album's page on Flickr. Click Edit there to change the album or take the photo out." onClick={() => window.flickrAPI.openExternal(item.albumUrl)}>Open album <Icon name="external" /></button>}
-                        {item.status === 'open'
-                          ? <button style={actionStyles.quiet} onClick={() => void mark(item, 'fine')}>This one is fine</button>
-                          : <button style={actionStyles.quiet} onClick={() => void mark(item, 'open')}>Undo</button>}
+                        <RowActions status={item.status} onStatus={next => void mark(item, next)} {...rowPlaces(item)} />
                       </div>
                     </div>
                   </div>
@@ -286,12 +317,10 @@ const styles: Record<string, React.CSSProperties> = {
   list: { flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 4 },
   card: { display: 'flex', gap: 12, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderRadius: 8, padding: 8, marginBottom: 8 },
   tick: { alignSelf: 'flex-start', marginTop: 4, flexShrink: 0, cursor: 'pointer' },
-  quietAction: { ...quietBtn },
   thumb: { width: 76, height: 76, borderRadius: 6, objectFit: 'cover', background: 'var(--ff-border)', flexShrink: 0 },
   cardBody: { flex: 1, minWidth: 0 },
   title: { ...headingCard, overflowWrap: 'anywhere' },
   actions: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' },
-  mainActionBtn: { ...doThisBtn },
   linkBtn: { ...linkBtn },
   moreBtn: { ...quietBtn, width: '100%', marginBottom: 12 },
   legendRow: { display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13, color: 'var(--ff-text-secondary)', marginBottom: 6 },

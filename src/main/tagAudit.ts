@@ -779,7 +779,6 @@ export function planText(): string {
   return ['Tag fixes to make on Flickr', ''].concat(rows.map(r => `[ ] ${r.line}${r.flickrUrl ? `\n      ${r.flickrUrl}` : ''}`)).join('\n')
 }
 
-const PLAN_CSV_HEADER = ['Status', 'Type', 'Tag', 'Photos', 'Replace with', 'Flickr page']
 const LIST_CSV_HEADER = ['Confidence', 'Tag', 'Photos', 'Replace with', 'Why flagged', 'Flickr page']
 
 export function planCsvRows(): string[][] {
@@ -809,7 +808,5 @@ export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('audit:oddStart', () => startOddCount(getWindow))
   ipcMain.handle('audit:oddStop', () => { stopCounting = true })
   ipcMain.handle('audit:plan', () => auditPlan())
-  ipcMain.handle('audit:copyPlan', () => { clipboard.writeText(planText()); return true })
-  ipcMain.handle('audit:savePlanCsv', () => saveCsvFile(getWindow, 'tag-fix-plan.csv', PLAN_CSV_HEADER, planCsvRows()))
   ipcMain.handle('audit:saveListCsv', (_event, q: AuditExportQuery) => saveCsvFile(getWindow, `tag-audit-${q.category}-${q.status}.csv`, LIST_CSV_HEADER, listCsvRows(q)))
 }

@@ -49,6 +49,9 @@ export const linkBtn: CSSProperties = {
   background: 'none', border: 'none', color: 'var(--ff-blue)', fontSize: 12, cursor: 'pointer', padding: 0
 }
 
+// A row marked fine is dimmed above its buttons only: dimming the whole card would also dim, and bury, its Open menu
+export const faded = (status: string): CSSProperties | undefined => (status === 'fine' ? { opacity: 0.6 } : undefined)
+
 // Works on a chip (has its own border) and on a segment inside a rounded group
 export const selectedOn: CSSProperties = {
   background: 'var(--ff-tint)', color: 'var(--ff-pink-action)', fontWeight: 700,

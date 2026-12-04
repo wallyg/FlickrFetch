@@ -2,17 +2,20 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
 import { createPortal } from 'react-dom'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
-import type { DuplicateSort, HealthCondition, HealthPhoto, HealthSort, HealthSummary } from '../../shared/types'
+import type { DuplicateSort, HealthCondition, HealthPhoto, HealthSort, HealthSummary, PlanStatus } from '../../shared/types'
 import HealthOverview from './HealthOverview'
 import { dash, SectionSwitch } from './DashboardParts'
 import RuleRail, { RailHead, RailRow, ListHead, SortBox } from './RuleRail'
 import { forgetOverview } from './LibraryOverview'
-import { quietBtn, primaryBtn, selectedOn, filterInput, doThisBtn, linkBtn, chip as kitChip, headingCard } from '../ui/kit'
+import { quietBtn, primaryBtn, selectedOn, filterInput, linkBtn, chip as kitChip, headingCard, faded } from '../ui/kit'
 import BatchEditButton from './BatchEditButton'
+import RowActions, { type RowPlace } from './RowActions'
+import { useTagPeek } from './useTagPeek'
 import BackToTop from '../ui/BackToTop'
 import LoadFailed from './LoadFailed'
 import { ruleById, logicOf } from '../../shared/cleanupRules'
 import SelectBar from './SelectBar'
+import { planChanged, usePlanChanged } from '../ui/planBus'
 import DuplicatesList from './DuplicatesList'
 import { askFineReason } from '../ui/fineReason'
 import { useFindShortcut } from '../hooks/useFindShortcut'
@@ -34,13 +37,14 @@ interface HealthPanelProps {
 
 // The left column groups the checks by what they are about (Issues first inside each group)
 const PHOTO_GROUPS: { title: string; ids: string[] }[] = [
-  { title: 'Titles and descriptions', ids: ['title', 'titleGarbled', 'description', 'descLink', 'descCopy', 'descMarkup', 'descTags'].map(c => `photos:${c}`) },
+  { title: 'Titles and descriptions', ids: ['title', 'titleGarbled', 'titleSpelling', 'description', 'descLink', 'descCopy', 'descMarkup', 'descTags'].map(c => `photos:${c}`) },
   { title: 'Tags', ids: ['tags', 'tagsOne', 'tagsMany'].map(c => `photos:${c}`) },
   { title: 'Dates', ids: ['dateFuture', 'dateAfterUpload', 'datePlaceholder'].map(c => `photos:${c}`) },
   { title: 'Locations', ids: ['location', 'locNull', 'locVague', 'locFar', 'locTitle'].map(c => `photos:${c}`) },
   { title: 'Duplicates', ids: ['duplicates'].map(c => `photos:${c}`) }
 ]
 const PAGE = 100
+const STATUSES: { key: PlanStatus; label: string }[] = [{ key: 'open', label: 'Open' }, { key: 'plan', label: 'In plan' }, { key: 'fine', label: 'Marked fine' }]
 
 const INFO = (c: HealthCondition): { name: string; blurb: string } => {
   const r = ruleById(`photos:${c}`)
@@ -55,7 +59,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const [year, setYear] = useState('')   // set by clicking a cluster on the overview
   const [search, setSearch] = useState('')
   const typed = useDebouncedValue(search, search ? DEBOUNCE.typing : 0)   // typing waits a moment so every key does not search; clearing the box is at once
-  const [status, setStatus] = useState<'open' | 'fine'>('open')
+  const [status, setStatus] = useState<PlanStatus>('open')
+  const [planTick, setPlanTick] = useState(0)   // goes up when the Plan box changes the plan
   const [sort, setSort] = useState<HealthSort>('newest')
   const [reason, setReason] = useState<'' | 'none' | 'camera'>('')   // No title or camera-file title: show only one kind
   const [reasons, setReasons] = useState<{ none: number; camera: number } | undefined>(undefined)
@@ -69,6 +74,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const [saved, setSaved] = useState<string | null>(null)
   const requestRef = useRef(0)
   const filterRef = useRef<HTMLInputElement | null>(null)
+  const { showList, peekNode } = useTagPeek()   // Open in FlickrFetch: the viewer over this list, stepping through its rows
   useFindShortcut(!!toolbarLeft && section === 'lists', filterRef)   // Cmd+F while this list is showing goes to the Filter box
 
   const loadSummary = useCallback(async () => { try { setSummary(await window.flickrAPI.getHealthSummary()) } catch { /* the counts stay as they were */ } }, [])
@@ -111,15 +117,28 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     void loadRows(0)
   }, [loadRows, refreshKey, summary?.hasData])
 
-  const mark = async (p: HealthPhoto, next: 'open' | 'fine'): Promise<void> => {
+  const mark = async (p: HealthPhoto, next: PlanStatus): Promise<void> => {
     await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition, status: next })
     if (next === 'fine') askFineReason({ checkId: `photos:${condition}`, key: p.photoId, label: p.title || '(no title)' })
     forgetOverview()
     setRows(prev => prev.filter(r => r.photoId !== p.photoId))
     setSelected(prev => { if (!prev.has(p.photoId)) return prev; const next = new Set(prev); next.delete(p.photoId); return next })   // a photo that left the list is no longer ticked
     setTotal(t => Math.max(0, t - 1))
+    // A spelling accepted (or taken back) moves every photo whose title has it, not only this one
+    if (condition === 'titleSpelling' && (next === 'fine' || p.status === 'fine')) { setSelected(new Set()); await loadRows(0) }
     await loadSummary()
+    planChanged('photos')
   }
+  // Everything ticked goes into the plan, or comes out of it
+  const planTicked = async (next: 'open' | 'plan'): Promise<void> => {
+    await window.flickrAPI.setPlanItems({ report: 'photos', condition, ids: [...selected], status: next })
+    forgetOverview()
+    setSelected(new Set()); setPlanTick(t => t + 1)
+    await Promise.all([loadRows(0), loadSummary()])
+    planChanged('photos')
+  }
+  const ticksPlan = status === 'open' ? { label: 'Add to plan', run: () => void planTicked('plan') } : status === 'plan' ? { label: 'Remove from plan', run: () => void planTicked('open') } : undefined
+  usePlanChanged(['box'], () => { setPlanTick(t => t + 1); void loadSummary(); void loadRows(0) })
 
   if (summary && !summary.hasData) {
     return (
@@ -133,12 +152,24 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     )
   }
 
+  // A photo is fixed on its own page; FlickrFetch's viewer, the organizer and any map hint are under Open
+  const photoPage = (p: HealthPhoto): RowPlace => ({ line: 'On Flickr', button: 'Open on Flickr', external: true, go: () => window.flickrAPI.openExternal(p.flickrUrl) })
+  const otherPlaces = (p: HealthPhoto): RowPlace[] => {
+    const here: RowPlace = { line: 'In FlickrFetch', button: 'Open in FlickrFetch', inApp: true, go: () => showList(rows.map(r => r.photoId), rows.findIndex(r => r.photoId === p.photoId), INFO(condition).name, () => window.flickrAPI.openExternal(p.flickrUrl)) }
+    const list: RowPlace[] = [here, { line: "In Flickr's organizer", button: "Open in Flickr's organizer", key: p.photoId, ids: async () => [p.photoId] }]
+    const geo = p.hintGeo
+    if (geo && onShowOnMap) list.push({ line: 'On the map in FlickrFetch', button: 'Show on the map', inApp: true, title: 'Opens the Map tab on this place, with a mark', go: () => onShowOnMap(geo.lat, geo.lon) })
+    else if (p.hintMapUrl) list.push({ line: 'On a map in your browser', button: 'Show on a map', external: true, go: () => window.flickrAPI.openExternal(p.hintMapUrl as string) })
+    return list
+  }
+
   const row = summary?.rows.find(r => r.condition === condition)
 
   const sectionSwitch = <SectionSwitch section={section} onChange={setSection} />
 
   return (
     <div style={styles.wrap}>
+      {peekNode}
       {toolbarLeft ? createPortal(sectionSwitch, toolbarLeft) : <div style={dash.switchRow}>{sectionSwitch}</div>}
 
       {section === 'overview' ? (
@@ -159,7 +190,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
 
         <div style={styles.rail}>
           <RailHead first>Show</RailHead>
-          {(['open', 'fine'] as const).map(st => <RailRow key={st} selected={status === st} label={st === 'open' ? 'Open' : 'Marked fine'} count={year && st === status ? total : row ? row[st] : 0} onSelect={() => setStatus(st)} />)}
+          {STATUSES.map(st => <RailRow key={st.key} selected={status === st.key} label={st.label} count={year && st.key === status ? total : row ? row[st.key] : 0} onSelect={() => setStatus(st.key)} />)}
           <RailHead>Filter</RailHead>
           <input ref={filterRef} style={filterInput} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />
           <RailHead>This list</RailHead>
@@ -193,33 +224,28 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' },
             { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)}>{INFO(condition).blurb}</ListHead>
 
-          {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} onChanged={() => void loadSummary()} />}
-          {condition !== 'duplicates' && <SelectBar count={selected.size} shown={rows.length} ids={() => [...selected]} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(rows.map(r => r.photoId)))} />}
+          {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
+          {condition !== 'duplicates' && <SelectBar count={selected.size} shown={rows.length} ids={() => [...selected]} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(rows.map(r => r.photoId)))} />}
           {condition !== 'duplicates' && <div style={styles.list}>
             {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : loading && rows.length === 0 ? <div style={styles.muted}>Checking your photos…</div>
-              : rows.length === 0 ? <div style={styles.muted}>{needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? 'This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.' : status === 'open' ? 'Nothing left to fix.' : 'Nothing marked fine yet.'}</div>
+              : rows.length === 0 ? <div style={styles.muted}>{condition === 'titleSpelling' && summary?.spelling === 'unavailable' ? 'Couldn\'t reach your Mac\'s spell checker, so this list isn\'t complete. It tries again in a few minutes.' : needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? 'This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.' : status === 'open' ? 'Nothing left to fix.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
               : rows.map(p => (
-                <div key={p.photoId} style={{ ...styles.card, ...(p.status === 'fine' ? { opacity: 0.6 } : {}) }}>
+                <div key={p.photoId} style={styles.card}>
                   <input type="checkbox" style={styles.tick} checked={selected.has(p.photoId)} aria-label="Select this photo"
                     onChange={e => setSelected(prev => { const next = new Set(prev); if (e.target.checked) next.add(p.photoId); else next.delete(p.photoId); return next })} />
-                  {p.thumbUrl ? <img src={p.thumbUrl} alt="" loading="lazy" style={styles.thumb} /> : <div style={styles.thumb} />}
+                  {p.thumbUrl ? <img src={p.thumbUrl} alt="" loading="lazy" style={{ ...styles.thumb, ...faded(p.status) }} /> : <div style={{ ...styles.thumb, ...faded(p.status) }} />}
                   <div style={styles.cardBody}>
+                    <div style={faded(p.status)}>
                     <div style={styles.l1}>
                       <span style={styles.title}>{p.title || '(no title)'}</span>
                       {p.kind && <span style={styles.pill}>{p.kind}</span>}
                     </div>
                     <div style={styles.muted}>{p.dateTaken ? `Taken ${p.dateTaken.slice(0, 10)}` : 'No date taken'}</div>
                     {p.hint && <div style={{ ...styles.muted, marginTop: 2 }}>{p.hint}</div>}
+                    </div>
                     <div style={styles.actions}>
-                      <button style={styles.mainActionBtn} onClick={() => window.flickrAPI.openExternal(p.flickrUrl)}>Open on Flickr <Icon name="external" /></button>
-                      {p.hintGeo && onShowOnMap
-                        ? <button style={styles.secondaryBtn} title="Opens the Map tab on this place, with a mark" onClick={() => onShowOnMap((p.hintGeo as { lat: number; lon: number }).lat, (p.hintGeo as { lat: number; lon: number }).lon)}>Show on the map</button>
-                        : p.hintMapUrl && <button style={styles.secondaryBtn} onClick={() => window.flickrAPI.openExternal(p.hintMapUrl as string)}>Show on a map <Icon name="external" /></button>}
-                      {p.status === 'open' && <BatchEditButton inline key={p.photoId} style={styles.secondaryBtn} getIds={async () => [p.photoId]} />}
-                      {p.status === 'open'
-                        ? <button style={styles.secondaryBtn} onClick={() => void mark(p, 'fine')}>This one is fine</button>
-                        : <button style={styles.secondaryBtn} onClick={() => void mark(p, 'open')}>Undo</button>}
+                      <RowActions status={p.status} onStatus={next => void mark(p, next)} fix={photoPage(p)} places={otherPlaces(p)} fineLabel={condition === 'titleSpelling' ? 'This spelling is fine' : undefined} />
                     </div>
                   </div>
                 </div>
@@ -259,8 +285,6 @@ const styles: Record<string, React.CSSProperties> = {
   actions: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' },
   primaryBtn: { ...primaryBtn },
   secondaryBtn: { ...quietBtn },
-  // Fixing a photo happens on Flickr, so this is the card's main action: the blue outline used for "See them" on the notice
-  mainActionBtn: { ...doThisBtn },
   linkBtn: { ...linkBtn },
   moreBtn: { width: '100%', padding: 8, background: 'none', border: '1px dashed var(--ff-line-strong)', borderRadius: 8, color: 'var(--ff-text-secondary)', fontSize: 13, cursor: 'pointer', marginBottom: 12 }
 }

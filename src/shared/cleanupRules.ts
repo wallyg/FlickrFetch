@@ -38,6 +38,7 @@ export const CLEANUP_RULES: CleanupRule[] = [
   { id: 'tags:filename', report: 'tags', name: 'File-name tags', blurb: 'Tags that are camera file names or date-and-time stamps, like IMG_1234.', defaultState: 'optional' },
   { id: 'photos:title', report: 'photos', name: 'No title, or a camera-file title', blurb: 'Photos with no title, or a camera-file title like IMG_1234.', phrase: 'no title or a camera-file title', defaultState: 'on' },
   { id: 'photos:titleGarbled', report: 'photos', name: 'Garbled title', blurb: 'Titles with web codes like &#39;, three or more question marks, or scrambled letters.', phrase: 'a garbled title', defaultState: 'on' },
+  { id: 'photos:titleSpelling', report: 'photos', name: 'Misspelled title', blurb: 'Titles with a word that looks like a typo of one you use often, like Phialdelphia for Philadelphia.', phrase: 'a misspelled title', defaultState: 'optional' },
   { id: 'photos:description', report: 'photos', name: 'No description', blurb: 'Photos with an empty description.', phrase: 'no description', defaultState: 'optional' },
   { id: 'photos:tags', report: 'photos', name: 'No tags', blurb: 'Photos that carry no tags.', phrase: 'no tags', defaultState: 'on' },
   { id: 'photos:tagsOne', report: 'photos', name: 'Only one tag', blurb: 'Photos with a single tag, which usually means they are under-described.', phrase: 'only one tag', kind: 'Only one tag', defaultState: 'optional' },
@@ -98,6 +99,7 @@ const RULE_LOGIC: Record<string, string> = {
   'tags:filename': '# Flagged when\n- a tag looks like a camera or phone file name (IMG_1234, DSC01234, 20240315_101500) or a date-and-time stamp\n# Left alone when\n- it could be a real word followed by digits (image2013, p900, mov1080)',
   'photos:title': '# Flagged when\n- the title is empty, or looks like a camera file name: IMG_1234, DSC01234, GOPR3893, a date-and-time stamp, "Photo on ..." or "Screenshot ..."\nEach row also suggests how the title could start, when at least 2 photos taken within 10 minutes of it start with a place and at least 80% of them agree.',
   'photos:titleGarbled': '# Flagged when\n- the title shows a web code, such as &amp; or &#39;, where a character should be\n- it has three or more question marks in a row\n- it has scrambled letters, such as GeneviÃ¨ve for Geneviève\nWhen the whole title can be put right, the row shows how it should read. You fix it on Flickr.',
+  'photos:titleSpelling': '# Flagged when all three are true\n- the word is in only one or two of your titles\n- it is one letter off a word that is in at least 25 times as many (and at least 20)\n- your Mac\'s spell checker does not know it in English, French, Spanish, Italian, German, Dutch or Portuguese\nNames and words from other languages can slip through: This spelling is fine accepts a word in every title that has it. Garbled titles have their own list.',
   'photos:description': '# Flagged when\n- the description box is empty',
   'photos:tags': '# Flagged when\n- the photo has no tags\nFlickr\'s photo list sometimes leaves tags out, so every photo that looks untagged is double-checked with Flickr before it is listed.',
   'photos:tagsOne': '# Flagged when\n- the photo has exactly one tag',
@@ -147,6 +149,7 @@ const FINE_REASONS: Record<string, string[]> = {
   'photos:duplicates': ['They are different photos', 'Both copies are meant to exist', 'A burst, uploaded at different times'],
   'photos:title': ['The title is fine', 'I will rename it later'],
   'photos:titleGarbled': ['The question marks are meant', 'It is written that way on purpose', 'I will rename it later'],
+  'photos:titleSpelling': ['It is a name', 'It is a word in another language', 'It is written that way on purpose', 'I will rename it later'],
   'photos:description': ['No description needed']
 }
 export const fineReasonsFor = (id: string): string[] => FINE_REASONS[id] ?? GENERAL_REASONS

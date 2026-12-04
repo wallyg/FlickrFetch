@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan Box Mock-up</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700&display=swap">
+<style>
+/* A demo bar (layout switch, plan size, pretend Update) above a pretend Health Check window with the Plan box open. Palette is the app's own. */
+:root {
+  --blue: #0063DC; --pink: #FF0084; --pink-action: #D00069; --navy: #1B2946; --cream: #FCFAF6; --surface: #FFFFFF; --tint: #FFF0F7;
+  --text: #111827; --muted: #667085; --border: #E5E7EB; --line: #D4D4D8; --page: #EEF0F4; --warnbg: #FEF3C7; --warnink: #92400E; --info: #EEF5FF;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --surface: #1F2937; --cream: #111827; --text: #F3F4F6; --muted: #9CA3AF; --border: #374151; --line: #4B5563; --page: #0B1220; --navy: #E5E7EB; --tint: #3A1830; --pink-action: #FF5CAD; --blue: #6AA9FF; --warnbg: #3A2E0C; --warnink: #FCD34D; --info: #14263F; color-scheme: dark } }
+:root[data-theme="dark"] { --surface: #1F2937; --cream: #111827; --text: #F3F4F6; --muted: #9CA3AF; --border: #374151; --line: #4B5563; --page: #0B1220; --navy: #E5E7EB; --tint: #3A1830; --pink-action: #FF5CAD; --blue: #6AA9FF; --warnbg: #3A2E0C; --warnink: #FCD34D; --info: #14263F; color-scheme: dark }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.45 'Lato', -apple-system, BlinkMacSystemFont, sans-serif;
+  padding-block: 20px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.wrap { max-width: 1100px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+.demo { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: center; background: var(--surface); border: 1px dashed var(--line); border-radius: 10px; padding: 10px 14px; }
+.demo label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-right: 8px; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: 8px; padding: 2px; background: var(--surface); }
+.seg button { border: 0; background: none; border-radius: 6px; padding: 4px 12px; font-size: 13px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--tint); color: var(--pink-action); font-weight: 700; box-shadow: inset 0 0 0 1px var(--pink); }
+.say { font-size: 13px; color: var(--muted); margin: 0; }
+.say b { color: var(--text); }
+.win { background: var(--cream); border: 1px solid var(--line); border-radius: 12px; min-height: 700px; position: relative; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 16px; }
+.btn { border: 1px solid var(--line); background: var(--surface); border-radius: 6px; padding: 4px 12px; font-size: 13px; }
+.btn.blue { border-color: var(--blue); color: var(--blue); font-weight: 700; }
+.btn.main { background: #D00069; border-color: #D00069; color: #fff; font-weight: 700; }
+.link { border: 0; background: none; padding: 0; color: var(--blue); font-size: 12px; }
+.badge { background: #D00069; color: #fff; border-radius: 8px; padding: 0 6px; font-size: 12px; font-weight: 700; }
+.planwrap { margin-left: auto; }
+.body { display: flex; gap: 14px; padding: 0 16px 16px; align-items: flex-start; }
+.rail { width: 220px; flex: none; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 6px; }
+.rail h4 { margin: 8px 8px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--navy); }
+.rail button { display: flex; justify-content: space-between; gap: 8px; width: 100%; text-align: left; border: 0; background: none; border-radius: 6px; padding: 5px 8px; font-size: 13px; }
+.rail button[aria-current="true"] { background: var(--tint); color: var(--pink-action); font-weight: 700; }
+.rail button span:last-child { font-variant-numeric: tabular-nums; }
+.main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.select { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--tint); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+.card { display: flex; gap: 10px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
+.thumb { width: 64px; height: 64px; border-radius: 6px; flex: none; }
+.thumb.small { width: 32px; height: 32px; border-radius: 4px; }
+.card h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.muted { color: var(--muted); font-size: 12px; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
+.pill { font-size: 11px; border-radius: 8px; padding: 0 8px; background: var(--warnbg); color: var(--warnink); white-space: nowrap; }
+.kind { font-size: 11px; border-radius: 8px; padding: 0 8px; background: var(--tint); color: var(--pink-action); white-space: nowrap; }
+.pop { position: absolute; right: 16px; top: 52px; width: min(600px, calc(100% - 32px)); max-height: 600px; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 40px rgba(0,0,0,.28); padding: 12px 16px; z-index: 2; }
+.pop h2 { margin: 0 0 2px; font-size: 16px; }
+.sec { margin: 14px 0 2px; font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--navy); font-weight: 700; display: flex; gap: 8px; align-items: center; }
+.sec::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+.row { border-top: 1px solid var(--border); padding: 8px 0; }
+.line { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; }
+.line > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.group { display: flex; gap: 8px; align-items: center; width: 100%; border: 0; background: none; padding: 0; text-align: left; font-size: 14px; font-weight: 700; }
+.group .chev { width: 12px; color: var(--muted); }
+.kids { margin: 6px 0 0 20px; border-left: 2px solid var(--border); padding-left: 10px; }
+.kid { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 0; font-size: 13px; }
+.kid .t { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.foot { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; border-top: 1px solid var(--border); padding-top: 10px; }
+.record { background: var(--info); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; font-size: 13px; }
+.record ul { margin: 6px 0 0; padding-left: 18px; }
+@media (max-width: 760px) { .body { flex-direction: column; } .rail { width: 100%; } .pop { position: static; width: auto; margin: 0 16px 12px; max-height: 520px; } }
+</style>
+
+<div class="wrap">
+  <div class="demo">
+    <div><label>Plan box layout</label><span class="seg" id="layout"></span></div>
+    <div><label>How full</label><span class="seg" id="size"></span></div>
+    <button class="btn" id="update">Pretend an Update finds some fixed</button>
+    <button class="link" id="reset">Start over</button>
+  </div>
+  <p class="say" id="say"></p>
+  <div class="win">
+    <div class="bar">
+      <span class="seg" id="tabs"></span>
+      <span class="planwrap"><button class="btn" id="planbtn" aria-expanded="true">Plan <span class="badge" id="badge"></span></button></span>
+    </div>
+    <div class="body">
+      <div class="rail" id="rail"></div>
+      <div class="main-col" id="list"></div>
+    </div>
+    <div class="pop" id="pop" role="dialog" aria-label="Your plan"></div>
+  </div>
+  <div class="record" id="record"></div>
+  <p class="say">Sample photos and albums. Check counts are close to your library's; the two “May …” counts are made up. Nothing here touches Flickr.</p>
+</div>
+
+<script>
+(function () {
+  // kind: photo checks group under Photos, album checks under Albums. job: what the line in the plan asks you to do.
+  var CHECKS = {
+    photos: [
+      { id: 'noTitle', name: 'No title, or a camera-file title', n: '204', job: function (t) { return 'Give “' + t + '” a real title'; }, items: ['IMG_4471', 'DSC00912', 'GOPR3893', '(no title)'] },
+      { id: 'garbled', name: 'Garbled title', n: '8', job: function (t) { return 'Retype the title “' + t + '”'; }, items: ['Fireworks &amp; Freedom Festival', 'Old Exchange &#39;waistcoat', 'Bathroom - ????', 'Streetart by Crânio e ???'] },
+      { id: 'noDesc', name: 'No description', n: '12,155', job: function (t) { return 'Add a description to “' + t + '”'; }, items: ['Ferry at dusk', 'Station oculus', 'Boardwalk freak bar', 'Retired numbers', 'Snow village', 'Sugar shop window'] },
+      { id: 'noLoc', name: 'No location', n: '2,050', job: function (t) { return 'Place “' + t + '” on the map'; }, items: ['Rooftop mural', 'Corner bakery', 'Night market'] }
+    ],
+    albums: [
+      { id: 'aNoDesc', name: 'Albums with no description', n: '411', job: function (t) { return 'Add a description to the album “' + t + '”'; }, items: ['Street Murals', 'Winter Markets', 'Harbor Walk', 'Old Stations'] },
+      { id: 'aNoColl', name: 'Albums in no collection', n: '8', job: function (t) { return 'Put the album “' + t + '” in a collection'; }, items: ['Spring Weekend', 'Gallery Night', 'Road Trip'] },
+      { id: 'misfit', name: 'May not fit its album', n: '60', job: function (t) { return 'Check whether “' + t.split(' | ')[0] + '” belongs in “' + t.split(' | ')[1] + '”'; }, items: ['Airport lounge | Harbor Walk', 'Birthday cake | Street Murals', 'Hotel lobby | Winter Markets'] },
+      { id: 'missing', name: 'May be missing from an album', n: '35', job: function (t) { return 'Add “' + t.split(' | ')[0] + '” to “' + t.split(' | ')[1] + '”, if it belongs'; }, items: ['Pier at noon | Harbor Walk', 'Mural detail | Street Murals'] }
+    ]
+  };
+  var TAGS = [
+    { id: 't1', text: 'Replace "Invasiin" with Invasion (1 photo)', check: 'Possible typos' },
+    { id: 't2', text: 'Replace ":baby" with baby (3 photos)', check: 'Odd characters' }
+  ];
+  var LAYOUTS = [['grouped', 'Grouped by check (my pick)'], ['lines', 'One line per item']];
+  var SIZES = [['few', 'A few'], ['lots', 'After a big tidy-up (+150)']];
+  var TABS = [['overview', 'Overview'], ['photos', 'Photos'], ['albums', 'Albums'], ['tags', 'Tags'], ['backup', 'Backup']];
+  var S;
+  function start() {
+    S = { layout: S ? S.layout : 'grouped', size: 'few', tab: 'photos', check: { photos: 'garbled', albums: 'misfit' }, show: 'open', open: true, expanded: { garbled: true }, ticked: {}, plan: {}, fixed: [], tags: TAGS.slice() };
+    ['garbled|0', 'garbled|1', 'noDesc|0', 'noDesc|1', 'noDesc|2', 'aNoDesc|0', 'misfit|0'].forEach(function (k) { S.plan[k] = true; });
+  }
+  function checkById(id) { return CHECKS.photos.concat(CHECKS.albums).filter(function (c) { return c.id === id; })[0]; }
+  function isAlbum(id) { return CHECKS.albums.some(function (c) { return c.id === id; }); }
+  function itemText(c, i) { return i < c.items.length ? c.items[i] : 'Sample photo ' + (i + 1); }
+  function title(c, i) { return itemText(c, i).replace(' | ', ' — in “') + (itemText(c, i).indexOf(' | ') > -1 ? '”' : ''); }
+  function planned(id) {
+    var out = Object.keys(S.plan).filter(function (k) { return k.split('|')[0] === id; }).map(function (k) { return +k.split('|')[1]; });
+    if (S.size === 'lots' && id === 'noDesc') for (var i = 6; i < 156; i++) if (!S.plan['gone|' + i]) out.push(i);
+    return out.sort(function (a, b) { return a - b; });
+  }
+  function total() { return CHECKS.photos.concat(CHECKS.albums).reduce(function (n, c) { return n + planned(c.id).length; }, 0) + S.tags.length; }
+  function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
+  function thumb(s, small) { return '<span class="thumb' + (small ? ' small' : '') + '" style="background:linear-gradient(135deg,hsl(' + hue(s) + ' 55% 62%),hsl(' + (hue(s) + 60) % 360 + ' 50% 38%))"></span>'; }
+  function seg(el, list, current, act) { el.innerHTML = list.map(function (o) { return '<button data-act="' + act + '" data-v="' + o[0] + '" aria-pressed="' + (o[0] === current) + '">' + o[1] + '</button>'; }).join(''); }
+  var byId = function (i) { return document.getElementById(i); };
+
+  function renderRail() {
+    var r = byId('rail');
+    if (S.tab !== 'photos' && S.tab !== 'albums') { r.hidden = true; return; }
+    r.hidden = false;
+    var list = CHECKS[S.tab], cur = S.check[S.tab], c = checkById(cur);
+    var inPlan = planned(cur).length;
+    r.innerHTML = '<h4>' + (S.tab === 'photos' ? 'Photo checks' : 'Album checks') + '</h4>' +
+      list.map(function (x) { return '<button data-act="check" data-v="' + x.id + '" aria-current="' + (x.id === cur) + '"><span>' + x.name + '</span><span>' + x.n + '</span></button>'; }).join('') +
+      '<h4>Show</h4>' +
+      [['open', 'Open', (parseInt(c.n.replace(/,/g, ''), 10) - inPlan).toLocaleString('en-US')], ['plan', 'In plan', inPlan], ['fine', 'Marked fine', 0]].map(function (s) { return '<button data-act="show" data-v="' + s[0] + '" aria-current="' + (S.show === s[0]) + '"><span>' + s[1] + '</span><span>' + s[2] + '</span></button>'; }).join('');
+  }
+
+  function renderList() {
+    var el = byId('list');
+    if (S.tab !== 'photos' && S.tab !== 'albums') {
+      el.innerHTML = '<div class="card"><div><h3>' + (S.tab === 'tags' ? 'Tags stay as they are' : 'Nothing changes on this part') + '</h3><div class="muted">' + (S.tab === 'tags' ? 'Each tag finding already has Add to plan. Its lines share the one Plan box.' : 'Choose Photos or Albums.') + '</div></div></div>';
+      return;
+    }
+    var c = checkById(S.check[S.tab]);
+    var rows = c.items.map(function (_, i) { return i; }).filter(function (i) {
+      var k = c.id + '|' + i;
+      if (S.fixed.some(function (f) { return f.key === k; })) return false;
+      return S.show === 'plan' ? S.plan[k] : S.show === 'open' ? !S.plan[k] : false;
+    });
+    var ticked = rows.filter(function (i) { return S.ticked[c.id + '|' + i]; });
+    var html = '';
+    if (ticked.length) html += '<div class="select"><b>' + ticked.length + ' selected</b><button class="btn blue" data-act="addticked">Add to plan</button>' + (S.tab === 'photos' ? '<button class="btn">Open selected in Flickr\'s organizer</button>' : '') + (ticked.length < rows.length ? '<button class="link" data-act="all">Select all ' + rows.length + ' showing</button>' : '') + '<button class="link" data-act="clear">Clear</button></div>';
+    if (!rows.length) html += '<div class="muted">' + (S.show === 'fine' ? 'Nothing marked fine yet.' : S.show === 'plan' ? 'Nothing from this check is in your plan.' : 'Everything showing here is in your plan.') + '</div>';
+    html += rows.map(function (i) {
+      var k = c.id + '|' + i, t = title(c, i);
+      return '<div class="card"><input type="checkbox" aria-label="Select" data-act="tick" data-v="' + k + '"' + (S.ticked[k] ? ' checked' : '') + '>' + thumb(t) +
+        '<div style="flex:1;min-width:0"><h3>' + esc(t) + '</h3><div class="muted">' + esc(c.name) + '</div><div class="acts"><button class="btn blue">Open on Flickr ↗</button>' +
+        (S.show === 'plan' ? '<button class="btn" data-act="remove" data-v="' + k + '">Remove from plan</button>' : '<button class="btn" data-act="add" data-v="' + k + '">Add to plan</button><button class="btn">This one is fine</button>') + '</div></div></div>';
+    }).join('');
+    el.innerHTML = html;
+  }
+
+  function tagRows() {
+    return S.tags.map(function (t) { return '<div class="row"><div class="line"><span class="muted">○</span><div>' + esc(t.text) + '</div></div><div class="acts" style="padding-left:20px"><span class="kind">' + t.check + '</span><button class="btn main">Edit tag…</button><button class="btn">Open ▾</button><button class="btn" data-act="untag" data-v="' + t.id + '" style="margin-left:auto">Remove from plan</button></div></div>'; }).join('');
+  }
+
+  function renderSection(name, list) {
+    var have = list.filter(function (c) { return planned(c.id).length; });
+    if (!have.length) return '';
+    var n = have.reduce(function (a, c) { return a + planned(c.id).length; }, 0);
+    var out = '<div class="sec">' + name + ' · ' + n + '</div>';
+    have.forEach(function (c) {
+      var ids = planned(c.id), noun = isAlbum(c.id) && c.id.charAt(0) === 'a' ? 'album' : 'photo';
+      if (S.layout === 'grouped') {
+        var openG = !!S.expanded[c.id], shown = ids.slice(0, 20);
+        out += '<div class="row"><button class="group" data-act="expand" data-v="' + c.id + '" aria-expanded="' + openG + '"><span class="chev">' + (openG ? '▾' : '▸') + '</span><span>' + c.name + ' · ' + ids.length + ' ' + noun + (ids.length === 1 ? '' : 's') + '</span></button>' +
+          '<div class="acts" style="padding-left:20px">' + (noun === 'photo' ? '<button class="btn blue">Open ' + (ids.length === 1 ? 'it' : 'all ' + ids.length) + ' in Flickr\'s organizer ↗</button>' : '') + '<button class="btn" data-act="removegroup" data-v="' + c.id + '" style="margin-left:auto">Remove these from plan</button></div>' +
+          (openG ? '<div class="kids">' + shown.map(function (i) { var t = title(c, i); return '<div class="kid">' + thumb(t, true) + '<span class="t">' + esc(t) + '</span><button class="link">Open on Flickr ↗</button><button class="link" data-act="remove" data-v="' + c.id + '|' + i + '">Remove</button></div>'; }).join('') + (ids.length > shown.length ? '<div class="muted">Showing 20 of ' + ids.length + '. The In plan list on the ' + name + ' tab has them all.</div>' : '') + '</div>' : '') + '</div>';
+      } else {
+        out += ids.map(function (i) { return '<div class="row"><div class="line"><span class="muted">○</span>' + thumb(title(c, i), true) + '<div>' + esc(c.job(itemText(c, i))) + '</div></div><div class="acts" style="padding-left:20px"><span class="kind">' + c.name + '</span><button class="btn blue">Open on Flickr ↗</button><button class="btn" data-act="remove" data-v="' + c.id + '|' + i + '" style="margin-left:auto">Remove from plan</button></div></div>'; }).join('');
+      }
+    });
+    return out;
+  }
+
+  function renderPop() {
+    var p = byId('pop'); p.hidden = !S.open;
+    var keep = p.scrollTop;
+    var n = total();
+    p.innerHTML = '<h2>Your plan' + (n ? ' · ' + n + ' to do on Flickr' : '') + '</h2>' + (!n ? '<div class="muted">Your plan is empty. Press Add to plan on a row to start it.</div>' :
+      '<div class="muted">After an Update, the ones you have done drop off this list by themselves.</div>' +
+      renderSection('Photos', CHECKS.photos) + renderSection('Albums', CHECKS.albums) +
+      (S.tags.length ? '<div class="sec">Tags · ' + S.tags.length + '</div>' + tagRows() : '') +
+      '<div class="foot"><button class="btn" data-act="copy">Copy as checklist</button><button class="btn">Save as spreadsheet</button><span class="muted" id="copied"></span></div>');
+    p.scrollTop = keep;
+  }
+
+  function renderRecord() {
+    byId('record').innerHTML = '<b>Settings, Tune checks (the record of fixes):</b> ' + (S.fixed.length ? 'FlickrFetch has kept ' + S.fixed.length + ' more fix' + (S.fixed.length === 1 ? '' : 'es') + ' from this try.<ul>' + S.fixed.map(function (f) { return '<li>' + esc(f.check) + ': “' + esc(f.title) + '” is no longer flagged · ' + (f.planned ? 'was in your plan' : 'was not in your plan') + '</li>'; }).join('') + '</ul>' : 'press “Pretend an Update finds some fixed” to see what gets kept, planned or not.');
+  }
+
+  function render() {
+    seg(byId('layout'), LAYOUTS, S.layout, 'layout'); seg(byId('size'), SIZES, S.size, 'size'); seg(byId('tabs'), TABS, S.tab, 'tab');
+    byId('say').innerHTML = S.layout === 'grouped'
+      ? '<b>Grouped:</b> one line per check, which you open to see the items. Photo groups can go to Flickr\'s organizer in one go. Tag fixes stay one line each, since each is a different change.'
+      : '<b>One line per item:</b> every photo and album is its own line, worded as a job, the way tags read now. Nothing is hidden, and the box gets long. Try “After a big tidy-up”.';
+    byId('badge').textContent = total(); byId('planbtn').setAttribute('aria-expanded', S.open);
+    renderRail(); renderList(); renderPop(); renderRecord();
+  }
+
+  function pretendUpdate() {
+    var keys = Object.keys(S.plan).filter(function (k) { return k.indexOf('gone|') !== 0; }).slice(0, 2);
+    keys.forEach(function (k) { var c = checkById(k.split('|')[0]); S.fixed.push({ key: k, check: c.name, title: title(c, +k.split('|')[1]), planned: true }); delete S.plan[k]; });
+    // and one that was fixed without ever being planned
+    var spare = null;
+    CHECKS.photos.concat(CHECKS.albums).some(function (c) { return c.items.some(function (_, i) { var k = c.id + '|' + i; if (!S.plan[k] && !S.fixed.some(function (f) { return f.key === k; })) { spare = { key: k, check: c.name, title: title(c, i), planned: false }; return true; } return false; }); });
+    if (spare) S.fixed.push(spare);
+  }
+
+  document.addEventListener('click', function (e) {
+    if (e.target.id === 'planbtn' || e.target.id === 'badge') { S.open = !S.open; render(); return; }
+    if (e.target.id === 'reset') { start(); render(); return; }
+    if (e.target.id === 'update') { pretendUpdate(); S.open = true; render(); return; }
+    var b = e.target.closest('[data-act]'); if (!b) return;
+    var a = b.getAttribute('data-act'), v = b.getAttribute('data-v');
+    if (a === 'layout') { S.layout = v; S.open = true; }
+    if (a === 'size') { S.size = v; S.open = true; }
+    if (a === 'tab') { S.tab = v; S.show = 'open'; S.ticked = {}; S.open = false; }
+    if (a === 'check') { S.check[S.tab] = v; S.show = 'open'; S.ticked = {}; S.open = false; }
+    if (a === 'show') { S.show = v; S.ticked = {}; S.open = false; }
+    if (a === 'tick') { S.ticked[v] = b.checked; }
+    if (a === 'add') { S.plan[v] = true; delete S.ticked[v]; }
+    if (a === 'addticked') { Object.keys(S.ticked).forEach(function (k) { if (S.ticked[k]) S.plan[k] = true; }); S.ticked = {}; S.open = true; }
+    if (a === 'all') { var c = checkById(S.check[S.tab]); c.items.forEach(function (_, i) { var k = c.id + '|' + i; if (S.show === 'plan' ? S.plan[k] : !S.plan[k]) S.ticked[k] = true; }); }
+    if (a === 'clear') { S.ticked = {}; }
+    if (a === 'remove') { delete S.plan[v]; if (+v.split('|')[1] >= 6) S.plan['gone|' + v.split('|')[1]] = true; }
+    if (a === 'removegroup') { Object.keys(S.plan).forEach(function (k) { if (k.split('|')[0] === v) delete S.plan[k]; }); if (v === 'noDesc') S.size = 'few'; }
+    if (a === 'untag') { S.tags = S.tags.filter(function (t) { return t.id !== v; }); }
+    if (a === 'expand') { S.expanded[v] = !S.expanded[v]; }
+    if (a === 'copy') { byId('copied').textContent = 'Copied (pretend): one tick-box line per item, in both layouts.'; return; }
+    render();
+  });
+
+  start(); render();
+})();
+</script>

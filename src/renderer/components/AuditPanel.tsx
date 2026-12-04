@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import Icon from '../ui/Icon'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import AuditOverview from './AuditOverview'
 import { dash, SectionSwitch } from './DashboardParts'
@@ -7,17 +6,18 @@ import RuleRail, { RailHead, RailRow, ListHead, SortBox } from './RuleRail'
 import { forgetOverview } from './LibraryOverview'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
-import { GLUE_BOUNDARY_SOURCE } from '../../shared/tags'
-import { fixTags } from '../../shared/tagEdit'
-import { planLine, cutLong } from '../../shared/planLine'
+import { GLUE_BOUNDARY_SOURCE, hasKeptSymbol, listNames } from '../../shared/tags'
+import { planChanged, usePlanChanged } from '../ui/planBus'
+import { editStart, counted, typedPhotos } from '../ui/tagFinding'
 import { logicOf, ruleById } from '../../shared/cleanupRules'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
-import type { AlbumFitPhoto, AuditCategory, AuditClue, AuditFinding, AuditOdd, AuditPlanRow, AuditSort, AuditStatus, AuditSummary, OddCountStatus, TagMode } from '../../shared/types'
-import { oddCountLabel, oddSpelled, readTime } from '../../shared/oddTags'
-import { quietBtn, primaryBtn, selectedOn, filterInput, fieldBox, selectBox, linkBtn, chip as kitChip, headingCard } from '../ui/kit'
-import BatchEditButton from './BatchEditButton'
+import type { AlbumFitPhoto, AuditCategory, AuditClue, AuditFinding, AuditOdd, AuditSort, AuditStatus, AuditSummary, OddCountStatus, TagMode } from '../../shared/types'
+import { oddCountLabel, readTime } from '../../shared/oddTags'
+import { quietBtn, primaryBtn, selectedOn, filterInput, fieldBox, selectBox, linkBtn, chip as kitChip, faded } from '../ui/kit'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
 import TagMenu from './TagMenu'
+import RowActions from './RowActions'
+import { useTagPeek } from './useTagPeek'
 import PhotoStrip from './PhotoStrip'
 import PhotoPeek from './PhotoPeek'
 import HoverNote from '../ui/HoverNote'
@@ -33,7 +33,6 @@ interface AuditPanelProps {
   refreshKey: number   // changes when the tag list is rescanned
   onViewPhotos: (tags: string[], mode: TagMode) => void
   toolbarLeft?: HTMLElement | null    // where the Overview | Lists switch goes (the Cleanup toolbar)
-  toolbarRight?: HTMLElement | null   // where the Plan button goes
   stateOf: (id: string) => CleanupRuleState   // Off / Warning / Issue for each check
   openRequest?: { category: AuditCategory; nonce: number } | null   // the front page asking for one list
 }
@@ -116,7 +115,7 @@ function GluedName({ text }: { text: string }): React.JSX.Element {
 }
 
 // A Photos missing a tag row: the tag, how sure, how many photos may need it, why (on hover), and the photos themselves on request
-function MissingRow({ f, onChange }: { f: AuditFinding; onChange: (f: AuditFinding, next: 'open' | 'plan' | 'fine') => void }): React.JSX.Element {
+function MissingRow({ f, onChange, onShow }: { f: AuditFinding; onChange: (f: AuditFinding, next: 'open' | 'plan' | 'fine') => void; onShow: () => void }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [photos, setPhotos] = useState<AlbumFitPhoto[] | null>(null)
   const [ticked, setTicked] = useState<Set<string>>(new Set())
@@ -131,7 +130,8 @@ function MissingRow({ f, onChange }: { f: AuditFinding; onChange: (f: AuditFindi
   const why = ['# Why these photos', ...(f.clues ?? []).map(c => `- ${CLUE_TEXT[c.key](c.n.toLocaleString(), c.top)}`), 'A photo can have several of these. A tag is suggested only when at least two agree.'].join('\n')
   const picking = open && photos !== null
   return (
-    <div style={{ ...styles.card, ...(f.status === 'fine' ? { opacity: 0.6 } : {}) }}>
+    <div style={styles.card}>
+      <div style={faded(f.status)}>
       <div style={styles.l1}>
         <span style={styles.tagName}>{f.display}</span>
         {CONF_VARIES.includes('missing') && <span title={confHint('missing', f.confidence)} style={{ ...styles.pill, ...(f.confidence === 'high' ? styles.confVery : f.confidence === 'low' ? styles.pillLow : styles.confPossible) }}>{confLabel('missing', f.confidence)}</span>}
@@ -139,26 +139,28 @@ function MissingRow({ f, onChange }: { f: AuditFinding; onChange: (f: AuditFindi
       </div>
       <div style={styles.ev}><HoverNote text={why} block={false}>Why these photos?</HoverNote></div>
       {open && (!photos ? <div style={{ ...styles.muted, marginTop: 8 }}>Loading photos…</div> : <PhotoStrip photos={photos} ticked={ticked} onToggle={toggle} />)}
+      </div>
       <div style={styles.actions}>
-        {f.status === 'open' && (
-          <>
-            <button style={styles.secondaryBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</button>
-            {picking && ticked.size === 0
-              ? <span style={styles.muted}>{photos && photos.length === 0 ? 'Couldn\'t load the photos.' : 'Tick a photo to add the tag in Flickr\'s organizer'}</span>
-              : <BatchEditButton key={`${f.tag}|${picking ? ticked.size : 'all'}`} label={picking ? `Add "${f.display}" to ${ticked.size.toLocaleString()} in Flickr's organizer` : `Add "${f.display}" in Flickr's organizer`} style={styles.secondaryBtn}
-                  getIds={() => (picking ? Promise.resolve([...ticked]) : window.flickrAPI.getAuditPhotoIds(f.tag, 'missing'))} />}
-            <button style={styles.secondaryBtn} title="Park it on your plan until you have added the tag. It drops off the plan by itself after an Update once no photo needs it." onClick={() => onChange(f, 'plan')}>Add to plan</button>
-            <button style={styles.secondaryBtn} onClick={() => onChange(f, 'fine')}>This one is fine</button>
-          </>
-        )}
-        {(f.status === 'fine' || f.status === 'plan') && <button style={styles.secondaryBtn} onClick={() => onChange(f, 'open')}>{f.status === 'plan' ? 'Remove from plan' : 'Undo'}</button>}
-        {f.flickrUrl && <button style={styles.secondaryBtn} title="Open this tag's page on your Flickr account" onClick={() => window.flickrAPI.openExternal(f.flickrUrl)}>Open on Flickr <Icon name="external" /></button>}
+        <RowActions status={f.status} onStatus={next => onChange(f, next)}
+          planTitle="Park it on your plan until you have added the tag. It drops off the plan by itself after an Update once no photo needs it."
+          lead={<button style={styles.secondaryBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</button>}
+          noFix={picking && ticked.size === 0 ? (photos && photos.length === 0 ? 'Couldn\'t load the photos.' : 'Tick a photo to add the tag in Flickr\'s organizer') : undefined}
+          fix={{
+            line: f.count === 1 ? "The photo in Flickr's organizer" : `The ${f.count.toLocaleString()} photos in Flickr's organizer`,
+            button: picking ? `Add "${f.display}" to ${ticked.size.toLocaleString()} in Flickr's organizer` : `Add "${f.display}" in Flickr's organizer`,
+            key: `${f.tag}|${picking ? ticked.size : 'all'}`,
+            ids: () => (picking ? Promise.resolve([...ticked]) : window.flickrAPI.getAuditPhotoIds(f.tag, 'missing'))
+          }}
+          places={[
+            { line: 'This tag in FlickrFetch', button: 'Open in FlickrFetch', inApp: true, go: onShow },
+            ...(f.flickrUrl ? [{ line: 'This tag on Flickr', button: 'Open on Flickr', title: "Open this tag's page on your Flickr account", external: true, go: () => window.flickrAPI.openExternal(f.flickrUrl) }] : [])
+          ]} />
       </div>
     </div>
   )
 }
 
-export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, toolbarRight, stateOf, openRequest }: AuditPanelProps): React.JSX.Element {
+export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stateOf, openRequest }: AuditPanelProps): React.JSX.Element {
   const [summary, setSummary] = useState<AuditSummary | null>(null)
   const [section, setSection] = useState<'overview' | 'lists'>('overview')
   const [category, setCategory] = useState<AuditCategory>('glued')
@@ -177,14 +179,9 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
   const [failed, setFailed] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [editCard, setEditCard] = useState<EditTagStart | null>(null)   // the Edit tag card, opened from a finding with its fix filled in (#312)
-  const [plan, setPlan] = useState<AuditPlanRow[] | null>(null)   // null = plan box closed
-  const [copied, setCopied] = useState(false)
-  const [saved, setSaved] = useState<string | null>(null)          // last plan spreadsheet
   const [listSaved, setListSaved] = useState<string | null>(null)  // last list spreadsheet
   const requestRef = useRef(0)
   const pickedStart = useRef(false)
-  const planRef = useRef<HTMLSpanElement>(null)
-  const [planLeft, setPlanLeft] = useState(0)   // where the Plan box sits across from its button, kept inside the window on both sides (#326)
   const filterRef = useRef<HTMLInputElement | null>(null)
   useFindShortcut(!!toolbarLeft && section === 'lists', filterRef)   // Cmd+F while this list is showing goes to the Filter box
 
@@ -243,44 +240,6 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
     void loadRows(0)
   }, [loadRows, refreshKey])
 
-  // When the report is hidden (its toolbar slot is handed away), the panel closes
-  useEffect(() => { if (!toolbarRight) setPlan(null) }, [toolbarRight])
-
-  // The plan panel hangs from its button; a click elsewhere or Esc closes it
-  useEffect(() => {
-    if (!plan) return
-    // a click inside a photo viewer opened from a plan line (a garbled tag's photos) is not a click away: closing the box would close the viewer with it
-    const away = (e: MouseEvent): void => { if (planRef.current && !planRef.current.contains(e.target as Node) && !(e.target as Element).closest?.('[data-ff-viewer]')) setPlan(null) }
-    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape') setPlan(null) }
-    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc)
-    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc) }
-  }, [plan !== null])
-
-  const refreshPlan = useCallback(async () => { setPlan(await window.flickrAPI.getAuditPlan()) }, [])
-
-  // The Plan box is 600 px wide and hangs from its button. In a narrow window the toolbar wraps and the button sits at the left, so it is placed by where the button is, not pinned to the button's right edge (#326)
-  useLayoutEffect(() => {
-    if (!plan || !planRef.current) return
-    const place = (): void => {
-      const r = planRef.current?.getBoundingClientRect()
-      if (!r) return
-      const w = Math.min(600, window.innerWidth - 48)
-      setPlanLeft(Math.min(Math.max(r.right - w, 16), window.innerWidth - w - 16) - r.left)
-    }
-    place()
-    window.addEventListener('resize', place)
-    return () => window.removeEventListener('resize', place)
-  }, [plan !== null])
-
-  // The ✕ on a line in the Plan box: back to Open, without hunting for the list it came from
-  const removeFromPlan = async (p: AuditPlanRow): Promise<void> => {
-    await window.flickrAPI.setAuditStatus({ tag: p.tag, category: p.category, status: 'open' })
-    forgetOverview()
-    await loadSummary()
-    await refreshPlan()
-    void loadRows(0)
-  }
-
   // Odd characters on tags that are also typed normally: their photos are counted by reading them, when asked (#338)
   const [oddCount, setOddCount] = useState<OddCountStatus | null>(null)
   const [oddNote, setOddNote] = useState('')
@@ -294,7 +253,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
   const afterRead = useRef<(s: OddCountStatus) => void>(() => undefined)
   afterRead.current = s => {
     setOddCount(s)
-    if (!s.running) { forgetOverview(); void loadSummary(); if (plan) void refreshPlan() }
+    if (!s.running) { forgetOverview(); void loadSummary() }
     if (category === 'junk' && (!s.running || (s.done % 20 === 0 && rows.length <= PAGE))) void loadRows(0)   // rows fill in as their photos are read
   }
   useEffect(() => window.flickrAPI.onOddCountProgress(s => afterRead.current(s)), [])
@@ -302,11 +261,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
     setOddNote('')
     void window.flickrAPI.startOddCount().then(r => { if (!r.ok) setOddNote(r.message) }).catch(() => setOddNote("Counting couldn't start. Try again."))
   }
-  const showTyped = (tag: string, odd: AuditOdd): void => {
-    void window.flickrAPI.getAuditPhotoIds(tag, 'junk').then(ids => window.flickrAPI.getPhotoCards(ids))
-      .then(photos => { if (photos.length) setTypedView({ photos, name: `Spelled ${oddSpelled(odd)}` }) }).catch(() => undefined)
-  }
-  const counted = (odd?: AuditOdd): odd is AuditOdd => !!odd && odd.unread === 0 && odd.found > 0
+  const showTyped = (tag: string, odd: AuditOdd): void => { void typedPhotos(tag, odd).then(v => { if (v.photos.length) setTypedView(v) }).catch(() => undefined) }
   const countBar = category === 'junk' && status !== 'fine' && oddCount && (oddCount.running || oddCount.toRead > 0 || oddCount.message || oddNote) ? (
     <div style={styles.countBar}>
       <span style={{ flex: '1 1 320px', minWidth: 0 }}>
@@ -320,13 +275,13 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
     </div>
   ) : null
 
-  const keyOf = (f: AuditFinding): string => `${f.category}|${f.tag}`
-  // What Edit tag… opens with: this tag to replace, the fix in the box (as edited) in its place; a fix of nothing opens on Delete (#312)
-  const editStart = (f: { tag: string; display: string; category: AuditCategory; odd?: AuditOdd }, fix: string): EditTagStart => {
-    const to = fixTags(fix, f.category)
-    const typed = f.odd ? { typed: { tag: f.tag, spelled: oddSpelled(f.odd), counted: f.odd.unread === 0 } } : {}
-    return to.length === 0 ? { from: [f.display], deleting: true, ...typed } : { from: [f.display], to, ...typed }
+  // Open in FlickrFetch on a Photos missing a tag row, as a tag's menu does it: a tag with a kept symbol opens from the library list
+  const tagPeek = useTagPeek()
+  const showTag = (display: string): void => {
+    if (hasKeptSymbol(display)) tagPeek.show([listNames(display)], 'any', `Tag ${display}`, () => onViewPhotos([display], 'any'))
+    else onViewPhotos([display], 'any')
   }
+  const keyOf = (f: AuditFinding): string => `${f.category}|${f.tag}`
   const change = async (f: AuditFinding, next: 'open' | 'plan' | 'fine'): Promise<void> => {
     const twins = await window.flickrAPI.setAuditStatus({ tag: f.tag, category: f.category, status: next, replacement: drafts[keyOf(f)] ?? f.replacement })
     if (next === 'fine') askFineReason({ checkId: `tags:${f.category}`, key: `${f.category}|${f.tag}`, label: [f.display, ...twins.map(t => t.display)].join(' and ') })
@@ -334,63 +289,16 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
     setRows(prev => prev.filter(r => keyOf(r) !== keyOf(f)))   // it moves to another status list
     setTotal(t => Math.max(0, t - 1))
     await loadSummary()
-    if (plan) await refreshPlan()
+    planChanged('tags')
     if (twins.length) void loadRows(0)   // its accent twin moved with it
   }
 
   const row = summary?.rows.find(r => r.category === category)
-  const planCount = summary ? summary.rows.reduce((n, r) => n + r.plan, 0) : 0
+  // The Plan box took a tag off the plan: the lists and counts are read again
+  usePlanChanged(['box'], () => { forgetOverview(); void loadSummary(); void loadRows(0) })
   const info = CATEGORY_INFO[category]
 
   const sectionSwitch = <SectionSwitch section={section} onChange={setSection} />
-  const planPanel = plan && (
-    <div style={{ ...styles.planPop, left: planLeft }} role="dialog" aria-label="Your plan">
-          <div style={styles.planTitle}>Your plan{planCount > 0 ? ` · ${planCount} to do on Flickr` : ''}</div>
-          {plan.length === 0 ? <div style={styles.muted}>Your plan is empty. Press Add to plan on a row to start it.</div> : (
-            <>
-              <div style={{ ...styles.muted, marginBottom: 6 }}>
-                Fix these here with Edit tag…, or do them on Flickr (your Flickr page, Tags section, or the Organizr). After an Update, the ones you have done drop off this list by themselves.
-              </div>
-              {plan.map(p => (
-                <div key={`${p.category}|${p.tag}`} style={styles.planRow}>
-                  <div style={styles.planLine}>
-                    <span style={{ color: 'var(--ff-text-muted)' }}>○</span>
-                    <span style={styles.planText} title={p.line}>{planLine(p.display, p.replacement, p.count, p.category, true, !!p.odd && p.odd.unread > 0)}</span>
-                  </div>
-                  <div style={styles.planActs}>
-                    <span style={styles.planType} title="The kind of problem this came from">{CATEGORY_INFO[p.category].name}</span>
-                    {p.category === 'missing'
-                      ? <BatchEditButton label={`Add "${cutLong(p.display, 30)}" in Flickr's organizer`} style={styles.primaryBtn} getIds={() => window.flickrAPI.getAuditPhotoIds(p.tag, 'missing')} />
-                      : <>
-                        {!(p.odd && p.odd.unread === 0 && p.odd.found === 0) && <button style={styles.primaryBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => { setPlan(null); setEditCard(editStart(p, p.replacement)) }}>Edit tag…</button>}
-                        <TagMenu where="health" tag={p.display} flickrUrl={p.flickrUrl} onShow={() => { setPlan(null); if (counted(p.odd)) showTyped(p.tag, p.odd); else onViewPhotos([p.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(p.tag, p.category)} />
-                      </>}
-                    <button style={{ ...styles.secondaryBtn, marginLeft: 'auto' }} onClick={() => void removeFromPlan(p)}>Remove from plan</button>
-                  </div>
-                </div>
-              ))}
-              <div style={styles.actions}>
-                <button style={styles.secondaryBtn} onClick={async () => { await window.flickrAPI.copyAuditPlan(); setCopied(true); setTimeout(() => setCopied(false), 1500) }}>{copied ? <><Icon name="check" /> Copied</> : 'Copy as checklist'}</button>
-                <button style={styles.secondaryBtn} onClick={async () => { setSaved(await window.flickrAPI.saveAuditPlanCsv()) }}>Save as spreadsheet</button>
-                {saved && <><span style={styles.muted}>Saved to {saved.split('/').pop()}</span><button style={styles.viewBtn} onClick={() => window.flickrAPI.showInFinder(saved)}>Show in Finder</button></>}
-              </div>
-            </>
-          )}
-    </div>
-  )
-  const planButton = (
-    <span ref={planRef} style={{ position: 'relative', display: 'inline-flex' }}>
-      <button
-        style={{ ...styles.planBtn, display: 'inline-flex', alignItems: 'center', gap: 6, ...(plan ? selectedOn : {}) }}
-        aria-expanded={!!plan}
-        onClick={() => { if (plan) setPlan(null); else void refreshPlan() }}
-      >
-        Plan{planCount > 0 && <b style={styles.planBadge}>{planCount}</b>}
-      </button>
-      {planPanel}
-    </span>
-  )
-
   if (summary && !summary.hasIndex) {
     return <div style={styles.empty}>Build your library list first (Health Check tab, or Tags tab), then come back to check it.</div>
   }
@@ -398,9 +306,9 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
   return (
     <div style={styles.wrap}>
       {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} typed={editCard.typed} onClose={() => setEditCard(null)} />}
+      {tagPeek.peekNode}
       {typedView && <PhotoPeek photos={typedView.photos} start={0} sourceName={typedView.name} onClose={() => setTypedView(null)} />}
       {toolbarLeft ? createPortal(sectionSwitch, toolbarLeft) : <div style={dash.switchRow}>{sectionSwitch}</div>}
-      {toolbarRight ? createPortal(planButton, toolbarRight) : <div style={styles.top}><div style={{ flex: 1 }} />{planButton}</div>}
 
       {section === 'overview' ? (
         <AuditOverview refreshKey={refreshKey} onOpenList={c => { setCategory(c); setStatus('open'); setSection('lists') }} />
@@ -447,12 +355,13 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
           <div style={styles.list}>
             {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : loading && rows.length === 0 ? <div style={styles.muted}>Checking your tags…</div>
-              : rows.length === 0 ? <div style={styles.muted}>{status === 'open' ? 'Nothing left to review.' : 'Nothing marked fine yet.'}</div>
+              : rows.length === 0 ? <div style={styles.muted}>{status === 'open' ? 'Nothing left to review.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
               : rows.map(f => {
                 const key = keyOf(f)
-                if (category === 'missing') return <MissingRow key={key} f={f} onChange={(x, st) => void change(x, st)} />
+                if (category === 'missing') return <MissingRow key={key} f={f} onChange={(x, st) => void change(x, st)} onShow={() => showTag(f.display)} />
                 return (
-                  <div key={key} style={{ ...styles.card, ...(f.status === 'fine' ? { opacity: 0.6 } : {}) }}>
+                  <div key={key} style={styles.card}>
+                    <div style={faded(f.status)}>
                     <div style={styles.l1}>
                       <span style={styles.tagName}>{category === 'glued' ? <GluedName text={f.display} /> : f.display}</span>
                       {CONF_VARIES.includes(category) && <span title={confHint(category, f.confidence)} style={{ ...styles.pill, ...(f.confidence === 'high' ? styles.confVery : f.confidence === 'low' ? styles.pillLow : styles.confPossible) }}>{confLabel(category, f.confidence)}</span>}
@@ -471,18 +380,11 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
                       {category === 'plural' && <span style={styles.muted}>{f.evidence}</span>}
                     </div>
                     {SHOWS_EVIDENCE.includes(category) && <div style={styles.ev}>{f.evidence}{f.spellings.length > 1 && category === 'spelling' ? ` · ${f.spellings.join(' · ')}` : ''}</div>}
+                    </div>
                     <div style={styles.actions}>
-                      {f.status === 'open' && (
-                        <>
-                          {!(f.odd && f.odd.unread === 0 && f.odd.found === 0) && <button style={styles.primaryBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => setEditCard(editStart(f, drafts[key] ?? f.replacement))}>Edit tag…</button>}
-                          <button style={styles.secondaryBtn} onClick={() => void change(f, 'plan')}>Add to plan</button>
-                          <button style={styles.secondaryBtn} onClick={() => void change(f, 'fine')}>This one is fine</button>
-                        </>
-                      )}
-                      {(f.status === 'plan' || f.status === 'fine') && (
-                        <button style={styles.secondaryBtn} onClick={() => void change(f, 'open')}>{f.status === 'plan' ? 'Remove from plan' : 'Undo'}</button>
-                      )}
-                      <TagMenu where="health" tag={f.display} flickrUrl={f.flickrUrl} onShow={() => { if (counted(f.odd)) showTyped(f.tag, f.odd); else onViewPhotos([f.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(f.tag, f.category)} />
+                      <RowActions status={f.status} onStatus={next => void change(f, next)}
+                        edit={f.odd && f.odd.unread === 0 && f.odd.found === 0 ? null : <button style={styles.primaryBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => setEditCard(editStart(f, drafts[key] ?? f.replacement))}>Edit tag…</button>}
+                        menu={<TagMenu where="health" tag={f.display} flickrUrl={f.flickrUrl} onShow={() => { if (counted(f.odd)) showTyped(f.tag, f.odd); else onViewPhotos([f.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(f.tag, f.category)} />} />
                     </div>
                   </div>
                 )
@@ -500,7 +402,6 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, tool
 
 const styles: Record<string, React.CSSProperties> = {
   wrap: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' },
-  top: { display: 'flex', alignItems: 'center', gap: 8, padding: '6px 24px' },
   muted: { fontSize: 13, color: 'var(--ff-text-secondary)' },
   empty: { padding: 40, textAlign: 'center', fontSize: 13, color: 'var(--ff-text-secondary)' },
   body: { flex: 1, minHeight: 0, display: 'flex', gap: 16, padding: '4px 24px 12px' },
@@ -531,15 +432,6 @@ const styles: Record<string, React.CSSProperties> = {
   actions: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' },
   primaryBtn: { ...primaryBtn },
   secondaryBtn: { ...quietBtn },
-  planBtn: { ...quietBtn, padding: '4px 12px' },
   viewBtn: { ...linkBtn, whiteSpace: 'nowrap', marginLeft: 'auto' },
   moreBtn: { width: '100%', padding: 8, background: 'none', border: '1px dashed var(--ff-line-strong)', borderRadius: 8, color: 'var(--ff-text-secondary)', fontSize: 13, cursor: 'pointer', marginBottom: 12 },
-  planPop: { position: 'absolute', top: 'calc(100% + 6px)', width: 600, maxWidth: 'calc(100vw - 48px)', maxHeight: '62vh', overflowY: 'auto', background: 'var(--ff-surface)', border: '1px solid var(--ff-line-strong)', borderRadius: 12, boxShadow: '0 10px 30px var(--ff-shadow-mid)', padding: '12px 16px', zIndex: 'var(--ff-z-menu)' },
-  planBadge: { background: 'var(--ff-pink-action)', color: 'var(--ff-white)', borderRadius: 8, padding: '0 6px', fontSize: 12, fontWeight: 700 },
-  planTitle: { ...headingCard, marginBottom: 4 },
-  planType: { fontSize: 11, borderRadius: 8, padding: '0px 8px', background: 'var(--ff-tint)', color: 'var(--ff-pink-action)', whiteSpace: 'nowrap' },
-  planRow: { padding: '8px 0', borderTop: '1px solid var(--ff-border)' },
-  planActs: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 6, paddingLeft: 16 },
-  planLine: { display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 8, fontSize: 13, padding: '2px 0', color: 'var(--ff-text)' },
-  planText: { flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' }   // a long tag wraps inside its own room instead of being squeezed beside the badge and buttons (#321)
 }

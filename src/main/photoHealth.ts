@@ -1,4 +1,5 @@
 import { clearFineReason } from './fineReasons'
+import { setPlanned, noteHealthFixes } from './fixRecord'
 import { hintFor, hintStats, titleFarIds, titleFarKey } from './locationHints'
 import { ipcMain } from 'electron'
 import type { BrowserWindow } from 'electron'
@@ -10,13 +11,14 @@ import { PHOTO_META_DDL, addPhotoMetaColumns } from './tagIndex'
 import { foldAccents } from '../shared/tags'
 import { isCameraTitle } from '../shared/cameraNames'
 import { titleProblem } from '../shared/garbled'
+import { acceptSpelling, askAboutTitles, spellingFailed, spellingFix, spellingKnown, spellingNow } from './titleSpelling'
 import { loadSettings } from './settings'
 import { ruleState, ruleById } from '../shared/cleanupRules'
 import { HEALTH_CONDITIONS } from '../shared/healthChecks'
 import { includesVideos, normalizeScope, scopeSql } from '../shared/healthScope'
 import { DESC_ONLY_LINK, DESC_COPIES_TITLE, DESC_ONLY_MARKUP, DESC_LOOKS_LIKE_TAGS } from '../shared/descriptionFlags'
 import type { DuplicateGroup, DuplicatePhoto, DuplicateQuery, DuplicatePage, DuplicateStats,
-  HealthCondition, HealthExportQuery, HealthListPage, HealthListQuery, HealthOverview, HealthPhoto, HealthSetRequest, HealthSort, HealthSummary
+  HealthCondition, HealthExportQuery, HealthListPage, HealthListQuery, HealthOverview, HealthPhoto, HealthSetRequest, HealthSort, HealthSummary, PlanStatus
 } from '../shared/types'
 
 // Metadata health: photos with missing or doubtful metadata (no title, a date in the future, a description that is only
@@ -28,6 +30,7 @@ export { HEALTH_CONDITIONS }
 export { isCameraTitle }
 
 let ready: Database.Database | null = null
+let misspelled = new Set<string>()   // the titles with a word flagged as misspelled, set before any query that asks
 function healthDb(): Database.Database {
   const db = getDb()
   if (!db) throw new Error('Database is not open')
@@ -49,6 +52,7 @@ function healthDb(): Database.Database {
     db.function('ff_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? foldAccents(t).toLowerCase() : ''))
     db.function('ff_camera_title', { deterministic: true }, (t: unknown) => (typeof t === 'string' && isCameraTitle(t) ? 1 : 0))
     db.function('ff_garbled_title', { deterministic: true }, (t: unknown) => (typeof t === 'string' && titleProblem(t) ? 1 : 0))
+    db.function('ff_misspelled_title', (t: unknown) => (typeof t === 'string' && misspelled.has(t) ? 1 : 0))
     addPhotoMetaColumns(db)
     farKey = ''; titleFarStamp = ''   // the temporary tables above start empty on a new connection
     ready = db
@@ -83,11 +87,11 @@ function catalogSaved(db: Database.Database): boolean {
 const dupReal = (): string => `length(p.date_taken) >= 19 AND substr(p.date_taken, 12, 8) <> '00:00:00' AND p.date_upload IS NOT NULL${scopeSql('duplicates', scopeNow(), true)}`
 const dupGroupsSql = (): string => `(SELECT p.date_taken FROM photo_meta p WHERE ${dupReal()} GROUP BY p.date_taken HAVING COUNT(*) > 1 AND MAX(p.date_upload) - MIN(p.date_upload) >= ${dupGapSeconds()})`
 
-interface DupRow { taken: string; n: number; gap: number; fine: number }
+interface DupRow { taken: string; n: number; gap: number; fine: number; plan: number }
 function dupGroupRows(db: Database.Database, search: string): DupRow[] {
   const pattern = search ? `%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%` : null
   const sql = `SELECT p.date_taken AS taken, COUNT(*) AS n, MAX(p.date_upload) - MIN(p.date_upload) AS gap,
-      SUM(CASE WHEN s.status = 'fine' THEN 1 ELSE 0 END) AS fine${pattern ? ", MAX(CASE WHEN ff_fold(p.title) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END) AS hit" : ''}
+      SUM(CASE WHEN s.status = 'fine' THEN 1 ELSE 0 END) AS fine, SUM(CASE WHEN s.status = 'plan' THEN 1 ELSE 0 END) AS plan${pattern ? ", MAX(CASE WHEN ff_fold(p.title) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END) AS hit" : ''}
     FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = 'duplicates'
     WHERE ${dupReal()} GROUP BY p.date_taken HAVING COUNT(*) > 1 AND gap >= ${dupGapSeconds()}${pattern ? ' AND hit = 1' : ''}`
   return (pattern ? db.prepare(sql).all(pattern) : db.prepare(sql).all()) as DupRow[]
@@ -100,8 +104,9 @@ export function duplicateStats(): DuplicateStats {
 
 export function duplicateGroups(q: DuplicateQuery): DuplicatePage {
   const db = healthDb()
-  const wantFine = q.status === 'fine'
-  const rows = dupGroupRows(db, (q.search ?? '').trim()).filter(r => (r.fine === r.n) === wantFine)
+  // A group is in one list: Marked fine when every photo is, else In plan when any photo is, else Open
+  const listOf = (r: DupRow): string => (r.fine === r.n ? 'fine' : r.plan > 0 ? 'plan' : 'open')
+  const rows = dupGroupRows(db, (q.search ?? '').trim()).filter(r => listOf(r) === q.status)
   const sort = q.sort ?? 'gap'
   rows.sort(sort === 'oldest' ? (a, b) => (a.taken < b.taken ? -1 : 1) : sort === 'newest' ? (a, b) => (a.taken < b.taken ? 1 : -1) : (a, b) => b.gap - a.gap || (a.taken < b.taken ? 1 : -1))
   const page = rows.slice(Math.max(q.offset, 0), Math.max(q.offset, 0) + Math.min(Math.max(q.limit, 1), 100))
@@ -129,7 +134,7 @@ export function duplicateGroups(q: DuplicateQuery): DuplicatePage {
         photoId: p.photo_id, title: p.title, thumbUrl: p.thumb_url, uploadedAt: p.date_upload, tags: p.tags,
         albums: albumsKnown ? (albumCount.get(p.photo_id) ?? 0) : null, privacy: p.privacy,
         flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/${p.photo_id}` : `https://www.flickr.com/photo.gne?id=${p.photo_id}`,
-        status: p.status === 'fine' ? 'fine' : 'open'
+        status: asStatus(p.status)
       })
       byTaken.set(p.date_taken, list)
     }
@@ -146,6 +151,7 @@ function conditionSql(db: Database.Database, c: HealthCondition): string {
   switch (c) {
     case 'title': return "(p.title = '' OR ff_camera_title(p.title) = 1)"
     case 'titleGarbled': return 'ff_garbled_title(p.title) = 1'
+    case 'titleSpelling': misspelled = spellingNow(db).titles; return 'ff_misspelled_title(p.title) = 1'
     case 'description': return 'p.has_description = 0'
     case 'tags': return 'p.has_tags = 0'
     case 'tagsOne': return '(p.has_tags = 1 AND (SELECT COUNT(*) FROM tag_photo tp WHERE tp.photo_id = p.photo_id) = 1)'
@@ -211,6 +217,24 @@ function refreshTitleFar(db: Database.Database): void {
   titleFarStamp = key
 }
 
+const asStatus = (s: string | null): PlanStatus => (s === 'fine' || s === 'plan' ? s : 'open')
+
+/** Every photo a check finds, whatever videos and privacy it is set to look at, less those marked fine: what the fix record watches (#344). */
+export function photoFlagged(condition: HealthCondition): string[] {
+  const db = healthDb()
+  return (db.prepare(`SELECT p.photo_id AS id FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE (${conditionSql(db, condition)}) AND COALESCE(s.status, '') <> 'fine'`).all(condition) as { id: string }[]).map(r => r.id)
+}
+
+/** Whether Misspelled title is the whole list: false while words are still to be put to the Mac's spell checker. */
+export const titleSpellingKnown = (): boolean => spellingKnown(healthDb())
+
+/** Puts any new title words to the spell checker before the counts are read, unless the check is off. */
+export async function titleSpellingReady(): Promise<void> {
+  if (ruleState(loadSettings().cleanupRules, 'photos:titleSpelling') === 'off') return
+  const db = healthDb()
+  if (hasData(db)) await askAboutTitles(db)
+}
+
 function hasData(db: Database.Database): boolean {
   const row = db.prepare("SELECT value FROM tag_index_meta WHERE key = 'has_photo_meta'").get() as { value: string } | undefined
   return row?.value === '1'
@@ -237,14 +261,15 @@ export function healthSummary(): HealthSummary {
   const photos = (db.prepare(`SELECT COUNT(*) AS n FROM photo_meta p${videosCounted() ? '' : ` WHERE ${NOT_VIDEO}`}`).get() as { n: number }).n
   const rows = HEALTH_CONDITIONS.map(condition => {
     const where = whereFor(db, condition)
-    const count = (fine: boolean): number => (db.prepare(`
+    const count = (status: string): number => (db.prepare(`
       SELECT COUNT(*) AS n FROM photo_meta p
       LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ?
-      WHERE ${where} AND ${fine ? "s.status = 'fine'" : 's.status IS NULL'}
+      WHERE ${where} AND ${status}
     `).get(condition) as { n: number }).n
-    return { condition, open: count(false), fine: count(true) }
+    const plan = (db.prepare("SELECT COUNT(*) AS n FROM photo_health_state s JOIN photo_meta p ON p.photo_id = s.photo_id WHERE s.condition = ? AND s.status = 'plan'").get(condition) as { n: number }).n
+    return { condition, open: count('s.status IS NULL'), fine: count("s.status = 'fine'"), plan }
   })
-  return { hasData: true, photos, rows }
+  return { hasData: true, photos, rows, ...(spellingFailed(db) ? { spelling: 'unavailable' as const } : {}) }
 }
 
 interface Row { photo_id: string; title: string; thumb_url: string; date_taken: string; latitude: number | null; longitude: number | null; status: string | null }
@@ -260,7 +285,9 @@ const HEALTH_ORDER: Record<HealthSort, string> = {
 // The part of a list query after SELECT: which photos (check, open or fine, title filter, year) and the values to bind
 function listBase(db: Database.Database, q: HealthExportQuery): { base: string; params: (string | number)[] } {
   const search = (q.search ?? '').trim()
-  const filter = `${whereFor(db, q.condition)} AND ${q.status === 'fine' ? "s.status = 'fine'" : 's.status IS NULL'}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}${q.year ? ' AND substr(p.date_taken, 1, 4) = ?' : ''}${q.condition === 'title' && q.reason === 'none' ? " AND p.title = ''" : q.condition === 'title' && q.reason === 'camera' ? " AND p.title <> ''" : ''}`
+  // In plan lists what you parked; it leaves the plan only when an Update shows it fixed
+  const which = q.status === 'plan' ? "s.status = 'plan'" : `${whereFor(db, q.condition)} AND ${q.status === 'fine' ? "s.status = 'fine'" : 's.status IS NULL'}`
+  const filter = `${which}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}${q.year ? ' AND substr(p.date_taken, 1, 4) = ?' : ''}${q.condition === 'title' && q.reason === 'none' ? " AND p.title = ''" : q.condition === 'title' && q.reason === 'camera' ? " AND p.title <> ''" : ''}`
   const base = `FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${filter}`
   const params: (string | number)[] = [q.condition]
   if (search) params.push(`%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%`)
@@ -289,15 +316,18 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
     rows: raw.map(r => {
       const hint = hintFor(db, q.condition, r.photo_id, r.date_taken, r.latitude !== null && r.longitude !== null ? { lat: r.latitude, lon: r.longitude } : null)
       const garbled = q.condition === 'titleGarbled' ? titleProblem(r.title) : null
+      const spelling = q.condition === 'titleSpelling' ? spellingFix(db, r.title) : null
+      const shared = spelling?.words.filter(w => w.photos > 1).map(w => ` · ${w.word} is in ${w.photos.toLocaleString('en-US')} photo titles`).join('') ?? ''
+      const shouldRead = spelling ? `Should read: ${spelling.shouldRead}${shared}` : garbled?.shouldRead ? `Should read: ${garbled.shouldRead}` : undefined
       return {
-      hint: garbled?.shouldRead ? `Should read: ${garbled.shouldRead}` : hint?.text, hintMapUrl: hint?.mapUrl, hintGeo: hint?.geo ?? ownPlace(q.condition, r.latitude, r.longitude),
+      hint: shouldRead ?? hint?.text, hintMapUrl: hint?.mapUrl, hintGeo: hint?.geo ?? ownPlace(q.condition, r.latitude, r.longitude),
       photoId: r.photo_id,
       title: r.title,
       thumbUrl: r.thumb_url,
       dateTaken: r.date_taken,
-      kind: garbled ? garbled.kind : q.condition === 'title' ? (r.title.trim() === '' ? 'No title' : 'Camera-file title') : kind,
+      kind: spelling ? 'Spelling' : garbled ? garbled.kind : q.condition === 'title' ? (r.title.trim() === '' ? 'No title' : 'Camera-file title') : kind,
       flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/${r.photo_id}` : `https://www.flickr.com/photo.gne?id=${r.photo_id}`,
-      status: (r.status === 'fine' ? 'fine' : 'open') as 'fine' | 'open'
+      status: asStatus(r.status)
     } })
   }
 }
@@ -313,17 +343,26 @@ export function healthIds(q: HealthExportQuery): string[] {
   return (db.prepare(`SELECT p.photo_id ${base} ORDER BY ${HEALTH_ORDER[q.sort ?? 'newest']}`).all(...params) as { photo_id: string }[]).map(r => r.photo_id)
 }
 
+/** Every row of a list, for the plan's checklist and spreadsheet. */
+export const healthAll = (q: HealthExportQuery): HealthPhoto[] => queryRows(q, 1_000_000, 0).rows
+
 export function healthSet(req: HealthSetRequest): void {
   const db = healthDb()
+  // On Misspelled title, fine is about the spelling, so it holds in every title that has it; Undo takes that back
+  const spellingMark = req.condition === 'titleSpelling'
+  const wasFine = spellingMark && !!db.prepare("SELECT 1 FROM photo_health_state WHERE photo_id = ? AND condition = 'titleSpelling' AND status = 'fine'").get(req.photoId)
+  if (wasFine && req.status === 'open') acceptSpelling(db, req.photoId, false)
   if (req.status === 'open') {
     db.prepare('DELETE FROM photo_health_state WHERE photo_id = ? AND condition = ?').run(req.photoId, req.condition)
     clearFineReason(`photos:${req.condition}`, req.photoId)
   } else {
     db.prepare(`
-      INSERT INTO photo_health_state (photo_id, condition, status, updated_at) VALUES (?, ?, 'fine', ?)
-      ON CONFLICT(photo_id, condition) DO UPDATE SET status = 'fine', updated_at = excluded.updated_at
-    `).run(req.photoId, req.condition, Date.now())
+      INSERT INTO photo_health_state (photo_id, condition, status, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(photo_id, condition) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at
+    `).run(req.photoId, req.condition, req.status, Date.now())
   }
+  setPlanned(`photos:${req.condition}`, [req.photoId], req.status === 'plan')
+  if (spellingMark && req.status === 'fine') acceptSpelling(db, req.photoId, true)
 }
 
 // The numbers behind the dashboard: how complete the library is, by type, by year, and where gaps bunch up
@@ -386,18 +425,19 @@ export function healthOverview(): HealthOverview {
 }
 
 export function healthCsvRows(q: HealthExportQuery): string[][] {
-  return queryRows(q, 1_000_000, 0).rows.map(r => [csvCell(r.title || '(no title)'), r.dateTaken, r.kind || '', csvCell(r.flickrUrl)])
+  return queryRows(q, 1_000_000, 0).rows.map(r => [csvCell(r.title || '(no title)'), r.dateTaken, csvCell((q.condition === 'titleSpelling' ? r.hint : r.kind) || ''), csvCell(r.flickrUrl)])
 }
 
 export function registerHealthIpc(getWindow: () => BrowserWindow | null): void {
-  ipcMain.handle('health:summary', () => healthSummary())
+  ipcMain.handle('health:summary', async () => { await titleSpellingReady(); noteHealthFixes(); return healthSummary() })
   ipcMain.handle('health:hintStats', () => hintStats(healthDb()))
   ipcMain.handle('health:duplicates', (_event, q: DuplicateQuery) => duplicateGroups(q))
   ipcMain.handle('health:duplicateStats', () => duplicateStats())
-  ipcMain.handle('health:overview', () => healthOverview())
-  ipcMain.handle('health:list', (_event, q: HealthListQuery) => healthList(q))
-  ipcMain.handle('health:ids', (_event, q: HealthExportQuery) => healthIds(q))
+  ipcMain.handle('health:overview', async () => { await titleSpellingReady(); return healthOverview() })
+  const waitFor = async (q: { condition: string }): Promise<void> => { if (q.condition === 'titleSpelling') await titleSpellingReady() }
+  ipcMain.handle('health:list', async (_event, q: HealthListQuery) => { await waitFor(q); return healthList(q) })
+  ipcMain.handle('health:ids', async (_event, q: HealthExportQuery) => { await waitFor(q); return healthIds(q) })
   ipcMain.handle('health:set', (_event, req: HealthSetRequest) => healthSet(req))
-  ipcMain.handle('health:saveCsv', (_event, q: HealthExportQuery) =>
-    saveCsvFile(getWindow, `photo-health-${q.condition}-${q.status}.csv`, ['Title', 'Date taken', 'Kind', 'Flickr page'], healthCsvRows(q)))
+  ipcMain.handle('health:saveCsv', async (_event, q: HealthExportQuery) => (await waitFor(q),
+    saveCsvFile(getWindow, `photo-health-${q.condition}-${q.status}.csv`, ['Title', 'Date taken', 'Kind', 'Flickr page'], healthCsvRows(q))))
 }

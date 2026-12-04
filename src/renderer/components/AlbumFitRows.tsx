@@ -1,19 +1,12 @@
 import React, { useEffect, useState } from 'react'
-import Icon from '../ui/Icon'
-import type { AlbumFitPhoto, AlbumItem, AlbumKind } from '../../shared/types'
-import BatchEditButton from './BatchEditButton'
-import { quietBtn, selectCompact, linkBtn, putAsideBtn, headingCard } from '../ui/kit'
+import type { AlbumFitPhoto, AlbumItem, AlbumKind, PlanStatus } from '../../shared/types'
+import RowActions, { type RowPlace } from './RowActions'
+import { quietBtn, selectCompact, headingCard, faded } from '../ui/kit'
 import PhotoStrip from './PhotoStrip'
 
 // The rows of the album fit lists. A May be missing row is quiet until you open it: the album, how many photos may belong,
 // a one-line reason and the buttons. "Show the photos" unfolds the album's description, the suggested photos (each can be
 // ticked or opened on Flickr) and the full reason. Nothing here changes Flickr.
-
-export const actionStyles: Record<string, React.CSSProperties> = {
-  link: { ...linkBtn, fontSize: 13 },    // looks at something on Flickr
-  fix: { ...quietBtn, border: '1px solid var(--ff-blue)', color: 'var(--ff-blue)', fontWeight: 700 },                                                  // the one real action: open the editor
-  quiet: { ...putAsideBtn }   // puts the row aside
-}
 
 const KIND_LABEL: Record<AlbumKind, string> = { date: 'date', place: 'place', tag: 'subject (tag)', anything: 'left alone' }
 
@@ -41,12 +34,14 @@ export function JudgedBy({ item, onChange }: { item: AlbumItem; onChange: (kind:
   )
 }
 
-export function MissingRow({ item, onFine, onKind }: { item: AlbumItem; onFine: (next: 'open' | 'fine') => void; onKind: (kind: AlbumKind | 'auto') => void }): React.JSX.Element {
+export function MissingRow({ item, ticked: selected, onTick, onStatus, onKind, here }: {
+  item: AlbumItem; ticked: boolean; onTick: (on: boolean) => void; onStatus: (next: PlanStatus) => void; onKind: (kind: AlbumKind | 'auto') => void
+  here: RowPlace[]   // the album in FlickrFetch
+}): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [photos, setPhotos] = useState<AlbumFitPhoto[] | null>(null)
   const [ticked, setTicked] = useState<Set<string>>(new Set())
   const count = item.count ?? 0
-  const fine = item.status === 'fine'
 
   useEffect(() => {
     if (!open || photos) return
@@ -59,9 +54,11 @@ export function MissingRow({ item, onFine, onKind }: { item: AlbumItem; onFine: 
   const toggle = (id: string, on: boolean): void => setTicked(prev => { const n = new Set(prev); if (on) n.add(id); else n.delete(id); return n })
 
   return (
-    <div style={{ ...styles.card, ...(fine ? { opacity: 0.6 } : {}) }}>
-      {item.thumbUrl ? <img src={item.thumbUrl} alt="" loading="lazy" style={styles.thumb} /> : <div style={styles.thumb} />}
+    <div style={styles.card}>
+      <input type="checkbox" style={styles.tick} checked={selected} aria-label="Select this album" onChange={e => onTick(e.target.checked)} />
+      {item.thumbUrl ? <img src={item.thumbUrl} alt="" loading="lazy" style={{ ...styles.thumb, ...faded(item.status) }} /> : <div style={{ ...styles.thumb, ...faded(item.status) }} />}
       <div style={styles.body}>
+        <div style={faded(item.status)}>
         <div style={styles.title}>{item.title || '(no title)'}</div>
         <div style={styles.muted}>{item.detail}</div>
         <div style={{ ...styles.muted, marginTop: 2 }}>{open ? item.why : first}</div>
@@ -78,15 +75,19 @@ export function MissingRow({ item, onFine, onKind }: { item: AlbumItem; onFine: 
           </>
         )}
 
+        </div>
+
         <div style={styles.actions}>
-          {!fine && <button style={{ ...quietBtn }} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${count.toLocaleString()} photo${count === 1 ? '' : 's'}`}</button>}
-          {!fine && (open && photos && ticked.size === 0
-            ? <span style={styles.muted}>{photos.length === 0 ? 'Couldn\'t load the photos.' : "Tick a photo to open it in Flickr's organizer"}</span>
-            : <BatchEditButton inline key={`${item.albumId}|${open && photos ? ticked.size : 'all'}`} style={actionStyles.fix}
-                label={open && photos ? `Open ${ticked.size.toLocaleString()} in Flickr's organizer` : `Open all ${count.toLocaleString()} in Flickr's organizer`}
-                getIds={() => (open && photos ? Promise.resolve([...ticked]) : window.flickrAPI.getAlbumFitPhotoIds(item.albumId))} />)}
-          <button style={actionStyles.link} onClick={() => window.flickrAPI.openExternal(item.flickrUrl)}>Open album <Icon name="external" /></button>
-          {fine ? <button style={actionStyles.quiet} onClick={() => onFine('open')}>Undo</button> : <button style={actionStyles.quiet} onClick={() => onFine('fine')}>This one is fine</button>}
+          <RowActions status={item.status} onStatus={onStatus}
+            lead={<button style={quietBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${count.toLocaleString()} photo${count === 1 ? '' : 's'}`}</button>}
+            noFix={open && photos && ticked.size === 0 ? (photos.length === 0 ? 'Couldn\'t load the photos.' : "Tick a photo to open it in Flickr's organizer") : undefined}
+            fix={{
+              line: count === 1 ? "The photo in Flickr's organizer" : `The ${count.toLocaleString()} photos in Flickr's organizer`,
+              button: open && photos ? `Open ${ticked.size.toLocaleString()} in Flickr's organizer` : `Open all ${count.toLocaleString()} in Flickr's organizer`,
+              key: `${item.albumId}|${open && photos ? ticked.size : 'all'}`,
+              ids: () => (open && photos ? Promise.resolve([...ticked]) : window.flickrAPI.getAlbumFitPhotoIds(item.albumId))
+            }}
+            places={[...here, { line: 'The album on Flickr', button: 'Open album', external: true, go: () => window.flickrAPI.openExternal(item.flickrUrl) }]} />
         </div>
       </div>
     </div>
@@ -96,6 +97,7 @@ export function MissingRow({ item, onFine, onKind }: { item: AlbumItem; onFine: 
 const styles: Record<string, React.CSSProperties> = {
   card: { display: 'flex', gap: 12, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderRadius: 8, padding: 8, marginBottom: 8 },
   thumb: { width: 76, height: 76, borderRadius: 6, objectFit: 'cover', background: 'var(--ff-border)', flexShrink: 0 },
+  tick: { alignSelf: 'flex-start', marginTop: 4, flexShrink: 0, cursor: 'pointer' },
   body: { flex: 1, minWidth: 0 },
   title: { ...headingCard, overflowWrap: 'anywhere' },
   muted: { fontSize: 13, color: 'var(--ff-text-secondary)' },

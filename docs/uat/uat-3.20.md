@@ -4,7 +4,13 @@ How to run it: **quit the installed FlickrFetch first**, then run `npm run dev` 
 
 What changed in one line: a new check for garbled titles, a wider net for typos, fewer false alarms, true counts for odd spellings, and a few small fixes.
 
-**Round 2:** only section F is new. Step F6 writes to Flickr.
+**Round 2:** section F. Step F6 writes to Flickr.
+
+**Round 3:** only section G is new. In G10 you change a photo on Flickr yourself; FlickrFetch writes nothing in this section.
+
+**Round 4:** only section H is new: the same buttons on every list. Nothing in it writes to Flickr. Passed on 4 Dec.
+
+**Round 5:** only section I is new: misspelled titles. In I5 you change a title on Flickr yourself; FlickrFetch writes nothing in this section.
 
 Mark each item you disagree with as a **defect** (it does not do what it says) or a **design change** (it does, and you want something else).
 
@@ -51,3 +57,47 @@ Your library has already been counted once, during my check, so the rows show re
 - [ ] E2 **Add to plan** on a garbled tag, then **Copy as checklist** and paste it somewhere: that line links to a photo, and the link shows the photo with the tag. Other lines still link to tag pages.
 - [ ] E3 **App health** (profile menu), **Check with Flickr**: an answer appears under Viewing and another under Editing.
 - [ ] E4 Optional: **Edit tag…** on one Less certain typo that is real, run it, and check the result.
+
+## A plan for photos and albums (Health Check)
+
+- [ ] G1 **Photos**, **Garbled title**: **Add to plan** on one row. It leaves **Open**, **In plan** under **Show** goes up by one, and so does the number on **Plan**.
+- [ ] G2 Tick two rows. The bar above the list offers **Add to plan**; press it.
+- [ ] G3 **Albums**, **Albums in no collection**: tick two albums and **Add to plan**. On **May be missing from an album**, **Add to plan** on one row.
+- [ ] G4 **Plan**: lines are grouped under **Photos**, **Albums** and **Tags**. Open a group. Try **Open all … in Flickr's organizer** on a photo group, and **Remove** on one item: the list behind updates too.
+- [ ] G5 Add more than five photos from one check, then **Remove these from plan**: it asks once more first, with **Keep them** beside it.
+- [ ] G6 Still on **Photos**, **Edit tag…** on a tag line in the box opens the card. **Cancel**.
+- [ ] G7 **Copy as checklist** and paste it somewhere: photos, then albums, each under its check, then tags, with links. **Save as spreadsheet** has the same lines.
+- [ ] G8 **In plan** list: **Remove from plan** on a row, and for ticked rows in the bar.
+- [ ] G9 **Possible duplicates**: **Add to plan** on a group moves the whole group to **In plan**.
+- [ ] G10 Put one garbled-title photo in the plan. Retype its title on Flickr, and retype one that is **not** in the plan. Press **Update**: both leave Health Check, and the planned one drops off **Plan**.
+- [ ] G11 **Tune checks**: the line about kept fixes now covers tags, photos and albums, and its count went up. **Save them as a spreadsheet**: your two rows read **plan item** and **outside your plan**.
+
+Good to know: a photo you delete on Flickr is only noticed after a **Rebuild**.
+
+## The same buttons on every list (Health Check)
+
+Every row reads: the place to fix it, **Add to plan**, **This one is fine**, **Open**.
+
+- [ ] H1 **Photos**, any list: **Open on Flickr** (blue), **Add to plan**, **This one is fine**, **Open**. Under **Open**: **In FlickrFetch**, a map line on rows that have a hint, and **In Flickr's organizer**.
+- [ ] H2 **Albums**, **Photos in no album** and **May not fit its album**: the organizer is the blue button. **Open** holds the photo in FlickrFetch and on Flickr, and on May not fit the album in both places too.
+- [ ] H3 **Albums**, **Albums in no collection**: **Open on Flickr** (blue), **Add to plan**, **This one is fine**, **Open** with **The album in FlickrFetch**.
+- [ ] H4 **May be missing from an album** and **Photos missing a tag**: **Show the photos** comes first. Untick every photo: a line says to tick one, where the blue button was.
+- [ ] H5 **Possible duplicates**: each group reads organizer, **Add to plan**, **Not duplicates**, **Open**.
+- [ ] H6 **Tags**, any other list: unchanged on **Open**.
+- [ ] H7 **In plan**, on photos and on tags: the same buttons, with **Remove from plan** where **Add to plan** was. On tags, **Edit tag…** and **This one is fine** are new here.
+- [ ] H8 **Marked fine**: **Undo**, then **Open**. The text above is dimmed; the buttons and the open menu are not.
+- [ ] H9 On a tag list with nothing planned, **In plan** reads "Nothing from this check is in your plan." (It used to say "Nothing marked fine yet.")
+- [ ] H10 **Photos**: **Open**, **In FlickrFetch** shows that photo over the list. The arrows step through the rows, and **Escape** puts you back on the list where you were.
+- [ ] H11 **Albums**: **Open**, **The album in FlickrFetch** opens the album, and **Health Check** at the top left brings you back to the same list.
+- [ ] H12 **Possible duplicates**: **Open**, **In FlickrFetch** shows just that group, so you can flip between them.
+- [ ] H13 **Photos missing a tag**: **Open**, **This tag in FlickrFetch** shows the photos that already have the tag.
+
+## Misspelled titles (Health Check, Photos)
+
+- [ ] I1 Under **Titles and descriptions** there is a new list, **Misspelled title**, about **340** photos. It is a Warning, so it sits with the Warnings, just above **No description**. The first count after opening the app takes a few seconds.
+- [ ] I2 Each row is marked **Spelling** and shows **Should read:**. Where the word is on more than one photo, the line says on how many.
+- [ ] I3 Read about 30 rows. How many are real mistakes? (My estimate: about 7 in 10. Examples of ones that are not: Ktown, Chief Ouray.)
+- [ ] I4 **This spelling is fine** on a word that is on several photos: they all leave **Open**. **Marked fine** lists them all, and **Undo** on one brings them all back.
+- [ ] I5 **Add to plan** on one row, retype that title on Flickr, then **Update**: it leaves the list and drops off **Plan**.
+- [ ] I6 **Tune checks**: **Misspelled title** can be switched off or made an Issue, like any check. The **Overview** counts it.
+

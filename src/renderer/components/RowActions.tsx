@@ -1,0 +1,79 @@
+import React from 'react'
+import Icon from '../ui/Icon'
+import MoreMenu, { type MoreItem } from '../ui/MoreMenu'
+import BatchEditButton from './BatchEditButton'
+import { quietBtn, doThisBtn } from '../ui/kit'
+import type { PlanStatus } from '../../shared/types'
+
+// The one row of buttons on every Health Check finding (#345), so each list reads the same way:
+//   the place to fix it · Add to plan (or Remove from plan) · This one is fine · Open ▾ (the other places to look)
+// A row marked fine has only Undo and the places to look. Anything that unfolds the row (Show the photos) comes first.
+
+/** Somewhere a finding can be looked at or fixed: a page, or these photos in Flickr's organizer. */
+export interface RowPlace {
+  line: string                    // its line under Open
+  button: string                  // its words on a button of its own
+  go?: () => void
+  ids?: () => Promise<string[]>   // instead of go: these photos, in Flickr's organizer
+  external?: boolean              // go leaves for the browser (the organizer always does)
+  inApp?: boolean                 // it opens here, in FlickrFetch: always the first line under Open (#346)
+  title?: string
+  key?: string                    // changes when the photos it would open change, so its note starts afresh
+}
+
+interface Props {
+  status: PlanStatus
+  onStatus: (next: PlanStatus) => void
+  lead?: React.ReactNode          // unfolds the row; first, and not offered once the row is marked fine
+  fix?: RowPlace                  // the place to fix it: the blue button
+  edit?: React.ReactNode          // instead of fix, where FlickrFetch makes the change itself (Edit tag…)
+  noFix?: string                  // said where the fix button would be, while it has nothing to open
+  places?: RowPlace[]             // the other places, under Open
+  menu?: React.ReactNode          // a ready-made Open menu (a tag's), instead of places
+  fineLabel?: string              // "Not duplicates"
+  planTitle?: string
+}
+
+function PlaceButton({ place, style }: { place: RowPlace; style: React.CSSProperties }): React.JSX.Element {
+  if (place.ids) return <BatchEditButton inline key={place.key} style={style} label={place.button} getIds={place.ids} />
+  return <button style={style} title={place.title} onClick={place.go}>{place.button}{place.external && <> <Icon name="external" /></>}</button>
+}
+
+const menuItem = (p: RowPlace): MoreItem => p.ids
+  ? { key: p.line, label: p.line, onClick: () => undefined, node: <BatchEditButton key={p.key} style={styles.menuBtn} label={p.line} getIds={p.ids} /> }
+  : { key: p.line, label: p.line, external: p.external, title: p.title, onClick: () => p.go?.() }
+
+// Under Open: FlickrFetch first, then Flickr's pages, then Flickr's organizer, as a tag's menu has them
+const rank = (p: RowPlace): number => (p.inApp ? 0 : p.ids ? 2 : 1)
+const inOrder = (list: RowPlace[]): RowPlace[] => [...list].sort((a, b) => rank(a) - rank(b))
+
+export default function RowActions({ status, onStatus, lead, fix, edit, noFix, places = [], menu, fineLabel = 'This one is fine', planTitle }: Props): React.JSX.Element {
+  if (status === 'fine') {
+    const all = inOrder(fix ? [fix, ...places] : places)
+    return (
+      <div style={styles.row}>
+        <button style={quietBtn} onClick={() => onStatus('open')}>Undo</button>
+        {menu ?? (places.length === 0
+          ? all.map(p => <PlaceButton key={p.line} place={p} style={quietBtn} />)
+          : <MoreMenu label="Open" items={all.map(menuItem)} />)}
+      </div>
+    )
+  }
+  return (
+    <div style={styles.row}>
+      {lead}
+      {edit ?? (noFix ? <span style={styles.muted}>{noFix}</span> : fix && <PlaceButton place={fix} style={doThisBtn} />)}
+      {status === 'open'
+        ? <button style={quietBtn} title={planTitle} onClick={() => onStatus('plan')}>Add to plan</button>
+        : <button style={quietBtn} onClick={() => onStatus('open')}>Remove from plan</button>}
+      <button style={quietBtn} onClick={() => onStatus('fine')}>{fineLabel}</button>
+      {menu ?? (places.length > 0 && <MoreMenu label="Open" items={inOrder(places).map(menuItem)} />)}
+    </div>
+  )
+}
+
+const styles: Record<string, React.CSSProperties> = {
+  row: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  muted: { fontSize: 13, color: 'var(--ff-text-secondary)' },
+  menuBtn: { background: 'none', border: 'none', padding: '6px 8px', fontSize: 13, color: 'var(--ff-text)', cursor: 'pointer', textAlign: 'left', width: '100%' }
+}

@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import Icon from '../ui/Icon'
 import SelectBar from './SelectBar'
-import BatchEditButton from './BatchEditButton'
+import RowActions from './RowActions'
+import { useTagPeek } from './useTagPeek'
 import { forgetOverview } from './LibraryOverview'
 import { askFineReason } from '../ui/fineReason'
-import { quietBtn, linkBtn, headingCard } from '../ui/kit'
+import { linkBtn, headingCard, faded } from '../ui/kit'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
-import type { DuplicateGroup, DuplicatePhoto, DuplicateSort } from '../../shared/types'
+import type { DuplicateGroup, DuplicatePhoto, DuplicateSort, PlanStatus } from '../../shared/types'
 
 // The list under Photos > Possible duplicates (#157): one card per group of photos with the same date and time taken, uploaded at different times,
 // shown side by side so it is clear which to keep. "Not duplicates" marks every photo in the group as fine. Nothing here deletes anything:
@@ -15,13 +16,15 @@ import type { DuplicateGroup, DuplicatePhoto, DuplicateSort } from '../../shared
 const PAGE = 30
 
 interface Props {
-  status: 'open' | 'fine'
+  status: PlanStatus
   search: string
   sort: DuplicateSort
   selected: Set<string>
   setSelected: React.Dispatch<React.SetStateAction<Set<string>>>
   refreshKey: number
-  onChanged: () => void   // a group moved between Open and Marked fine: the counts need reading again
+  onChanged: () => void   // a group moved between Open, In plan and Marked fine: the counts need reading again
+  planTick: number        // goes up when the plan was changed elsewhere
+  onTicked?: { label: string; run: () => void }   // Add to plan or Remove from plan for the ticked photos
 }
 
 const PRIVACY = ['Public', 'Friends', 'Family', 'Friends and family', 'Private']
@@ -47,7 +50,7 @@ function gapText(s: number): string {
 }
 const sameTitle = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
 
-export default function DuplicatesList({ status, search, sort, selected, setSelected, refreshKey, onChanged }: Props): React.JSX.Element {
+export default function DuplicatesList({ status, search, sort, selected, setSelected, refreshKey, planTick, onTicked, onChanged }: Props): React.JSX.Element {
   const [groups, setGroups] = useState<DuplicateGroup[]>([])
   const [total, setTotal] = useState(0)
   const [photoTotal, setPhotoTotal] = useState(0)
@@ -55,6 +58,7 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   const [notice, setNotice] = useState<string | null>(null)
+  const { showList, peekNode } = useTagPeek()   // Open in FlickrFetch: the group's photos in the viewer
   const typed = useDebouncedValue(search, search ? DEBOUNCE.typing : 0)   // typing waits a moment so every key does not search; clearing the box is at once
 
   const load = useCallback(async (offset: number, stale: () => boolean): Promise<void> => {
@@ -75,12 +79,14 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
     let dead = false
     void load(0, () => dead)
     return () => { dead = true }
-  }, [load, refreshKey, attempt])
+  }, [load, refreshKey, attempt, planTick])
 
-  const mark = async (g: DuplicateGroup, next: 'open' | 'fine'): Promise<void> => {
+  const mark = async (g: DuplicateGroup, next: PlanStatus): Promise<void> => {
     setNotice(null)
     try {
-      await Promise.all(g.photos.map(p => window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition: 'duplicates', status: next })))
+      // Moving a group in or out of the plan leaves alone any photo in it that was marked fine on its own
+      const photos = next === 'fine' || status === 'fine' ? g.photos : g.photos.filter(p => p.status !== 'fine')
+      await Promise.all(photos.map(p => window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition: 'duplicates', status: next })))
     } catch {
       // Some of the photos may have been marked and some not: read the list again so it shows what is true
       setNotice('Couldn\'t update some photos in that group. The list is reloaded.')
@@ -100,28 +106,28 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
 
   if (loading && groups.length === 0) return <div style={styles.muted}>Checking for duplicates…</div>
   if (failed) return <div style={styles.muted}>Couldn't load this. <button style={styles.link} onClick={() => setAttempt(n => n + 1)}>Try again</button></div>
-  if (groups.length === 0) return <div style={styles.muted}>{status === 'open' ? 'No possible duplicates left to review.' : 'Nothing marked fine yet.'}</div>
+  if (groups.length === 0) return <div style={styles.muted}>{status === 'open' ? 'No possible duplicates left to review.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
 
   return (
     <>
-      <SelectBar count={selected.size} shown={shown} ids={() => [...selected]} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(groups.flatMap(g => g.photos.map(p => p.photoId))))} />
+      {peekNode}
+      <SelectBar count={selected.size} shown={shown} ids={() => [...selected]} plan={onTicked} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(groups.flatMap(g => g.photos.map(p => p.photoId))))} />
       <div style={styles.summary}>{total.toLocaleString()} group{total === 1 ? '' : 's'} · {photoTotal.toLocaleString()} photos{notice ? ` · ${notice}` : ''}</div>
       <div style={styles.list}>
         {groups.map(g => {
           const first = g.photos[0]
           return (
-            <section key={g.taken} style={{ ...styles.group, ...(status === 'fine' ? { opacity: 0.7 } : {}) }}>
+            <section key={g.taken} style={styles.group}>
               <div style={styles.ghead}>
-                <span style={styles.gtitle}>Taken {takenText(g.taken)}</span>
-                <span style={styles.muted}>{g.photos.length} photos · first to last upload {gapText(g.gapSeconds)} apart</span>
+                <span style={{ ...styles.gtitle, ...faded(status) }}>Taken {takenText(g.taken)}</span>
+                <span style={{ ...styles.muted, ...faded(status) }}>{g.photos.length} photos · first to last upload {gapText(g.gapSeconds)} apart</span>
                 <span style={styles.gact}>
-                  {status === 'open'
-                    ? <button style={styles.btn} onClick={() => void mark(g, 'fine')}>Not duplicates</button>
-                    : <button style={styles.btn} onClick={() => void mark(g, 'open')}>Undo</button>}
-                  <BatchEditButton inline key={g.taken} style={styles.btn} label={`Open in Flickr's organizer (${g.photos.length})`} getIds={async () => g.photos.map(p => p.photoId)} />
+                  <RowActions status={status} onStatus={next => void mark(g, next)} fineLabel="Not duplicates"
+                    fix={{ line: "In Flickr's organizer", button: `Open in Flickr's organizer (${g.photos.length})`, key: g.taken, ids: async () => g.photos.map(p => p.photoId) }}
+                    places={[{ line: 'In FlickrFetch', button: 'Open in FlickrFetch', inApp: true, go: () => showList(g.photos.map(p => p.photoId), 0, `Possible duplicates, taken ${takenText(g.taken)}`, () => window.flickrAPI.openExternal(first.flickrUrl)) }]} />
                 </span>
               </div>
-              <div style={styles.tiles}>
+              <div style={{ ...styles.tiles, ...faded(status) }}>
                 {g.photos.map((p: DuplicatePhoto, i) => (
                   <div key={p.photoId} style={{ ...styles.tile, ...(selected.has(p.photoId) ? styles.tileOn : {}) }}>
                     <div style={styles.top}>
@@ -156,7 +162,6 @@ const styles: Record<string, React.CSSProperties> = {
   ghead: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 8px', marginBottom: 8 },
   gtitle: { ...headingCard },
   gact: { marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' },
-  btn: { ...quietBtn },
   tiles: { display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' },
   tile: { border: '1px solid var(--ff-border)', borderRadius: 8, padding: 8, minWidth: 0, background: 'var(--ff-surface)' },
   tileOn: { border: '1px solid var(--ff-blue)', background: 'color-mix(in srgb, var(--ff-blue) 6%, transparent)' },

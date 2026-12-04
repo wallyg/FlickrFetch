@@ -48,7 +48,7 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
   const [limitText, setLimitText] = useState<string>('65')   // what is typed in the box; it is checked and saved when you click away or press Enter
   const [fine, setFine] = useState<FineReasonSummaryRow[]>([])   // why you marked things fine, by check
   const [fineSaved, setFineSaved] = useState<string | null>(null)
-  const [corrections, setCorrections] = useState(0)   // tag corrections kept for calibrating the checks (#322)
+  const [corrections, setCorrections] = useState(0)   // fixes kept for calibrating the checks: tags (#322), photos and albums (#344)
   const [correctionsSaved, setCorrectionsSaved] = useState<string | null>(null)
   const [open, setOpen] = useState<Record<string, boolean>>(remembered.open)   // which checks are unfolded
   useEffect(() => { remembered.open = open }, [open])
@@ -74,8 +74,8 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
     void Promise.all([window.flickrAPI.getAuditSummary(), window.flickrAPI.getHealthSummary(), window.flickrAPI.getAlbumSummary()]).then(([a, h, al]) => {
       const c: Record<string, number> = {}
       for (const r of a.rows) c[`tags:${r.category}`] = r.open + r.plan
-      for (const r of h.rows) c[`photos:${r.condition}`] = r.open
-      for (const r of al.rows) c[`albums:${r.condition}`] = r.photos ?? r.open   // May not fit and May be missing count photos, as the Albums summary does
+      for (const r of h.rows) c[`photos:${r.condition}`] = r.open + r.plan
+      for (const r of al.rows) c[`albums:${r.condition}`] = r.allPhotos ?? r.open + r.plan   // May not fit and May be missing count photos, as the Albums summary does
       setCounts(c)
     }).catch(() => { /* counts are only a hint */ })
   }, [])
@@ -189,8 +189,8 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
       )}
       <div style={styles.small}>
         {corrections === 0
-          ? 'When a tag a check flagged is fixed, FlickrFetch keeps a note of what the check suggested and what you used, to help tune the checks. Nothing is kept yet.'
-          : <>FlickrFetch has kept {corrections.toLocaleString()} tag correction{corrections === 1 ? '' : 's'}: what the check suggested and what you used. They stay on this computer.{' '}
+          ? 'When something a check flagged is fixed (a tag, a photo or an album), FlickrFetch keeps a note of what was flagged and what changed, to help tune the checks. Nothing is kept yet.'
+          : <>FlickrFetch has kept {corrections.toLocaleString()} fix{corrections === 1 ? '' : 'es'} to tags, photos and albums: what was flagged and what changed. They stay on this computer.{' '}
             <button style={styles.resetBtn} onClick={async () => setCorrectionsSaved(await window.flickrAPI.saveCorrectionsCsv())}>Save them as a spreadsheet</button>
             {correctionsSaved && <> Saved to {correctionsSaved.split('/').pop()}.</>}</>}
       </div>

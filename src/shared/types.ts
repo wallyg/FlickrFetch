@@ -410,19 +410,19 @@ export interface AuditPlanRow {
 
 // ── Metadata health (photos with missing or weak metadata) ───────────────────
 export type HealthCondition =
-  | 'title' | 'titleGarbled' | 'description' | 'tags' | 'tagsOne' | 'location'                  // missing
+  | 'title' | 'titleGarbled' | 'titleSpelling' | 'description' | 'tags' | 'tagsOne' | 'location'                  // missing
   | 'dateFuture' | 'dateAfterUpload' | 'datePlaceholder'                       // dates
   | 'descLink' | 'descCopy' | 'descMarkup' | 'descTags'                        // descriptions that are not real descriptions
   | 'locNull' | 'locVague' | 'locFar' | 'locTitle' | 'duplicates'                                                       // locations that look wrong
   | 'tagsMany'                                                                 // too many tags
 
-export interface HealthSummaryRow { condition: HealthCondition; open: number; fine: number }
-export interface HealthSummary { hasData: boolean; photos: number; rows: HealthSummaryRow[] }
+export interface HealthSummaryRow { condition: HealthCondition; open: number; fine: number; plan: number }   // plan: parked on your plan (#343), not counted in open
+export interface HealthSummary { hasData: boolean; photos: number; rows: HealthSummaryRow[]; spelling?: 'unavailable' }   // spelling: the Mac's spell checker could not be asked, so Misspelled title is not complete
 
 export type HealthSort = 'newest' | 'oldest' | 'title' | 'titleDesc'   // by date taken, or by title
 export interface HealthListQuery {
   condition: HealthCondition
-  status: 'open' | 'fine'
+  status: PlanStatus
   sort?: HealthSort
   search?: string
   year?: string         // only photos taken in this year (from a dashboard cluster)
@@ -439,7 +439,7 @@ export interface HealthPhoto {
   dateTaken: string
   kind: string          // for titles: 'No title' or 'Camera-file title'
   flickrUrl: string
-  status: 'open' | 'fine'
+  status: PlanStatus
   hint?: string         // a suggestion worked out from the photos taken beside it (a location, a title start), with why
   hintMapUrl?: string   // a map showing the suggested place, or the geotag that looks wrong
   hintGeo?: { lat: number; lon: number }   // the same place as numbers, for opening the app's own Map on it
@@ -452,11 +452,11 @@ export interface DuplicatePhoto {
   uploadedAt: number        // seconds since 1970
   tags: number; albums: number | null   // albums: null when the album list has not been read yet
   privacy: number           // 0 public, 1 friends, 2 family, 3 friends and family, 4 private
-  flickrUrl: string; status: 'open' | 'fine'
+  flickrUrl: string; status: PlanStatus
 }
 export interface DuplicateGroup { taken: string; gapSeconds: number; photos: DuplicatePhoto[] }
 export type DuplicateSort = 'gap' | 'newest' | 'oldest'
-export interface DuplicateQuery { status: 'open' | 'fine'; search?: string; sort?: DuplicateSort; offset: number; limit: number }
+export interface DuplicateQuery { status: PlanStatus; search?: string; sort?: DuplicateSort; offset: number; limit: number }
 export interface DuplicatePage { groups: DuplicateGroup[]; total: number; photos: number }   // total: groups in this list; photos: photos in them
 export interface DuplicateSettings { gapMinutes: number }   // how far apart (in minutes) two uploads must be to count as a possible duplicate
 export interface DuplicateStats { groups: number; photos: number }
@@ -466,7 +466,8 @@ export type AlbumCondition = 'noAlbum' | 'empty' | 'noCollection' | 'oneItem' | 
 // What an album is organised by, which decides how photos are judged against it (3.8). 'anything' is left alone.
 export type AlbumKind = 'date' | 'place' | 'tag' | 'anything'
 // photos and albums: for May not fit and May be missing, the DISTINCT photos and the albums involved (open is the number of rows in the list)
-export interface AlbumSummaryRow { condition: AlbumCondition; open: number; fine: number; photos?: number; albums?: number }
+// open, photos and albums leave out what is in your plan (plan counts those rows); allPhotos and allAlbums include it, for the pages that show everything still to fix
+export interface AlbumSummaryRow { condition: AlbumCondition; open: number; fine: number; plan: number; photos?: number; albums?: number; allPhotos?: number; allAlbums?: number }
 export interface AlbumGroupCount { total: number; issue: number; warning: number }   // of the whole: how many have an Issue, how many only a Warning
 export interface AlbumBiggest { condition: 'misfit' | 'missing'; albumId: string; title: string; photos: number }
 export interface AlbumSummary {
@@ -481,22 +482,31 @@ export interface AlbumSummary {
 }
 export type AlbumSort = 'newest' | 'oldest' | 'title' | 'titleDesc'
 export type MisfitReason = 'date' | 'place' | 'tag' | 'wrong' | 'double'
-export interface AlbumListQuery { condition: AlbumCondition; status: 'open' | 'fine'; search?: string; sort?: AlbumSort; reason?: MisfitReason; offset: number; limit: number }
+export interface AlbumListQuery { condition: AlbumCondition; status: PlanStatus; search?: string; sort?: AlbumSort; reason?: MisfitReason; offset: number; limit: number }
 export type AlbumExportQuery = Omit<AlbumListQuery, 'offset' | 'limit'>
 // One row of a list: a photo (Photos in no album) or an album (every other check)
 export interface AlbumItem {
-  id: string; title: string; thumbUrl: string; detail: string; flickrUrl: string; status: 'open' | 'fine'; isPhoto: boolean
+  id: string; title: string; thumbUrl: string; detail: string; flickrUrl: string; status: PlanStatus; isPhoto: boolean
   // Album fit rows (3.8) only: why it was suggested, the album concerned and what it is organised by
   why: string; albumId: string; albumUrl: string; kind: AlbumKind | ''; kindGuessed: boolean
   description?: string   // the album's own description, on May be missing rows (only when it has one)
   count?: number         // May be missing rows: how many photos are suggested for this album
+  album?: { id: string; title: string; photos: number }   // the album this row is about, so it can be opened in FlickrFetch (#346)
 }
 export interface AlbumListPage { rows: AlbumItem[]; total: number; reasons?: Record<'all' | MisfitReason, number> }   // reasons: May not fit only, how many rows each reason has (before the reason filter)
 export interface AlbumFitPhoto { photoId: string; title: string; thumbUrl: string; flickrUrl: string; privacy?: number; dateTaken?: string; media?: 'photo' | 'video' }   // privacy (0 public, 1 friends, 2 family, 3 both, 4 private) and dateTaken are given when the list knows them, so the viewer can show them; media is given when the list knows it, so a video opens with its play button (#323)
 // One album in Settings > Album Checks (How each album is judged)
 export interface AlbumKindRow { albumId: string; title: string; photos: number; kind: AlbumKind; pick: AlbumKind; overridden: boolean; why: string }
-export interface AlbumSetRequest { id: string; condition: AlbumCondition; status: 'open' | 'fine' }
+export interface AlbumSetRequest { id: string; condition: AlbumCondition; status: PlanStatus }
 export interface AlbumKindRequest { albumId: string; kind: AlbumKind | 'auto' }
+// ── The plan for the photo and album checks (#343), shown in the one Plan box beside the tag fixes ─────────────
+export type PlanStatus = 'open' | 'plan' | 'fine'
+export type PlanReport = 'photos' | 'albums'
+export interface PlanItemsRequest { report: PlanReport; condition: string; ids: string[]; status: 'open' | 'plan' }   // ids: photo ids, album ids or May not fit's "photo|album"
+export interface HealthPlanItem { id: string; title: string; thumbUrl: string; flickrUrl: string }
+export interface HealthPlanGroup { report: PlanReport; condition: string; name: string; unit: 'photo' | 'album'; count: number; items: HealthPlanItem[]; organizer: boolean }   // items: the first few only
+export interface HealthPlan { groups: HealthPlanGroup[]; total: number }
+
 // Why something was marked "This one is fine" (#189)
 export interface FineReasonRequest { checkId: string; key: string; label: string; reason: string; note?: string }
 export interface FineReasonSummaryRow { checkId: string; reason: string; count: number }
@@ -572,7 +582,7 @@ export interface BackupSummary {
 export type BackupSort = 'uploaded' | 'uploadedOldest' | 'taken' | 'title' | 'titleDesc'   // newest upload first by default
 export interface BackupQuery { list: BackupList; search?: string; sort?: BackupSort; offset: number; limit: number }
 
-export interface HealthSetRequest { photoId: string; condition: HealthCondition; status: 'open' | 'fine' }
+export interface HealthSetRequest { photoId: string; condition: HealthCondition; status: PlanStatus }
 
 // ── Dashboard overviews ──────────────────────────────────────────────────────
 export interface AuditOverview {

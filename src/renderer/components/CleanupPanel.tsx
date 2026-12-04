@@ -6,6 +6,7 @@ import EmptyState from './EmptyState'
 import Icon from '../ui/Icon'
 import ClickNote from '../ui/ClickNote'
 import AuditPanel from './AuditPanel'
+import PlanBox from './PlanBox'
 import HealthPanel from './HealthPanel'
 import BackupPanel from './BackupPanel'
 import AlbumsPanel from './AlbumsPanel'
@@ -47,7 +48,7 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
   const [photoReq, setPhotoReq] = useState<{ condition: HealthCondition; year?: string; nonce: number } | null>(null)
   // A finished download asks for the Backup list of photos that came down smaller (#126)
   useEffect(() => { if (backupRequest) goTo('backup') }, [backupRequest?.nonce])   // eslint-disable-line react-hooks/exhaustive-deps
-  // Slots in the toolbar where the report's own controls (Overview | Lists, Plan) are placed, so everything shares one row
+  // Slots in the toolbar where the report's own controls (Overview | Lists, PDF) are placed, so everything shares one row
   const [leftSlot, setLeftSlot] = useState<HTMLElement | null>(null)
   const [rightSlot, setRightSlot] = useState<HTMLElement | null>(null)
   // When the window is narrow the toolbar keeps to one row: Tune checks becomes just the gear and the data chip drops the word Updated
@@ -118,6 +119,7 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
         <ClickNote text={info} style={quietBtn} ariaLabel="How Health Check works"><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="pulse" size={narrow ? 20 : 17} />{narrow ? '' : 'How it works'}</span></ClickNote>
         <LibraryDataChip status={scan.status} compact={narrow} onUpdate={() => void scan.startScan('refresh')} onRebuild={rebuild} />
         <span ref={setRightSlot} style={styles.slot} />
+        <PlanBox active={view === 'tags' || view === 'photos' || view === 'albums'} refreshKey={refreshKey} onViewPhotos={onViewPhotos} />
       </div>
       <ScanNotices status={scan.status} scanError={scan.scanError} onRebuild={rebuild} />
       {view === 'overview' && (
@@ -135,7 +137,7 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
       )}
       {seen.tags && (
         <div style={view === 'tags' ? styles.pane : styles.paneHidden}>
-          <AuditPanel refreshKey={refreshKey} onViewPhotos={onViewPhotos} toolbarLeft={view === 'tags' ? leftSlot : null} toolbarRight={view === 'tags' ? rightSlot : null} stateOf={rules.stateOf} openRequest={tagReq} />
+          <AuditPanel refreshKey={refreshKey} onViewPhotos={onViewPhotos} toolbarLeft={view === 'tags' ? leftSlot : null} stateOf={rules.stateOf} openRequest={tagReq} />
         </div>
       )}
       {seen.photos && (
@@ -145,7 +147,7 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
       )}
       {seen.albums && (
         <div style={view === 'albums' ? styles.pane : styles.paneHidden}>
-          <AlbumsPanel refreshKey={refreshKey} onFullRescan={rebuild} toolbarLeft={view === 'albums' ? leftSlot : null} stateOf={rules.stateOf} />
+          <AlbumsPanel refreshKey={refreshKey} onOpenAlbum={onOpenAlbum} onFullRescan={rebuild} toolbarLeft={view === 'albums' ? leftSlot : null} stateOf={rules.stateOf} />
         </div>
       )}
       {seen.backup && (

@@ -80,7 +80,7 @@ test('a Health Check finding row has Edit tag… and Open ▾, and its old View 
 })
 
 test('a fix of nothing opens Edit tag on Delete, and a fix with tags fills the with box', () => {
-  const audit = src('src/renderer/components/AuditPanel.tsx')
+  const audit = src('src/renderer/ui/tagFinding.ts')
   assert.match(audit, /to\.length === 0 \? \{ from: \[f\.display\], deleting: true, \.\.\.typed \} : \{ from: \[f\.display\], to, \.\.\.typed \}/)
   assert.match(audit, /fixTags\(fix, f\.category\)/)
 })
@@ -107,7 +107,7 @@ test('a long tag is cut with an ellipsis on the plan screen and kept whole in th
 })
 
 test('the plan screen gives the text its own room and the checklist keeps the whole tag', () => {
-  const audit = src('src/renderer/components/AuditPanel.tsx')
+  const audit = src('src/renderer/components/PlanBox.tsx')
   assert.match(audit, /planText: \{ flex: '1 1 240px', minWidth: 0, overflowWrap: 'anywhere' \}/)
   assert.match(audit, /planLine\(p\.display, p\.replacement, p\.count, p\.category, true, !!p\.odd && p\.odd\.unread > 0\)/)
   assert.match(src('src/main/tagAudit.ts'), /line: planLine\(display, s\.replacement \?\? '', count, s\.category, false, /)
@@ -178,7 +178,7 @@ test('a missing-tag plan line says it adds the tag, not that it replaces one', (
 })
 
 test('a plan row is a title line and an action line: Edit tag…, the Open menu and a labeled Remove from plan, with no bare close mark', () => {
-  const panel = src('src/renderer/components/AuditPanel.tsx')
+  const panel = src('src/renderer/components/PlanBox.tsx')
   assert.match(panel, /style=\{styles\.planActs\}/)
   assert.match(panel, /Remove from plan<\/button>/)
   assert.ok(!panel.includes('planRemove'), 'the faint close mark is gone')
@@ -187,7 +187,7 @@ test('a plan row is a title line and an action line: Edit tag…, the Open menu 
 })
 
 test('the Plan box is placed by where its button is, so it stays inside the window on both sides', () => {
-  const panel = src('src/renderer/components/AuditPanel.tsx')
+  const panel = src('src/renderer/components/PlanBox.tsx')
   assert.match(panel, /useLayoutEffect/)
   assert.match(panel, /left: planLeft/)
   assert.ok(!/planPop: \{[^}]*right: 0/.test(panel), 'no longer pinned to the button\'s right edge')
@@ -196,15 +196,15 @@ test('the Plan box is placed by where its button is, so it stays inside the wind
 test('every tag finding can be parked on the plan, a missing-tag row included', () => {
   const panel = src('src/renderer/components/AuditPanel.tsx')
   const missingRow = panel.slice(panel.indexOf('function MissingRow'), panel.indexOf('export default function AuditPanel'))
-  assert.match(missingRow, /onChange\(f, 'plan'\)\}>Add to plan/)
-  assert.match(missingRow, /f\.status === 'plan' \? 'Remove from plan'/)
+  assert.match(missingRow, /<RowActions status=\{f\.status\} onStatus=\{next => onChange\(f, next\)\}/)
+  assert.match(src('src/renderer/components/RowActions.tsx'), /onStatus\('plan'\)\}>Add to plan/)
 })
 
 test('every photo viewer of your own photos carries the tag menu: the pop-over viewer passes a tag click', () => {
   const peek = src('src/renderer/components/PhotoPeek.tsx')
   assert.match(peek, /onTagClick=\{tag => showTag\(\[listNames\(tag\)\]/)
   assert.match(peek, /data-ff-viewer/)
-  assert.match(src('src/renderer/components/AuditPanel.tsx'), /closest\?\.\('\[data-ff-viewer\]'\)/)
+  assert.match(src('src/renderer/components/PlanBox.tsx'), /closest\?\.\('\[data-ff-viewer\]'\)/)
   // a viewer rendered anywhere else must also pass onTagClick, or its tags are plain labels
   for (const f of ['OnThisDayPanel', 'CameraRoll', 'MapPanel', 'PhotoStrip']) assert.ok(!src(`src/renderer/components/${f}.tsx`).includes('<PhotoDetail'), `${f} opens a viewer only through PhotoPeek`)
 })

@@ -17,13 +17,21 @@ export async function libraryPhotoIds(groups: string[][], mode: TagMode): Promis
 
 const PAGE = 400   // how many photo cards the main process gives at once (photoCards)
 
-/** show(...) opens the viewer; with nothing in the library list it calls fallback (the usual Photostream search). Render peekNode somewhere on the screen. */
-export function useTagPeek(): { show: (groups: string[][], mode: TagMode, label: string, fallback: () => void) => void; peekNode: React.ReactNode } {
-  const [peek, setPeek] = useState<{ photos: AlbumFitPhoto[]; ids: string[]; label: string } | null>(null)
+/** show(...) opens the viewer on a tag's photos, showList(...) on a list of photos at one of them; with nothing in the library list each calls fallback. Render peekNode somewhere on the screen. */
+export function useTagPeek(): { show: (groups: string[][], mode: TagMode, label: string, fallback: () => void) => void; showList: (ids: string[], at: number, label: string, fallback: () => void) => void; peekNode: React.ReactNode } {
+  const [peek, setPeek] = useState<{ photos: AlbumFitPhoto[]; ids: string[]; start: number; label: string } | null>(null)
+  const showList = (all: string[], at: number, label: string, fallback: () => void): void => {
+    const ids = all.slice(Math.max(0, at - PAGE / 2))   // a long list opens around the photo asked for
+    void window.flickrAPI.getPhotoCards(ids.slice(0, PAGE))
+      .then(cards => {
+        const start = cards.findIndex(c => c.photoId === all[at])
+        if (start < 0) fallback(); else setPeek({ photos: cards, ids, start, label })
+      })
+      .catch(() => fallback())
+  }
   const show = (groups: string[][], mode: TagMode, label: string, fallback: () => void): void => {
     void libraryPhotoIds(groups, mode)
-      .then(async ids => ({ ids, cards: ids.length ? await window.flickrAPI.getPhotoCards(ids.slice(0, PAGE)) : [] }))
-      .then(({ ids, cards }) => { if (cards.length) setPeek({ photos: cards, ids, label }); else fallback() })
+      .then(ids => { if (ids.length) showList(ids, 0, label, fallback); else fallback() })
       .catch(() => fallback())
   }
   // A tag on thousands of photos is loaded a page at a time, as you reach the end of what is there
@@ -33,6 +41,6 @@ export function useTagPeek(): { show: (groups: string[][], mode: TagMode, label:
     setPeek(p => p && { ...p, photos: [...p.photos, ...cards] })
     return cards.length
   }
-  const peekNode = peek ? createPortal(<PhotoPeek photos={peek.photos} start={0} sourceName={peek.label} hasMore={peek.photos.length < peek.ids.length} loadMore={loadMore} onClose={() => setPeek(null)} />, document.body) : null
-  return { show, peekNode }
+  const peekNode = peek ? createPortal(<PhotoPeek photos={peek.photos} start={peek.start} sourceName={peek.label} hasMore={peek.photos.length < peek.ids.length} loadMore={loadMore} onClose={() => setPeek(null)} />, document.body) : null
+  return { show, showList, peekNode }
 }

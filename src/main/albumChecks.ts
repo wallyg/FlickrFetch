@@ -3,6 +3,7 @@ import type { BrowserWindow } from 'electron'
 import type Database from 'better-sqlite3'
 import { albumsDb } from './albumDb'
 import { clearFineReason } from './fineReasons'
+import { setPlanned, noteHealthFixes } from './fixRecord'
 import { fitCounts, fitKinds, fitOpen, fitPhotos, fitQuery, fitPhotoIds, fitSetFine, fitSetKind, fitStats } from './albumFit'
 import { loadSettings } from './settings'
 import { ruleState } from '../shared/cleanupRules'
@@ -12,7 +13,7 @@ import { csvCell, saveCsvFile } from './csv'
 import { foldAccents } from '../shared/tags'
 import { ALBUM_CONDITIONS } from '../shared/healthChecks'
 import type {
-  AlbumCondition, AlbumExportQuery, AlbumItem, AlbumKindRequest, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSort, AlbumSummary, AlbumBiggest
+  AlbumCondition, AlbumExportQuery, AlbumItem, AlbumKindRequest, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSort, AlbumSummary, AlbumBiggest, PlanStatus
 } from '../shared/types'
 
 // Album checks (3.7): albums and photos that look wrong, from the local album list the scan keeps. Read-only; nothing here changes Flickr.
@@ -58,10 +59,12 @@ export function albumSummary(): AlbumSummary {
     if (condition === 'misfit' || condition === 'missing') return { condition, ...fits[condition] }
     if (condition === NO_ALBUM) {
       const base = `FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${PHOTO_WHERE}`
-      return { condition, open: one(`SELECT COUNT(*) AS n ${base} AND s.status IS NULL`, condition), fine: one(`SELECT COUNT(*) AS n ${base} AND s.status = 'fine'`, condition) }
+      return { condition, open: one(`SELECT COUNT(*) AS n ${base} AND s.status IS NULL`, condition), fine: one(`SELECT COUNT(*) AS n ${base} AND s.status = 'fine'`, condition),
+        plan: one("SELECT COUNT(*) AS n FROM photo_health_state s JOIN photo_meta p ON p.photo_id = s.photo_id WHERE s.condition = ? AND s.status = 'plan'", condition) }
     }
     const base = `FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${ALBUM_WHERE[condition]}`
-    return { condition, open: one(`SELECT COUNT(*) AS n ${base} AND s.status IS NULL`, condition), fine: one(`SELECT COUNT(*) AS n ${base} AND s.status = 'fine'`, condition) }
+    return { condition, open: one(`SELECT COUNT(*) AS n ${base} AND s.status IS NULL`, condition), fine: one(`SELECT COUNT(*) AS n ${base} AND s.status = 'fine'`, condition),
+      plan: one("SELECT COUNT(*) AS n FROM album_health_state s JOIN album a ON a.id = s.album_id WHERE s.condition = ? AND s.status = 'plan'", condition) }
   })
   const scanned = (db.prepare("SELECT value FROM tag_index_meta WHERE key = 'albums_scanned_at'").get() as { value: string } | undefined)?.value
   const albums = one('SELECT COUNT(*) AS n FROM album'), photos = one('SELECT COUNT(*) AS n FROM photo_meta')
@@ -81,8 +84,8 @@ export function albumSummary(): AlbumSummary {
     return { issue: issue.size, warning }
   }
   const albumIds = (c: Exclude<AlbumCondition, 'noAlbum' | 'misfit' | 'missing'>): string[] =>
-    (db.prepare(`SELECT a.id AS id FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${ALBUM_WHERE[c]} AND s.status IS NULL`).all(c) as { id: string }[]).map(r => r.id)
-  const noAlbumIds = (db.prepare(`SELECT p.photo_id AS id FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${PHOTO_WHERE} AND s.status IS NULL`).all(NO_ALBUM) as { id: string }[]).map(r => r.id)
+    (db.prepare(`SELECT a.id AS id FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${ALBUM_WHERE[c]} AND COALESCE(s.status, '') <> 'fine'`).all(c) as { id: string }[]).map(r => r.id)
+  const noAlbumIds = (db.prepare(`SELECT p.photo_id AS id FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${PHOTO_WHERE} AND COALESCE(s.status, '') <> 'fine'`).all(NO_ALBUM) as { id: string }[]).map(r => r.id)
   const open = fitOpen()
   const ofAlbums = split((['empty', 'noCollection', 'oneItem', 'noDesc', 'dupTitle'] as const).map(c => ({ state: stateOf(c), ids: albumIds(c) })))
   const ofPhotos = split([
@@ -110,11 +113,13 @@ function query(q: AlbumExportQuery, limit: number, offset: number): AlbumListPag
   const owner = ownerNsid()
   const search = (q.search ?? '').trim()
   const like = search ? `%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%` : ''
-  const statusSql = q.status === 'fine' ? "s.status = 'fine'" : 's.status IS NULL'
+  const statusSql = q.status === 'fine' ? "s.status = 'fine'" : q.status === 'plan' ? "s.status = 'plan'" : 's.status IS NULL'
+  // In plan lists what you parked, whether or not the check still finds it
+  const found = (test: string): string => (q.status === 'plan' ? '1 = 1' : test)
   const sort = q.sort ?? 'newest'
 
   if (q.condition === NO_ALBUM) {
-    const base = `FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${PHOTO_WHERE} AND ${statusSql}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}`
+    const base = `FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${found(PHOTO_WHERE)} AND ${statusSql}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}`
     const params: string[] = [q.condition, ...(search ? [like] : [])]
     const total = (db.prepare(`SELECT COUNT(*) AS n ${base}`).get(...params) as { n: number }).n
     const raw = db.prepare(`SELECT p.photo_id, p.title, p.thumb_url, p.date_taken, s.status ${base} ORDER BY ${PHOTO_ORDER[sort]} LIMIT ? OFFSET ?`).all(...params, limit, offset) as PhotoRow[]
@@ -124,12 +129,12 @@ function query(q: AlbumExportQuery, limit: number, offset: number): AlbumListPag
         id: r.photo_id, title: r.title, thumbUrl: r.thumb_url, isPhoto: true, why: '', albumId: '', albumUrl: '', kind: '', kindGuessed: false,
         detail: r.date_taken ? `Taken ${r.date_taken.slice(0, 10)}` : 'No date taken',
         flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/${r.photo_id}` : `https://www.flickr.com/photo.gne?id=${r.photo_id}`,
-        status: r.status === 'fine' ? 'fine' : 'open'
+        status: asStatus(r.status)
       }))
     }
   }
 
-  const base = `FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${ALBUM_WHERE[q.condition]} AND ${statusSql}${search ? " AND ff_fold(a.title) LIKE ? ESCAPE '\\'" : ''}`
+  const base = `FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${found(ALBUM_WHERE[q.condition])} AND ${statusSql}${search ? " AND ff_fold(a.title) LIKE ? ESCAPE '\\'" : ''}`
   const params: string[] = [q.condition, ...(search ? [like] : [])]
   const total = (db.prepare(`SELECT COUNT(*) AS n ${base}`).get(...params) as { n: number }).n
   const raw = db.prepare(`SELECT a.id, a.title, a.thumb_url, a.photo_count, a.date_create,
@@ -145,11 +150,25 @@ function query(q: AlbumExportQuery, limit: number, offset: number): AlbumListPag
       return {
         id: r.id, title: r.title || '(no title)', thumbUrl: r.thumb_url, isPhoto: false, detail: parts.join(' · '), why: '', albumId: '', albumUrl: '', kind: '', kindGuessed: false,
         flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/albums/${r.id}` : `https://www.flickr.com/photos/me/albums/${r.id}`,
-        status: r.status === 'fine' ? 'fine' : 'open'
+        status: asStatus(r.status), album: { id: r.id, title: r.title || '(no title)', photos: r.photo_count }
       }
     })
   }
 }
+
+const asStatus = (s: string | null): PlanStatus => (s === 'fine' || s === 'plan' ? s : 'open')
+
+/** Every album (or photo, for Photos in no album) a check finds, less those marked fine: what the fix record watches (#344). */
+export function albumFlagged(condition: Exclude<AlbumCondition, 'misfit' | 'missing'>): string[] {
+  const db = albumsDb()
+  const sql = condition === NO_ALBUM
+    ? `SELECT p.photo_id AS id FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${PHOTO_WHERE} AND COALESCE(s.status, '') <> 'fine'`
+    : `SELECT a.id AS id FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${ALBUM_WHERE[condition]} AND COALESCE(s.status, '') <> 'fine'`
+  return (db.prepare(sql).all(condition) as { id: string }[]).map(r => r.id)
+}
+
+/** Every row of a list, for the plan's checklist and spreadsheet. */
+export const albumAll = (q: AlbumExportQuery): AlbumItem[] => query(q, 1_000_000, 0).rows
 
 export function albumList(q: AlbumListQuery): AlbumListPage {
   return query(q, Math.min(Math.max(q.limit, 1), 500), Math.max(q.offset, 0))
@@ -162,7 +181,7 @@ export function albumPhotoIds(q: AlbumExportQuery): string[] {
   const search = (q.search ?? '').trim()
   const like = search ? `%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%` : ''
   const sql = `SELECT p.photo_id FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ?
-    WHERE ${PHOTO_WHERE} AND ${q.status === 'fine' ? "s.status = 'fine'" : 's.status IS NULL'}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''} ORDER BY ${PHOTO_ORDER[q.sort ?? 'newest']}`
+    WHERE ${q.status === 'plan' ? "s.status = 'plan'" : `${PHOTO_WHERE} AND ${q.status === 'fine' ? "s.status = 'fine'" : 's.status IS NULL'}`}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''} ORDER BY ${PHOTO_ORDER[q.sort ?? 'newest']}`
   return (db.prepare(sql).all(q.condition, ...(search ? [like] : [])) as { photo_id: string }[]).map(r => r.photo_id)
 }
 
@@ -175,9 +194,10 @@ export function albumSet(req: AlbumSetRequest): void {
     db.prepare(`DELETE FROM ${table} WHERE ${key} = ? AND condition = ?`).run(req.id, req.condition)
     clearFineReason(`albums:${req.condition}`, req.id)
   } else {
-    db.prepare(`INSERT INTO ${table} (${key}, condition, status, updated_at) VALUES (?, ?, 'fine', ?)
-      ON CONFLICT(${key}, condition) DO UPDATE SET status = 'fine', updated_at = excluded.updated_at`).run(req.id, req.condition, Date.now())
+    db.prepare(`INSERT INTO ${table} (${key}, condition, status, updated_at) VALUES (?, ?, ?, ?)
+      ON CONFLICT(${key}, condition) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`).run(req.id, req.condition, req.status, Date.now())
   }
+  setPlanned(`albums:${req.condition}`, [req.id], req.status === 'plan')
 }
 
 function csvRows(q: AlbumExportQuery): string[][] {
@@ -185,7 +205,7 @@ function csvRows(q: AlbumExportQuery): string[][] {
 }
 
 export function registerAlbumsIpc(getWindow: () => BrowserWindow | null): void {
-  ipcMain.handle('albums:summary', () => albumSummary())
+  ipcMain.handle('albums:summary', () => { noteHealthFixes(); return albumSummary() })
   ipcMain.handle('albums:list', (_event, q: AlbumListQuery) => albumList(q))
   ipcMain.handle('albums:ids', (_event, q: AlbumExportQuery) => albumPhotoIds(q))
   ipcMain.handle('albums:set', (_event, req: AlbumSetRequest) => albumSet(req))

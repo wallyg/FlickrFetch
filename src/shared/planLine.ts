@@ -21,3 +21,40 @@ export function planLine(display: string, replacement: string, count: number, ca
     ? `Use "${rep}" for every spelling of "${name}" ${photos}`
     : `Replace "${name}" with ${rep || 'nothing (delete it)'} ${photos}`
 }
+
+const JOBS: Record<string, (name: string) => string> = {
+  'photos:title': n => `Give ${n} a real title`,
+  'photos:titleGarbled': n => `Retype the title of ${n}`,
+  'photos:titleSpelling': n => `Fix the spelling in the title of ${n}`,
+  'photos:description': n => `Add a description to ${n}`,
+  'photos:descLink': n => `Rewrite the description of ${n}`,
+  'photos:descCopy': n => `Rewrite the description of ${n}`,
+  'photos:descMarkup': n => `Rewrite the description of ${n}`,
+  'photos:descTags': n => `Rewrite the description of ${n}`,
+  'photos:tags': n => `Add tags to ${n}`,
+  'photos:tagsOne': n => `Add more tags to ${n}`,
+  'photos:tagsMany': n => `Remove some tags from ${n}`,
+  'photos:location': n => `Add a location to ${n}`,
+  'photos:locNull': n => `Fix the location of ${n}`,
+  'photos:locVague': n => `Make the location of ${n} more exact`,
+  'photos:locFar': n => `Check the location of ${n}`,
+  'photos:locTitle': n => `Check the location of ${n}`,
+  'photos:dateFuture': n => `Fix the date taken of ${n}`,
+  'photos:dateAfterUpload': n => `Check the date taken of ${n}`,
+  'photos:datePlaceholder': n => `Set the date taken of ${n}`,
+  'photos:duplicates': n => `Check ${n} for a duplicate`,
+  'albums:noAlbum': n => `Put ${n} in an album`,
+  'albums:empty': n => `Fill or delete the album ${n}`,
+  'albums:oneItem': n => `Add to or delete the album ${n}`,
+  'albums:noDesc': n => `Add a description to the album ${n}`,
+  'albums:noCollection': n => `Put the album ${n} in a collection`,
+  'albums:dupTitle': n => `Rename the album ${n}`
+}
+
+/** One line of the checklist for a planned photo or album (#343). May not fit and May be missing name the album too. */
+export function healthJob(check: string, title: string, album = '', count = 0): string {
+  const name = `"${cutLong(title.trim() || '(no title)')}"`
+  if (check === 'albums:misfit') return `Check whether ${name} belongs in the album "${album}"`
+  if (check === 'albums:missing') return `Add the ${count.toLocaleString('en-US')} suggested photo${count === 1 ? '' : 's'} to the album ${name}, if they belong`
+  return (JOBS[check] ?? ((n: string) => `Fix ${n}`))(name)
+}
