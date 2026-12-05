@@ -18,7 +18,7 @@ import { changedSinceSaved } from './smartFilter'
 import { endExifTool } from './exiftool'
 import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from './settings'
 import { registerTagIpc, stopTagScan } from './tagIndex'
-import { registerTagEditIpc } from './tagEdit'
+import { registerTagEditIpc, pauseTagEditForSignOut } from './tagEdit'
 import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerPlanIpc } from './healthPlan'
@@ -181,6 +181,7 @@ async function endAccountSession(): Promise<void> {
   running?.abort()
   for (let i = 0; i < 100 && activeBatchController === running && running !== null; i++) await new Promise(r => setTimeout(r, 100))
   lastBatchProgress = null
+  await pauseTagEditForSignOut()
   await stopTagScan()
   closeDatabase()
 }

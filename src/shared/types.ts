@@ -770,9 +770,28 @@ export interface TagEditProgress {
   tooMany: number            // would pass Flickr's 75 tags on a photo, so left alone
   failed: number
   undone: number
+  undoFailed?: number         // photos an Undo could not put back (counted in changed: they still carry the edit)
+  unsure?: number             // saves Flickr never confirmed, and could not be checked
+  notReached?: number         // photos given up on with Finish here (#389)
+  cutOff?: number             // a photo the run was cut off in the middle of saving
+  unseen?: boolean            // finished, and the finished screen has not been closed yet, so it is shown when the card opens
   othersTags?: number         // how many of the skipped photos carry tags added by someone else (the rest were already right)
   removing?: boolean          // true when the run takes the tag off and puts nothing in its place (a delete)
+  from?: string[]             // the tags the run takes off
+  notCarried?: number         // how many of the skipped photos turned out not to have the tag on Flickr (#390)
+  clearing?: ClearCounts      // present once clearing leftovers was started on this run
 }
+/** Clearing leftover tags (#390): photos Flickr's search lists under a tag they do not have, each given the tag and then relieved of it again. */
+export interface ClearCounts {
+  total: number; cleared: number; left: number; failed: number   // left: not touched after all
+  midway: number              // may have the added tag right now
+  dropped?: number            // not reached, given up on with Finish here
+  blocked?: number            // of the midway ones, those a Resume could not take the tag off, so Finish here may give up on them
+  stuck?: number              // given up on while they may still have the added tag
+  stuckIds?: string[]         // which photos those are
+}
+/** What Flickr's search says about the photos a delete found without the tag. listed is null when the search could not answer. */
+export interface Leftovers { missing: number; listed: number | null; cannotSearch?: boolean }   // cannotSearch: a tag the search cannot be asked about
 /** The photos a run left alone because they carry someone else's tags, and the names of those tags (a few, for the finished screen). */
 export interface LeftAlone { ids: string[]; tags: string[] }
 /** What an edit would do, worked out from the local tag list before anything is sent to Flickr. */

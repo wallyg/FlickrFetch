@@ -1,24 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { TagEditor, StopEdit, type EditStore, type EditRow, type EditFlickr, type EditableTag, type EditRunInfo } from '../src/main/tagEditRun'
+import { TagEditor, StopEdit, NOT_CARRIED_NOTE, STUCK_MESSAGE, type EditStore, type EditRow, type EditFlickr, type EditableTag, type EditRunInfo, type ClearRow } from '../src/main/tagEditRun'
 import type { TagEditState, TagEditProgress } from '../src/shared/types'
 
 // Running a tag edit across photos (#311): the log, Undo, stopping and picking up again.
 
-function memoryStore(): EditStore & { rows: Map<string, EditRow>; state: () => TagEditState } {
+function memoryStore(): EditStore & { rows: Map<string, EditRow>; clears: Map<string, ClearRow>; state: () => TagEditState } {
   const rows = new Map<string, EditRow>()
+  const clears = new Map<string, ClearRow>()
   let info: EditRunInfo | null = null
   return {
-    rows,
+    rows, clears,
+    nextClearRow() { const open = [...clears.values()]; const r = open.find(c => c.state === 'adding') ?? open.find(c => c.state === 'todo'); return r ? { ...r } : null },
+    saveClearRow(_r, row) { clears.set(row.photoId, { ...row }) },
     state: () => info?.state ?? 'done',
     createRun(from, to, ids) { info = { id: 1, from, to, state: 'paused' }; ids.forEach(id => rows.set(id, { photoId: id, status: 'pending' })); return 1 },
     getRun() { return info },
     nextRow() { return [...rows.values()].find(r => r.status === 'pending' || r.status === 'writing') ?? null },
     saveRow(_r, row) { rows.set(row.photoId, row) },
-    changedRows() { return [...rows.values()].filter(r => r.status === 'changed') },
+    undoRows() { return [...rows.values()].filter(r => ['changed', 'undofailed', 'unsure', 'writing'].includes(r.status)) },
     counts() {
       const c = (s: string): number => [...rows.values()].filter(r => r.status === s).length
-      return { total: rows.size, changed: c('changed'), skipped: c('skipped'), tooMany: c('toomany'), failed: c('failed'), undone: c('undone') }
+      return { total: rows.size, changed: c('changed') + c('undofailed'), skipped: c('skipped'), tooMany: c('toomany'), failed: c('failed'), undone: c('undone') }
     },
     setState(_r, state) { if (info) info.state = state }
   }
@@ -131,4 +134,227 @@ test('progress counts what has been looked at', async () => {
   await ed.run(id)
   const p = ed.progress(id)
   assert.equal(p.total, 2); assert.equal(p.done, 2); assert.equal(p.changed, 1); assert.equal(p.skipped, 1)
+})
+
+// ── Leftover tags (#390): Flickr's search lists a photo under a tag it does not have ────────────────────────────────────────────
+
+const queue = (store: ReturnType<typeof memoryStore>, ids: string[], add = ['ghost']): void => ids.forEach(id => store.saveClearRow(1, { photoId: id, state: 'todo', add }))
+const raws = (f: ReturnType<typeof fakeFlickr>, id: string): string[] => f.photos[id].map(t => t.raw)
+
+test('a delete notes the photos that turn out not to have the tag, apart from photos that already match an edit', async () => {
+  const store = memoryStore(); const id = store.createRun(['ghost'], [], ['1'])
+  await editor(store, fakeFlickr({ '1': [tag('a')] })).run(id)
+  assert.equal(store.rows.get('1')?.note, NOT_CARRIED_NOTE)
+  const other = memoryStore(); const id2 = other.createRun(['nyc'], ['New York'], ['1', '2'])
+  await editor(other, fakeFlickr({ '1': [tag('New York')], '2': [tag('q')] })).run(id2)
+  assert.equal(other.rows.get('1')?.note, 'Already has these tags.')
+  assert.equal(other.rows.get('2')?.note, NOT_CARRIED_NOTE)
+})
+
+test('clearing puts the tag on and takes it off again, and the photo ends with the tags it had', async () => {
+  const store = memoryStore(); const id = store.createRun(['ghost'], [], ['1'])
+  const flickr = fakeFlickr({ '1': [tag('a'), tag('Big Apple')] })
+  await editor(store, flickr).run(id)
+  queue(store, ['1'])
+  await editor(store, flickr).run(id)
+  assert.deepEqual(flickr.sets, [['1', ['a', 'Big Apple', 'ghost']], ['1', ['a', 'Big Apple']]])
+  assert.equal(store.clears.get('1')?.state, 'cleared')
+  assert.equal(store.rows.get('1')?.status, 'skipped')   // the delete's own result stands, so its Undo is untouched
+  assert.equal(store.state(), 'done')
+})
+
+test('a photo that has the tag by now, or carries someone else\'s tags, or is full, is left alone and nothing is written', async () => {
+  const store = memoryStore(); const id = store.createRun(['ghost'], [], [])
+  const flickr = fakeFlickr({ '1': [tag('Ghost'), tag('a')], '2': [tag('theirs', { author: 'someone' })], '3': Array.from({ length: 75 }, (_, i) => tag(`t${i}`)) })
+  queue(store, ['1', '2', '3'])
+  await editor(store, flickr).run(id)
+  assert.deepEqual(flickr.sets, [])
+  assert.deepEqual([...store.clears.values()].map(c => c.state), ['left', 'left', 'left'])
+})
+
+test('cut off between adding and removing: the photo stays marked, the run pauses, and Resume takes the tag off first', async () => {
+  const store = memoryStore(); const id = store.createRun(['ghost'], [], [])
+  let down = true
+  const flickr = fakeFlickr({ '1': [tag('a')], '2': [tag('b')] }, { failSet: () => null })
+  const set = flickr.setTags
+  flickr.setTags = async (p, t) => { if (down && !t.includes('ghost')) throw new Error('no answer'); await set(p, t) }
+  queue(store, ['1', '2'])
+  const seen: TagEditProgress[] = []
+  const ed = editor(store, flickr, { onProgress: p => seen.push(p) })
+  await ed.run(id)
+  assert.equal(store.state(), 'paused')
+  assert.equal(store.clears.get('1')?.state, 'adding')
+  assert.equal(seen[seen.length - 1].message, STUCK_MESSAGE)
+  assert.deepEqual(raws(flickr, '1'), ['a', 'ghost'])
+  assert.deepEqual(raws(flickr, '2'), ['b'])   // nothing further is touched while one photo is not finished
+  down = false
+  await ed.run(id)
+  assert.equal(store.state(), 'done')
+  assert.deepEqual(raws(flickr, '1'), ['a']); assert.deepEqual(raws(flickr, '2'), ['b'])
+  assert.deepEqual([...store.clears.values()].map(c => c.state), ['cleared', 'cleared'])
+})
+
+test('picking up a photo marked as adding whose tag never went on does the whole photo again', async () => {
+  const store = memoryStore(); const id = store.createRun(['ghost'], [], [])
+  store.saveClearRow(id, { photoId: '1', state: 'adding', add: ['ghost'], before: ['a'] })
+  const flickr = fakeFlickr({ '1': [tag('a')] })
+  await editor(store, flickr).run(id)
+  assert.deepEqual(flickr.sets, [['1', ['a', 'ghost']], ['1', ['a']]])
+  assert.equal(store.clears.get('1')?.state, 'cleared')
+})
+
+test('an add that reports failure is still followed by the removal, in case it went through', async () => {
+  const store = memoryStore(); const id = store.createRun(['ghost'], [], [])
+  const flickr = fakeFlickr({ '1': [tag('a')] })
+  const set = flickr.setTags
+  flickr.setTags = async (p, t) => { await set(p, t); if (t.includes('ghost')) throw new Error('timed out') }
+  queue(store, ['1'])
+  await editor(store, flickr).run(id)
+  assert.deepEqual(raws(flickr, '1'), ['a'])
+  assert.equal(store.clears.get('1')?.state, 'failed')
+})
+
+test('Stop waits for the photo in hand to be finished, and a tag added by hand in the moment between is kept', async () => {
+  const store = memoryStore(); const id = store.createRun(['ghost'], [], [])
+  const flickr = fakeFlickr({ '1': [tag('a')], '2': [tag('b')] })
+  let ed: TagEditor
+  const set = flickr.setTags
+  flickr.setTags = async (p, t) => { await set(p, t); if (t.includes('ghost')) { ed.stop(); flickr.photos[p].push(tag('new')) } }
+  queue(store, ['1', '2'])
+  ed = editor(store, flickr)
+  await ed.run(id)
+  assert.equal(store.state(), 'stopped')
+  assert.deepEqual(raws(flickr, '1'), ['a', 'new'])
+  assert.deepEqual([...store.clears.values()].map(c => c.state), ['cleared', 'todo'])
+})
+
+// ── Undo that is safe (#349) ───────────────────────────────────────────────────────────────────────────────────────────────
+
+test('Undo looks first: tags added since the edit stay, and only what the edit did is reversed', async () => {
+  const store = memoryStore(); const id = store.createRun(['nyc'], ['New York'], ['1'])
+  const flickr = fakeFlickr({ '1': [tag('nyc'), tag('keep')] })
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  flickr.photos['1'].push(tag('added later'))
+  await ed.undo(id)
+  assert.deepEqual(raws(flickr, '1'), ['keep', 'added later', 'nyc'])
+  assert.equal(store.rows.get('1')?.status, 'undone')
+})
+
+test('a photo whose Undo fails is not dropped: it stays marked, and Undo can be tried again', async () => {
+  const store = memoryStore(); const id = store.createRun(['x'], ['y'], ['1', '2'])
+  let broken = false
+  const flickr = fakeFlickr({ '1': [tag('x')], '2': [tag('x')] }, { failSet: p => (broken && p === '1' ? new Error('no answer') : null) })
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  broken = true
+  await ed.undo(id)
+  assert.equal(store.rows.get('1')?.status, 'undofailed')
+  assert.equal(store.rows.get('2')?.status, 'undone')
+  assert.equal(store.counts(id).changed, 1)   // it still carries the edit
+  broken = false
+  await ed.undo(id)
+  assert.equal(store.rows.get('1')?.status, 'undone')
+  assert.deepEqual(raws(flickr, '1'), ['x'])
+})
+
+test('a save that gets no answer is checked: gone through counts as changed, not gone through as failed', async () => {
+  const store = memoryStore(); const id = store.createRun(['x'], ['y'], ['1', '2'])
+  const flickr = fakeFlickr({ '1': [tag('x')], '2': [tag('x')] })
+  const set = flickr.setTags
+  flickr.setTags = async (p, t) => { if (p === '1') await set(p, t); throw new Error('timed out') }
+  await editor(store, flickr).run(id)
+  assert.equal(store.rows.get('1')?.status, 'changed')
+  assert.equal(store.rows.get('2')?.status, 'failed')
+})
+
+test('a save that gets no answer and cannot be checked is kept for Undo, which looks and puts back only what was saved', async () => {
+  const store = memoryStore(); const id = store.createRun(['x'], ['y'], ['1', '2'])
+  const flickr = fakeFlickr({ '1': [tag('x')], '2': [tag('x')] })
+  const set = flickr.setTags; const get = flickr.getTags
+  let down = false
+  flickr.setTags = async (p, t) => { if (p === '1') await set(p, t); down = true; throw new Error('timed out') }
+  flickr.getTags = async p => { if (down) { down = false; throw new Error('no answer') } return get(p) }
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.deepEqual([...store.rows.values()].map(r => r.status), ['unsure', 'unsure'])
+  flickr.setTags = set; flickr.getTags = get
+  await ed.undo(id)
+  assert.deepEqual(raws(flickr, '1'), ['x']); assert.deepEqual(raws(flickr, '2'), ['x'])
+  assert.deepEqual([...store.rows.values()].map(r => r.status), ['undone', 'failed'])   // the second was never saved
+})
+
+test('Undo after a run was cut off in the middle of a save puts that photo back too', async () => {
+  const store = memoryStore(); const id = store.createRun(['x'], ['y'], ['1'])
+  store.saveRow(id, { photoId: '1', status: 'writing', before: ['x', 'k'], after: ['k', 'y'] })
+  const flickr = fakeFlickr({ '1': [tag('k'), tag('y')] })
+  await editor(store, flickr).undo(id)
+  assert.deepEqual(raws(flickr, '1'), ['x', 'k'])
+  assert.equal(store.rows.get('1')?.status, 'undone')
+})
+
+test('Undo leaves a photo alone when someone else has added a tag since, and says so by keeping it marked', async () => {
+  const store = memoryStore(); const id = store.createRun(['x'], ['y'], ['1'])
+  const flickr = fakeFlickr({ '1': [tag('x')] })
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  flickr.photos['1'].push(tag('theirs', { author: 'someone' }))
+  const writes = flickr.sets.length
+  await ed.undo(id)
+  assert.equal(flickr.sets.length, writes)
+  assert.equal(store.rows.get('1')?.status, 'undofailed')
+})
+
+test('picking up a half-saved photo whose save went through, with a tag added since, keeps it in Undo', async () => {
+  const store = memoryStore(); const id = store.createRun(['x'], [], ['1'])
+  store.saveRow(id, { photoId: '1', status: 'writing', before: ['x', 'k'], after: ['k'] })
+  const flickr = fakeFlickr({ '1': [tag('k'), tag('new')] })
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.equal(store.rows.get('1')?.status, 'changed')
+  await ed.undo(id)
+  assert.deepEqual(raws(flickr, '1'), ['k', 'new', 'x'])
+})
+
+// ── What the code review found (#396) ──────────────────────────────────────────────────────────────────────────────────────
+
+test('a half-saved photo that cannot be read on picking up stays where Undo will look', async () => {
+  const store = memoryStore(); const id = store.createRun(['a'], ['b'], ['1'])
+  store.saveRow(id, { photoId: '1', status: 'writing', before: ['a'], after: ['b'] })
+  const flickr = fakeFlickr({ '1': [tag('b')] })
+  flickr.getTags = async () => { throw new Error('no answer') }
+  await editor(store, flickr).run(id)
+  assert.equal(store.rows.get('1')?.status, 'unsure')
+  assert.deepEqual(store.undoRows(id).map(r => [r.photoId, r.before, r.after]), [['1', ['a'], ['b']]])
+})
+
+test('a half-saved photo that gained someone else\'s tag keeps its log if the save went through, and is left alone if it did not', async () => {
+  const store = memoryStore(); const id = store.createRun(['a'], ['b'], ['1', '2'])
+  for (const p of ['1', '2']) store.saveRow(id, { photoId: p, status: 'writing', before: ['a'], after: ['b'] })
+  const theirs = tag('theirs', { author: 'someone' })
+  const flickr = fakeFlickr({ '1': [tag('b'), theirs], '2': [tag('a'), theirs] })
+  await editor(store, flickr).run(id)
+  assert.equal(store.rows.get('1')?.status, 'changed')
+  assert.equal(store.rows.get('2')?.status, 'skipped')
+  assert.deepEqual(flickr.sets, [])
+})
+
+test('a photo is marked as one that can be given up on only once a Resume has failed on it, and not when Flickr stops the run', async () => {
+  const store = memoryStore(); const id = store.createRun(['ghost'], [], [])
+  const flickr = fakeFlickr({ '1': [tag('a')] })
+  const set = flickr.setTags
+  let fail: Error | null = new Error('Flickr said: no')
+  flickr.setTags = async (p, t) => { if (fail && !t.includes('ghost')) throw fail; await set(p, t) }
+  queue(store, ['1'])
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.equal(store.clears.get('1')?.note, undefined)        // the first try: Resume comes first
+  fail = new StopEdit('slow down'); await ed.run(id)
+  assert.equal(store.clears.get('1')?.note, undefined)        // not about this photo
+  fail = new Error('Flickr said: no'); await ed.run(id)
+  assert.equal(store.clears.get('1')?.state, 'adding')
+  assert.equal(store.clears.get('1')?.note, 'Flickr said: no')
+  fail = null; await ed.run(id)
+  assert.equal(store.clears.get('1')?.state, 'cleared')       // and a Resume that works finishes it
+  assert.equal(store.clears.get('1')?.note, undefined)
 })

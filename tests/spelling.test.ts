@@ -27,6 +27,18 @@ export function britishWords(text: string): string[] {
   return [...t.matchAll(new RegExp(BRITISH.source, 'gi'))].map(m => m[0])
 }
 
+const ts = require('typescript') as typeof import('typescript')
+/** The words of every text built around variables (`${n} photos`), with the variables taken out (#388). */
+export function templateTexts(code: string, name = 'x.tsx'): string[] {
+  const out: string[] = []
+  const walk = (node: import('typescript').Node): void => {
+    if (ts.isTemplateExpression(node)) out.push([node.head.text, ...node.templateSpans.map(s => s.literal.text)].join(' '))
+    node.forEachChild(walk)
+  }
+  walk(ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true, name.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS))
+  return out
+}
+
 const literal = /'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\$\n]|\\.)*)`/g
 const jsxText = />\s*([^<>{}\n]*[A-Za-z][^<>{}\n]*?)\s*(?=<|\{)/g
 const stripComments = (code: string): string => code.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[^:'"`\\])\/\/[^\n]*/g, '$1')
@@ -43,11 +55,16 @@ test('British words are caught in sentences, and left alone where they are names
   for (const ok of ['ticked', 'cancelled', 'Select a photo', 'a sticker pack', 'counts toward your scores', 'Scan canceled.']) assert.deepEqual(britishPhrases(ok), [], ok)
 })
 
+test('a message that contains a variable is read too', () => {
+  const texts = templateTexts('const a = `${n} photos are ticked in ${where}`; const b = `The colour of ${x}`')
+  assert.deepEqual(texts.flatMap(t => [...britishWords(t), ...britishPhrases(t)]), ['ticked', 'colour'])
+})
+
 test('nothing a person reads uses a British spelling or word', () => {
   const found: string[] = []
   for (const dir of ['src/renderer', 'src/main', 'src/shared']) for (const f of files(join(root, dir))) {
     const code = stripComments(readFileSync(f, 'utf8'))
-    for (const m of code.matchAll(literal)) { const s = m[1] ?? m[2] ?? m[3] ?? ''; if (OLD_ON_PURPOSE.has(s)) continue; const w = [...britishWords(s), ...britishPhrases(s)]; if (w.length) found.push(`${relative(root, f)}: "${s.slice(0, 70)}" (${w.join(', ')})`) }
+    for (const s of [...[...code.matchAll(literal)].map(m => m[1] ?? m[2] ?? m[3] ?? ''), ...templateTexts(readFileSync(f, 'utf8'), f)]) { if (OLD_ON_PURPOSE.has(s)) continue; const w = [...britishWords(s), ...britishPhrases(s)]; if (w.length) found.push(`${relative(root, f)}: "${s.slice(0, 70)}" (${w.join(', ')})`) }
     if (f.endsWith('.tsx')) for (const m of code.matchAll(jsxText)) { const w = [...britishWords(m[1]), ...britishPhrases(m[1])]; if (w.length) found.push(`${relative(root, f)}: text "${m[1].slice(0, 70)}" (${w.join(', ')})`) }
   }
   assert.deepEqual(found, [], 'Use American spelling (color, gray, center, neighbor) in text people read')

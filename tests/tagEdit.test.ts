@@ -218,7 +218,7 @@ test('the tag list is updated after a run that changed photos, and after an undo
 test('a finished run starts one quiet update of the tag list, a few seconds later', () => {
   const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
   assert.match(main, /updateListAfter\(p, getWindow\)/)
-  assert.match(main, /startTagScan\('refresh', getWindow, true, true\)/)   // 'refresh' reads only the changed photos; the first true keeps it quiet, the second leaves albums alone
+  assert.match(readFileSync(join(process.cwd(), 'src/main/tagIndex.ts'), 'utf8'), /startTagScan\('refresh', getWindow, true, true\)/)   // 'refresh' reads only the changed photos; the first true keeps it quiet, the second leaves albums alone
   assert.match(main, /updateAsked\.has\(key\)/)                      // once for each run and state, not once for each progress message
   assert.match(main, /const UPDATE_DELAY_MS = 2000/)
 })
@@ -342,4 +342,32 @@ test('a blocked spelling-only run says so in the headline and its button, instea
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
   assert.match(card, /tooBig \? 'Too many photos for one run' : preview\.willChange === 0/)
   assert.match(card, /\{tooBig \? 'Change' : <>/)
+})
+
+// ── Editing that is not lost (#349) ──
+test('turning editing back on in the card goes to a paused edit if one is waiting, and the main side never starts a new one on top of it', () => {
+  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
+  assert.match(card, /setStep\('loading'\); load\(\) \}\}>Continue/)
+  const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
+  assert.match(main, /\['paused', 'stopped'\]\.includes\(latestProgress\(\)\?\.state \?\? ''\)\) return \{ ok: false/)
+})
+
+test('an edit that finished while the card was closed is shown when it opens, until that screen is closed', () => {
+  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
+  assert.match(card, /\|\| p\.unseen\)\)/)
+  assert.match(card, /markTagEditSeen/)
+})
+
+test('signing out pauses a running edit before the database closes', () => {
+  const index = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
+  assert.match(index, /await pauseTagEditForSignOut\(\)[\s\S]{0,80}closeDatabase\(\)/)
+})
+
+// ── The buttons under a run (#389, #349) ──
+test('a paused or stopped run that changed photos offers Finish here between Undo all and Resume; clearing offers it unless a tag may be on a photo that Resume has not yet tried', () => {
+  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
+  assert.match(card, />Undo all<\/button>\}\{changedSome && finishHere\}[\s\S]*?>Resume<\/button>\}<button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
+  assert.match(card, /const canGiveUp = midway === \(p\.clearing\.blocked \?\? 0\)/)
+  assert.match(card, /\{canGiveUp && finishHere\}<button[\s\S]{0,200}>Resume<\/button><button style=\{quietBtn\} onClick=\{close\}>Close/)
+  assert.match(card, /\{retry && <button[\s\S]{0,160}>Try Undo again<\/button>\}<button style=\{quietBtn\} onClick=\{newEdit\}>Edit another tag/)
 })

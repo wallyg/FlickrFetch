@@ -10,6 +10,7 @@ import { getDb } from './database'
 import { foldLatinAccents, cleanTag } from '../shared/tags'
 import { descriptionFlags } from '../shared/descriptionFlags'
 import { syncAlbums } from './albumSync'
+import { FollowUp } from './followUp'
 import type {
   FlickrTokenData, TagIndexStatus, TagScanProgress, TagListQuery, TagListPage, TagRow, TagLetterGroup
 } from '../shared/types'
@@ -25,6 +26,7 @@ const REFRESH_MARGIN_MS = 60 * 60 * 1000   // look back an extra hour to cover c
 
 let scanning = false
 let cancelRequested = false
+const followUp = new FollowUp(() => scanning, job => { setTimeout(job, 2000) })   // a moment, as after an edit: Flickr is slow to list a change
 let schemaReady: Database.Database | null = null
 
 interface RawPhoto {
@@ -282,13 +284,25 @@ function recomputeCounts(db: Database.Database): void {
 
 interface RawTagEntry { clean?: string; raw?: { _content?: string }[] }
 
-// Pick the spelling to show: prefer one with spaces, then one with more capitals, then Flickr's order.
-function pickDisplay(spellings: string[]): string {
+// A Caps Lock held a letter too long: a word that starts with two capitals and goes on in lower case ("LOndon", "New YOrk").
+// Two lower-case letters are asked for, so a plural such as "DJs" is not taken for one.
+const CAPS_SLIP = /(?:^|[^\p{L}])\p{Lu}{2}\p{Ll}{2}/u
+
+// Pick the spelling to show: prefer one with spaces; then one with capitals over all lower case, and one without a Caps Lock slip over one with (#392);
+// then one with more capitals; then Flickr's order. A name only ever typed the odd way is still shown that way.
+export function pickDisplay(spellings: string[]): string {
   let best = spellings[0]
-  const score = (t: string): number => (t.includes(' ') ? 1000 : 0) + (t.match(/[A-Z]/g)?.length ?? 0)
+  const score = (t: string): number => {
+    const capitals = t.match(/\p{Lu}/gu)?.length ?? 0
+    const casing = capitals === 0 ? 0 : CAPS_SLIP.test(t) ? 1 : 2
+    return (t.includes(' ') ? 100000 : 0) + casing * 1000 + capitals
+  }
   for (const t of spellings) if (score(t) > score(best)) best = t
   return best
 }
+
+// Goes up when the rule above changes, so the names already stored are chosen again at the next update even though your spellings are the same
+const DISPLAY_RULE = 2
 
 async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenData): Promise<boolean> {
   let entries: RawTagEntry[]
@@ -299,7 +313,7 @@ async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenDat
     return false   // spellings are a nice-to-have; the scan itself still succeeded
   }
   // Nothing changed since the last time: keep what is stored instead of rewriting ~100,000 rows
-  const signature = createHash('sha1').update(JSON.stringify(entries)).digest('hex')
+  const signature = createHash('sha1').update(`${DISPLAY_RULE}:${JSON.stringify(entries)}`).digest('hex')
   const stored = (db.prepare('SELECT COUNT(*) AS n FROM tag_raw').get() as { n: number }).n
   if (stored > 0 && getMeta(db, 'raw_signature') === signature) return true
   const tagIds = loadTagIds(db)
@@ -498,8 +512,14 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
       const message = err instanceof Error ? err.message : String(err)
       send({ mode, phase: 'error', page: 0, pages: 0, photos: 0, total: 0, error: message })
     })
-    .finally(() => { scanning = false; quiet = false })
+    .finally(() => { scanning = false; quiet = false; followUp.ended(cancelRequested) })
   return { started: true }
+}
+
+// The quiet update after an edit or an Undo. One already running may have read past the photos just changed, so another follows it (#395).
+// 'refresh' reads only the changed photos; the first true keeps it quiet, the second leaves albums alone.
+export function refreshAfterChange(getWindow: () => BrowserWindow | null): void {
+  followUp.ask(() => { try { startTagScan('refresh', getWindow, true, true) } catch { /* no sign-in, or no list yet: Update now still works by hand */ } })
 }
 
 // ── Reading the index ────────────────────────────────────────────────────────

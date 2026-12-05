@@ -7,6 +7,18 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.22',
+    date: 'December 2026',
+    highlights: [
+      'Leftover tags — Flickr\'s search can keep listing photos under a tag they no longer have, so deleting it seemed to do nothing. A delete now says so, and offers Clear photos on Flickr, which adds the tag to each of them and removes it again. Their tags end up as they were',
+      'Finish here — a paused or stopped edit no longer stands in the way of your next one. Finish here keeps what has changed, leaves the rest, and still offers Undo all',
+      'A safer Undo — Undo now reads each photo first, so tags added since your edit stay, and it takes about twice as long as before. A photo that can\'t be put back is kept on the list, with Try Undo again, and a save that Flickr never confirmed is checked',
+      'Edits you don\'t lose track of — an edit that finishes while the card is closed shows its result the next time you open it, turning editing back on returns you to a paused edit, and signing out pauses a running edit',
+      'Better tag spellings — where you have typed a tag more than one way, a Caps Lock slip (New YOrk) is no longer the spelling shown. Names change after your next update, and nothing changes on Flickr',
+      'Fixes — on Edit tag, the warning that photos need counting again now goes away when you change the tags, the Tags list now catches an Undo made while it is still updating or tried a second time, and resuming an edit no longer drops a half-saved photo from Undo'
+    ]
+  },
+  {
     version: '3.21',
     date: 'December 2026',
     highlights: [

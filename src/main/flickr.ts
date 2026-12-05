@@ -147,6 +147,21 @@ export async function getTagsForEdit(photoId: string, tokenData: FlickrTokenData
   }
 }
 
+/** Which of the wanted photos Flickr's search lists under this tag, among your own photos (private ones included). Reads until all are found or the results end.
+ *  Only looks, so it uses the viewing key and sign-in. */
+export async function ownPhotoIdsWithTag(tag: string, wanted: ReadonlySet<string>, tokenData: FlickrTokenData): Promise<Set<string>> {
+  const found = new Set<string>()
+  for (let page = 1; ; page++) {
+    const url = `${FLICKR_API_BASE}?method=flickr.photos.search` +
+      `&api_key=${encodeURIComponent(apiKey())}&user_id=${encodeURIComponent(tokenData.nsid)}` +
+      `&tags=${encodeURIComponent(cleanTag(tag))}&per_page=500&page=${page}&format=json&nojsoncallback=1`
+    const r = await signedGet(url, tokenData)
+    if (r.data.stat !== 'ok') throw new Error(`Flickr said: ${r.data.message ?? 'no answer'}`)
+    for (const p of (r.data.photos?.photo ?? []) as { id: string }[]) if (wanted.has(String(p.id))) found.add(String(p.id))
+    if (found.size === wanted.size || page >= Number(r.data.photos?.pages ?? 0)) return found
+  }
+}
+
 /** Writes a photo's whole tag list (flickr.photos.setTags replaces the list). Signed again on each try, since a signed request carries a one-time number. */
 export async function setPhotoTags(photoId: string, tags: readonly string[], tokenData: FlickrTokenData): Promise<void> {
   const fields: Record<string, string> = {

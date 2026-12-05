@@ -1,5 +1,5 @@
 import { cleanTag, editNames, sameTag } from './tags'
-import type { TagEditPreview, TagEditProgress } from './types'
+import type { Leftovers, TagEditPreview, TagEditProgress } from './types'
 
 // What an edit does to ONE photo's tags (#311). Flickr treats "New York", "newyork" and "NewYork" as the same tag (see cleanTag), but each
 // photo keeps the spelling it was given, so a photo's tags are handled as the raw spellings and compared by their clean form.
@@ -178,32 +178,94 @@ export function respellNeeded(rawSpellings: readonly string[], typed: string): b
 
 /** Whether the library's tag list should be updated now: a run has finished having changed photos, or an Undo has finished putting some back. Nothing to read when nothing changed. */
 export function needsListUpdate(p: TagEditProgress): boolean {
-  return (p.state === 'done' && p.changed > 0) || (p.state === 'undone' && p.undone > 0)
+  return (p.state === 'done' && (p.changed > 0 || (p.unsure ?? 0) > 0 || (p.clearing?.cleared ?? 0) > 0)) || (p.state === 'undone' && p.undone > 0)
 }
 
-/** What happened in a run, one line for each thing worth saying, for the finished screen. */
-export function finishLines(p: TagEditProgress): string[] {
+/** One for each set of changes the list has not been asked to show. A run comes to 'done' or 'undone' more than once (Finish here on a stopped Undo, Try Undo
+ *  again, clearing leftovers), so the counts are part of it. */
+export const listUpdateKey = (p: TagEditProgress): string => `${p.runId}:${p.state}:${p.changed}:${p.undone}:${p.clearing?.cleared ?? 0}`
+
+/** What happened in a run, one line for each thing worth saying, for the finished screen. `leftoversSaid` leaves out the photos without the tag, when the screen says more about them itself. */
+export function finishLines(p: TagEditProgress, leftoversSaid = false): string[] {
   const lines: string[] = []
-  if (p.state === 'undone') lines.push(`Undone. ${photosWord(p.undone)} ${p.undone === 1 ? 'has' : 'have'} the earlier tags back.`)
+  if (p.state === 'undone') lines.push(p.undone === 0 && toPutBack(p) > 0 ? 'Nothing could be put back.' : `Undone. ${photosWord(p.undone)} ${p.undone === 1 ? 'has' : 'have'} the earlier tags back.`)
   else if (p.removing) lines.push(`Deleted from ${photosWord(p.changed)}.`)
   else lines.push(`${photosWord(p.changed)} changed.`)
   if (p.othersTags === undefined) {
     if (p.skipped) lines.push(`${photosWord(p.skipped)} left alone: already right, or carrying tags added by someone else.`)
   } else {
-    const already = p.skipped - p.othersTags
+    const without = p.notCarried ?? 0
+    if (without > 0 && !leftoversSaid) lines.push(p.removing ? `${withoutTag(p, without)}.` : `${photosWord(without)} ${without === 1 ? "doesn't" : "don't"} have the old tag on Flickr, so ${without === 1 ? 'it was' : 'they were'} left alone.`)
+    const already = p.skipped - p.othersTags - without
     if (already > 0) lines.push(`${photosWord(already)} already ${already === 1 ? 'has' : 'have'} the right tags.`)
     if (p.othersTags > 0) lines.push(`${photosWord(p.othersTags)} left alone: ${p.othersTags === 1 ? 'it carries a tag' : 'they carry tags'} added by someone else, and changing the list here could remove ${p.othersTags === 1 ? 'it' : 'them'}. Change ${p.othersTags === 1 ? 'it' : 'them'} on Flickr instead.`)
   }
   if (p.tooMany) lines.push(`${photosWord(p.tooMany)} left alone: the change would pass Flickr's limit of 75 tags on a photo.`)
   if (p.failed) lines.push(`${photosWord(p.failed)} couldn't be saved. ${p.failed === 1 ? 'It is as it was.' : 'They are as they were.'}`)
+  if (p.unsure) lines.push(`${photosWord(p.unsure)} may or may not have been saved: Flickr gave no answer. ${p.state === 'undone' ? 'Try Undo again' : 'Undo all'} checks ${p.unsure === 1 ? 'it' : 'them'} and puts back whatever was saved.`)
+  if (p.undoFailed) lines.push(`${photosWord(p.undoFailed)} couldn't be put back. ${p.undoFailed === 1 ? 'It still has' : 'They still have'} the change.`)
+  if (p.state === 'done' && p.undone) lines.push(`${photosWord(p.undone)} ${p.undone === 1 ? 'has' : 'have'} the earlier tags back.`)   // an Undo given up on partway (#389)
+  if (p.notReached) lines.push(p.notReached === 1 ? 'You stopped before the other photo. It is unchanged.' : `You stopped before the other ${photosWord(p.notReached)}. They are unchanged.`)
   return lines
 }
 
-/** How far along a run is, 0 to 1, for the bar. While undoing, it counts the photos put back. */
+// ── Leftover tags (#390): photos Flickr's search lists under a tag they do not have ──────────────────────────────────────────────────
+
+const severalTags = (p: TagEditProgress): boolean => (p.from?.length ?? 1) > 1
+const withoutTag = (p: TagEditProgress, n: number): string => `${photosWord(n)} ${n === 1 ? "doesn't" : "don't"} have ${severalTags(p) ? 'these tags' : 'this tag'} on Flickr`
+
+/** What a finished delete says about the photos it found without the tag. `check` is Flickr's search's answer; null while it is being asked. */
+export function leftoverLine(p: TagEditProgress, check: Leftovers | null): string {
+  const n = check ? check.missing : p.notCarried ?? 0
+  const them = n === 1 ? 'it' : 'them'
+  const base = withoutTag(p, n)
+  const stays = severalTags(p) ? 'the tags stay' : 'the tag stays'
+  if (!check) return `${base}. Checking whether Flickr's search still lists ${them}…`
+  if (check.cannotSearch) return `${base}. FlickrFetch can't check Flickr's search for ${severalTags(p) ? 'tags with symbols in them' : 'a tag with symbols in it'}, so clearing isn't offered.`
+  if (check.listed === null) return `${base}. FlickrFetch couldn't check whether Flickr's search still lists ${them}.`
+  if (check.listed === 0) return `${base}, and Flickr's search no longer lists ${them}. Your Tags list updates in a moment.`
+  if (check.listed === n) return `${base}, although Flickr's search still lists ${them}. That's why ${stays} in your Tags list.`
+  return `${base}. Flickr's search still lists ${check.listed.toLocaleString('en-US')} of them, which is why ${stays} in your Tags list.`
+}
+
+/** About how long clearing takes: four requests a photo, about two seconds. */
+export const clearTime = (photos: number): string => photos * 2 < 60 ? 'less than a minute' : `about ${timeWord(Math.max(1, Math.round((photos * 2) / 60)))}`
+
+/** What the offer to clear leftovers says above its button. */
+export function clearOffer(photos: number, several = false): string {
+  const tag = several ? 'the tags' : 'the tag'
+  return `Clearing adds ${tag} to ${photos === 1 ? 'this photo' : 'each of these photos'} and removes ${several ? 'them' : 'it'} again, which makes Flickr correct its search. `
+    + `${photos === 1 ? 'Its' : 'Their'} tags end up as they are now. Takes ${clearTime(photos)}.`
+}
+
+/** Photos of a clearing that are finished with, one way or another. */
+export const clearedSoFar = (p: TagEditProgress): number => p.clearing ? p.clearing.cleared + p.clearing.left + p.clearing.failed + (p.clearing.dropped ?? 0) + (p.clearing.stuck ?? 0) : 0
+/** Whether a run still has leftovers to clear. */
+export const isClearing = (p: TagEditProgress): boolean => !!p.clearing && clearedSoFar(p) < p.clearing.total
+
+/** The finished screen after clearing leftovers. */
+export function clearedLines(p: TagEditProgress): string[] {
+  const c = p.clearing
+  if (!c) return []
+  const lines = [`Cleared on ${photosWord(c.cleared)}.`]
+  if (c.cleared) lines.push(`${c.cleared === 1 ? 'Its' : 'Their'} tags are as they were, so there is nothing to undo.`)
+  if (c.left) lines.push(`${photosWord(c.left)} left alone: ${c.left === 1 ? 'it has' : 'they have'} changed since the delete, or can't take another tag.`)
+  if (c.failed) lines.push(`${photosWord(c.failed)} couldn't be cleared. ${c.failed === 1 ? 'It is as it was.' : 'They are as they were.'} Delete the tag again to retry.`)
+  if (c.stuck) lines.push(`${photosWord(c.stuck)} may still have ${severalTags(p) ? 'one of these tags' : 'this tag'}, which couldn't be removed: ${(p.from ?? []).join(', ')}. Remove it from ${c.stuck === 1 ? 'that photo' : 'those photos'} on Flickr.`)
+  if (c.dropped) lines.push(`${photosWord(c.dropped)} ${c.dropped === 1 ? "wasn't" : "weren't"} cleared. Delete the tag again to clear ${c.dropped === 1 ? 'it' : 'them'}.`)
+  if (p.changed) lines.push(`The delete itself changed ${photosWord(p.changed)}. Undo all still puts ${severalTags(p) ? 'the tags' : 'the tag'} back on ${p.changed === 1 ? 'it' : 'them'}.`)
+  return lines
+}
+
+/** How far along a run is, 0 to 1, for the bar. While undoing, it counts the photos put back; while clearing leftovers, the leftovers. */
 export function runFraction(p: TagEditProgress): number {
-  if (p.state === 'undoing') { const all = p.undone + p.changed; return all ? p.undone / all : 1 }
+  if (p.state === 'undoing') { const all = p.undone + toPutBack(p); return all ? p.undone / all : 1 }
+  if (p.clearing && isClearing(p)) return clearedSoFar(p) / p.clearing.total
   return p.total ? Math.min(1, p.done / p.total) : 1
 }
 
+/** Photos that carry the edit, or may, so Undo has something to do. */
+export const toPutBack = (p: TagEditProgress): number => p.changed + (p.unsure ?? 0) + (p.cutOff ?? 0)
+
 /** Photos of a stopped or paused run that were never reached. */
-export const stillToDo = (p: TagEditProgress): number => Math.max(0, p.total - (p.changed + p.skipped + p.tooMany + p.failed + p.undone))
+export const stillToDo = (p: TagEditProgress): number => Math.max(0, p.total - (p.changed + p.skipped + p.tooMany + p.failed + (p.unsure ?? 0) + (p.notReached ?? 0) + p.undone))
