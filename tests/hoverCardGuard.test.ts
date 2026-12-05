@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 
 // The one hover card (#228): what a test can check about it without a window. Where it is drawn is checked in cardPlacement.test.ts;
-// how it looks and behaves under the pointer and the keyboard is in the UAT steps (docs/uat/uat-3.13.md, section H).
+// how it looks and behaves under the pointer and the keyboard is checked by hand in UAT.
 const root = resolve(process.cwd())
 const SRC = join(root, 'src/renderer')
 const files = (dir: string): string[] => readdirSync(dir).flatMap(n => { const p = join(dir, n); return statSync(p).isDirectory() ? files(p) : /\.tsx?$/.test(n) ? [p] : [] })

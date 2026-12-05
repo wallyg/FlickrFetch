@@ -21,3 +21,6 @@ npm-debug.log*
 
 # Test build
 .test-out/
+
+# Working notes (UAT plans, mock-ups, drafts): kept on this Mac only, the repo is public
+docs/

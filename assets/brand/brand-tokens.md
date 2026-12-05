@@ -2,7 +2,7 @@
 
 Source of truth for color, type and the component rules. Tokens live in `src/renderer/index.html` (`:root`). Components reference them as `var(--ff-…)`; do not hardcode hex values.
 
-Extended 24 Nov 2026 (Design System Pass, #219). The reasoning, the contrast numbers and the alternatives that were tried are in `docs/design/brand-extension-proposal.md`.
+Extended 24 Nov 2026 (Design System Pass, #219). The reasoning, the contrast numbers and the alternatives that were tried are in a design note kept outside the public repo.
 
 Contrast: WCAG ratios against white. Text has to reach 4.5, and dots, bars, rings and icons 3. Every colour below is listed with what it is allowed to do, because a colour that is fine as a dot can be unreadable as small text.
 
@@ -88,7 +88,7 @@ The rule: a dimmed backdrop (`--ff-scrim`) on the dialog layer; one card (`--ff-
 - **Text:** 11 (labels, the floor), 12, 13 (body), 14 (card titles), 16, 18, 22, 24 (headings).
 - **Corners:** 4, 6 (buttons, fields), 8, 12 (cards), 50 (pills, round).
 - **Headings** (3.14, #272): three looks in `ui/kit.ts`, all navy and bold: `headingScreen` 18 (a screen or a dialog), `headingDialog` 16 (a small question), `headingCard` 14 (a card, row or group). A screen spreads one and adds only what is its own. No italics anywhere; a note is plain text. Chips: `chip` (pressable; selected is `selectedOn`), `chipCount`, `chipRemovable`, `chipLabel` (a label, not a control). Guards in `tests/styleScales.test.ts`.
-- **Spacing** (padding, margin, gap; 3.14, #241): 0, 2, 4, 6, 8, 12, 16, 24, 32. Anything above 32 is a layout size, not a gap, and is free. A size between two steps goes to the nearest; a tie to the smaller. Main and Secondary buttons share one padding (4px 12px) so they are the same size side by side. `tests/spacingGuard.test.ts` fails on a size off the scale (ceilings in `tests/spacing-ceiling.json`, now empty). Measured in `docs/design/spacing-audit.md`.
+- **Spacing** (padding, margin, gap; 3.14, #241): 0, 2, 4, 6, 8, 12, 16, 24, 32. Anything above 32 is a layout size, not a gap, and is free. A size between two steps goes to the nearest; a tie to the smaller. Main and Secondary buttons share one padding (4px 12px) so they are the same size side by side. `tests/spacingGuard.test.ts` fails on a size off the scale (ceilings in `tests/spacing-ceiling.json`, now empty).
 - **Light only.** The app has no dark mode and this pass does not add one; `--ff-surface` keeps it possible later.
 
 ## Fonts
@@ -141,7 +141,7 @@ One label per action, one phrase per state:
 - A problem reads "Couldn't <do it>." ("Couldn't load albums."), followed by Try again where it helps. Never "Failed to ...", "... could not be loaded" or "please".
 - Health Check keeps its own words (snapshot, audits, check): the owner prefers them (decided 26 Nov).
 
-Voice (draft, refined in the edit pass, #243): simple, clear, not too wordy. Plain words, said in the person's terms, no jargon, no apologies, no "please". One idea per line. A button is one to three words, a hint is one short sentence, the first line of a note is about a dozen words, and rules go in bullets. Sentence case; numerals with thousands separators. The Health Check texts (`docs/copy/check-copy.md`) set the tone.
+Voice (draft, refined in the edit pass, #243): simple, clear, not too wordy. Plain words, said in the person's terms, no jargon, no apologies, no "please". One idea per line. A button is one to three words, a hint is one short sentence, the first line of a note is about a dozen words, and rules go in bullets. Sentence case; numerals with thousands separators. The Health Check texts set the tone.
 
 The sweep produces the list of every label, loading line and message in use, with a proposed rewrite beside each for review, and maps each to these.
 
