@@ -5,7 +5,7 @@ import { parseNewTags, parseTypedEntry, addTypedTags } from '../../shared/tagEdi
 
 // The one tag box for the whole app (#315). Wherever you enter tags: type a tag and press Return, Tab or a comma and it becomes a chip; paste a
 // list and each tag becomes a chip; Backspace on an empty box takes the last chip back; the cross on a chip removes it. A space inside a typed
-// tag stays in it ("luna grogu" is one tag). Two entries that are the same tag on Flickr are added once, and the box says so.
+// tag stays in it ("golden gate" is one tag). Two entries that are the same tag on Flickr are added once, and the box says so.
 //
 // TagBox keeps its tags in a list. TagQueryBox (below) is the same box for a filter that keeps its tags as one comma-separated text.
 

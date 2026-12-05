@@ -27,7 +27,7 @@ export function parseNewTags(text: string): string[] {
   return parts.filter(Boolean)
 }
 
-/** The tag (or tags) from one typed entry, finished with Return, Tab or a comma. With a comma, semicolon or new line it is a list; otherwise it is ONE tag, spaces and all ("luna grogu" is one tag), unlike a pasted list with no commas, which splits at spaces. */
+/** The tag (or tags) from one typed entry, finished with Return, Tab or a comma. With a comma, semicolon or new line it is a list; otherwise it is ONE tag, spaces and all ("golden gate" is one tag), unlike a pasted list with no commas, which splits at spaces. */
 export function parseTypedEntry(text: string): string[] {
   if (/[,;\n]/.test(text)) return parseNewTags(text)
   const one = text.trim().replace(/^["'“‘]+|["'”’]+$/g, '').trim()
@@ -169,7 +169,7 @@ export function leftAloneTags(notes: readonly string[], max = 10): string[] {
 }
 
 /**
- * Whether an edit that puts back a tag it is also taking off (a fix of spelling: JAsper to Jasper) has to read every photo with the tag. The library's list knows a tag's
+ * Whether an edit that puts back a tag it is also taking off (a fix of spelling: BOston to Boston) has to read every photo with the tag. The library's list knows a tag's
  * spellings but not which photo has which, so unless the tag has only the one spelling typed, any photo could be carrying another one.
  */
 export function respellNeeded(rawSpellings: readonly string[], typed: string): boolean {

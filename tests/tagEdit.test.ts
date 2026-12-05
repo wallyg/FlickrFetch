@@ -90,11 +90,11 @@ import { readFileSync as readSrc, readdirSync as listSrc } from 'node:fs'
 import { join as joinPath } from 'node:path'
 
 test('a typed entry is one tag with its spaces unless it has a comma; a pasted list with no commas splits at spaces', () => {
-  assert.deepEqual(parseTypedEntry('luna grogu'), ['luna grogu'])
+  assert.deepEqual(parseTypedEntry('golden gate'), ['golden gate'])
   assert.deepEqual(parseTypedEntry('"new york"'), ['new york'])
   assert.deepEqual(parseTypedEntry('paris, travel'), ['paris', 'travel'])
   assert.deepEqual(parseTypedEntry('   '), [])
-  assert.deepEqual(parseNewTags('luna grogu'), ['luna', 'grogu'])
+  assert.deepEqual(parseNewTags('golden gate'), ['golden', 'gate'])
 })
 
 // The class of mistake (#315): a tag filter that is a plain text box works differently from every other tag box
@@ -277,20 +277,20 @@ test('the tags added by someone else are read back from the notes, each once', (
   assert.deepEqual(leftAloneTags(['Has tags added by someone else: a, b, c.'], 2), ['a', 'b'])
 })
 
-// ── A fix of spelling ("JAsper" to "Jasper") can be run: the preview used to say no photo needed to change ──
+// ── A fix of spelling ("BOston" to "Boston") can be run: the preview used to say no photo needed to change ──
 import { respellNeeded } from '../src/shared/tagEdit'
 
 test('a fix of spelling needs every photo read unless the tag has only the one spelling that was typed', () => {
-  assert.equal(respellNeeded(['JAsper', 'Jasper', 'jasper'], 'Jasper'), true)    // the spelling exists, but others do too: some photos carry them
-  assert.equal(respellNeeded(['Jasper'], 'Jasper'), false)                       // already one spelling, nothing to fix
-  assert.equal(respellNeeded(['jasper'], 'Jasper'), true)                        // the typed spelling is not on any photo yet
-  assert.equal(respellNeeded([], 'Jasper'), true)
+  assert.equal(respellNeeded(['BOston', 'Boston', 'boston'], 'Boston'), true)    // the spelling exists, but others do too: some photos carry them
+  assert.equal(respellNeeded(['Boston'], 'Boston'), false)                       // already one spelling, nothing to fix
+  assert.equal(respellNeeded(['boston'], 'Boston'), true)                        // the typed spelling is not on any photo yet
+  assert.equal(respellNeeded([], 'Boston'), true)
 })
 
 test('the preview of a fix of spelling counts every photo with the tag, and says so', () => {
-  const photos = [['jasper'], ['jasper', 'x'], ['jasper']]
-  assert.deepEqual(previewReplace(photos, ['JAsper'], ['Jasper'], true), { photos: 3, willChange: 3, alreadyHave: 0, respell: true })
-  assert.deepEqual(previewReplace(photos, ['JAsper'], ['Jasper'], false), { photos: 3, willChange: 0, alreadyHave: 3 })
+  const photos = [['boston'], ['boston', 'x'], ['boston']]
+  assert.deepEqual(previewReplace(photos, ['BOston'], ['Boston'], true), { photos: 3, willChange: 3, alreadyHave: 0, respell: true })
+  assert.deepEqual(previewReplace(photos, ['BOston'], ['Boston'], false), { photos: 3, willChange: 0, alreadyHave: 3 })
 })
 
 test('the card says a fix of spelling reads every photo and changes only some', () => {

@@ -16,7 +16,7 @@ const scramble = (s: string): string => {
 }
 
 test('scrambled letters are found and put right, whatever the letter', () => {
-  for (const word of ['Geneviève', 'São Paulo', 'Mañana', 'Manjusrī', 'Tōkyō', 'Łódź', 'Lucy’s', '“Quoted”', 'Αθήνα', 'Москва', '東京大仏']) {
+  for (const word of ['Geneviève', 'São Paulo', 'Mañana', 'Manjusrī', 'Tōkyō', 'Łódź', 'Baker’s', '“Quoted”', 'Αθήνα', 'Москва', '東京大仏']) {
     const bad = scramble(word)
     assert.notEqual(bad, word)
     assert.ok(isGarbled(bad), word)
@@ -34,7 +34,7 @@ test('ordinary words with accents, capitals and French spacing are never taken f
 })
 
 test('a title says what kind of problem it has, and how it should read when the whole of it can be put right', () => {
-  assert.deepEqual(titleProblem('Lucy&#39;s sweetgrass flower'), { kind: 'Web code', shouldRead: 'Lucy\'s sweetgrass flower' })
+  assert.deepEqual(titleProblem('Baker&#39;s market stall'), { kind: 'Web code', shouldRead: 'Baker\'s market stall' })
   assert.deepEqual(titleProblem('Freedom &amp; Fireworks'), { kind: 'Web code', shouldRead: 'Freedom & Fireworks' })
   assert.deepEqual(titleProblem('Freedom &amp;#39; twice'), { kind: 'Web code', shouldRead: 'Freedom \' twice' })
   assert.deepEqual(titleProblem(scramble('Geneviève')), { kind: 'Scrambled letters', shouldRead: 'Geneviève' })
@@ -66,12 +66,12 @@ test('the Garbled title photo check lists only garbled titles, says what kind, a
   const db = getDb()!
   tagTables(db)
   healthSummary()   // makes the tables the check reads
-  addPhotos(db, [{ id: '1', title: 'Lucy&#39;s flower' }, { id: '2', title: 'Bathroom - ????' }, { id: '3', title: 'An ordinary title' }, { id: '4', title: '' }])
+  addPhotos(db, [{ id: '1', title: 'Baker&#39;s stall' }, { id: '2', title: 'Bathroom - ????' }, { id: '3', title: 'An ordinary title' }, { id: '4', title: '' }])
   db.prepare("INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES ('has_photo_meta', '1')").run()
   assert.equal(healthSummary().rows.find(r => r.condition === 'titleGarbled')?.open, 2)
   const rows = healthList({ condition: 'titleGarbled', status: 'open', offset: 0, limit: 50 }).rows
   const one = rows.find(r => r.photoId === '1')
-  assert.equal(one?.kind, 'Web code'); assert.equal(one?.hint, 'Should read: Lucy\'s flower')
+  assert.equal(one?.kind, 'Web code'); assert.equal(one?.hint, 'Should read: Baker\'s stall')
   assert.equal(rows.find(r => r.photoId === '2')?.kind, 'Question marks')
   assert.equal(rows.find(r => r.photoId === '2')?.hint, undefined)
 })
