@@ -607,11 +607,19 @@ function buildWhere(q: TagListQuery): { sql: string; params: (string | number)[]
   return { sql: conds.join(' AND '), params }
 }
 
+const orderBy = (q: TagListQuery): string => (q.sort === 'count' ? 'photo_count DESC, name ASC' : q.sort === 'alphaDesc' ? 'name DESC' : 'name ASC')
+
+/** Every tag the list's search and letter match, as shown and in the list's order: for Copy all (#359). */
+export function listTagNames(q: TagListQuery): string[] {
+  const { sql, params } = buildWhere(q)
+  return (requireDb().prepare(`SELECT COALESCE(display, name) AS display FROM tag_names WHERE ${sql} ORDER BY ${orderBy(q)}`).all(...params) as { display: string }[]).map(r => r.display)
+}
+
 export function listTags(q: TagListQuery): TagListPage {
   const db = requireDb()
   const { sql, params } = buildWhere(q)
   const total = (db.prepare(`SELECT COUNT(*) AS n FROM tag_names WHERE ${sql}`).get(...params) as { n: number }).n
-  const order = q.sort === 'count' ? 'photo_count DESC, name ASC' : q.sort === 'alphaDesc' ? 'name DESC' : 'name ASC'
+  const order = orderBy(q)
   const limit = Math.min(Math.max(q.limit ?? 200, 1), 1000)
   const offset = Math.max(q.offset ?? 0, 0)
   const rows = db.prepare(`
@@ -735,6 +743,7 @@ export function registerTagIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.on('tags:cancelScan', () => { cancelRequested = true })
   ipcMain.handle('tags:getGroups', (_event, prefix: string, includeMachine: boolean) => listTagGroups(prefix, includeMachine))
   ipcMain.handle('tags:list', (_event, query: TagListQuery) => listTags(query))
+  ipcMain.handle('tags:names', (_event, query: TagListQuery) => listTagNames(query))
   ipcMain.handle('tags:noPhotos', (_event, names: string[]) => tagsWithNoPhotos(names))
   ipcMain.handle('tags:countPhotos', (_event, names: string[], mode: 'any' | 'all') => countPhotosForTags(names, mode))
 }

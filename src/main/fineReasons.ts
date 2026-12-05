@@ -9,6 +9,9 @@ import type { FineReasonRequest, FineReasonSummaryRow } from '../shared/types'
 // Why you marked something "This one is fine" (#189). Kept on this computer next to the decision, never sent anywhere.
 // A reason is optional: the mark itself is saved first and the reason is added a moment later, or never.
 
+// Reasons offered under an older spelling, saved with the decision as text
+const RESPELLED: [string, string][] = [['Taken on a trip, so far from its neighbours', 'Taken on a trip, so far from its neighbors']]
+
 let ready: Database.Database | null = null
 function fineDb(): Database.Database {
   const db = getDb()
@@ -25,6 +28,7 @@ function fineDb(): Database.Database {
         PRIMARY KEY (check_id, item_key)
       );
     `)
+    for (const [was, now] of RESPELLED) db.prepare('UPDATE fine_reason SET reason = ? WHERE reason = ?').run(now, was)
     ready = db
   }
   return db

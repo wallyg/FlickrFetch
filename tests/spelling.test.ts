@@ -11,6 +11,17 @@ const files = (dir: string): string[] => readdirSync(dir).flatMap(n => { const p
 
 export const BRITISH = /\b(colours?|coloured|colouring|greys?|greyed|greying|greyish|favour\w*|centres?|centred|neighbour\w*|behaviour\w*|organis\w+|recognis\w+|catalogues?|analyse[sd]?|customis\w+|licenced|summaris\w+|realis\w+|minimis\w+|maximis\w+|initialis\w+|normalis\w+|prioritis\w+|categoris\w+|authoris\w+|apologis\w+)\b/i
 
+// British words and forms rather than spellings: "tick" for select or check, "towards", "cancelled". Looked for only in text with a space in it, because
+// single words such as 'cancelled' and 'ticked' are also names in the code (#380)
+// The old spelling of a saved reason, which the app has to name to move it to the new one
+const OLD_ON_PURPOSE = new Set(['Taken on a trip, so far from its neighbours'])
+
+export const BRITISH_PROSE = /\b((un)?tick(s|ed|ing)?|towards|afterwards|whilst|amongst|straight away|cancell(ed|ing)|full stops?|metres?)\b/i
+
+export function britishPhrases(text: string): string[] {
+  return text.trim().includes(' ') ? [...text.matchAll(new RegExp(BRITISH_PROSE.source, 'gi'))].map(m => m[0]) : []
+}
+
 export function britishWords(text: string): string[] {
   const t = text.replace(/--ff-[a-z0-9-]+/g, '').replace(/\bvar\([^)]*\)/g, '')
   return [...t.matchAll(new RegExp(BRITISH.source, 'gi'))].map(m => m[0])
@@ -27,12 +38,17 @@ test('the spelling rule itself: British spellings are caught, American ones and 
     assert.deepEqual(britishWords(ok), [], ok)
 })
 
-test('nothing a person reads uses a British spelling', () => {
+test('British words are caught in sentences, and left alone where they are names in the code', () => {
+  for (const bad of ['Tick a photo', 'the ticked tags', 'untick them first', 'counts towards your scores', 'Scan cancelled.', 'straight away']) assert.ok(britishPhrases(bad).length > 0, bad)
+  for (const ok of ['ticked', 'cancelled', 'Select a photo', 'a sticker pack', 'counts toward your scores', 'Scan canceled.']) assert.deepEqual(britishPhrases(ok), [], ok)
+})
+
+test('nothing a person reads uses a British spelling or word', () => {
   const found: string[] = []
-  for (const dir of ['src/renderer', 'src/main']) for (const f of files(join(root, dir))) {
+  for (const dir of ['src/renderer', 'src/main', 'src/shared']) for (const f of files(join(root, dir))) {
     const code = stripComments(readFileSync(f, 'utf8'))
-    for (const m of code.matchAll(literal)) { const s = m[1] ?? m[2] ?? m[3] ?? ''; const w = britishWords(s); if (w.length) found.push(`${relative(root, f)}: "${s.slice(0, 70)}" (${w.join(', ')})`) }
-    if (f.endsWith('.tsx')) for (const m of code.matchAll(jsxText)) { const w = britishWords(m[1]); if (w.length) found.push(`${relative(root, f)}: text "${m[1].slice(0, 70)}" (${w.join(', ')})`) }
+    for (const m of code.matchAll(literal)) { const s = m[1] ?? m[2] ?? m[3] ?? ''; if (OLD_ON_PURPOSE.has(s)) continue; const w = [...britishWords(s), ...britishPhrases(s)]; if (w.length) found.push(`${relative(root, f)}: "${s.slice(0, 70)}" (${w.join(', ')})`) }
+    if (f.endsWith('.tsx')) for (const m of code.matchAll(jsxText)) { const w = [...britishWords(m[1]), ...britishPhrases(m[1])]; if (w.length) found.push(`${relative(root, f)}: text "${m[1].slice(0, 70)}" (${w.join(', ')})`) }
   }
   assert.deepEqual(found, [], 'Use American spelling (color, gray, center, neighbor) in text people read')
 })

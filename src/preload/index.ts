@@ -113,6 +113,7 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   cancelTagScan: (): void => ipcRenderer.send('tags:cancelScan'),
   getTagGroups: (prefix: string, includeMachine: boolean): Promise<TagLetterGroup[]> => ipcRenderer.invoke('tags:getGroups', prefix, includeMachine),
   listTags: (query: TagListQuery): Promise<TagListPage> => ipcRenderer.invoke('tags:list', query),
+  listTagNames: (query: TagListQuery): Promise<string[]> => ipcRenderer.invoke('tags:names', query),
   tagsWithNoPhotos: (names: string[]): Promise<string[]> => ipcRenderer.invoke('tags:noPhotos', names),
   countTagPhotos: (names: string[], mode: 'any' | 'all'): Promise<number> => ipcRenderer.invoke('tags:countPhotos', names, mode),
   onTagScanProgress: (cb: (progress: TagScanProgress) => void): (() => void) => {

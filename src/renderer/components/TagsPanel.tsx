@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
 import type { TagRow, TagLetterGroup, TagListQuery, TagTextOperator, TagMode } from '../../shared/types'
 import EmptyState from './EmptyState'
@@ -8,7 +8,9 @@ import { quietBtn, selectedOn, segGroup, segBtn, primaryBtn as mainBtn, fieldBox
 import BackToTop from '../ui/BackToTop'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
 import TagMenu from './TagMenu'
-import { useTagPeek } from './useTagPeek'
+import { useTagPeek, libraryPhotoIds } from './useTagPeek'
+import BatchEditButton from './BatchEditButton'
+import { tagsAsText, tagCountLine, selectedCountLine, noPhotosLine, COUNTED_ONCE } from '../../shared/tagText'
 import { hasKeptSymbol } from '../../shared/tags'
 
 // The Tags tab: browse every tag you have used, narrow by letter or by typing, pick some,
@@ -22,6 +24,8 @@ interface TagsPanelProps {
 }
 
 const ROW_HEIGHT = 38
+const CHIP_HEIGHT = 28
+const CHIP_ROWS = 4   // selected tags shown before the rest scroll
 const PAGE_SIZE = 200
 const OVERSCAN = 8
 const BIG_LIST = 250   // a letter with more tags than this offers the next letter level
@@ -58,7 +62,7 @@ function spellingTip(row: TagRow): string {
 }
 
 // With two or more rows ticked a row's menu is off: its lines work on one tag, and the Edit tag… and View photos buttons at the bottom work on the ticked ones
-const SEVERAL_TICKED = 'Several tags are ticked. Use Edit tag… or View photos below, or untick them first.'
+const SEVERAL_TICKED = 'Several tags are selected. Use Edit tag… or View photos below, or clear them first.'
 
 export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsPanelProps): React.JSX.Element {
   const { status, progress, scanError, scanning, startScan, startFullRescan } = useTagScan()
@@ -94,6 +98,28 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     else onViewPhotos(tags, selectMode)
   }
   const [matchCount, setMatchCount] = useState<number | null>(null)
+  const [shared, setShared] = useState(false)   // some photo has more than one of the selected tags
+  // The bar under the selected tags (#379): the tags on their own line, up to four rows, and the buttons in a fixed place under them.
+  // The organizer's note is drawn on a line of its own above the buttons, so it never pushes them.
+  const chipsBox = useRef<HTMLDivElement>(null)
+  const [moreTags, setMoreTags] = useState(false)
+  const [noteHost, setNoteHost] = useState<HTMLDivElement | null>(null)
+
+  // Copy (the ticked tags) and Copy all (everything the search and letter match) put tag names on the clipboard (#359). The note goes after a moment.
+  const [copied, setCopied] = useState<{ at: 'ticked' | 'all'; note: string } | null>(null)
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(copyTimer.current), [])
+  const copyTags = async (at: 'ticked' | 'all', names: () => string[] | Promise<string[]>): Promise<void> => {
+    let note: string
+    try {
+      const tags = await names()
+      await navigator.clipboard.writeText(tagsAsText(tags))
+      note = `Copied ${tags.length.toLocaleString('en-US')} tag${tags.length === 1 ? '' : 's'}`
+    } catch { note = 'Couldn’t copy. Try again.' }
+    clearTimeout(copyTimer.current)
+    setCopied({ at, note })
+    copyTimer.current = setTimeout(() => setCopied(null), 3000)
+  }
 
   // Cmd+F (Ctrl+F on Windows) jumps to the find box. The list only draws the rows on screen,
   // so the browser's own find couldn't see most tags anyway; this searches all of them.
@@ -120,6 +146,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     // Typed text narrows within the chosen letter. ("Just this tag" is already an exact match, so typed text wins there.)
     return { ...base, ...levelsToQuery(levels), ...(t ? { text: t, operator } : {}) }
   }, [levels, text, operator, sort, includeMachine])
+  useEffect(() => { setCopied(null) }, [query, selected])   // a "Copied" note is about what was on screen then
 
   useEffect(() => {
     if (!ready) return
@@ -210,15 +237,28 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
   }
 
   useEffect(() => {
-    if (selected.size === 0) { setMatchCount(null); return }
+    if (selected.size === 0) { setMatchCount(null); setShared(false); return }
     let cancelled = false
     const t = setTimeout(() => {
-      window.flickrAPI.countTagPhotos([...selected.keys()], selectMode)
-        .then(n => { if (!cancelled) setMatchCount(n) })
-        .catch(() => { if (!cancelled) setMatchCount(null) })
+      const names = [...selected.keys()]
+      const each = selectMode === 'any' && names.length > 1 ? Promise.all(names.map(n => window.flickrAPI.countTagPhotos([n], 'any'))) : Promise.resolve([] as number[])
+      Promise.all([window.flickrAPI.countTagPhotos(names, selectMode), each])
+        .then(([n, counts]) => { if (!cancelled) { setMatchCount(n); setShared(counts.reduce((a, b) => a + b, 0) > n) } })
+        .catch(() => { if (!cancelled) { setMatchCount(null); setShared(false) } })
     }, 150)
     return () => { cancelled = true; clearTimeout(t) }
   }, [selected, selectMode, resultsVersion])
+
+  // Whether the selected tags run past the rows shown, looked at again when they or the window change
+  useLayoutEffect(() => {
+    const box = chipsBox.current
+    if (!box) { setMoreTags(false); return }
+    const look = (): void => setMoreTags(box.scrollHeight > box.clientHeight + 2)
+    look()
+    const watch = new ResizeObserver(look)
+    watch.observe(box)
+    return () => watch.disconnect()
+  }, [selected])
 
   // After the list is read again (Update now), a ticked tag that no longer has any photo (one you just replaced with Edit tag) is un-ticked,
   // so the next Edit tag does not open with tags that are gone
@@ -257,10 +297,10 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
       <div style={styles.center}>
         <EmptyState
           title="Build your tag list"
-          body={"Flickr can't list tags by letter or count them, so FlickrFetch reads your photos once and keeps the tags on this computer. It takes a few minutes for a big library, and afterwards browsing is instant.\n\nLater, Update reads only the photos changed since your last update, usually a few seconds. Rebuild reads every photo again, which is worth doing after you delete photos."}
+          body={"Flickr can't list tags by letter or count them, so FlickrFetch reads your photos once and keeps the tags on this computer. It takes a few minutes for a big library, and afterward browsing is instant.\n\nLater, Update reads only the photos changed since your last update, usually a few seconds. Rebuild reads every photo again, which is worth doing after you delete photos."}
         >
           <button style={styles.primaryBtn} onClick={() => void startScan('full')}>Scan my photos</button>
-          {progress?.phase === 'cancelled' && <div style={styles.muted}>Scan cancelled. Nothing was saved.</div>}
+          {progress?.phase === 'cancelled' && <div style={styles.muted}>Scan canceled. Nothing was saved.</div>}
           {scanError && <div style={styles.error}>{scanError}</div>}
         </EmptyState>
       </div>
@@ -321,8 +361,8 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
         </div>
         <div style={styles.optionGroup}>
           <select style={styles.select} value={sort} onChange={e => setSort(e.target.value as NonNullable<TagListQuery['sort']>)}>
-            <option value="alpha">A <Icon name="arrowRight" /> Z</option>
-            <option value="alphaDesc">Z <Icon name="arrowRight" /> A</option>
+            <option value="alpha">A to Z</option>
+            <option value="alphaDesc">Z to A</option>
             <option value="count">Most photos first</option>
           </select>
           <label style={styles.checkLabel} title={"Machine tags look like namespace:key=value.\nThey are added by apps."}>
@@ -359,10 +399,16 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
       )}
 
       <div style={styles.listInfo}>
-        {total.toLocaleString()} tag{total === 1 ? '' : 's'}
-        {text.trim() ? ` ${OPERATOR_LABELS[operator].toLowerCase()} “${text.trim()}”${levels.length ? ' within the chosen letter' : ''}` : levels.length ? '' : ' in total'}
+        {tagCountLine(total, text, operator, levels.length > 0)}
         {levels.length > 0 && strips.length === levels.length + 1
           ? <span style={styles.muted}> · pick the next letter above to narrow further</span> : null}
+        {total > 0 && (
+          <button style={{ ...styles.linkBtn, marginLeft: 12 }} onClick={() => void copyTags('all', () => window.flickrAPI.listTagNames(query))}
+            title={"Copies the names of all these tags, separated by commas.\nNothing needs to be selected."}>
+            {total === 1 ? 'Copy this tag' : `Copy all ${total.toLocaleString('en-US')}`}
+          </button>
+        )}
+        {copied?.at === 'all' && <span role="status" style={{ marginLeft: 8 }}>{copied.note}</span>}
       </div>
 
       <div ref={scrollRef} style={styles.list} onScroll={e => setScrollTop(e.currentTarget.scrollTop)}>
@@ -376,7 +422,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
 
       {selected.size > 0 && (
         <div style={styles.tray}>
-          <div style={styles.trayChips}>
+          <div ref={chipsBox} style={styles.trayChips}>
             {[...selected.entries()].map(([name, display]) => (
               <span key={name} style={styles.selChip}>
                 {display}
@@ -384,18 +430,29 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
               </span>
             ))}
           </div>
-          <div style={styles.trayActions}>
-            {selected.size > 1 && (
-              <div style={styles.segGroup} title={"Any: photos with at least one of these tags.\nAll: photos with every one of them."}>
-                {(['any', 'all'] as TagMode[]).map(m => (
-                  <button key={m} style={{ ...styles.seg, ...(selectMode === m ? styles.segActive : {}) }} onClick={() => setSelectMode(m)}>{m}</button>
-                ))}
-              </div>
-            )}
-            <span style={styles.muted}>{matchCount === null ? '' : `${matchCount.toLocaleString()} photo${matchCount === 1 ? '' : 's'}`}</span>
-            <button style={styles.linkBtn} onClick={() => setSelected(new Map())}>Clear</button>
-            <button style={styles.secondaryBtn} onClick={() => setEditCard({ from: [...selected.values()] })} title={"Replace the ticked tags with other tags, or delete them, on every photo that has them.\nYou see what will change first."}>Edit tag…</button>
-            <button style={styles.primaryBtn} onClick={viewTicked}>View photos</button>
+          {moreTags && <div style={styles.moreTags}>Scroll to see all {selected.size.toLocaleString('en-US')} tags.</div>}
+          <div ref={setNoteHost} style={styles.trayNote} />
+          <div style={styles.trayRow}>
+            <div style={styles.trayInfo}>
+              {selected.size > 1 && (
+                <div style={styles.segGroup} title={"Any: photos with at least one of these tags.\nAll: photos with every one of them."}>
+                  {(['any', 'all'] as TagMode[]).map(m => (
+                    <button key={m} style={{ ...styles.seg, ...(selectMode === m ? styles.segActive : {}) }} onClick={() => setSelectMode(m)}>{m}</button>
+                  ))}
+                </div>
+              )}
+              {matchCount === 0
+                ? <span role="status" style={styles.nonePill}>{noPhotosLine(selected.size, selectMode)}</span>
+                : <span style={styles.muted} title={shared ? COUNTED_ONCE : undefined}>{matchCount === null ? '' : selectedCountLine(matchCount, shared)}</span>}
+              {copied?.at === 'ticked' && <span role="status" style={styles.muted}>{copied.note}</span>}
+            </div>
+            <div style={styles.trayActions}>
+              <button style={styles.linkBtn} onClick={() => setSelected(new Map())}>Clear</button>
+              <button style={styles.secondaryBtn} onClick={() => void copyTags('ticked', () => [...selected.values()])} title="Copies the names of the selected tags, separated by commas.">Copy</button>
+              <BatchEditButton key={`${selectMode}|${[...selected.keys()].join('|')}`} style={matchCount === 0 ? { ...styles.organizerBtn, ...offLook } : styles.organizerBtn} noteHost={noteHost} off={matchCount === 0 ? `Nothing to open. ${noPhotosLine(selected.size, selectMode)}.` : undefined} getIds={() => libraryPhotoIds([...selected.keys()].map(k => [k]), selectMode)} />
+              <button style={styles.secondaryBtn} onClick={() => setEditCard({ from: [...selected.values()] })} title={"Replace the selected tags with other tags, or delete them, on every photo that has them.\nYou see what will change first."}>Edit tag…</button>
+              <button style={matchCount === 0 ? { ...styles.primaryBtn, ...offLook } : styles.primaryBtn} disabled={matchCount === 0} title={matchCount === 0 ? `Nothing to view. ${noPhotosLine(selected.size, selectMode)}.` : undefined} onClick={viewTicked}>View photos</button>
+            </div>
           </div>
         </div>
       )}
@@ -404,6 +461,9 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     </div>
   )
 }
+
+// A button with nothing to open is plainly gray, the same for both, and keeps its size so nothing moves
+const offLook: React.CSSProperties = { background: 'var(--ff-grey-100)', color: 'var(--ff-text-muted)', border: '1px solid var(--ff-line-strong)', opacity: 1 }
 
 const styles: Record<string, React.CSSProperties> = {
   editBtn: { ...quietBtn, padding: '4px 12px' },
@@ -436,10 +496,16 @@ const styles: Record<string, React.CSSProperties> = {
   tagName: { fontSize: '14px', fontWeight: 700, color: 'var(--ff-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '55%' },
   variantChip: { ...chipLabel, background: 'var(--ff-warning-bg)', color: 'var(--ff-warning-text)', border: '1px solid transparent' },
   count: { fontSize: '13px', color: 'var(--ff-text-secondary)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
-  tray: { display: 'flex', alignItems: 'center', gap: '16px', padding: '8px 24px', background: 'var(--ff-surface)', borderTop: '1px solid var(--ff-border)' },
-  trayChips: { display: 'flex', flexWrap: 'wrap', gap: '6px', flex: 1, maxHeight: '64px', overflowY: 'auto' },
-  trayActions: { display: 'flex', alignItems: 'center', gap: '12px', flexShrink: 0 },
-  selChip: { ...chipRemovable },
+  tray: { display: 'flex', flexDirection: 'column', padding: '8px 24px', background: 'var(--ff-surface)', borderTop: '1px solid var(--ff-border)' },
+  trayChips: { display: 'flex', flexWrap: 'wrap', alignContent: 'flex-start', gap: '6px', maxHeight: CHIP_ROWS * CHIP_HEIGHT + (CHIP_ROWS - 1) * 6, overflowY: 'auto', scrollSnapType: 'y mandatory' },   // scrolling stops between rows, so no tag is sliced
+  moreTags: { marginTop: '4px', fontSize: '12px', color: 'var(--ff-text-secondary)' },
+  trayNote: { display: 'flex', justifyContent: 'flex-end' },
+  trayRow: { display: 'flex', alignItems: 'flex-end', flexWrap: 'wrap', gap: '8px 12px', marginTop: '8px' },   // bottoms line up, so the buttons stay put if the text beside them takes two lines
+  trayInfo: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 12px', flex: '1 1 340px', minWidth: 0, minHeight: 32, whiteSpace: 'nowrap' },   // its width does not depend on what is in it
+  nonePill: { background: 'var(--ff-warning-bg)', color: 'var(--ff-warning-text)', borderRadius: 8, padding: '2px 12px', fontSize: '13px', fontWeight: 700 },
+  trayActions: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '12px', marginLeft: 'auto' },
+  organizerBtn: { ...quietBtn, padding: '4px 12px', minWidth: 215 },   // the same width while it says Opening…
+  selChip: { ...chipRemovable, height: CHIP_HEIGHT, boxSizing: 'border-box', scrollSnapAlign: 'start' },
   selChipX: { background: 'none', border: 'none', cursor: 'pointer', color: 'var(--ff-pink-action)', fontSize: '11px' },
   segGroup: { ...segGroup },
   seg: { ...segBtn },

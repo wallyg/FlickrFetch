@@ -83,7 +83,7 @@ export function MissingRow({ item, ticked: selected, onTick, onStatus, onKind, h
         <div style={styles.actions}>
           <RowActions status={item.status} onStatus={onStatus}
             lead={count === 0 ? undefined : <button style={quietBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${count.toLocaleString()} photo${count === 1 ? '' : 's'}`}</button>}
-            noFix={open && photos && ticked.size === 0 ? (photos.length === 0 ? 'Couldn\'t load the photos.' : "Tick a photo to open it in Flickr's organizer") : undefined}
+            noFix={open && photos && ticked.size === 0 ? (photos.length === 0 ? 'Couldn\'t load the photos.' : "Select a photo to open it in Flickr's organizer") : undefined}
             fix={count === 0 ? albumPage : {
               line: count === 1 ? "The photo in Flickr's organizer" : `The ${count.toLocaleString()} photos in Flickr's organizer`,
               button: open && photos ? `Open ${ticked.size.toLocaleString()} in Flickr's organizer` : `Open all ${count.toLocaleString()} in Flickr's organizer`,

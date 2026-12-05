@@ -24,7 +24,7 @@ export default function PhotoStrip({ photos, ticked, onToggle }: { photos: Album
         ))}
       </div>
       <div style={styles.hint}>
-        Click a photo to see it larger. Untick the ones that do not belong.
+        Click a photo to see it larger. Deselect the ones that do not belong.
         {photos.length > SHOWN && !all && <> <button style={styles.small} onClick={() => setAll(true)}>Show all {photos.length.toLocaleString()}</button></>}
       </div>
       {peek !== null && <PhotoPeek photos={photos} start={peek} sourceName="Suggested photos" onClose={() => setPeek(null)} />}

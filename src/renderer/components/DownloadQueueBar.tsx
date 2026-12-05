@@ -329,7 +329,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                 if (smartFiltered > 0) parts.push(`${smartFiltered.toLocaleString()} already downloaded`)
                 return parts.join(' · ')
               })()}
-              {!cancelling && isCancelled && `Cancelled · ${current.toLocaleString()} of ${total.toLocaleString()}`}
+              {!cancelling && isCancelled && `Canceled · ${current.toLocaleString()} of ${total.toLocaleString()}`}
               {!cancelling && isError && 'Couldn\'t start this download'}
               {!progress && completedBatches.length > 0 && (() => {
                 const newest = completedBatches[0]

@@ -145,7 +145,7 @@ function MissingRow({ f, onChange, onShow }: { f: AuditFinding; onChange: (f: Au
         <RowActions status={f.status} onStatus={next => onChange(f, next)}
           planTitle="Park it on your plan until you have added the tag. It drops off the plan by itself after an Update once no photo needs it."
           lead={f.unflagged ? undefined : <button style={styles.secondaryBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</button>}
-          noFix={picking && ticked.size === 0 ? (photos && photos.length === 0 ? 'Couldn\'t load the photos.' : 'Tick a photo to add the tag in Flickr\'s organizer') : undefined}
+          noFix={picking && ticked.size === 0 ? (photos && photos.length === 0 ? 'Couldn\'t load the photos.' : 'Select a photo to add the tag in Flickr\'s organizer') : undefined}
           fix={f.unflagged ? undefined : {
             line: f.count === 1 ? "The photo in Flickr's organizer" : `The ${f.count.toLocaleString()} photos in Flickr's organizer`,
             button: picking ? `Add "${f.display}" to ${ticked.size.toLocaleString()} in Flickr's organizer` : `Add "${f.display}" in Flickr's organizer`,

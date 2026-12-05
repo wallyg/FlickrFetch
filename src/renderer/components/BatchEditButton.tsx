@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import Icon from '../ui/Icon'
 import { quietBtn, linkBtn } from '../ui/kit'
 import HoverNote from '../ui/HoverNote'
@@ -12,6 +13,8 @@ interface Props {
   label?: string
   style?: React.CSSProperties
   inline?: boolean                       // the note sits beside the button instead of under it (for a row of buttons)
+  off?: string                           // when given, the button stays in its place, grayed out, and this says why
+  noteHost?: HTMLElement | null          // when given, the note is drawn there instead, so it never moves the buttons beside this one
 }
 
 const SHOW_MS = 6000    // how long the note stays once there is nothing left to click
@@ -22,7 +25,7 @@ const FADE_MS = 600
 // photo ids to the browser, so from the second press in a session the note says what to try.
 let openedBefore = false
 
-export default function BatchEditButton({ getIds, label = "Open in Flickr's organizer", style, inline }: Props): React.JSX.Element {
+export default function BatchEditButton({ getIds, label = "Open in Flickr's organizer", style, inline, off, noteHost }: Props): React.JSX.Element {
   const [ids, setIds] = useState<string[] | null>(null)
   const [part, setPart] = useState(0)          // the part opened last
   const [parts, setParts] = useState(0)
@@ -55,23 +58,28 @@ export default function BatchEditButton({ getIds, label = "Open in Flickr's orga
   }
 
   const n = ids?.length ?? 0
+  const notes = (
+    <>
+    {failed && <div role="alert" style={noteStyle}>Couldn&rsquo;t open the organizer. Try again.</div>}
+    {ids && note !== 'hidden' && !failed && (
+      <div role="status" style={{ ...noteStyle, opacity: note === 'fading' ? 0 : 1 }}>
+        {n === 0 ? 'There are no photos to open.' : parts > 1
+          ? <>Opened part {part + 1} of {parts} ({Math.min(500, n - part * 500).toLocaleString()} of {n.toLocaleString()} photos). </>
+          : <>Opened {n.toLocaleString()} photo{n === 1 ? '' : 's'} in Flickr’s organizer. </>}
+        {n > 0 && hint && <>If it did not load, close the earlier editor tab, wait a few seconds and press again. </>}
+        {n > 0 && part + 1 < parts && <button style={linkBtn} onClick={() => void open(part + 1, ids)}>Open part {part + 2}</button>}
+      </div>
+    )}
+    </>
+  )
   return (
     <div style={{ display: 'flex', flexDirection: inline ? 'row' : 'column', flexWrap: 'wrap', gap: inline ? 10 : 6, alignItems: inline ? 'center' : 'flex-start' }}>
-      <HoverNote mark={false} block={style?.width === '100%'} text={"Opens Flickr's organizer with these photos loaded, so you can change them there. FlickrFetch does not edit anything.\nIt takes 500 photos at a time."}>
-        <button style={style ?? quietBtn} disabled={busy} onClick={() => void open(0)}>
+      <HoverNote mark={false} block={style?.width === '100%'} text={off ?? "Opens Flickr's organizer with these photos loaded, so you can change them there. FlickrFetch does not edit anything.\nIt takes 500 photos at a time."}>
+        <button style={style ?? quietBtn} disabled={busy || !!off} data-tip={off} onClick={() => void open(0)}>
           {busy ? 'Opening…' : label} <span aria-hidden><Icon name="external" /></span>
         </button>
       </HoverNote>
-      {failed && <div role="alert" style={noteStyle}>Couldn&rsquo;t open the organizer. Try again.</div>}
-      {ids && note !== 'hidden' && !failed && (
-        <div role="status" style={{ ...noteStyle, opacity: note === 'fading' ? 0 : 1 }}>
-          {n === 0 ? 'There are no photos to open.' : parts > 1
-            ? <>Opened part {part + 1} of {parts} ({Math.min(500, n - part * 500).toLocaleString()} of {n.toLocaleString()} photos). </>
-            : <>Opened {n.toLocaleString()} photo{n === 1 ? '' : 's'} in Flickr’s organizer. </>}
-          {n > 0 && hint && <>If it did not load, close the earlier editor tab, wait a few seconds and press again. </>}
-          {n > 0 && part + 1 < parts && <button style={linkBtn} onClick={() => void open(part + 1, ids)}>Open part {part + 2}</button>}
-        </div>
-      )}
+      {noteHost === undefined ? notes : noteHost && createPortal(notes, noteHost)}
     </div>
   )
 }

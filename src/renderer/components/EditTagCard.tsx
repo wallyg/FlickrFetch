@@ -134,7 +134,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
           <span style={styles.hint}>{scope
             ? (count === 0 ? 'This photo does not have this tag.' : 'This photo has it.')
             : limit ? (count === 0 ? `No photos are spelled ${typed?.spelled}.` : `${photosWord(count)} ${count === 1 ? 'is' : 'are'} spelled ${typed?.spelled}.`)
-            : count === 0 ? 'No photos in your Tags list have this tag. Update the list from Library data, then try again.' : `${photosWord(count)} in your Tags list ${count === 1 ? 'has' : 'have'} ${fromAll.length === 1 ? 'it' : 'one of them'}.`}</span>
+            : count === 0 ? 'No photos in your Tags list have this tag. To update the list, close this, click the Updated button at the top of Tags and choose Update now, then try again.' : `${photosWord(count)} in your Tags list ${count === 1 ? 'has' : 'have'} ${fromAll.length === 1 ? 'it' : 'one of them'}.`}</span>
         )}
         {!deleting && (
           <>
@@ -186,7 +186,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
             <div><BatchEditButton label={`Open ${(p.othersTags ?? 0) === 1 ? 'it' : 'them'} in Flickr's organizer`} style={styles.organizerBtn} getIds={async () => (await window.flickrAPI.getTagEditLeftAlone(p.runId)).ids} /></div>
           )}
           {leftAlone && leftAlone.tags.length > 0 && <span style={styles.hint}>Added by someone else: {leftAlone.tags.join(', ')}.</span>}
-          <span style={styles.hint}>Your Tags list updates from Flickr by itself in a moment, so the change shows there. If it does not, open Library data and choose Update now.</span>
+          <span style={styles.hint}>Your Tags list updates from Flickr by itself in a moment, so the change shows there. If it does not, close this, click the Updated button at the top of Tags and choose Update now.</span>
         </>
       )
       foot = <>{p.state === 'done' && p.changed > 0 && <button style={quietBtn} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Undo all</button>}<button style={quietBtn} onClick={newEdit}>Edit another tag</button><button style={primaryBtn} onClick={onClose}>Close</button></>

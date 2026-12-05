@@ -51,7 +51,7 @@ test('the ⋯ on a Tags row is always shown (it was hover-only and nobody found 
 test('with two or more tags ticked the menu on a row is off, with a note that says why, and still shows', () => {
   const row = src('src/renderer/components/TagsPanel.tsx')
   assert.match(row, /offNote=\{selected\.size >= 2 \? SEVERAL_TICKED : undefined\}/)
-  assert.match(row, /const SEVERAL_TICKED = 'Several tags are ticked\. Use Edit tag… or View photos below, or untick them first\.'/)
+  assert.match(row, /const SEVERAL_TICKED = 'Several tags are selected\. Use Edit tag… or View photos below, or clear them first\.'/)
   const menu = src('src/renderer/ui/MoreMenu.tsx')
   assert.match(menu, /onClick=\{\(\) => \{ if \(!offNote\) setOpen\(o => !o\) \}\}/)   // pressing it does nothing, and (not being a disabled button) the press still never reaches the row
   assert.match(menu, /aria-disabled=\{offNote \? true : undefined\}/)
@@ -60,7 +60,7 @@ test('with two or more tags ticked the menu on a row is off, with a note that sa
 test('the bar under the ticked tags has Edit tag… beside View photos, working on all of them', () => {
   const row = src('src/renderer/components/TagsPanel.tsx')
   const bar = row.slice(row.indexOf('style={styles.trayActions}'))
-  assert.match(bar, /setEditCard\(\{ from: \[\.\.\.selected\.values\(\)\] \}\)\} title=[^>]*>Edit tag…<\/button>\s*<button style=\{styles\.primaryBtn\} onClick=\{viewTicked\}>View photos/)
+  assert.match(bar, /setEditCard\(\{ from: \[\.\.\.selected\.values\(\)\] \}\)\} title=[^>]*>Edit tag…<\/button>\s*<button [^\n]*onClick=\{viewTicked\}>View photos/)
 })
 
 test('both lines that leave the app for the browser carry the arrow, so the menu does not show it on one line only', () => {

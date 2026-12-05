@@ -164,7 +164,7 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
                   <CountPill label={`— ${smartFiltered} already downloaded`} color={C.skipped} />
                 )}
                 {hasNoPills && (
-                  <CountPill label={entry.status === 'cancelled' ? '— cancelled' : '— no downloads'} color={C.skipped} />
+                  <CountPill label={entry.status === 'cancelled' ? '— canceled' : '— no downloads'} color={C.skipped} />
                 )}
               </div>
               {entry.failedPhotos && entry.failedPhotos.length > 0 && (

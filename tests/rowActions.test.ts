@@ -39,7 +39,7 @@ test('a row with only one place to go has no Open menu, open or fine', () => {
 })
 
 test('while there is nothing for the fix button to open, the row says why in its place', () => {
-  assert.deepEqual(buttons({ status: 'open', lead, noFix: 'Tick a photo', fix: organizer }), ['Show the photos', 'Add to plan', 'This one is fine'])
+  assert.deepEqual(buttons({ status: 'open', lead, noFix: 'Select a photo', fix: organizer }), ['Show the photos', 'Add to plan', 'This one is fine'])
 })
 
 // #346: FlickrFetch itself is a place to look on every row, and comes first under Open

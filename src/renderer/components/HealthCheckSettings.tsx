@@ -20,7 +20,7 @@ const WHEN_HELP = [
   'Automatic updates never rebuild the whole list and never change anything on Flickr.'
 ].join('\n\n')
 const TUNE_HELP = [
-  'Issue: a problem that needs attention. It counts towards your scores.',
+  'Issue: a problem that needs attention. It counts toward your scores.',
   'Warning: listed, but never lowers a score.',
   'Off: hidden everywhere.',
   'Changes apply at once. Nothing here changes Flickr or your files.'

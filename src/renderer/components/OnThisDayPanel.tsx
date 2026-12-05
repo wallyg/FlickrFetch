@@ -200,7 +200,7 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
             Make a collage
           </button>
           <button style={{ ...pillBtn, padding: '4px 12px', fontSize: 13 }} disabled={data.total === 0} onClick={() => void download()}><span style={iconBlue}><DownloadIcon /></span>Download all {data.total.toLocaleString()}</button>
-          {!selectMode && <button style={{ ...pillBtn, padding: '4px 12px', fontSize: 13 }} disabled={data.total === 0} onClick={() => setSelectMode(true)} title="Tick photos to make a collage or download them"><span style={iconBlue}><Icon name="check" /></span>Select photos</button>}
+          {!selectMode && <button style={{ ...pillBtn, padding: '4px 12px', fontSize: 13 }} disabled={data.total === 0} onClick={() => setSelectMode(true)} title="Select photos to make a collage or download them"><span style={iconBlue}><Icon name="check" /></span>Select photos</button>}
           <MoreMenu label="Open" items={[
             { key: 'app', label: 'In FlickrFetch', hint: 'pick a year', disabled: true, onClick: () => undefined, title: 'FlickrFetch can show one year of this day at a time. Use Open on a year below.' },
             { key: 'flickr', label: 'On Flickr', hint: 'pick a year', disabled: true, onClick: () => undefined, title: 'Flickr cannot show this day across every year. Use Open on a year below.' }
@@ -235,11 +235,11 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
       {selectMode && (
         <div style={{ ...styles.row, justifyContent: 'flex-end' }}>
           <span style={styles.muted}>{selected.size > 0 ? `${selected.size} selected` : 'Click photos to select them'}</span>
-          <button style={pillBtn} onClick={() => startShare('ticked')} disabled={pickedStills.length < 2} title={pickedStills.length < selected.size ? 'Videos are left out of collages' : 'Make a collage from the photos you ticked'}><span style={iconBlue}><Icon name="collage" /></span>Collage</button>
+          <button style={pillBtn} onClick={() => startShare('ticked')} disabled={pickedStills.length < 2} title={pickedStills.length < selected.size ? 'Videos are left out of collages' : 'Make a collage from the photos you selected'}><span style={iconBlue}><Icon name="collage" /></span>Collage</button>
           <button style={pillBtn} disabled={selected.size === 0} onClick={downloadSelected}><span style={iconBlue}><DownloadIcon /></span>Download</button>
           <MoreMenu label="Open" items={[
-            { key: 'app', label: 'In FlickrFetch', hint: 'not for ticked photos', disabled: true, onClick: () => undefined, title: 'FlickrFetch opens a date, not a hand-picked set of photos' },
-            { key: 'flickr', label: 'On Flickr', hint: 'not for ticked photos', disabled: true, onClick: () => undefined, title: 'Flickr has no page for a hand-picked set of photos' }
+            { key: 'app', label: 'In FlickrFetch', hint: 'not for selected photos', disabled: true, onClick: () => undefined, title: 'FlickrFetch opens a date, not a hand-picked set of photos' },
+            { key: 'flickr', label: 'On Flickr', hint: 'not for selected photos', disabled: true, onClick: () => undefined, title: 'Flickr has no page for a hand-picked set of photos' }
           ]}>
             <BatchEditButton style={styles.menuBtn} label="In Flickr's organizer" getIds={async () => [...selected.values()].map(p => p.id)} />
           </MoreMenu>

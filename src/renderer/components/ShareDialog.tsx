@@ -618,7 +618,7 @@ export default function ShareDialog({ years, candidates, ticked, initialSource, 
                 <select style={{ ...selectCompact, flex: 1, minWidth: 0 }} aria-label="Photos from" value={source === 'year' ? `y:${year}` : source} onChange={e => chooseSource(e.target.value)}>
                   <option value="years">One photo from each year</option>
                   {years.map(y => <option key={y.year} value={`y:${y.year}`}>{y.year} only · {y.count.toLocaleString()} {y.count === 1 ? 'photo' : 'photos'}</option>)}
-                  {ticked.length >= 2 && <option value="ticked">My {ticked.length} ticked photos</option>}
+                  {ticked.length >= 2 && <option value="ticked">My {ticked.length} selected photos</option>}
                 </select>
               </div>
               <div style={styles.pinRow}>
@@ -713,7 +713,7 @@ export default function ShareDialog({ years, candidates, ticked, initialSource, 
                     <button style={styles.btn} disabled={!canShuffle(mode, poolPhotos, shownCount)} onClick={shuffleNow}
                       title={canShuffle(mode, poolPhotos, shownCount) ? 'Pick a different set of photos' : 'There is nothing else to pick from'}><Icon name="shuffle" /> Shuffle</button>
                   </div>
-                  <div style={styles.muted}>{source === 'years' ? 'Shuffle keeps the spread across the years and picks other photos.' : source === 'year' ? `Shuffle picks a different few of the photos from ${year}.` : 'Shuffle picks a different few of the photos you ticked.'}</div>
+                  <div style={styles.muted}>{source === 'years' ? 'Shuffle keeps the spread across the years and picks other photos.' : source === 'year' ? `Shuffle picks a different few of the photos from ${year}.` : 'Shuffle picks a different few of the photos you selected.'}</div>
                   <label style={styles.check} title="Leaves out any photo that is private, friends only or family only">
                     <input type="checkbox" checked={publicOnly} onChange={e => setPublicOnly(e.target.checked)} /> Public photos only
                   </label>
@@ -745,7 +745,7 @@ export default function ShareDialog({ years, candidates, ticked, initialSource, 
           </div>
           <div style={styles.preview}>
             {loading ? <span style={styles.muted}>Loading bigger pictures…{progress.total > 0 ? ` ${Math.min(progress.done, progress.total)} of ${progress.total}` : ''}</span>
-              : basePicks.length === 0 ? <span style={styles.muted}>{publicOnly ? 'None of this day\'s photos are public. Untick "Use public photos only" to include them.' : 'No photos to use.'}</span>
+              : basePicks.length === 0 ? <span style={styles.muted}>{publicOnly ? 'None of this day\'s photos are public. Turn off "Use public photos only" to include them.' : 'No photos to use.'}</span>
               : ready.length === 0 ? <span style={{ ...styles.muted, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>Couldn't load these pictures. Check your connection and try again.<button style={styles.btn} onClick={() => { setLoading(true); setAttempt(a => a + 1) }}>Try again</button></span>
               : <canvas ref={canvasRef} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', boxShadow: '0 2px 12px var(--ff-shadow-mid)', cursor: selId ? 'grab' : 'pointer', touchAction: 'none' }}
                   onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} />}

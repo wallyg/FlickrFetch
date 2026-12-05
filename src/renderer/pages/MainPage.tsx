@@ -256,6 +256,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     setAlbumSelectedIds(new Set(albumFilteredPhotos.map((p) => p.id)))
   }, [albumFilteredPhotos])
 
+  // Every photo shown on the Photostream: the Select all button and Cmd-A
+  const selectAllPhotostream = useCallback((): void => setPhotostreamSelectedIds(new Set(photostreamFilteredPhotos.map(p => p.id))), [photostreamFilteredPhotos])
+
   useEffect(() => {
     const handleKey = (e: KeyboardEvent): void => {
       if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return
@@ -267,13 +270,13 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         if (albumSelectMode) { e.preventDefault(); handleSelectAll() }
         else if (photostreamSelectMode) {
           e.preventDefault()
-          setPhotostreamSelectedIds(new Set(photostreamFilteredPhotos.map(p => p.id)))
+          selectAllPhotostream()
         }
       }
     }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)
-  }, [albumSelectMode, photostreamSelectMode, exitAlbumSelect, exitPhotostreamSelect, handleSelectAll, photostreamFilteredPhotos])
+  }, [albumSelectMode, photostreamSelectMode, exitAlbumSelect, exitPhotostreamSelect, handleSelectAll, selectAllPhotostream])
 
   const handleAlbumToggleSelect = (photo: FlickrPhoto, shiftKey: boolean): void => {
     if (shiftKey && albumLastClickedId) {
@@ -693,7 +696,11 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
             )}
               <MoreMenu items={[
                 { key: 'refresh', label: 'Refresh photostream', onClick: () => { exitPhotostreamSelect(); setLoadedPhotostreamPhotos([]); setPhotostreamRefreshKey(k => k + 1) } }
-              ]} />
+              ]}>
+                {photostreamFiltersActive && photostreamFilteredPhotos.length > 0 && (
+                  <BatchEditButton style={styles.menuLine} label={`Open ${photostreamFilteredPhotos.length.toLocaleString()} shown in Flickr's organizer`} getIds={async () => photostreamFilteredPhotos.map(p => p.id)} />
+                )}
+              </MoreMenu>
             </>}
           />
         </div>
@@ -802,6 +809,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       {appMode === 'you' && view === 'photostream' && photostreamSelectMode && (
         <div style={styles.photostreamToolbar}>
           <span style={styles.selectedCount}>{photostreamSelectedIds.size} photos selected</span>
+          <button style={styles.selectButton} onClick={selectAllPhotostream}>Select all</button>
           {photostreamSelectedIds.size > 0 && (
             <button style={styles.selectButton} onClick={() => setPhotostreamSelectedIds(new Set())}>Clear selection</button>
           )}
@@ -1352,6 +1360,7 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0
   },
   selectButton: { ...quietBtn, flexShrink: 0, display: 'flex', alignItems: 'center', gap: '6px' },
+  menuLine: { background: 'none', border: 'none', padding: '6px 4px', fontSize: 13, color: 'var(--ff-text)', cursor: 'pointer', textAlign: 'left', width: '100%', whiteSpace: 'nowrap' },
   doneButton: {
     background: 'none',
     border: 'none',

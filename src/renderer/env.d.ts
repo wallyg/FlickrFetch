@@ -27,6 +27,7 @@ declare global {
       cancelTagScan: () => void
       getTagGroups: (prefix: string, includeMachine: boolean) => Promise<TagLetterGroup[]>
       listTags: (query: TagListQuery) => Promise<TagListPage>
+      listTagNames: (query: import('../shared/types').TagListQuery) => Promise<string[]>
       tagsWithNoPhotos: (names: string[]) => Promise<string[]>
       countTagPhotos: (names: string[], mode: 'any' | 'all') => Promise<number>
       onTagScanProgress: (callback: (progress: TagScanProgress) => void) => () => void
