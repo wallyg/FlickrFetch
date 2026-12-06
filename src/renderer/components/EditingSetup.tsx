@@ -3,7 +3,7 @@ import Icon from '../ui/Icon'
 import { OwnKeyForm, AllowChangesForm, KEY_STEP_TITLE, ALLOW_STEP_TITLE, KEY_SAVED } from './EditingSteps'
 import type { EditingStatus, KeyResult, KeyStatus } from '../../shared/types'
 
-// The steps that turn editing on, shown inside the Edit tag card the first time (#311): a key of your own, then a Flickr sign-in that allows
+// The steps that turn editing on, shown inside the Edit tag card and the title and description card the first time (#311, #337): a key of your own, then a Flickr sign-in that allows
 // changes, then "Editing is on". Settings > Flickr access has the same steps for anyone who would rather start there. The key and that sign-in
 // are for editing only (#318): adding them never signs you out of FlickrFetch, because viewing uses the shared key.
 
@@ -42,7 +42,7 @@ export default function EditingSetup({ editing, keyStatus, onChanged }: { editin
         : <OwnKeyForm idPrefix="setup" keyValue={key} secretValue={secret} onKey={setKey} onSecret={setSecret} busy={busy} onSave={() => void run(() => window.flickrAPI.useOwnKey(key, secret), onChanged)} />)}
 
       {row(2, signedIn, !hasKey, ALLOW_STEP_TITLE, signedIn
-        ? <span style={styles.hint}>FlickrFetch can change your tags.</span>
+        ? <span style={styles.hint}>FlickrFetch can change your tags, titles and descriptions.</span>
         : <AllowChangesForm idPrefix="setup" locked={!hasKey} opened={opened} busy={busy} code={code} onCode={v => { setCode(v); setMessage('') }}
             onOpen={() => void run(() => window.flickrAPI.startEditingSignIn(), () => setOpened(true))}
             onFinish={() => void run(() => window.flickrAPI.finishEditingSignIn(code.replace(/[\s-]/g, '')), onChanged)} />)}

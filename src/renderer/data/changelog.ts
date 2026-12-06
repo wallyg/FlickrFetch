@@ -7,6 +7,19 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.23',
+    date: 'December 2026',
+    highlights: [
+      'Edit titles and descriptions — change one photo at a time without leaving FlickrFetch. Press Edit beside a photo\'s title or description in the viewer, Edit title… or Edit description… on the title and description lists in Health Check, or Edit on a line in your plan. The card reads the photo from Flickr, sends only what you changed, and asks before removing a description. It needs editing turned on',
+      'Working down a list — where a check has a suggested title, the card fills it in, and shows just the change, with the letters that differ marked. Save writes and closes, and Save and next carries on to the next photo. A saved row stays where it is until you leave the list. On these lists, Open on Flickr is now under Open',
+      'Undo for titles and descriptions — puts your old text back, from the list, the card or the photo viewer, and leaves alone anything changed on Flickr since',
+      'Place typos — Misspelled title now also catches a mistyped place at the start of a title, such as Boston - Back Boy, even when the typo is a real word or repeats across several photos',
+      'Sentence tags — a tag now has to be 75 characters or more to be listed, so long names turn up less often',
+      'My audits — if you keep a page of your own audits in FlickrFetch\'s data folder, Health Check shows a button that brings it up to date and opens it',
+      'Fixes — the arrow keys and Escape no longer act on a photo viewer while a dialog is open over it'
+    ]
+  },
+  {
     version: '3.22',
     date: 'December 2026',
     highlights: [

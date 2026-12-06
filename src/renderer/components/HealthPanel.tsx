@@ -22,9 +22,17 @@ import { askFineReason } from '../ui/fineReason'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
 import { HEALTH_CONDITIONS } from '../../shared/healthChecks'
+import EditTextCard, { type TextTarget } from './EditTextCard'
+import TextUndoLine from './TextUndoLine'
+import SuggestedChange from './SuggestedChange'
+import { titleChanges } from '../../shared/titleDiff'
+import { markOf, useTextNews } from '../ui/textBus'
+import { textFieldOf } from '../../shared/textEdit'
+import { appended, nextUnsaved, withSaved, type Held } from '../../shared/textWalk'
+import { doThisBtn } from '../ui/kit'
 
 // The Health view of the Tags tab: photos with missing or weak metadata, by problem, as a to-do list
-// to fix on Flickr. Nothing here changes Flickr or your files.
+// to fix. On the title and description lists the fix is made here, with Edit (#337); the others are fixed on Flickr.
 
 interface HealthPanelProps {
   refreshKey: number       // changes when the library is rescanned
@@ -76,6 +84,23 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const requestRef = useRef(0)
   const filterRef = useRef<HTMLInputElement | null>(null)
   const { showList, peekNode } = useTagPeek()   // Open in FlickrFetch: the viewer over this list, stepping through its rows
+  // Titles and descriptions changed here (#337): the card that is open, and the rows saved since you came to this list
+  const [editText, setEditText] = useState<TextTarget | null>(null)
+  const [kept, setKept] = useState<Map<string, Held<HealthPhoto>>>(new Map())
+  const keptRef = useRef(kept)
+  const keep = (next: Map<string, Held<HealthPhoto>>): void => { keptRef.current = next; setKept(next) }
+  const listKey = [condition, status, year, typed, sort, reason, section].join('|')
+  useEffect(() => { keep(new Map()) }, [listKey])
+  const loaded = useRef({ key: '', count: 0 })   // how much of this list is loaded, so reading it again keeps your place
+  const shown = withSaved(rows, kept)
+  const shownRef = useRef(shown)
+  shownRef.current = shown
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
+  const totalRef = useRef(total)
+  totalRef.current = total
+  const walkFrom = useRef(0)
+  useEffect(() => { loaded.current.count = rows.length }, [rows])
   useFindShortcut(!!toolbarLeft && section === 'lists', filterRef)   // Cmd+F while this list is showing goes to the Filter box
 
   const loadSummary = useCallback(async () => { try { setSummary(await window.flickrAPI.getHealthSummary()) } catch { /* the counts stay as they were */ } }, [])
@@ -99,10 +124,13 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     const req = ++requestRef.current
     if (offset === 0) setLoading(true)
     setFailed(false)
+    const key = [condition, status, year, typed, sort, reason].join('|')
+    const limit = offset === 0 && loaded.current.key === key ? Math.min(500, Math.max(PAGE, loaded.current.count)) : PAGE
     try {
-      const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: condition === 'title' && reason ? reason : undefined, offset, limit: PAGE })
+      const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: condition === 'title' && reason ? reason : undefined, offset, limit })
       if (req !== requestRef.current) return
-      setRows(prev => (offset === 0 ? page.rows : [...prev, ...page.rows]))
+      loaded.current.key = key
+      setRows(prev => (offset === 0 ? page.rows : appended(prev, page.rows)))
       setTotal(page.total)
       setReasons(page.reasons)
       setLoading(false)
@@ -120,6 +148,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
 
   const mark = async (p: HealthPhoto, next: PlanStatus): Promise<void> => {
     await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition, status: next })
+    if (keptRef.current.has(p.photoId)) { const rest = new Map(keptRef.current); rest.delete(p.photoId); keep(rest) }   // it leaves the list like any other
     if (next === 'fine') askFineReason({ checkId: `photos:${condition}`, key: p.photoId, label: p.title || '(no title)' })
     forgetOverview()
     setRows(prev => prev.filter(r => r.photoId !== p.photoId))
@@ -134,6 +163,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const planTicked = async (next: 'open' | 'plan'): Promise<void> => {
     await window.flickrAPI.setPlanItems({ report: 'photos', condition, ids: [...selected], status: next })
     forgetOverview()
+    keep(new Map([...keptRef.current].filter(([id]) => !selected.has(id))))
     setSelected(new Set()); setPlanTick(t => t + 1)
     await Promise.all([loadRows(0), loadSummary()])
     planChanged('photos')
@@ -144,6 +174,57 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   spelled.current = () => { forgetOverview(); void loadSummary(); if (condition === 'titleSpelling') void loadRows(0) }
   useEffect(() => window.flickrAPI.onSpellingChecked(() => spelled.current()), [])
   usePlanChanged(['box'], () => { setPlanTick(t => t + 1); void loadSummary(); void loadRows(0) })
+
+  const textField = textFieldOf(condition)
+  const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(settle.current), [])
+  useTextNews(news => {
+    const at = shownRef.current.findIndex(r => r.photoId === news.photoId)
+    if (at < 0) return
+    const title = news.text?.title
+    const retitle = (r: HealthPhoto): HealthPhoto => (title === undefined || r.photoId !== news.photoId ? r : { ...r, title })
+    if (title !== undefined) setRows(prev => prev.map(retitle))
+    const held = keptRef.current.get(news.photoId)
+    if (!textField || !(news.changed || held)) { if (held && title !== undefined) keep(new Map(keptRef.current).set(news.photoId, { ...held, row: retitle(held.row) })); return }
+    keep(new Map(keptRef.current).set(news.photoId, { row: retitle(held?.row ?? shownRef.current[at]), at: held?.at ?? at }))
+    if (!news.changed) return
+    // A photo just saved has left the open list: it is taken out of what was read (it stays on screen as a saved row), so reading on starts in the right place
+    if (status === 'open' && news.mark?.editId != null && rowsRef.current.some(r => r.photoId === news.photoId)) {
+      rowsRef.current = rowsRef.current.filter(r => r.photoId !== news.photoId)
+      totalRef.current = Math.max(0, totalRef.current - 1)
+      setRows(rowsRef.current); setTotal(totalRef.current)
+    }
+    // Reading the list, the counts and the plan again waits for a pause, so a run of Save and next does it once at the end, not once for every photo
+    clearTimeout(settle.current)
+    settle.current = setTimeout(() => { forgetOverview(); void loadRows(0); void loadSummary(); planChanged('photos') }, 1200)
+  })
+  const target = (p: HealthPhoto): TextTarget => ({ photoId: p.photoId, title: p.title, thumbUrl: p.thumbUrl, dateTaken: p.dateTaken })
+  const walk = {
+    next: async (after: string): Promise<TextTarget | null> => {
+      const at = shownRef.current.findIndex(r => r.photoId === after)
+      if (at >= 0) walkFrom.current = at
+      let list = shownRef.current
+      for (;;) {
+        const found = nextUnsaved(list, after, walkFrom.current, new Set(keptRef.current.keys()))
+        if (found) return target(found)
+        // None left in what is loaded: read on, if the list has more
+        const offset = rowsRef.current.length
+        if (offset >= totalRef.current) return null
+        const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: condition === 'title' && reason ? reason : undefined, offset, limit: PAGE })
+        const more = appended(rowsRef.current, page.rows)
+        if (more.length === rowsRef.current.length) return null
+        rowsRef.current = more
+        setRows(more)
+        list = withSaved(more, keptRef.current)
+      }
+    },
+    count: (photoId: string): string => {
+      const at = shownRef.current.findIndex(r => r.photoId === photoId)
+      const all = totalRef.current + (shownRef.current.length - rowsRef.current.length)
+      return at < 0 ? '' : `${(at + 1).toLocaleString('en-US')} of ${all.toLocaleString('en-US')}`
+    }
+  }
+
 
   if (summary && !summary.hasData) {
     return (
@@ -157,10 +238,10 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     )
   }
 
-  // A photo is fixed on its own page; FlickrFetch's viewer, the organizer and any map hint are under Open
+  // A photo is fixed on its own page, or on the title and description lists here with Edit; FlickrFetch's viewer, Flickr, the organizer and any map hint are under Open
   const photoPage = (p: HealthPhoto): RowPlace => ({ line: 'On Flickr', button: 'Open on Flickr', external: true, go: () => window.flickrAPI.openExternal(p.flickrUrl) })
   const otherPlaces = (p: HealthPhoto): RowPlace[] => {
-    const here: RowPlace = { line: 'In FlickrFetch', button: 'Open in FlickrFetch', inApp: true, go: () => showList(rows.map(r => r.photoId), rows.findIndex(r => r.photoId === p.photoId), INFO(condition).name, () => window.flickrAPI.openExternal(p.flickrUrl)) }
+    const here: RowPlace = { line: 'In FlickrFetch', button: 'Open in FlickrFetch', inApp: true, go: () => showList(shown.map(r => r.photoId), shown.findIndex(r => r.photoId === p.photoId), INFO(condition).name, () => window.flickrAPI.openExternal(p.flickrUrl)) }
     const list: RowPlace[] = [here, { line: "In Flickr's organizer", button: "Open in Flickr's organizer", key: p.photoId, ids: async () => [p.photoId] }]
     const geo = p.hintGeo
     if (geo && onShowOnMap) list.push({ line: 'On the map in FlickrFetch', button: 'Show on the map', inApp: true, title: 'Opens the Map tab on this place, with a mark', go: () => onShowOnMap(geo.lat, geo.lon) })
@@ -169,12 +250,20 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   }
 
   const row = summary?.rows.find(r => r.condition === condition)
+  const fineLabel = condition === 'titleSpelling' ? 'This spelling is fine' : undefined
 
   const sectionSwitch = <SectionSwitch section={section} onChange={setSection} />
 
   return (
     <div style={styles.wrap}>
       {peekNode}
+      {editText && textField && <EditTextCard target={editText} focus={textField} offerTitle={textField === 'title'} walk={walk} onClose={() => setEditText(null)}
+        fine={status === 'fine' ? undefined : { label: fineLabel ?? 'This one is fine', mark: async id => {
+          const at = shownRef.current.findIndex(r => r.photoId === id)
+          if (at < 0) return
+          walkFrom.current = at
+          await mark(shownRef.current[at], 'fine')
+        } }} />}
       {toolbarLeft ? createPortal(sectionSwitch, toolbarLeft) : <div style={dash.switchRow}>{sectionSwitch}</div>}
 
       {section === 'overview' ? (
@@ -230,12 +319,16 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)}>{INFO(condition).blurb}</ListHead>
 
           {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
-          {condition !== 'duplicates' && <SelectBar count={selected.size} shown={rows.length} ids={() => [...selected]} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(rows.map(r => r.photoId)))} />}
+          {condition !== 'duplicates' && <SelectBar count={selected.size} shown={shown.length} ids={() => [...selected]} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(shown.map(r => r.photoId)))} />}
           {condition !== 'duplicates' && <div style={styles.list}>
-            {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
-              : loading && rows.length === 0 ? <div style={styles.muted}>Checking your photos…</div>
-              : rows.length === 0 ? <div style={styles.muted}>{condition === 'titleSpelling' && summary?.spelling === 'unavailable' ? 'Couldn\'t reach your Mac\'s spell checker, so this list isn\'t complete. It tries again in a few minutes.' : condition === 'titleSpelling' && summary?.spelling === 'checking' ? 'Still checking spelling. The list fills in when it\'s done.' : needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? 'This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.' : status === 'open' ? 'Nothing left to fix.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
-              : rows.map(p => (
+            {failed && shown.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
+              : loading && shown.length === 0 ? <div style={styles.muted}>Checking your photos…</div>
+              : shown.length === 0 ? <div style={styles.muted}>{condition === 'titleSpelling' && summary?.spelling === 'unavailable' ? 'Couldn\'t reach your Mac\'s spell checker, so this list isn\'t complete. It tries again in a few minutes.' : condition === 'titleSpelling' && summary?.spelling === 'checking' ? 'Still checking spelling. The list fills in when it\'s done.' : needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? 'This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.' : status === 'open' ? 'Nothing left to fix.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
+              : shown.map(p => {
+                // Saved here since you came to this list (#337): the row says so and offers Undo, instead of what the check said about the old text
+                const held = kept.has(p.photoId)
+                const done = held && (markOf(p.photoId)?.editId ?? null) !== null
+                return (
                 <div key={p.photoId} style={styles.card}>
                   <input type="checkbox" style={styles.tick} checked={selected.has(p.photoId)} aria-label="Select this photo"
                     onChange={e => setSelected(prev => { const next = new Set(prev); if (e.target.checked) next.add(p.photoId); else next.delete(p.photoId); return next })} />
@@ -244,19 +337,25 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                     <div style={faded(p.status)}>
                     <div style={styles.l1}>
                       <span style={styles.title}>{p.title || '(no title)'}</span>
-                      {p.kind && <span style={styles.pill}>{p.kind}</span>}
+                      {p.kind && !done && <span style={styles.pill}>{p.kind}</span>}
                     </div>
                     <div style={styles.muted}>{p.dateTaken ? `Taken ${p.dateTaken.slice(0, 10)}` : 'No date taken'}{p.tags === undefined ? '' : ` · ${p.tags} tag${p.tags === 1 ? '' : 's'}`}</div>
-                    {p.hint && <div style={{ ...styles.muted, marginTop: 2 }}>{p.hint}</div>}
-                    {p.unflagged && <NotFlagged />}
+                    {p.shouldRead && !done && titleChanges(p.title, p.shouldRead).length > 0 ? <div style={{ marginTop: 2 }}><SuggestedChange from={p.title} to={p.shouldRead} />{p.why && <div style={styles.muted}>{p.why}</div>}</div>
+                      : p.hint && !done && <div style={{ ...styles.muted, marginTop: 2 }}>{p.hint}</div>}
+                    {!done && p.unflagged && <NotFlagged />}
                     </div>
                     <div style={styles.actions}>
-                      <RowActions status={p.status} onStatus={next => void mark(p, next)} fix={photoPage(p)} places={otherPlaces(p)} fineLabel={condition === 'titleSpelling' ? 'This spelling is fine' : undefined} />
+                      <RowActions status={p.status} onStatus={next => void mark(p, next)} fineLabel={fineLabel}
+                        fix={textField ? undefined : photoPage(p)}
+                        edit={textField ? <button style={doThisBtn} onClick={() => setEditText(target(p))}>{textField === 'title' ? 'Edit title…' : 'Edit description…'}</button> : undefined}
+                        places={textField ? [...otherPlaces(p), photoPage(p)] : otherPlaces(p)}
+                        done={done && p.status !== 'fine' ? <TextUndoLine photoId={p.photoId} /> : undefined} />
                     </div>
+                    {held && !done && <div style={{ marginTop: 8 }}><TextUndoLine photoId={p.photoId} /></div>}
                   </div>
                 </div>
-              ))}
-            {failed && rows.length > 0 && <LoadFailed what="more" onRetry={() => void loadRows(rows.length)} />}
+              ) })}
+            {failed && shown.length > 0 && <LoadFailed what="more" onRetry={() => void loadRows(rows.length)} />}
             {rows.length < total && <button style={styles.moreBtn} onClick={() => void loadRows(rows.length)}>Show more ({(total - rows.length).toLocaleString()} left)</button>}
           </div>}
           <BackToTop />

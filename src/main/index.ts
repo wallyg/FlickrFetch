@@ -22,6 +22,8 @@ import { registerTagEditIpc, pauseTagEditForSignOut } from './tagEdit'
 import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerPlanIpc } from './healthPlan'
+import { registerMyAuditsIpc } from './myAudits'
+import { registerTextEditIpc } from './textEdit'
 import { registerFineIpc } from './fineReasons'
 import { registerCorrectionIpc } from './correctionLog'
 import { registerAlbumsIpc } from './albumChecks'
@@ -439,9 +441,11 @@ ipcMain.handle('video:resolveUrl', (_event, sourceUrl: string) => resolveVideoUr
 // Tags tab: local tag index (scan, browse, count)
 registerTagIpc(() => mainWindow)
 registerTagEditIpc(() => mainWindow)
+registerTextEditIpc(() => mainWindow)
 registerAuditIpc(() => mainWindow)
 registerHealthIpc(() => mainWindow)
 registerPlanIpc(() => mainWindow)
+registerMyAuditsIpc()
 registerFineIpc(() => mainWindow)
 registerCorrectionIpc(() => mainWindow)
 registerAlbumsIpc(() => mainWindow)

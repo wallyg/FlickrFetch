@@ -9,7 +9,7 @@ function run() {
   const words = ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)).split('\\n').filter(w => w)
   const checker = $.NSSpellChecker.sharedSpellChecker
   const have = ObjC.deepUnwrap(checker.availableLanguages)
-  const languages = ['en', 'fr', 'es', 'it', 'de', 'nl', 'pt_BR', 'pt_PT'].filter(l => have.includes(l))
+  const languages = ['en', 'fr', 'es', 'it', 'de', 'nl', 'pt_BR', 'pt_PT', 'hu'].filter(l => have.includes(l))
   if (!languages.includes('en')) throw new Error('no English spell checker')
   return words.map(w => {
     // The checker lets some words through just for being all capitals (MUESUM), so such a word is not asked about that way

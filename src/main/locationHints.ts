@@ -97,7 +97,7 @@ function index(db: Database.Database): Index {
 
 const lowerBound = <T extends { ts: number }>(a: T[], t: number): number => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m].ts < t) lo = m + 1; else hi = m } return lo }
 
-export interface Hint { text: string; mapUrl?: string; geo?: { lat: number; lon: number } }   // geo: the place the map link points at, so the app's own Map can open on it
+export interface Hint { text: string; mapUrl?: string; geo?: { lat: number; lon: number }; titleStart?: string }   // geo: the place the map link points at, so the app's own Map can open on it. titleStart: how a title could start (#337)
 const osm = (lat: number, lon: number): string => `https://www.openstreetmap.org/?mlat=${lat.toFixed(6)}&mlon=${lon.toFixed(6)}#map=17/${lat.toFixed(6)}/${lon.toFixed(6)}`
 
 // #186: where a photo with no location probably was taken
@@ -122,7 +122,7 @@ function titleHint(idx: Index, id: string, ts: number): Hint | null {
   let best: { n: number; text: string } | null = null
   for (const v of votes.values()) if (!best || v.n > best.n) best = v
   if (!best || best.n / near.length < TITLE_AGREE) return null
-  return { text: `${best.n} of the ${near.length} photos taken within ${hintSettings().minutes} minutes of it start their title "${best.text}: ". It could start the same way.` }
+  return { text: `${best.n} of the ${near.length} photos taken within ${hintSettings().minutes} minutes of it start their title "${best.text}: ". It could start the same way.`, titleStart: best.text }
 }
 
 // #188: ids of photos whose geotag is far from the city their title names

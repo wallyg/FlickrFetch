@@ -18,7 +18,7 @@ export const SOURCE_OUTSIDE = 'outside the app, or the tag was removed'
 
 // Checks that stop flagging a tag for reasons other than a fix (a rule or number changed, the tag got more photos), so for these a tag counts as
 // corrected only when it is gone altogether. 'missing' is not logged at all: its answer moves with the album scan, not with a correction.
-const NEEDS_TAG_GONE: ReadonlySet<string> = new Set(['glued', 'runon', 'plural', 'possessive', 'generic', 'usedonce', 'typo', 'noaccent'])   // typo and noaccent compare photo counts, so they also stop flagging a tag that merely gained photos
+const NEEDS_TAG_GONE: ReadonlySet<string> = new Set(['glued', 'runon', 'sentence', 'plural', 'possessive', 'generic', 'usedonce', 'typo', 'noaccent'])   // typo and noaccent compare photo counts, so they also stop flagging a tag that merely gained photos
 const NOT_LOGGED: ReadonlySet<string> = new Set(['missing'])
 
 export interface Flagged { tag: string; category: string; display: string; suggested: string; count: number }

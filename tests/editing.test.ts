@@ -196,6 +196,22 @@ test('the only code that writes tags to Flickr is tagEdit.ts, and it checks that
   assert.match(edit, /async setTags\([^)]*\) \{\s*let token\s*try \{ token = requireEditing\(\)/)
 })
 
+test('the only code that writes titles and descriptions to Flickr is textEdit.ts, and it checks that editing is on first', () => {
+  const dir = join(__dirname, '..', 'src')
+  const files: string[] = []
+  const walk = (d: string): void => { for (const f of readdirSync(d, { withFileTypes: true })) { const p = join(d, f.name); if (f.isDirectory()) walk(p); else if (/\.(ts|tsx)$/.test(f.name)) files.push(p) } }
+  walk(dir)
+  for (const file of files) {
+    const name = file.split('/').pop() as string
+    if (name === 'flickr.ts' || name === 'textEdit.ts') continue
+    assert.ok(!/setPhotoText|photos\.setMeta/.test(readFileSync(file, 'utf-8')), `${file} writes titles or descriptions; only textEdit.ts may, after requireEditing()`)
+  }
+  const edit = readFileSync(join(dir, 'main', 'textEdit.ts'), 'utf-8')
+  assert.equal((edit.match(/setPhotoText\(/g) ?? []).length, 1, 'one place calls setPhotoText')
+  assert.match(edit, /const signedIn = [^\n]*\{\s*try \{ return requireEditing\(\)/)
+  assert.match(edit, /async write\(photoId, change\) \{ return setPhotoText\(photoId, change, signedIn\(\)\) \}/)
+})
+
 // After Update now, a ticked tag that has no photos left (replaced with Edit tag) is un-ticked, so the next Edit tag does not open with tags that are gone
 test('the Tags screen un-ticks tags that no longer have any photo once the list is read again', () => {
   const src = readFileSync(join(process.cwd(), 'src/renderer/components/TagsPanel.tsx'), 'utf8')

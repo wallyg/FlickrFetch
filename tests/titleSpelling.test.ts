@@ -6,7 +6,7 @@ import { healthPlan, lookForFixes, planItems } from '../src/main/healthPlan'
 import { askAboutTitles } from '../src/main/titleSpelling'
 import { askSpellChecker, setSpellRunner } from '../src/main/spellChecker'
 import { allCorrectionRows, correctionCount } from '../src/main/correctionLog'
-import { respelled, suspectWords, titleWords, wordKey } from '../src/shared/titleSpelling'
+import { lettersApart, respelled, suspectPlaces, suspectWords, titleWords, wordKey, withPlace, PLACE_COMMON, PLACE_RARE } from '../src/shared/titleSpelling'
 import { HEALTH_CONDITIONS } from '../src/shared/healthChecks'
 import { logicOf, ruleById, fineReasonsFor } from '../src/shared/cleanupRules'
 import { addPhotos, libraryTables } from './helpers'
@@ -44,6 +44,32 @@ test('the corrected title keeps your capitals', () => {
   assert.equal(respelled('Rocky mountan - Mountan - MOUNTAN', fix), 'Rocky mountain - Mountain - MOUNTAIN')
 })
 
+// #369: the place at the start of a title
+const at = (place: string, n = 1): { title: string; n: number } => ({ title: `${place}: stairs`, n })
+const places = (common: string[], rare: string[]): [string, string][] => suspectPlaces([...common.map(p => at(p, PLACE_COMMON)), ...rare.map(p => at(p))]).map(s => [s.place, s.suggestion])
+
+test('a place a letter or two off a common one is suspected, even when the typo is a real word, repeated, or a stray letter', () => {
+  const common = ['Boston - Back Bay', 'Los Angeles - Downtown', 'Buenos Aires - San Telmo', 'Boston - North End', 'Versailles - Jardins de Versailles', 'Portland']
+  assert.deepEqual(places(common, ['Boston - Back Boy', 'Los Angels - Downtown', 'Benos Aires - San Telmo', 'BBoston - North End', 'Versailles - Jards de Versailles', 'Portlad']),
+    [['Boston - Back Boy', 'Boston - Back Bay'], ['Los Angels - Downtown', 'Los Angeles - Downtown'], ['Benos Aires - San Telmo', 'Buenos Aires - San Telmo'],
+      ['BBoston - North End', 'Boston - North End'], ['Versailles - Jards de Versailles', 'Versailles - Jardins de Versailles'], ['Portlad', 'Portland']])
+  assert.equal(suspectPlaces([at('Portland', PLACE_COMMON), at('Portlad', PLACE_RARE)]).length, 1, 'one title copied across a batch')
+  assert.equal(suspectPlaces([at('Portland', PLACE_COMMON), at('Portlad', PLACE_RARE + 1)]).length, 0)
+  assert.equal(suspectPlaces([at('Portland', PLACE_COMMON - 1), at('Portlad')]).length, 0)
+})
+
+test('places that differ only in spacing, punctuation, a number, a compass word or short initials are left alone, as are short places two letters apart', () => {
+  const common = ['Boston - Back Bay', 'Denver - East Colfax', 'NY - Corning Museum', 'Chicago - SoHo', 'Paris - Quarter 15', 'Boston', 'Brooklyn']
+  assert.deepEqual(places(common, ['Boston -Back Bay', 'Boston - Back-Bay', 'Denver - West Colfax', 'NYC - Corning Museum', 'Chicago - NoHo', 'Paris - Quarter 16', 'Reston', 'Brookline']), [])
+  assert.deepEqual(places(['Boston'], ['Bosto - Pier', 'Bostom']), [['Bostom', 'Boston']])
+})
+
+test('only the place is rewritten, and letters apart counts a swap as one', () => {
+  assert.equal(withPlace('Boston - Back Boy: the Boy statue', 'Boston - Back Bay'), 'Boston - Back Bay: the Boy statue')
+  assert.equal(withPlace('Bostom : pier', 'Boston'), 'Boston : pier')
+  assert.deepEqual([lettersApart('abc', 'abc'), lettersApart('abcd', 'acbd'), lettersApart('abcd', 'abxyd'), lettersApart('abcd', 'wxyz')], [0, 1, 2, 3])
+})
+
 let stamp = 100
 const meta = (key: string, value: string): void => { getDb()!.prepare('INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES (?, ?)').run(key, value) }
 const scan = (): void => { stamp++; meta('last_scan_at', String(stamp)) }
@@ -77,7 +103,9 @@ test('what the spell checker knows is let be; the rest is listed with how the ti
   assert.deepEqual(list('open'), ['1', '2', '3'])
   const row = healthList({ condition: 'titleSpelling', status: 'open', offset: 0, limit: 50 }).rows.find(r => r.photoId === '1')!
   assert.equal(row.kind, 'Spelling')
-  assert.equal(row.hint, 'Should read: Philadelphia - mural · Phialdelphia is in 2 photo titles')
+  assert.equal(row.shouldRead, 'Philadelphia - mural')
+  assert.match(row.why ?? '', /^Why: “Philadelphia” is in \d+ of your titles\.$/)
+  assert.equal(row.hint, `Should read: Philadelphia - mural · ${row.why}`)
 })
 
 test('the checker is only asked about words it has not seen', async () => {
@@ -150,4 +178,19 @@ test("the Mac's spell checker knows a word and does not know a typo", { skip: pr
   setSpellRunner(null)
   const answers = await askSpellChecker(['Frame', 'Francico', 'Québec'])
   assert.deepEqual([answers.get('Frame'), answers.get('Francico'), answers.get('Québec')], [true, false, true])
+})
+
+test('a mistyped place is listed with what it should read, and accepting it holds in every title that starts that way (#369)', () => {
+  const db = getDb()!
+  addPhotos(db, [...Array.from({ length: PLACE_COMMON }, (_, i) => ({ id: `bay${i}`, title: `Boston - Back Bay: view ${i}` })),
+    { id: 'boy1', title: 'Boston - Back Boy: garden' }, { id: 'boy2', title: 'Boston - Back Boy: pond' }])
+  scan()
+  assert.ok(list('open').includes('boy1') && list('open').includes('boy2'))
+  const row = healthList({ condition: 'titleSpelling', status: 'open', offset: 0, limit: 50 }).rows.find(r => r.photoId === 'boy1')!
+  assert.equal(row.shouldRead, 'Boston - Back Bay: garden')
+  assert.equal(row.why, 'Why: 30 of your titles start “Boston - Back Bay”.')
+  healthSet({ photoId: 'boy1', condition: 'titleSpelling', status: 'fine' })
+  assert.ok(list('fine').includes('boy1') && list('fine').includes('boy2'))
+  healthSet({ photoId: 'boy1', condition: 'titleSpelling', status: 'open' })
+  assert.ok(list('open').includes('boy2'))
 })

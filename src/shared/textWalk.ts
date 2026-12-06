@@ -1,0 +1,28 @@
+// Going down a title or description list (#337). A photo saved here stays where it is, with its Undo, until you leave the list, even once the list
+// as read again no longer has it: nothing jumps under your pointer. Save and next goes to the next photo you have not saved.
+
+export interface Held<T> { row: T; at: number }   // a saved row as it was, and where it stood
+
+/** The rows to draw: the list as last read, with each saved photo it no longer has put back where it stood. */
+export function withSaved<T extends { photoId: string }>(rows: T[], saved: ReadonlyMap<string, Held<T>>): T[] {
+  const have = new Set(rows.map(r => r.photoId))
+  const gone = [...saved.values()].filter(h => !have.has(h.row.photoId)).sort((a, b) => a.at - b.at)
+  if (!gone.length) return rows
+  const out = rows.slice()
+  for (const h of gone) out.splice(Math.min(h.at, out.length), 0, h.row)
+  return out
+}
+
+/** The next photo after this one that has not been saved here, or null when the rows loaded have none. `from` is where to look from when the photo
+ *  has left the list (marked fine): whatever followed it now stands there. */
+export function nextUnsaved<T extends { photoId: string }>(shown: T[], after: string, from: number, saved: ReadonlySet<string>): T | null {
+  const at = shown.findIndex(r => r.photoId === after)
+  for (let i = at >= 0 ? at + 1 : from; i < shown.length; i++) if (!saved.has(shown[i].photoId)) return shown[i]
+  return null
+}
+
+/** More of the list added to what is loaded. A photo already there is not added twice. */
+export function appended<T extends { photoId: string }>(rows: T[], more: T[]): T[] {
+  const have = new Set(rows.map(r => r.photoId))
+  return [...rows, ...more.filter(r => !have.has(r.photoId))]
+}

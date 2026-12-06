@@ -37,7 +37,7 @@ type Finding = Omit<AuditFinding, 'flickrUrl'>      // what the detection and th
 type Draft = Omit<Finding, 'status'>
 
 // A tag this long (letters and digits only, once cleaned) is pasted text, not a tag: 60 or more is flagged, 100 or more is very likely
-export const SENTENCE_MIN = 60
+export const SENTENCE_MIN = 75
 export const SENTENCE_STRONG = 100
 // Most of the longer words start with a capital: the shape of a long name (a museum, a building) more than of a pasted sentence
 export function looksLikeName(display: string): boolean {
@@ -372,7 +372,7 @@ const twinKey = (category: string, tag: string): string => `${category}|${foldLa
 const sharesFine = (category: AuditCategory): boolean => category !== 'missing'
 
 // Checks whose answer depends on a rule or a list you can edit (or on other tags), so a plan item for one drops off the plan only when the tag itself is gone
-export const RULE_DEPENDENT: ReadonlySet<AuditCategory> = new Set<AuditCategory>(['glued', 'runon', 'plural', 'possessive', 'generic'])
+export const RULE_DEPENDENT: ReadonlySet<AuditCategory> = new Set<AuditCategory>(['glued', 'runon', 'plural', 'possessive', 'generic', 'sentence'])
 
 let cache: { builtFor: number; words: string; computedAt: number; findings: Finding[]; ids: Map<string, number>; raws: Map<string, string[]>; missingIds: Map<string, string[]>; missingSuggestions: number } | null = null
 

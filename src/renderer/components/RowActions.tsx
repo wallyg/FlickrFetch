@@ -32,6 +32,7 @@ interface Props {
   menu?: React.ReactNode          // a ready-made Open menu (a tag's), instead of places
   fineLabel?: string              // "Not duplicates"
   planTitle?: string
+  done?: React.ReactNode          // the change was just saved from here (#337): this, the button to change it again and the places to look
 }
 
 function PlaceButton({ place, style }: { place: RowPlace; style: React.CSSProperties }): React.JSX.Element {
@@ -47,7 +48,14 @@ const menuItem = (p: RowPlace): MoreItem => p.ids
 const rank = (p: RowPlace): number => (p.inApp ? 0 : p.ids ? 2 : 1)
 const inOrder = (list: RowPlace[]): RowPlace[] => [...list].sort((a, b) => rank(a) - rank(b))
 
-export default function RowActions({ status, onStatus, lead, fix, edit, noFix, places = [], menu, fineLabel = 'This one is fine', planTitle }: Props): React.JSX.Element {
+export default function RowActions({ status, onStatus, lead, fix, edit, noFix, places = [], menu, fineLabel = 'This one is fine', planTitle, done }: Props): React.JSX.Element {
+  if (done) return (
+    <div style={styles.row}>
+      {done}
+      {edit}
+      {menu ?? (places.length > 0 && <MoreMenu label="Open" items={inOrder(places).map(menuItem)} />)}
+    </div>
+  )
   if (status === 'fine') {
     const all = inOrder(fix ? [fix, ...places] : places)
     return (

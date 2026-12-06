@@ -63,7 +63,7 @@ export default function AppHealthModal({ onClose }: { onClose: () => void }): Re
           <div style={styles.group}>
             <p style={styles.label}>Editing</p>
             <p style={styles.line}>Key: {health.key.own ? `your own key (ends ${health.key.hint ?? ''})` : 'none saved'}</p>
-            <p style={styles.line}>Sign-in: {health.editing.on ? 'On: FlickrFetch can change your tags' : 'Off: FlickrFetch only reads'}</p>
+            <p style={styles.line}>Sign-in: {health.editing.on ? 'On: FlickrFetch can change your tags, titles and descriptions' : 'Off: FlickrFetch only reads'}</p>
             {check !== null && <p style={styles.muted}>{check === 'asking' ? 'Asking Flickr…' : check.editing ? checkText(check.editing) : 'No editing sign-in is saved, so Flickr was not asked about one.'}</p>}
           </div>
           <div style={styles.group}>

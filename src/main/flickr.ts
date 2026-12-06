@@ -120,8 +120,15 @@ async function editRefused(tokenData: FlickrTokenData): Promise<StopEdit> {
   return new StopEdit('Flickr has taken back the permission to edit, so editing is now off. Turn on editing again in Settings, then pick up where it left off.')
 }
 
-/** Every tag on a photo as Flickr has it: the spelling it was given, machine tags included, and who added it. Editing needs all of them, because writing a list replaces the whole list. */
-export async function getTagsForEdit(photoId: string, tokenData: FlickrTokenData): Promise<EditableTag[]> {
+interface EditInfo {
+  owner?: { nsid?: string }
+  title?: { _content?: string }
+  description?: { _content?: string }
+  tags?: { tag?: { raw?: string; machine_tag?: number | string; author?: string }[] }
+}
+
+/** One photo as Flickr has it now, asked with the editing sign-in, so what is about to be changed is what is read. */
+async function getInfoForEdit(photoId: string, tokenData: FlickrTokenData): Promise<EditInfo> {
   const url =
     `${FLICKR_API_BASE}` +
     `?method=flickr.photos.getInfo` +
@@ -133,10 +140,7 @@ export async function getTagsForEdit(photoId: string, tokenData: FlickrTokenData
     const response = await http.get(url, { headers: { ...getOAuthHeader(url, 'GET', tokenData, 'edit'), 'User-Agent': USER_AGENT }, __identity: 'edit' } as Retryable)
     if (isSignInRevoked(response.status, response.data)) throw await editRefused(tokenData)
     if (response.data.stat !== 'ok') throw new Error(`Flickr said: ${response.data.message ?? 'no answer'}`)
-    const tags = response.data.photo?.tags?.tag
-    return Array.isArray(tags)
-      ? tags.map((t: { raw?: string; machine_tag?: number | string; author?: string }) => ({ raw: String(t.raw ?? ''), machine: Number(t.machine_tag) === 1, author: String(t.author ?? '') })).filter((t: EditableTag) => t.raw !== '')
-      : []
+    return (response.data.photo ?? {}) as EditInfo
   } catch (err) {
     if (err instanceof StopEdit) throw err
     if (err instanceof KeyMismatchError) throw new StopEdit(EDIT_KEY_CHANGED)
@@ -145,6 +149,20 @@ export async function getTagsForEdit(photoId: string, tokenData: FlickrTokenData
     if (e.response?.status === 429) throw new StopEdit('Flickr is asking us to slow down. Wait a minute, then pick up where it left off.')
     throw err
   }
+}
+
+/** Every tag on a photo as Flickr has it: the spelling it was given, machine tags included, and who added it. Editing needs all of them, because writing a list replaces the whole list. */
+export async function getTagsForEdit(photoId: string, tokenData: FlickrTokenData): Promise<EditableTag[]> {
+  const tags = (await getInfoForEdit(photoId, tokenData)).tags?.tag
+  return Array.isArray(tags)
+    ? tags.map(t => ({ raw: String(t.raw ?? ''), machine: Number(t.machine_tag) === 1, author: String(t.author ?? '') })).filter(t => t.raw !== '')
+    : []
+}
+
+/** A photo's title and description as Flickr has them now, and whose photo it is (#337). */
+export async function getTextForEdit(photoId: string, tokenData: FlickrTokenData): Promise<{ title: string; description: string; owner: string }> {
+  const info = await getInfoForEdit(photoId, tokenData)
+  return { title: String(info.title?._content ?? ''), description: String(info.description?._content ?? ''), owner: String(info.owner?.nsid ?? '') }
 }
 
 /** Which of the wanted photos Flickr's search lists under this tag, among your own photos (private ones included). Reads until all are found or the results end.
@@ -162,13 +180,11 @@ export async function ownPhotoIdsWithTag(tag: string, wanted: ReadonlySet<string
   }
 }
 
-/** Writes a photo's whole tag list (flickr.photos.setTags replaces the list). Signed again on each try, since a signed request carries a one-time number. */
-export async function setPhotoTags(photoId: string, tags: readonly string[], tokenData: FlickrTokenData): Promise<void> {
-  const fields: Record<string, string> = {
-    method: 'flickr.photos.setTags', api_key: keyFor('edit'), photo_id: photoId, tags: tagsParam(tags), format: 'json', nojsoncallback: '1'
-  }
+/** Sends one change with the editing sign-in. Signed again on each try, since a signed request carries a one-time number. said: words for a Flickr error code that means something particular for this method. */
+async function postForEdit(method: string, params: Record<string, string>, tokenData: FlickrTokenData, said: Record<number, string> = {}): Promise<void> {
+  const fields: Record<string, string> = { method, api_key: keyFor('edit'), ...params, format: 'json', nojsoncallback: '1' }
   for (let attempt = 0; ; attempt++) {
-    requestLog.record(`${FLICKR_API_BASE}?method=flickr.photos.setTags`)
+    requestLog.record(`${FLICKR_API_BASE}?method=${method}`)
     try {
       const response = await axios.post(FLICKR_API_BASE, new URLSearchParams(fields).toString(), {
         timeout: 30000,
@@ -178,7 +194,8 @@ export async function setPhotoTags(photoId: string, tags: readonly string[], tok
       const data = response.data as { stat?: string; code?: number; message?: string }
       if (data.stat === 'ok') return
       if (data.code === 99 || data.code === 98) throw await editRefused(tokenData)
-      if (data.code === 2) throw new Error('This photo already has 75 tags, the most Flickr allows.')
+      const known = data.code === undefined ? undefined : said[data.code]
+      if (known) throw new Error(known)
       throw new Error(`Flickr said: ${data.message ?? 'no answer'}`)
     } catch (err) {
       if (err instanceof StopEdit) throw err
@@ -194,6 +211,19 @@ export async function setPhotoTags(photoId: string, tags: readonly string[], tok
       throw err
     }
   }
+}
+
+/** Writes a photo's whole tag list (flickr.photos.setTags replaces the list). */
+export async function setPhotoTags(photoId: string, tags: readonly string[], tokenData: FlickrTokenData): Promise<void> {
+  await postForEdit('flickr.photos.setTags', { photo_id: photoId, tags: tagsParam(tags) }, tokenData, { 2: 'This photo already has 75 tags, the most Flickr allows.' })
+}
+
+/** Writes a photo's title, description or both (flickr.photos.setMeta). Only what is given is sent: Flickr leaves the other as it is (#393). */
+export async function setPhotoText(photoId: string, text: { title?: string; description?: string }, tokenData: FlickrTokenData): Promise<void> {
+  const params: Record<string, string> = { photo_id: photoId }
+  if (text.title !== undefined) params.title = text.title
+  if (text.description !== undefined) params.description = text.description
+  await postForEdit('flickr.photos.setMeta', params, tokenData)
 }
 
 /** Asks Flickr whether this sign-in is still good, and says why in words when it is not (for App health). */

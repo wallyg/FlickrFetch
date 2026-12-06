@@ -445,6 +445,8 @@ export interface HealthPhoto {
   flickrUrl: string
   status: PlanStatus
   hint?: string         // a suggestion worked out from the photos taken beside it (a location, a title start), with why
+  shouldRead?: string   // Garbled and Misspelled title: the title as it is suggested
+  why?: string          // Misspelled title: the evidence, as a sentence
   hintMapUrl?: string   // a map showing the suggested place, or the geotag that looks wrong
   hintGeo?: { lat: number; lon: number }   // the same place as numbers, for opening the app's own Map on it
 }
@@ -504,6 +506,26 @@ export interface AlbumFitPhoto { photoId: string; title: string; thumbUrl: strin
 export interface AlbumKindRow { albumId: string; title: string; photos: number; kind: AlbumKind; pick: AlbumKind; overridden: boolean; why: string }
 export interface AlbumSetRequest { id: string; condition: AlbumCondition; status: PlanStatus }
 export interface AlbumKindRequest { albumId: string; kind: AlbumKind | 'auto' }
+// Editing one photo's title and description (#337)
+export interface PhotoText { title: string; description: string }
+export type TextField = keyof PhotoText
+export type TextChange = Partial<PhotoText>   // only the fields to send
+/** A title the card can start from: a fix a check suggests, or the start the photos taken beside it share ("Place: "). */
+export interface TitleSuggestion { title: string; kind: 'fix' | 'start' }
+export type TextEditOpen =
+  | { ok: true; text: PhotoText; suggestion?: TitleSuggestion; dateTaken: string; thumbUrl: string }
+  | { ok: false; message: string }
+export type TextSaveResult =
+  | { ok: true; editId: number | null; text: PhotoText }          // editId is null when there turned out to be nothing to send
+  | { ok: false; why: 'changed' | 'failed' | 'unsure'; message: string; text?: PhotoText; editId?: number }   // text: what Flickr has now, when it could be read
+export type TextUndoResult =
+  | { ok: true; text: PhotoText; left: TextField[] }              // left: fields changed on Flickr since, so not put back
+  | { ok: false; why: 'changed' | 'failed' | 'unsure'; message: string; text?: PhotoText }
+export interface TextLastEdit { editId: number; at: number; sure: boolean }   // sure: false when Flickr never confirmed it
+
+// The personal audits link in Health Check (#384): whether the page opened, and whether bringing it up to date failed first
+export interface MyAuditsResult { opened: boolean; refreshFailed: boolean }
+
 // ── The plan for the photo and album checks (#343), shown in the one Plan box beside the tag fixes ─────────────
 export type PlanStatus = 'open' | 'plan' | 'fine'
 export type PlanReport = 'photos' | 'albums'

@@ -14,6 +14,7 @@ import { collectionAlbums } from '../../shared/collections'
 import type { FlickrUser, FlickrPhoto, FlickrAlbum, FlickrCollection, FlickrSet, BatchProgress, TagMode } from '../../shared/types'
 import PhotoGrid from '../components/PhotoGrid'
 import PhotoDetail from '../components/PhotoDetail'
+import { retitled, useTextNews } from '../ui/textBus'
 import SettingsModal from '../components/SettingsModal'
 import type { SettingsTab } from '../components/SettingsModal'
 import AlbumList from '../components/AlbumList'
@@ -390,6 +391,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       },
     })
   }
+
+  // A title changed here (#337) goes into the photos the viewer steps through, so a download after it takes the new name
+  useTextNews(n => { setLoadedPhotostreamPhotos(prev => retitled(prev, n)); setLoadedAlbumPhotos(prev => retitled(prev, n)) })
 
   const handlePhotostreamPhotoSelect = useCallback((photo: FlickrPhoto): void => {
     const idx = loadedPhotostreamPhotos.findIndex(p => p.id === photo.id)

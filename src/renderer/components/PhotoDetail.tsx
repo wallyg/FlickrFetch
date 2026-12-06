@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { primaryBtn, putAsideBtn, smallBtn, headingCard } from '../ui/kit'
+import { primaryBtn, putAsideBtn, smallBtn, doThisSmallBtn, headingCard } from '../ui/kit'
 import Icon from '../ui/Icon'
 import type { FlickrPhoto, PhotoSize, PhotoInfo, DownloadSize, CameraExif } from '../../shared/types'
 import { descriptionToPlainText } from '../../shared/description'
@@ -11,6 +11,10 @@ import { useTagPeek } from './useTagPeek'
 import { joinViewers, type ViewerSeat } from '../ui/viewerStack'
 import { hasKeptSymbol, listNames } from '../../shared/tags'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
+import EditTextCard from './EditTextCard'
+import TextUndoLine from './TextUndoLine'
+import { markOf, textNews, useTextNews } from '../ui/textBus'
+import { changedWhen } from '../../shared/textEdit'
 
 const PANEL_WIDTH_KEY = 'flickrfetch:detail-panel-width'
 const PANEL_MIN = 240
@@ -211,6 +215,25 @@ export default function PhotoDetail({
   const dragStartWidth = useRef<number>(PANEL_DEFAULT)
   const shownId = useRef(photo.id)   // the photo on screen now: a download that finishes for a photo you have moved off must not mark this one
   shownId.current = photo.id
+  // Title and description (#337): the title as Flickr has it once the photo's details are read, and the card that edits both, for your own photos
+  const title = info && info.id === photo.id ? info.title || 'Untitled' : photo.title
+  const [editText, setEditText] = useState<'title' | 'description' | null>(null)   // the field the card opens on
+  const [changedAt, setChangedAt] = useState<{ id: string; at: number } | null>(null)   // when this photo was last changed here and can still be undone
+  const readLastEdit = useCallback((id: string): void => {
+    void window.flickrAPI.getLastTextEdit(id).then(last => {
+      if (shownId.current !== id) return
+      setChangedAt(last ? { id, at: last.at } : null)
+      const mark = markOf(id)
+      if (last && (!mark || (mark.editId === null && !mark.note))) textNews({ photoId: id, mark: { editId: last.editId, sure: last.sure, note: '' } })
+    }).catch(() => undefined)
+  }, [])
+  useEffect(() => { setEditText(null); setChangedAt(null); if (!discoverMode) readLastEdit(photo.id) }, [photo.id, discoverMode])
+  useTextNews(n => {
+    if (n.photoId !== shownId.current) return
+    const text = n.text
+    if (text) setInfo(i => (i && i.id === n.photoId ? { ...i, title: text.title, description: text.description } : i))
+    if (n.mark) readLastEdit(n.photoId)   // after an Undo, an earlier change to this photo is the one that can be undone next
+  })
 
   const handleDragStart = useCallback((e: React.MouseEvent) => {
     e.preventDefault()
@@ -335,8 +358,8 @@ export default function PhotoDetail({
     const forId = photo.id
     try {
       const { filePath } = discoverMode
-        ? await window.flickrAPI.discoverDownloadPhoto(photo.id, photo.title, downloadSize, photo.thumbnailUrl, photo.lastUpdate ?? 0, sourceName)
-        : await window.flickrAPI.downloadPhoto(photo.id, photo.title, downloadSize, trackDownload, photo.thumbnailUrl, photo.lastUpdate ?? 0)
+        ? await window.flickrAPI.discoverDownloadPhoto(photo.id, title, downloadSize, photo.thumbnailUrl, photo.lastUpdate ?? 0, sourceName)
+        : await window.flickrAPI.downloadPhoto(photo.id, title, downloadSize, trackDownload, photo.thumbnailUrl, photo.lastUpdate ?? 0)
       if (forId !== shownId.current) return
       if (filePath) {
         setSavedPath(filePath)
@@ -376,7 +399,7 @@ export default function PhotoDetail({
 
   const buildMetadataText = (): string => {
     if (!info) return ''
-    const lines: string[] = [`Title: ${photo.title || 'Untitled'}`]
+    const lines: string[] = [`Title: ${title || 'Untitled'}`]
     const desc = descriptionToPlainText(info.description)
     if (desc) {
       if (desc.includes('\n')) lines.push(`Description:\n${desc}\n`)
@@ -456,7 +479,7 @@ export default function PhotoDetail({
           />
         ) : (
           <>
-            <img key={photo.id} src={previewUrl} alt={photo.title} style={styles.photo} />
+            <img key={photo.id} src={previewUrl} alt={title} style={styles.photo} />
             {photo.media === 'video' && (
               <div
                 style={{ ...styles.videoPlayOverlay, cursor: videoResolving ? 'wait' : 'pointer', pointerEvents: 'auto' }}
@@ -507,9 +530,11 @@ export default function PhotoDetail({
       <div style={{ ...styles.infoPanel, width: `${panelWidth}px` }}>
         <div ref={scrollAreaRef} style={styles.scrollArea} onScroll={checkScrollFade}>
           <div style={styles.titleRow}>
-            <h2 style={{ ...styles.photoTitle, flex: 1 }}>{photo.title || 'Untitled'}</h2>
-            <CopyButton text={photo.title || ''} />
+            <h2 style={{ ...styles.photoTitle, flex: 1 }}>{title || 'Untitled'}</h2>
+            <CopyButton text={title || ''} />
+            {!discoverMode && <button style={doThisSmallBtn} title="Edit this photo's title and description on Flickr" onClick={() => setEditText('title')}>Edit</button>}
           </div>
+          {!discoverMode && <div style={{ marginBottom: 8 }}><TextUndoLine photoId={photo.id} label={changedAt?.id === photo.id ? `Changed in FlickrFetch ${changedWhen(changedAt.at)}` : 'Saved to Flickr'} /></div>}
 
           <div style={styles.metaRow}>
             <span style={{ ...styles.badge, backgroundColor: privacyBadge.bg, color: privacyBadge.color }}>
@@ -521,7 +546,7 @@ export default function PhotoDetail({
             <button style={styles.actionBtn} title="Open this photo's page on Flickr" onClick={() => window.flickrAPI.openExternal(photoUrl)}>Open on Flickr <Icon name="external" /></button>
             {info && (
               <CopyMenu items={[
-                ...(canCopyAttribution(info.license) ? [{ key: 'attribution', label: 'Attribution', title: 'Copy a credit line for this Creative Commons photo', getText: () => buildAttribution(info.license, photo.title, info.ownerName, photoUrl) }] : []),
+                ...(canCopyAttribution(info.license) ? [{ key: 'attribution', label: 'Attribution', title: 'Copy a credit line for this Creative Commons photo', getText: () => buildAttribution(info.license, title, info.ownerName, photoUrl) }] : []),
                 { key: 'metadata', label: 'All metadata', title: 'Copy every field shown here as plain text', getText: buildMetadataText }
               ]} />
             )}
@@ -584,6 +609,7 @@ export default function PhotoDetail({
               <div style={{ display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
                 <p style={{ ...styles.fieldLabel, margin: 0, flex: 1 }}>Description</p>
                 {info.description && <CopyButton text={descriptionToPlainText(info.description)} />}
+                {!discoverMode && <button style={{ ...doThisSmallBtn, marginLeft: 8 }} aria-label="Edit description" title="Edit this photo's description and title on Flickr" onClick={() => setEditText('description')}>Edit</button>}
               </div>
               {info.description
                 ? <DescriptionView html={info.description} style={{ ...styles.fieldValue, margin: 0 }} />
@@ -751,6 +777,7 @@ export default function PhotoDetail({
         </div>
       </div>
       {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} onClose={closeEditCard} />}
+      {editText && <EditTextCard target={{ photoId: photo.id, title, thumbUrl: photo.thumbnailUrl, dateTaken: photo.dateTaken }} focus={editText} offerTitle={editText === 'title'} onClose={() => setEditText(null)} />}
     </div>
   )
 }

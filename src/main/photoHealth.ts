@@ -353,9 +353,11 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
       const hint = hintFor(db, q.condition, r.photo_id, r.date_taken, r.latitude !== null && r.longitude !== null ? { lat: r.latitude, lon: r.longitude } : null)
       const garbled = q.condition === 'titleGarbled' ? titleProblem(r.title) : null
       const spelling = q.condition === 'titleSpelling' ? spellingFix(db, r.title) : null
-      const shared = spelling?.words.filter(w => w.photos > 1).map(w => ` · ${w.word} is in ${w.photos.toLocaleString('en-US')} photo titles`).join('') ?? ''
-      const shouldRead = spelling ? `Should read: ${spelling.shouldRead}${shared}` : garbled?.shouldRead ? `Should read: ${garbled.shouldRead}` : undefined
+      const fixed = spelling?.shouldRead ?? garbled?.shouldRead
+      const why = spelling?.why
+      const shouldRead = fixed ? `Should read: ${fixed}${why ? ` · ${why}` : ''}` : undefined
       return {
+      ...(fixed ? { shouldRead: fixed } : {}), ...(why ? { why } : {}),
       hint: shouldRead ?? hint?.text, hintMapUrl: hint?.mapUrl, hintGeo: hint?.geo ?? ownPlace(q.condition, r.latitude, r.longitude),
       photoId: r.photo_id,
       title: r.title,

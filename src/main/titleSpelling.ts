@@ -1,17 +1,19 @@
 import type Database from 'better-sqlite3'
 import { clearFineReason } from './fineReasons'
 import { askSpellChecker } from './spellChecker'
-import { respelled, suspectWords, titleWords, wordKey, type Suspect } from '../shared/titleSpelling'
+import { respelled, startPlace, suspectPlaces, suspectWords, titleWords, wordKey, withPlace, type PlaceSuspect, type Suspect } from '../shared/titleSpelling'
 
-// Health Check > Photos > Misspelled title (#347): the suspected words of your titles, less those the Mac's spell checker knows. The verdicts are kept,
-// so the checker is only asked about words it has not seen. A spelling you accept ("This spelling is fine") is accepted in every title that has it.
+// Health Check > Photos > Misspelled title (#347): the suspected words of your titles, less those the Mac's spell checker knows, and the places at
+// the start of a title that look like a typo of one used much more (#369; the spell checker has no say there). The verdicts are kept, so the checker is
+// only asked about words it has not seen. A spelling you accept ("This spelling is fine") is accepted in every title that has it.
 // Nothing here changes Flickr.
 
-interface Flagged extends Suspect { photos: number }
+interface Flagged extends Suspect { photos: number; used: number }   // photos: titles with the flagged spelling. used: titles with the suggested one
 
 interface State {
   stamp: string
   suspects: Suspect[]
+  places: Map<string, PlaceSuspect>   // by key: the places that look like typos
   flagged: Map<string, Flagged>   // by key: suspected, and unknown to the spell checker
   titles: Set<string>             // every title holding a flagged word
   pending: string[]               // suspected words the checker has not been asked about
@@ -40,13 +42,22 @@ function settle(db: Database.Database, s: State, counts: { title: string; n: num
   for (const w of s.suspects) {
     const v = verdict.get(w.word) as { known: number } | undefined
     if (!v) s.pending.push(w.word)
-    else if (!v.known) s.flagged.set(w.key, { ...w, photos: 0 })
+    else if (!v.known) s.flagged.set(w.key, { ...w, photos: 0, used: 0 })
   }
-  if (s.flagged.size === 0) return
+  if (s.flagged.size === 0 && s.places.size === 0) return
   for (const { title, n } of counts) {
     const keys = new Set(titleWords(title).map(wordKey))
     for (const key of keys) { const f = s.flagged.get(key); if (f) { f.photos += n; s.titles.add(title) } }
+    for (const f of s.flagged.values()) if (keys.has(wordKey(f.suggestion))) f.used += n
+    if (placeIn(s, title)) s.titles.add(title)
   }
+}
+
+const placeIn = (s: State, title: string): PlaceSuspect | undefined => { const at = startPlace(title); return at ? s.places.get(at.key) : undefined }
+/** Everything flagged in one title, as the names "This spelling is fine" keeps: a word by itself, a place with "place:" in front. */
+function flaggedIn(s: State, title: string): string[] {
+  const place = placeIn(s, title)
+  return [...titleWords(title).map(wordKey).filter(k => s.flagged.has(k)), ...(place ? [`place:${place.key}`] : [])]
 }
 
 const titleCounts = (db: Database.Database): { title: string; n: number }[] => db.prepare("SELECT title, COUNT(*) AS n FROM photo_meta WHERE title <> '' GROUP BY title").all() as { title: string; n: number }[]
@@ -57,7 +68,7 @@ export function spellingNow(db: Database.Database): State {
   const stamp = stampOf(db)
   if (state && state.stamp === stamp) return state
   const counts = titleCounts(db)
-  state = { stamp, suspects: suspectWords(counts.map(c => c.title)), flagged: new Map(), titles: new Set(), pending: [] }
+  state = { stamp, suspects: suspectWords(counts.map(c => c.title)), places: new Map(suspectPlaces(counts).map(p => [p.key, p])), flagged: new Map(), titles: new Set(), pending: [] }
   settle(db, state, counts)
   syncAccepted(db, state)
   return state
@@ -90,14 +101,26 @@ export async function askAboutTitles(db: Database.Database): Promise<void> {
   await asking
 }
 
-export interface TitleSpellingFix { words: Flagged[]; shouldRead: string }
+export interface TitleSpellingFix { words: Flagged[]; place?: PlaceSuspect; shouldRead: string; why: string }
+
+const count = (n: number): string => n.toLocaleString('en-US')
+/** The evidence for a suggestion, in a sentence: what you write far more often. */
+function whyOf(words: Flagged[], place: PlaceSuspect | undefined): string {
+  const said = [...(place ? [`${count(place.used)} of your titles start “${place.suggestion}”`] : []), ...words.map(w => `“${w.suggestion}” is in ${count(w.used)} of your titles`)]
+  return said.length ? `Why: ${said.join('; ')}.` : ''
+}
 
 /** What looks misspelled in one title, and how the title would then read. */
 export function spellingFix(db: Database.Database, title: string): TitleSpellingFix | null {
   const s = spellingNow(db)
   if (!s.titles.has(title)) return null
-  const words = [...new Set(titleWords(title).map(wordKey))].map(k => s.flagged.get(k)).filter((f): f is Flagged => !!f)
-  return words.length ? { words, shouldRead: respelled(title, new Map(words.map(w => [w.key, w.suggestion]))) } : null
+  const place = placeIn(s, title)
+  const corrected = place ? withPlace(title, place.suggestion) : title
+  // A word the new place already puts right is not said twice
+  const left = new Set(titleWords(corrected).map(wordKey))
+  const words = [...new Set(titleWords(title).map(wordKey))].filter(k => !place || left.has(k)).map(k => s.flagged.get(k)).filter((f): f is Flagged => !!f)
+  if (!words.length && !place) return null
+  return { words, ...(place ? { place } : {}), shouldRead: respelled(corrected, new Map(words.map(w => [w.key, w.suggestion]))), why: whyOf(words, place) }
 }
 
 const acceptedWords = (db: Database.Database): Set<string> => new Set((db.prepare('SELECT word FROM title_spelling_ok').all() as { word: string }[]).map(r => r.word))
@@ -117,7 +140,7 @@ function syncAccepted(db: Database.Database, s: State): string[] {
   db.transaction(() => {
     for (const { id, title } of rows) {
       if (!s.titles.has(title)) continue
-      const keys = titleWords(title).map(wordKey).filter(k => s.flagged.has(k))
+      const keys = flaggedIn(s, title)
       const fine = keys.length > 0 && keys.every(k => accepted.has(k))
       if (fine && !fineNow.has(id)) mark.run(id, Date.now())
       else if (!fine && fineNow.has(id)) { unmark.run(id); lost.push(id) }
@@ -130,11 +153,10 @@ function syncAccepted(db: Database.Database, s: State): string[] {
 export function acceptSpelling(db: Database.Database, photoId: string, accept: boolean): void {
   const s = spellingNow(db)
   const title = (db.prepare('SELECT title FROM photo_meta WHERE photo_id = ?').get(photoId) as { title: string } | undefined)?.title ?? ''
-  const fix = spellingFix(db, title)
-  if (!fix) return
+  if (!spellingFix(db, title)) return
   const add = db.prepare('INSERT OR REPLACE INTO title_spelling_ok (word, at) VALUES (?, ?)')
   const drop = db.prepare('DELETE FROM title_spelling_ok WHERE word = ?')
-  db.transaction(() => { for (const w of fix.words) if (accept) add.run(w.key, Date.now()); else drop.run(w.key) })()
+  db.transaction(() => { for (const key of flaggedIn(s, title)) if (accept) add.run(key, Date.now()); else drop.run(key) })()
   const lost = syncAccepted(db, s)
   // Taking a spelling back also takes back the reason you gave, whichever photo you gave it on
   if (!accept) for (const id of lost) clearFineReason('photos:titleSpelling', id)

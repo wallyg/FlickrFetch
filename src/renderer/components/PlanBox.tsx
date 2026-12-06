@@ -2,6 +2,9 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import Icon from '../ui/Icon'
 import BatchEditButton from './BatchEditButton'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
+import EditTextCard, { type EditTextStart } from './EditTextCard'
+import { useTextNews } from '../ui/textBus'
+import { textFieldOf } from '../../shared/textEdit'
 import TagMenu from './TagMenu'
 import { NotFlaggedPill } from './NotFlagged'
 import PhotoPeek from './PhotoPeek'
@@ -11,11 +14,11 @@ import { ruleById } from '../../shared/cleanupRules'
 import { planChanged, usePlanChanged } from '../ui/planBus'
 import { editStart, counted, typedPhotos } from '../ui/tagFinding'
 import { quietBtn, primaryBtn, selectedOn, linkBtn, headingCard } from '../ui/kit'
-import type { AlbumFitPhoto, AuditOdd, AuditPlanRow, HealthPlan, HealthPlanGroup, PlanReport, TagMode } from '../../shared/types'
+import type { AlbumFitPhoto, AuditOdd, AuditPlanRow, HealthPlan, HealthPlanGroup, HealthPlanItem, PlanReport, TagMode } from '../../shared/types'
 
 // The Plan button in the Health Check toolbar and the box under it: everything you have parked to fix, from the photo, album and tag lists.
-// Photos and albums are grouped by check (#343); each tag fix is its own line, since each is a different change. Edit tag… is the only thing
-// here that can change Flickr, and it shows what will change first.
+// Photos and albums are grouped by check (#343); each tag fix is its own line, since each is a different change. Edit tag… and, on title and
+// description lines, Edit (#337) are what can change Flickr from here, and each shows what will change first.
 
 interface Props {
   active: boolean       // the button shows on the Photos, Albums and Tags reports
@@ -34,6 +37,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [asking, setAsking] = useState('')                          // the group waiting for a second press before it is removed
   const [editCard, setEditCard] = useState<EditTagStart | null>(null)
+  const [textCard, setTextCard] = useState<EditTextStart | null>(null)   // one photo's title and description (#337)
   const [typedView, setTypedView] = useState<{ photos: AlbumFitPhoto[]; name: string } | null>(null)
   const [copied, setCopied] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
@@ -52,6 +56,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
 
   useEffect(() => { if (active) void load(); else { setOpen(false); setAsking('') } }, [active, refreshKey, load])
   usePlanChanged(['tags', 'photos', 'albums'], () => { void load() })
+  useTextNews(n => { if (active && open && n.text) void load() })   // a new title shows on its line at once, while the box is open (the list's own change message covers the rest)
   // Odd spellings counted while the box is open change its lines
   useEffect(() => window.flickrAPI.onOddCountProgress(s => { if (!s.running) void load() }), [load])
 
@@ -92,6 +97,14 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
   const toggle = (key: string): void => setExpanded(prev => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
 
   const total = tags.length + health.total
+  const textStart = (g: HealthPlanGroup, item: HealthPlanItem): EditTextStart => {
+    const field = textFieldOf(g.condition) ?? 'title'
+    return { target: { photoId: item.id, title: item.title, thumbUrl: item.thumbUrl }, focus: field, offerTitle: field === 'title' }
+  }
+  // What this plan can fix without leaving FlickrFetch, said once at the top
+  const texts = health.groups.some(g => g.report === 'photos' && textFieldOf(g.condition))
+  const here = tags.length && texts ? 'tags can also be fixed here, with Edit tag…, and titles and descriptions with Edit'
+    : tags.length ? 'tags can also be fixed here, with Edit tag…' : texts ? 'titles and descriptions can also be fixed here, with Edit' : ''
 
   const removeButtons = (g: HealthPlanGroup, key: string): React.JSX.Element => (
     <span style={styles.right}>
@@ -126,6 +139,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
                 <span style={styles.kidText} title={item.title}>{cutLong(item.title)}</span>
                 {item.unflagged && <NotFlaggedPill />}
                 {g.condition === 'missing' && <BatchEditButton inline key={item.id} style={styles.fixBtn} label="Open the photos in Flickr's organizer" getIds={() => window.flickrAPI.getAlbumFitPhotoIds(item.id)} />}
+                {g.report === 'photos' && textFieldOf(g.condition) && <button style={styles.link} aria-label={`Edit ${item.title}`} onClick={() => { setOpen(false); setTextCard(textStart(g, item)) }}>Edit</button>}
                 <button style={styles.link} onClick={() => window.flickrAPI.openExternal(item.flickrUrl)}>Open on Flickr <Icon name="external" /></button>
                 <button style={styles.link} aria-label={`Remove ${item.title} from plan`} onClick={() => void removeItem(g, item.id)}>Remove</button>
               </div>
@@ -150,7 +164,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
         : total === 0 ? <div style={styles.muted}>Your plan is empty. Press Add to plan on a row to start it.</div> : (
           <>
             <div style={{ ...styles.muted, marginBottom: 6 }}>
-              Fix these on Flickr{tags.length ? ' (tags can also be fixed here, with Edit tag…)' : ''}. After an Update, the ones you have done drop off this list by themselves.
+              Fix these on Flickr{here ? ` (${here})` : ''}. After an Update, the ones you have done drop off this list by themselves.
             </div>
             {section('photos', 'Photos')}
             {section('albums', 'Albums')}
@@ -186,6 +200,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
 
   return (
     <>
+      {textCard && <EditTextCard {...textCard} onClose={() => { setTextCard(null); void changed() }} />}
       {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} typed={editCard.typed} onClose={() => setEditCard(null)} />}
       {typedView && <PhotoPeek photos={typedView.photos} start={0} sourceName={typedView.name} onClose={() => setTypedView(null)} />}
       {active && (

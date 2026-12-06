@@ -19,15 +19,17 @@ export function useEscapeToClose(onClose: () => void, active = true, onDepth?: (
     if (!active) return
     const id = pushDialog()
     onDepth?.(depthOf(id))
-    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape' && isTopDialog(id)) { e.stopPropagation(); ref.current() } }
+    // preventDefault marks the key as taken: a photo viewer behind this dialog may hear the same press after the dialog has gone (#399)
+    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape' && isTopDialog(id)) { e.preventDefault(); e.stopPropagation(); ref.current() } }
     document.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('keydown', onKey); popDialog(id) }
   }, [active])
 }
 
-export default function Dialog({ label, onClose, size = 'medium', width, cardStyle, children }: {
+export default function Dialog({ label, onClose, onBackdrop, size = 'medium', width, cardStyle, children }: {
   label: string                    // what a screen reader calls it
   onClose: () => void
+  onBackdrop?: () => void          // a click outside the card; closes it unless this says otherwise (a card holding typed text asks first)
   size?: DialogSize
   width?: number | string          // instead of a size
   cardStyle?: React.CSSProperties  // what this dialog needs beyond the shell (padding, a fixed height, its own scrolling)
@@ -57,7 +59,7 @@ export default function Dialog({ label, onClose, size = 'medium', width, cardSty
   }
 
   return (
-    <div style={{ ...overlay, zIndex: `calc(var(--ff-z-dialog) + ${depth})` }} onMouseDown={e => { downOnBackdrop.current = e.target === e.currentTarget }} onClick={e => { if (downOnBackdrop.current && e.target === e.currentTarget) onClose() }} onKeyDown={onKeyDown}>
+    <div style={{ ...overlay, zIndex: `calc(var(--ff-z-dialog) + ${depth})` }} onMouseDown={e => { downOnBackdrop.current = e.target === e.currentTarget }} onClick={e => { if (downOnBackdrop.current && e.target === e.currentTarget) (onBackdrop ?? onClose)() }} onKeyDown={onKeyDown}>
       <div ref={card} data-dialog role="dialog" aria-modal="true" aria-label={label} id={labelId} tabIndex={-1}
         style={{ ...cardBase, width: width ?? WIDTH[size], ...cardStyle }}>
         {children}

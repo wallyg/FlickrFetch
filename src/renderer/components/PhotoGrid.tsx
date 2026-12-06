@@ -1,3 +1,4 @@
+import { retitled, useTextNews } from '../ui/textBus'
 import { ALL_TIME } from '../../shared/dashboardInsights'
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import Icon from '../ui/Icon'
@@ -41,6 +42,7 @@ interface PhotoGridProps {
 
 export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onSortChange, onFilteredPhotosChange, onFiltersActiveChange, tagSearchRequest, onBackToTags, backToTagsLabel, handledTagRequest, dateSearchRequest, handledDateRequest, onBackToDates , active = true}: PhotoGridProps): React.JSX.Element {
   const [photos, setPhotos] = useState<FlickrPhoto[]>([])
+  useTextNews(n => setPhotos(prev => retitled(prev, n)))   // a title changed here shows at once (#337)
   const [page, setPage] = useState(1)
   const [pages, setPages] = useState(1)
   const [total, setTotal] = useState(0)

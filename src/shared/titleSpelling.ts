@@ -101,3 +101,101 @@ const inCaseOf = (original: string, suggestion: string): string => {
 export function respelled(title: string, suggestions: Map<string, string>): string {
   return title.replace(WORD, w => { const s = suggestions.get(wordKey(w)); return s ? inCaseOf(w, s) : w })
 }
+
+// ── The place at the start of a title (#369) ─────────────────────────────────
+// Many titles begin with a place and a colon ("Paris - Louvre: stairs"). A place used on a few photos that is a letter or two off one used on many
+// is suspected, whether or not a dictionary knows the words: this catches typos that make a real word (Back Boy), ones repeated across a batch, a
+// stray letter stuck to a short word, and two-letter slips. Places that differ only in spacing or punctuation are not typos and are left out.
+
+export const PLACE_COMMON = 30      // a place others can be a typo of is on at least this many photos
+export const PLACE_RARE = 8         // a typo is on at most this many: one title copied across a batch counts
+export const PLACE_TWO_LETTERS = 12 // two letters off counts only in a place at least this long: short places that differ by two are usually other places
+
+export interface PlaceSuspect {
+  key: string          // the place, without capitals or accents
+  place: string        // as it is usually typed
+  suggestion: string   // the place it looks like, as it is usually typed
+  used: number         // photos whose title starts with the suggested place
+}
+
+const PLACE = /^(\s*)([^:：|]+?)\s*[:：|]/
+const placeKey = (place: string): string => wordKey(place.replace(/️/g, '').replace(/\s+/g, ' ').trim())
+/** The place a title starts with, as typed (spaces collapsed), and its key; null when the title names none. */
+export function startPlace(title: string): { place: string; key: string } | null {
+  const m = titleProblem(title) ? null : PLACE.exec(title)
+  if (!m) return null
+  const place = m[2].replace(/\s+/g, ' ').trim()
+  return place ? { place, key: placeKey(m[2]) } : null
+}
+
+/** The title with its place put as suggested; everything from the colon on stays as typed. */
+export function withPlace(title: string, suggestion: string): string {
+  const m = PLACE.exec(title)
+  return m ? m[1] + suggestion + title.slice(m[1].length + m[2].length) : title
+}
+
+/** How many letters apart two places are (changed, added, dropped, or neighbors swapped), up to 2; 3 means further. */
+export function lettersApart(a: string, b: string): number {
+  if (Math.abs(a.length - b.length) > 2) return 3
+  let before: number[] = [], last: number[] = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i]
+    for (let j = 1; j <= b.length; j++) {
+      let d = Math.min(last[j] + 1, row[j - 1] + 1, last[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, before[j - 2] + 1)
+      row.push(d)
+    }
+    if (Math.min(...row) > 2) return 3
+    before = last; last = row
+  }
+  return Math.min(last[b.length], 3)
+}
+
+const lettersOnly = (s: string): string => s.replace(/[^\p{L}\p{N}]/gu, '')
+const wordsIn = (s: string): string[] => s.match(/[\p{L}\p{M}\p{N}'’]+/gu) ?? []
+const DIRECTIONS = new Set(['east', 'west', 'north', 'south', 'upper', 'lower'])
+const SHORT_CODE = /^\p{Lu}{2,4}$/u
+
+/** True when two places a letter or two apart are better read as two places than as one with a typo. */
+function otherPlace(rare: string, common: string): boolean {
+  const a = placeKey(rare), b = placeKey(common)
+  if (lettersOnly(a) === lettersOnly(b)) return true                                   // only spacing or punctuation
+  if (a.replace(/\p{N}+/gu, '') === b.replace(/\p{N}+/gu, '')) return true              // only a number
+  const x = wordsIn(rare), y = wordsIn(common)
+  if (x.length !== y.length) return false
+  return x.some((w, i) => {
+    const v = y[i], p = wordKey(w), q = wordKey(v)
+    if (p === q) return false
+    if (SHORT_CODE.test(w) || SHORT_CODE.test(v)) return true                           // NY and NYC, one museum's initials and another's
+    if (DIRECTIONS.has(p) && DIRECTIONS.has(q)) return true
+    return p.length === q.length && p.length <= 5 && p[0] !== q[0] && p.slice(1) === q.slice(1)   // NoHo and SoHo
+  })
+}
+
+/** The places that look like typos of one used much more, from every title and how many photos carry it. */
+export function suspectPlaces(titles: Iterable<{ title: string; n: number }>): PlaceSuspect[] {
+  const used = new Map<string, number>()
+  const typed = new Map<string, Map<string, number>>()
+  for (const { title, n } of titles) {
+    const at = startPlace(title)
+    if (!at) continue
+    used.set(at.key, (used.get(at.key) ?? 0) + n)
+    const forms = typed.get(at.key) ?? new Map<string, number>()
+    forms.set(at.place, (forms.get(at.place) ?? 0) + n)
+    typed.set(at.key, forms)
+  }
+  const usual = (key: string): string => [...typed.get(key)!].sort((a, b) => b[1] - a[1])[0][0]
+  const common = [...used].filter(([, n]) => n >= PLACE_COMMON).map(([key]) => key)
+  const out: PlaceSuspect[] = []
+  for (const [key, n] of used) {
+    if (n > PLACE_RARE || key.length < SHORTEST_TYPO) continue
+    let best: { key: string; apart: number } | null = null
+    for (const other of common) {
+      const apart = lettersApart(key, other)
+      if (apart < 1 || apart > 2 || (apart === 2 && key.length < PLACE_TWO_LETTERS) || otherPlace(usual(key), usual(other))) continue
+      if (!best || apart < best.apart || (apart === best.apart && used.get(other)! > used.get(best.key)!)) best = { key: other, apart }
+    }
+    if (best) out.push({ key, place: usual(key), suggestion: usual(best.key), used: used.get(best.key)! })
+  }
+  return out
+}

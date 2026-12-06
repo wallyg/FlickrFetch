@@ -17,6 +17,10 @@ export function depthOf(id: number): number { return depths.get(id) ?? 0 }
 /** Only the dialog on top answers Esc, so a note opened over About closes first and About stays. */
 export function isTopDialog(id: number): boolean { return stack[stack.length - 1] === id }
 
+/** The number of the latest dialog to have opened, and whether one opened since then is still open: how a photo viewer knows a dialog is over it (#399). */
+export const latestDialog = (): number => next - 1
+export const dialogOpenedAfter = (mark: number): boolean => stack.some(id => id > mark)
+
 /** Where Tab (or Shift+Tab) lands among `count` focusable things inside a dialog, going round at the ends. -1 when there is nothing to focus. */
 export function nextFocusIndex(current: number, count: number, backwards: boolean): number {
   if (count <= 0) return -1

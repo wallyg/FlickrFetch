@@ -49,8 +49,8 @@ test('a spaced run-on you already planned or marked fine stays listed', () => {
 })
 
 test('a mostly capitalized long name comes last among sentence tags, a pasted sentence does not', () => {
-  const name = 'National Museum of the American Indian George Gustav Heye Center New York'
-  const sentence = 'the park served as a zone for prostitution and drug trafficking for many long years'
+  const name = 'National Museum of the American Indian George Gustav Heye Center Lower Manhattan New York'
+  const sentence = 'the park served as a zone for prostitution and drug trafficking for a great many long years'
   assert.equal(looksLikeName(name), true); assert.equal(looksLikeName(sentence), false)
   const found = detectFindings([tag(name, 3), tag(sentence, 1)]).filter(f => f.category === 'sentence')
   assert.deepEqual(found.map(f => f.confidence), ['medium', 'low'])

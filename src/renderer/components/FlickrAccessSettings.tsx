@@ -74,7 +74,7 @@ export default function FlickrAccessSettings(): React.JSX.Element | null {
       {(editing.available || editing.hasWriteSignIn) && <div ref={editPanelRef} style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
       <div style={styles.row}>
         <span style={styles.label}>Editing</span>
-        <b style={styles.value}>{editing.on ? 'On: FlickrFetch can change your tags' : 'Off'}</b>
+        <b style={styles.value}>{editing.on ? 'On: FlickrFetch can change your tags, titles and descriptions' : 'Off'}</b>
         {panel === 'none' && (canTurnOff
           ? <button style={smallBtn} disabled={busy} onClick={turnOff}>Turn off editing</button>
           : <button style={doThisSmallBtn} onClick={() => open('turnOn')}>{keyStatus.own ? 'Turn on editing' : 'Set up editing…'}</button>)}
@@ -86,9 +86,9 @@ export default function FlickrAccessSettings(): React.JSX.Element | null {
         </div>
       )}
       {panel === 'none' && editing.available && !canTurnOff && !keyStatus.own && (
-        <div style={styles.help}>To edit tags, set up editing. It takes about two minutes.</div>
+        <div style={styles.help}>To edit tags, titles or descriptions, set up editing. It takes about two minutes.</div>
       )}
-      {turnedOn && editing.on && <div style={styles.help} role="status">Editing is on. Use <b>Edit tag…</b> on any tag.</div>}
+      {turnedOn && editing.on && <div style={styles.help} role="status">Editing is on. Use <b>Edit tag…</b> on any tag. For a title or description, press <b>Edit</b> beside a photo's title.</div>}
       {panel === 'none' && editing.on && (
         <div style={styles.help}>Good to know: Flickr marks every edited photo as updated today, so smart download offers to download those photos again.</div>
       )}

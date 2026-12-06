@@ -2,17 +2,21 @@
 // only the one on top may answer: otherwise the arrows move both and Escape closes both. A viewer left open on a tab you have moved away from is
 // still there but out of sight, and answers nothing (#331: Escape on another tab used to close it and jump back to the Photostream).
 
+import { dialogOpenedAfter, latestDialog } from './dialogStack'
+
 interface Seat { shown: () => boolean }
 const open: Seat[] = []
 
 export interface ViewerSeat { isTop: () => boolean; leave: () => void }
 
-/** A viewer takes the top seat when it opens, and gives it up when it closes. shown says whether it is on screen right now. */
+/** A viewer takes the top seat when it opens, and gives it up when it closes. shown says whether it is on screen right now. isTop is false while a dialog
+ *  opened over the viewer is still open, so the keys act on the dialog and never on the viewer behind it (#399). */
 export function joinViewers(shown: () => boolean = () => true): ViewerSeat {
   const me: Seat = { shown }
   open.push(me)
+  const since = latestDialog()
   return {
-    isTop: () => [...open].reverse().find(s => s.shown()) === me,
+    isTop: () => !dialogOpenedAfter(since) && [...open].reverse().find(s => s.shown()) === me,
     leave: () => { const at = open.indexOf(me); if (at >= 0) open.splice(at, 1) }
   }
 }

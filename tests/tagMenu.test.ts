@@ -6,6 +6,7 @@ import { tagMenuLines } from '../src/shared/tagMenu'
 import { fixTags, previewReplace } from '../src/shared/tagEdit'
 import { editNames } from '../src/shared/tags'
 import { joinViewers } from '../src/renderer/ui/viewerStack'
+import { popDialog, pushDialog } from '../src/renderer/ui/dialogStack'
 import { planLine, cutLong, PLAN_TAG_MAX } from '../src/shared/planLine'
 
 // One menu on every tag (#310) and the plan row (#321)
@@ -228,6 +229,21 @@ test('only the top photo viewer answers the keyboard', () => {
   under.leave()
   const detail = src('src/renderer/components/PhotoDetail.tsx')
   assert.match(detail, /if \(e\.defaultPrevented \|\| \(seat\.current && !seat\.current\.isTop\(\)\)\) return/)
+})
+
+test('a viewer answers nothing while a dialog opened over it is still open (#399)', () => {
+  const behindAll = pushDialog()      // a panel already open when the viewer opens does not silence it
+  const viewer = joinViewers()
+  assert.ok(viewer.isTop())
+  const card = pushDialog(), question = pushDialog()
+  assert.equal(viewer.isTop(), false)
+  popDialog(question)
+  assert.equal(viewer.isTop(), false)
+  popDialog(card)
+  assert.ok(viewer.isTop())
+  viewer.leave(); popDialog(behindAll)
+  // Escape is marked as taken by the dialog, so a viewer that hears it after the dialog has gone leaves it alone
+  assert.match(src('src/renderer/ui/Dialog.tsx'), /isTopDialog\(id\)\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); ref\.current\(\) \}/)
 })
 
 test('a viewer out of sight on another tab answers nothing, and does not block the one on screen', () => {

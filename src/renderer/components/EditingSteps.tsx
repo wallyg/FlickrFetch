@@ -2,14 +2,14 @@ import React, { useEffect, useRef } from 'react'
 import Icon from '../ui/Icon'
 import { fieldBox, smallBtn, doThisSmallBtn } from '../ui/kit'
 
-// The two things a person does to turn editing on (#95, #318): get a key of their own, then allow FlickrFetch to change their tags. Settings > Flickr
+// The two things a person does to turn editing on (#95, #318): get a key of their own, then allow FlickrFetch to make changes (tags, titles and descriptions). Settings > Flickr
 // access and the Edit tag card both use these, so the words are the same in both places. Plain words: the only Flickr terms used are Key and Secret,
 // because those are the labels on what the person copies.
 
 const GET_A_KEY = 'https://www.flickr.com/services/apps/create/apply/'
 
 export const KEY_STEP_TITLE = 'Get your own Flickr key'
-export const ALLOW_STEP_TITLE = 'Allow FlickrFetch to change your tags'
+export const ALLOW_STEP_TITLE = 'Allow FlickrFetch to make changes'
 export const KEY_SAVED = 'Your key is saved.'
 
 export function OwnKeyForm({ idPrefix, keyValue, secretValue, onKey, onSecret, busy, onSave, onCancel }: {
@@ -25,10 +25,10 @@ export function OwnKeyForm({ idPrefix, keyValue, secretValue, onKey, onSecret, b
   const ready = keyValue.trim().length > 0 && secretValue.trim().length > 0
   return (
     <div style={styles.form}>
-      <div style={styles.help}>FlickrFetch needs a key of your own to change tags, so your edits have their own Flickr limit. It's free and takes about two minutes.</div>
+      <div style={styles.help}>FlickrFetch needs a key of your own to make changes, so your edits have their own Flickr limit. It's free and takes about two minutes.</div>
       <ol style={styles.list}>
         <li>Press <button style={smallBtn} onClick={() => void window.flickrAPI.openExternal(GET_A_KEY)}>Get a key from Flickr <Icon name="external" /></button></li>
-        <li>Ask for a non-commercial key. Any name and description will do, such as “My tag editing.”</li>
+        <li>Ask for a non-commercial key. Any name and description will do, such as “My photo editing.”</li>
         <li>Flickr shows you a <b>Key</b> and a <b>Secret</b>. Copy each into its box below.</li>
       </ol>
       <div style={styles.row}>
@@ -43,7 +43,7 @@ export function OwnKeyForm({ idPrefix, keyValue, secretValue, onKey, onSecret, b
         <button style={doThisSmallBtn} disabled={busy || !ready} onClick={onSave}>{busy ? 'Checking…' : 'Save key'}</button>
         {onCancel && <button style={smallBtn} disabled={busy} onClick={onCancel}>Cancel</button>}
       </div>
-      <div style={styles.help}>Used only for editing tags. You stay signed in.</div>
+      <div style={styles.help}>Used only for editing. You stay signed in.</div>
     </div>
   )
 }
@@ -89,7 +89,7 @@ export function AllowChangesForm({ idPrefix, locked, opened, busy, code, onCode,
           </div>
         </li>
       </ol>
-      <div style={styles.help}>FlickrFetch can change tags only. It can't delete photos.</div>
+      <div style={styles.help}>FlickrFetch can change tags, titles and descriptions. It can't delete photos.</div>
     </div>
   )
 }

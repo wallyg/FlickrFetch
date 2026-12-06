@@ -1,4 +1,4 @@
-import type { LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks, Leftovers } from '../shared/types'
+import type { LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult } from '../shared/types'
 
 
 // Tells TypeScript about the window.flickrAPI object injected by the preload script
@@ -75,6 +75,8 @@ declare global {
       getPlanPhotoIds: (report: PlanReport, condition: string) => Promise<string[]>
       copyPlan: () => Promise<boolean>
       savePlanCsv: () => Promise<string | null>
+      hasMyAudits: () => Promise<boolean>
+      openMyAudits: () => Promise<MyAuditsResult>
       saveAuditListCsv: (query: AuditExportQuery) => Promise<string | null>
       getOddCountStatus: () => Promise<OddCountStatus>
       startOddCount: () => Promise<{ ok: true } | { ok: false; message: string }>
@@ -113,6 +115,10 @@ declare global {
       previewTagEdit: (from: string[], to: string[], oddTag?: string) => Promise<TagEditPreview>
       getTagEditStatus: () => Promise<TagEditProgress | null>
       startTagEdit: (from: string[], to: string[], onlyPhotoId?: string, oddTag?: string) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
+      openTextEdit: (photoId: string) => Promise<TextEditOpen>
+      saveTextEdit: (photoId: string, opened: PhotoText, change: TextChange, mayClear?: boolean) => Promise<TextSaveResult>
+      undoTextEdit: (editId: number) => Promise<TextUndoResult>
+      getLastTextEdit: (photoId: string) => Promise<TextLastEdit | null>
       discardTagEdit: (runId: number) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
       getTagFlickrUrl: (tag: string) => Promise<string>
       getTagEditLeftAlone: (runId: number) => Promise<LeftAlone>

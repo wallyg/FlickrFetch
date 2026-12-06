@@ -7,6 +7,7 @@ import Icon from '../ui/Icon'
 import ClickNote from '../ui/ClickNote'
 import AuditPanel from './AuditPanel'
 import PlanBox from './PlanBox'
+import MyAuditsLink, { useMyAudits } from './MyAuditsLink'
 import HealthPanel from './HealthPanel'
 import BackupPanel from './BackupPanel'
 import AlbumsPanel from './AlbumsPanel'
@@ -55,11 +56,14 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
   const toolbarRef = useRef<HTMLDivElement | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
   useRememberScroll(wrapRef, `${view}|${scan.scanning}`)   // Overview, Photos, Albums, Tags and Backup each keep their place, also after a scan
-  const [narrow, setNarrow] = useState(false)
+  const [width, setWidth] = useState(10000)
+  // My audits, where there is one, needs room of its own: its neighbors turn to icons a little sooner, so Plan stays on the row
+  const myAudits = useMyAudits()
+  const narrow = width < (myAudits ? 1260 : 1080)
   useEffect(() => {
     const el = toolbarRef.current
     if (!el) return
-    const watch = (): void => setNarrow(el.clientWidth < 1080)
+    const watch = (): void => setWidth(el.clientWidth)
     watch()
     const ro = new ResizeObserver(watch)
     ro.observe(el)
@@ -115,6 +119,7 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
         </div>
         <span ref={setLeftSlot} style={styles.slot} />
         <div style={{ flex: 1 }} />
+        {myAudits && <MyAuditsLink narrow={width < 1080} />}
         <button style={quietBtn} onClick={onOpenSettings} aria-label="Tune checks" title="Tune checks: choose which checks are an Issue, a Warning or Off (opens Settings)"><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="switches" size={narrow ? 20 : 17} />{narrow ? '' : 'Tune checks'}</span></button>
         <ClickNote text={info} style={quietBtn} ariaLabel="How Health Check works"><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="pulse" size={narrow ? 20 : 17} />{narrow ? '' : 'How it works'}</span></ClickNote>
         <LibraryDataChip status={scan.status} compact={narrow} onUpdate={() => void scan.startScan('refresh')} onRebuild={rebuild} />
