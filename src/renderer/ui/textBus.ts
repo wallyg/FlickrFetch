@@ -1,5 +1,6 @@
-import { useEffect, useReducer, useRef } from 'react'
+import { useEffect, useReducer, useRef, useSyncExternalStore } from 'react'
 import { undoPartly } from '../../shared/textEdit'
+import { saveTracker, troubleLine, type BackgroundSave, type SaveTracker } from './saveTracker'
 import type { PhotoText } from '../../shared/types'
 
 // Titles and descriptions changed here (#337): whoever shows a photo hears about it, so lists and the viewer have the new text at once, and every
@@ -48,4 +49,28 @@ export async function undoTextEdit(photoId: string, editId: number): Promise<voi
   } catch {
     kept('Something went wrong. Try Undo again.')
   }
+}
+
+/** Puts a line's note away, keeping its Undo. */
+export function clearNote(photoId: string): void {
+  const mark = marks.get(photoId)
+  if (mark?.note) textNews({ photoId, mark: { ...mark, note: '' } })
+}
+
+// Saves that Save and next handed over (#407). Each tells everyone what came of it, as a save in the card does; one that did not go through also
+// leaves a note on the photo's row, so it is seen after the card is closed.
+let tracker: SaveTracker | null = null
+export function backgroundSaves(): SaveTracker {
+  tracker ??= saveTracker((photoId, opened, change, mayClear) => window.flickrAPI.saveTextEdit(photoId, opened, change, mayClear), ({ photoId }, r) => {
+    if (r.ok) textNews({ photoId, text: r.text, ...(r.editId !== null ? { mark: { editId: r.editId, sure: true, note: '' }, changed: true } : {}) })
+    else if (r.why === 'unsure' && r.editId !== undefined) textNews({ photoId, text: r.text, mark: { editId: r.editId, sure: false, note: '' }, changed: true })
+    else textNews({ photoId, text: r.text, mark: { ...(marks.get(photoId) ?? { editId: null, sure: true }), note: `Didn't save. ${troubleLine(r.why, r.message)}` }, changed: true })
+  })
+  return tracker
+}
+
+/** The saves still on their way, and those that did not go through; draws the caller again as they change. */
+export function useBackgroundSaves(): readonly BackgroundSave[] {
+  const t = backgroundSaves()
+  return useSyncExternalStore(t.subscribe, t.entries)
 }

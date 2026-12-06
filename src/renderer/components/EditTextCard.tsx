@@ -6,13 +6,17 @@ import TextUndoLine from './TextUndoLine'
 import SuggestedChange from './SuggestedChange'
 import { titleChanges } from '../../shared/titleDiff'
 import { headingDialog, primaryBtn, quietBtn, putAsideBtn, fieldBox } from '../ui/kit'
-import { markOf, textNews, useTextNews } from '../ui/textBus'
+import { backgroundSaves, clearNote, markOf, textNews, useBackgroundSaves, useTextNews } from '../ui/textBus'
+import { troubleLine, type BackgroundSave } from '../ui/saveTracker'
 import { changeFor, clearsDescription, forEditing, hasChange, sendLine, takenLine } from '../../shared/textEdit'
 import type { EditingStatus, KeyStatus, TextChange, TextEditOpen, TextField } from '../../shared/types'
 
+const READ_AHEAD_MS = 60_000   // a photo read ahead is used only if it was read this recently (a save still checks Flickr first)
+
 // The card that edits one photo's title and description (#337). It reads both from Flickr as it opens, sends only what changed, and asks before it
-// removes a description. Save writes and closes. From a list, Save and next carries on down it. The buttons never change places: Cancel (or Skip),
-// Save, Save and next; the pink one is what Return does. The work itself is in the main process.
+// removes a description. Save writes and closes. From a list, Save and next carries on down it: it hands the save over and opens the next photo
+// at once, read ahead while you work on this one, and a line at the foot says how the saves are going (#407). The buttons never change places:
+// Cancel (or Skip), Save, Save and next; the pink one is what Return does. The work itself is in the main process.
 
 export interface TextTarget { photoId: string; title: string; thumbUrl?: string; dateTaken?: string }
 /** A list to carry on down: next gives the photo after this one (null at the end), count says where this one is, such as "3 of 349". */
@@ -48,21 +52,55 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
   const [walking, setWalking] = useState(false)    // Save and next or Skip has been used: the card is going down the list
   const [last, setLast] = useState<{ photoId: string; title: string } | null>(null)   // saved just before this one
   const request = useRef(0)
+  const sent = useRef(new Set<number>())   // the saves handed over from this card
+  const ahead = useRef<{ photoId: string; at: number; read: Promise<TextEditOpen> } | null>(null)   // the next photo, read ahead
+  const saves = useBackgroundSaves().filter(e => sent.current.has(e.id))
   const alive = useRef(true)
   const titleRef = useRef<HTMLTextAreaElement | null>(null)
   const descriptionRef = useRef<HTMLTextAreaElement | null>(null)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  useTextNews()
+  // Saves from this card that Flickr has: counted in the foot, and the Saved line flashes green as each one lands (UAT 3.24). An Undo takes one off.
+  const sentPhotos = useRef(new Set<string>())
+  const landed = useRef(new Map<string, number>())
+  const [savedCount, setSavedCount] = useState(0)
+  const [flash, setFlash] = useState(false)
+  const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(flashTimer.current), [])
+  useTextNews(news => {
+    if (!news.changed || !sentPhotos.current.has(news.photoId)) return
+    const editId = news.mark?.editId
+    if (editId != null && landed.current.get(news.photoId) !== editId) {
+      landed.current.set(news.photoId, editId); setSavedCount(landed.current.size)
+      setFlash(true); clearTimeout(flashTimer.current); flashTimer.current = setTimeout(() => setFlash(false), 1200)
+    } else if (news.mark && editId === null && landed.current.delete(news.photoId)) setSavedCount(landed.current.size)
+  })
 
-  const load = (t: TextTarget): void => {
+  // Read the photo from Flickr (or take it as read ahead), after any save of it still on its way. typed: what was typed in the fields a save that
+  // did not go through was changing, put back over what Flickr has now (the other field shows Flickr's).
+  const load = (t: TextTarget, typed?: { title?: string; description?: string }): void => {
     const mine = ++request.current
     setTarget(t); setLoaded(null); setMessage(''); setAsking(null); setOnFlickr(null); setStep('edit')
-    void window.flickrAPI.openTextEdit(t.photoId).then(r => {
+    const early = ahead.current
+    ahead.current = null
+    const fresh = !typed && early && early.photoId === t.photoId && Date.now() - early.at < READ_AHEAD_MS && !saving(t.photoId)
+    void (fresh ? early.read : backgroundSaves().waitFor(t.photoId).then(() => window.flickrAPI.openTextEdit(t.photoId))).then(r => {
       if (!alive.current || mine !== request.current) return
       if (!r.ok) { setMessage(r.message); return }
       const first = { title: offerTitle && r.suggestion ? r.suggestion.title : r.text.title, description: forEditing(r.text.description) }
-      setLoaded(r); setStarted(first); setTitle(first.title); setDescription(first.description)
+      setLoaded(r); setStarted(first); setTitle(typed?.title ?? first.title); setDescription(typed?.description ?? first.description)
+      readAhead(t.photoId)
     }).catch(() => { if (alive.current && mine === request.current) setMessage("Couldn't read this photo from Flickr. Try again.") })
+  }
+  const saving = (photoId: string): boolean => backgroundSaves().entries().some(e => e.photoId === photoId && e.state === 'saving')
+  // From a list, the photo after this one is read while you work on this one, so Save and next shows it at once
+  const readAhead = (photoId: string): void => {
+    if (!walk) return
+    void walk.next(photoId).then(n => {
+      if (!n || !alive.current || saving(n.photoId)) return
+      const read = window.flickrAPI.openTextEdit(n.photoId)
+      read.catch(() => undefined)
+      ahead.current = { photoId: n.photoId, at: Date.now(), read }
+    }).catch(() => undefined)
   }
 
   // Editing off: the same steps that turn it on for tags come first
@@ -107,6 +145,15 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
     if (!canSave || !loaded) return
     if (clearsDescription(loaded.text, change) && !sure) { setAsking({ goOn }); return }
     const photoId = target.photoId
+    if (goOn && walk) {
+      // Save and next does not wait: the save goes on its way and the next photo opens (#407)
+      const id = backgroundSaves().send({ photoId, shown: named(title.trim()), boxes: { ...(change.title !== undefined ? { title } : {}), ...(change.description !== undefined ? { description } : {}) }, opened: loaded.text, change, mayClear: sure })
+      sent.current.add(id); sentPhotos.current.add(photoId)
+      setAsking(null); setMessage(''); setLast({ photoId, title: named(title.trim()) })
+      setStarted({ title, description })   // nothing typed is lost if the next photo cannot be opened
+      await advance()
+      return
+    }
     setBusy(true); setMessage(''); setAsking(null)
     try {
       const r = await window.flickrAPI.saveTextEdit(photoId, loaded.text, change, sure)
@@ -143,9 +190,38 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
     finally { if (alive.current) setBusy(false) }
   }
 
-  const lastLine = last && (
+  // A save that did not go through: open the photo again with what was typed, to look and save it again
+  const sortOut = (e: BackgroundSave): void => {
+    backgroundSaves().dismiss(e.id); clearNote(e.photoId)
+    if (last?.photoId === e.photoId) setLast(null)   // nothing was saved or put back: the foot has nothing to say about it
+    load({ photoId: e.photoId, title: e.shown }, e.boxes)
+  }
+  const lastSaving = !!last && saves.some(e => e.photoId === last.photoId && e.state === 'saving')
+  const others = saves.filter(e => e.state === 'saving' && e.photoId !== last?.photoId).length
+  const trouble = saves.filter(e => e.state === 'trouble')
+  const lastShown = !!last && !trouble.some(e => e.photoId === last.photoId)
+  const lastLine = (lastShown || trouble.length > 0 || savedCount > 0) && (
     <div style={styles.last}>
-      {markOf(last.photoId) ? <TextUndoLine photoId={last.photoId} label="Saved" detail={named(last.title)} /> : <span style={styles.hint}>Put back as it was.</span>}
+      {trouble.map(e => (
+        <div key={e.id} style={styles.trouble} role="alert">
+          <span style={styles.troubleHead}>Didn't save</span>
+          <span style={styles.troubleText}><span style={styles.detailName}>{e.shown}</span> {troubleLine(e.why ?? 'failed', e.message ?? '')}</span>
+          {e.why === 'failed'
+            ? <button style={putAsideBtn} onClick={() => backgroundSaves().retry(e.id)}>Try again</button>
+            : <button style={putAsideBtn} onClick={() => sortOut(e)}>Open it</button>}
+        </div>
+      ))}
+      {(lastShown || savedCount > 0) && (
+        <div style={styles.lastRow}>
+          <div style={{ ...styles.flashBox, ...(flash ? styles.flashOn : {}) }}>
+            {lastShown && last && (lastSaving
+              ? <div style={styles.savingLine} role="status"><span style={styles.saving}>Saving…</span><span style={styles.detailName}>{last.title}</span></div>
+              : markOf(last.photoId)?.editId != null ? <TextUndoLine photoId={last.photoId} label="Saved" detail={named(last.title)} /> : <span style={styles.hint}>Put back as it was.</span>)}
+          </div>
+          {savedCount > 0 && <span style={styles.tally} role="status">{savedCount.toLocaleString('en-US')} saved to Flickr</span>}
+        </div>
+      )}
+      {others > 0 && <span style={styles.hint}>{others === 1 ? 'One more is still saving.' : `${others} more are still saving.`}</span>}
     </div>
   )
 
@@ -181,10 +257,11 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
               <textarea id="ff-edit-title" ref={titleRef} style={styles.title} rows={1} value={title} placeholder="No title" autoComplete="off" spellCheck={false} disabled={busy}
                 onChange={e => { setTitle(e.target.value.replace(/[\r\n]+/g, ' ')); setAsking(null) }}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void save(walking) } }} />
-              {filledIn && suggestion.kind === 'fix' && <SuggestedChange from={loaded.text.title} to={suggestion.title} />}
-              <span style={styles.hint}>
-                {filledIn ? (suggestion.kind === 'start' ? 'Started from the photos taken around it. ' : titleChanges(loaded.text.title, suggestion.title).length ? 'Filled in above. ' : 'Suggested title filled in. ') : ''}Now on Flickr: {now}
-              </span>
+              {/* What was filled in, with its note; then the title as Flickr has it, on its own line; then Not a typo (UAT 3.24) */}
+              {filledIn && suggestion.kind === 'fix' && titleChanges(loaded.text.title, suggestion.title).length > 0 && <SuggestedChange from={loaded.text.title} to={suggestion.title} note="(filled in above)" />}
+              {filledIn && suggestion.kind === 'fix' && titleChanges(loaded.text.title, suggestion.title).length === 0 && <span style={styles.hint}>Suggested title filled in above.</span>}
+              {filledIn && suggestion.kind === 'start' && <span style={styles.hint}>Started from the photos taken around it (filled in above).</span>}
+              <div style={styles.onFlickr}><span style={styles.onFlickrLabel}>On Flickr now:</span><span style={styles.onFlickrText}>{now}</span></div>
               {suggestion && !filledIn && title === loaded.text.title && <span><button style={putAsideBtn} onClick={() => setTitle(suggestion.title)}>Use the suggestion: {suggestion.title}</button></span>}
               {focus === 'title' && fineLine}
             </div>
@@ -259,5 +336,18 @@ const styles: Record<string, React.CSSProperties> = {
   warn: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, fontSize: 12, color: 'var(--ff-warning-text)', background: 'var(--ff-warning-bg)', border: '1px solid var(--ff-warning)', borderRadius: 6, padding: '8px 12px' },
   quoted: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
   actions: { display: 'flex', flexWrap: 'wrap', gap: 8 },
-  error: { fontSize: 12, color: 'var(--ff-error-ink)' }
+  error: { fontSize: 12, color: 'var(--ff-error-ink)' },
+  lastRow: { display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 },
+  flashBox: { flex: 1, minWidth: 0, borderRadius: 6, padding: '2px 6px', margin: '-2px -6px', transition: 'background-color 0.9s ease-out' },
+  flashOn: { backgroundColor: 'var(--ff-success-bg)', transition: 'none' },
+  tally: { fontSize: 12, fontWeight: 700, color: 'var(--ff-success-ink)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
+  onFlickr: { display: 'flex', alignItems: 'baseline', gap: 12, fontSize: 13 },
+  onFlickrLabel: { minWidth: 96, flexShrink: 0, color: 'var(--ff-text)' },
+  onFlickrText: { color: 'var(--ff-text)', overflowWrap: 'anywhere', minWidth: 0 },
+  savingLine: { display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 },
+  saving: { fontSize: 13, fontWeight: 700, color: 'var(--ff-text-secondary)', whiteSpace: 'nowrap' },
+  detailName: { fontSize: 12, color: 'var(--ff-text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
+  trouble: { display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0, marginBottom: 4 },
+  troubleHead: { fontSize: 13, fontWeight: 700, color: 'var(--ff-warning-text)', whiteSpace: 'nowrap' },
+  troubleText: { display: 'flex', flexDirection: 'column', fontSize: 12, color: 'var(--ff-text-secondary)', minWidth: 0, flex: 1 }
 }

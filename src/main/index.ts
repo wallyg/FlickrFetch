@@ -23,7 +23,7 @@ import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerPlanIpc } from './healthPlan'
 import { registerMyAuditsIpc } from './myAudits'
-import { registerTextEditIpc } from './textEdit'
+import { registerTextEditIpc, textSaves } from './textEdit'
 import { registerFineIpc } from './fineReasons'
 import { registerCorrectionIpc } from './correctionLog'
 import { registerAlbumsIpc } from './albumChecks'
@@ -1570,6 +1570,25 @@ app.whenReady().then(() => {
       mainWindow!.once('ready-to-show', () => mainWindow!.show())
     }
   })
+})
+
+// A title or description still on its way to Flickr (Save and next sends in the background, #407): ask before quitting, and offer to wait for it
+let quitAnyway = false
+app.on('before-quit', (event) => {
+  const n = textSaves.pending
+  if (quitAnyway || n === 0 || !mainWindow) return
+  event.preventDefault()
+  void dialog.showMessageBox(mainWindow, {
+    type: 'warning',
+    message: n === 1 ? 'A title or description is still being saved to Flickr' : `${n} titles or descriptions are still being saved to Flickr`,
+    detail: 'Quitting now can stop a save part way. Undo can still put back anything that was saved.',
+    buttons: ['Quit when saved', 'Quit now', 'Cancel'], defaultId: 0, cancelId: 2
+  }).then(async r => {
+    if (r.response === 2) return
+    if (r.response === 0) await textSaves.idle()
+    quitAnyway = true
+    app.quit()
+  }).catch(() => { quitAnyway = true; app.quit() })
 })
 
 app.on('will-quit', async (event) => {

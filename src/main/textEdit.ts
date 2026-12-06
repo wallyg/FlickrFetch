@@ -14,6 +14,7 @@ import { ruleState } from '../shared/cleanupRules'
 import { titleProblem } from '../shared/garbled'
 import { isCameraTitle } from '../shared/cameraNames'
 import { descriptionFlags } from '../shared/descriptionFlags'
+import { oneAtATime } from './saveQueue'
 import type { PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, TitleSuggestion } from '../shared/types'
 
 // Editing one photo's title and description (#337): its own saved log (apart from the tag edit log, so a title save never replaces a tag edit's
@@ -107,6 +108,9 @@ function updateListSoon(getWindow: () => BrowserWindow | null): void {
   updateTimer = setTimeout(() => refreshAfterChange(getWindow), UPDATE_DELAY_MS)
 }
 
+/** Saves go to Flickr one after another, in the order they were made, because Save and next no longer waits for one (#407). Asked at quit. */
+export const textSaves = oneAtATime()
+
 // One save or Undo at a time for each photo
 const busy = new Set<string>()
 const STILL_GOING = 'This photo is still being saved. Wait a moment.'
@@ -150,7 +154,7 @@ async function open(photoId: string): Promise<TextEditOpen> {
 export function registerTextEditIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('textEdit:open', (_e, photoId: string): Promise<TextEditOpen> => open(String(photoId)))
   ipcMain.handle('textEdit:save', (_e, photoId: string, opened: PhotoText, change: TextChange, mayClear?: boolean) =>
-    onPhoto(String(photoId), getWindow, log => saveText(log, flickrSide, ownerNsid() ?? '', { photoId: String(photoId), opened, change, mayClear: !!mayClear })))
+    textSaves.run(() => onPhoto(String(photoId), getWindow, log => saveText(log, flickrSide, ownerNsid() ?? '', { photoId: String(photoId), opened, change, mayClear: !!mayClear }))))
   ipcMain.handle('textEdit:undo', (_e, editId: number) => {
     let photoId: string | undefined
     try { photoId = textLog(db()).get(editId)?.photoId } catch { /* no database open */ }

@@ -7,6 +7,15 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.24',
+    date: 'December 2026',
+    highlights: [
+      'Faster title editing — Save and next now opens the next photo right away while the save finishes in the background, and the next photo is read ahead so it is ready. A line at the foot of the card says Saving…, then flashes green with Saved and Undo, beside a count of how many you have saved. Under the title, the suggested fix and the title as it is on Flickr now each get their own line. If a save doesn\'t go through, it says why, with Try again, or Open it when the photo changed on Flickr. Quitting while a save is still going asks first',
+      'Fix typos in fewer clicks — Edit tag… on a Health Check tag list now opens straight on Before and After with the fix filled in (Edit the fix still lets you change it, and Cancel leaves without changing anything). When the change is done, Fix the next typo opens the next one in the list, so each typo is Change, then Fix the next typo',
+      'Upkeep — an updated library for talking to Flickr, with its security fixes'
+    ]
+  },
+  {
     version: '3.23',
     date: 'December 2026',
     highlights: [

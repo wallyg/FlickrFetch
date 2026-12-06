@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import Dialog from '../ui/Dialog'
 import CloseButton from '../ui/CloseButton'
 import { TagBox } from '../ui/TagBox'
@@ -12,6 +12,8 @@ import type { EditingStatus, KeyStatus, LeftAlone, Leftovers, TagEditPreview, Ta
 // The Edit tag card (#311): replace a tag with other tags (or delete it, #309), on every photo that has it, or on one photo (the viewer's menu). One card, four steps: choose, preview ("N photos will
 // change", Before and After), run (paced, can pause and pick up again), done (with Undo all). The first time it also holds the steps that turn
 // editing on. Every other tag on a photo stays as it is. The work itself is in the main process; this card only asks and shows.
+// Opened from a Health Check finding with its fix filled in, it goes straight to Before and After, and the finished screen offers the next finding
+// in the list, so working down a list is Change, then Fix the next typo (#408).
 
 type Step = 'loading' | 'unavailable' | 'setup' | 'choose' | 'preview' | 'run'
 
@@ -22,7 +24,10 @@ export interface EditTagStart { from?: string[]; to?: string[]; deleting?: boole
 /** An oddly typed tag from Health Check that is also typed normally (#338). Once its photos are counted, the edit is limited to the ones typed that way. */
 export interface TypedTag { tag: string; spelled: string; counted: boolean }
 
-export default function EditTagCard({ initialFrom, initialTo, startDeleting, onlyPhoto, typed, onClose }: { initialFrom?: string[]; initialTo?: string[]; startDeleting?: boolean; onlyPhoto?: { id: string; tags: string[] }; typed?: TypedTag; onClose: () => void }): React.JSX.Element {
+/** The next finding in the list the card was opened from: the button's words, and what opens it (#408). */
+export interface NextFinding { label: string; go: () => void }
+
+export default function EditTagCard({ initialFrom, initialTo, startDeleting, onlyPhoto, typed, straight, next, onClose }: { initialFrom?: string[]; initialTo?: string[]; startDeleting?: boolean; onlyPhoto?: { id: string; tags: string[] }; typed?: TypedTag; straight?: boolean; next?: NextFinding; onClose: () => void }): React.JSX.Element {
   const [step, setStep] = useState<Step>('loading')
   const [editing, setEditing] = useState<EditingStatus | null>(null)
   const [keyStatus, setKeyStatus] = useState<KeyStatus | null>(null)
@@ -42,6 +47,8 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   const [asked, setAsked] = useState(0)                                 // goes up to ask the search again
   const [earlier, setEarlier] = useState(false)                        // the card opened on a result that finished while it was closed (#349)
   const [acted, setActed] = useState(false)                             // something was done from this card since, so the result now shown was watched
+  const [editedFix, setEditedFix] = useState(false)   // the choice has been opened from Before and After, so Back now goes back to it
+  const straightOnce = useRef(!!straight && !!initialFrom?.length && (!!startDeleting || !!initialTo?.length))   // go to Before and After the first time the choice would show
 
   const fromAll = withDraft(from, fromDraft)
   const toAll = deleting ? [] : withDraft(to, toDraft)
@@ -98,6 +105,12 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     setBusy(true); setMessage('')
     void window.flickrAPI.previewTagEdit(fromAll, toAll, limit).then(p => { if (p.needsCount) { setMessage(NOT_COUNTED); return } setPreview(p); setStep('preview') }).catch(() => setMessage("Couldn't work out what would change. Nothing was changed.")).finally(() => setBusy(false))
   }
+  // A finding with its fix filled in has nothing left to choose: show what will change. Back still reaches the choice.
+  useEffect(() => {
+    if (step !== 'choose' || !straightOnce.current) return
+    straightOnce.current = false
+    toPreview()
+  }, [step])
   const begin = (): void => {
     setBusy(true); setMessage('')
     void window.flickrAPI.startTagEdit(fromAll, toAll, scope?.id, limit).then(async r => {
@@ -117,6 +130,12 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   // Closing a finished screen is what says it has been seen; until then the card opens on it again
   const noteSeen = (): void => { if (step === 'run' && progress && (progress.state === 'done' || progress.state === 'undone')) void window.flickrAPI.markTagEditSeen(progress.runId).catch(() => undefined) }
   const close = (): void => { noteSeen(); onClose() }
+  // The next finding opens once this result is marked seen, or the card would open on this result again
+  const fixNext = (): void => {
+    if (!next) return
+    const seen = step === 'run' && progress ? window.flickrAPI.markTagEditSeen(progress.runId).catch(() => undefined) : Promise.resolve()
+    void seen.then(() => next.go())
+  }
   // After an earlier result, "Edit another tag" goes to what the card was opened to do; after one made here, to an empty choice
   const asAsked = earlier && !!initialFrom?.length
   const newEdit = (): void => { noteSeen(); setEarlier(false); setScope(asAsked ? onlyPhoto ?? null : null); setDeleting(asAsked && !!startDeleting); setFrom(asAsked ? initialFrom ?? [] : []); setFromDraft(''); setTo(asAsked ? initialTo ?? [] : []); setToDraft(''); setPreview(null); setProgress(null); setMessage(''); setStep('choose') }
@@ -192,7 +211,8 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
         {message && <div style={styles.error} role="alert">{message}</div>}
       </>
     )
-    foot = <><button style={quietBtn} onClick={() => setStep('choose')}>Back</button><button style={{ ...primaryBtn, opacity: preview.willChange && !busy && !tooBig ? 1 : 0.5 }} disabled={preview.willChange === 0 || busy || !!tooBig} onClick={begin}>{tooBig ? 'Change' : <>{deleting ? 'Delete from' : 'Change'} {upTo}{photosWord(preview.willChange)}{!scope && isVeryLongRun(preview.willChange) ? ' anyway' : ''}</>}</button></>
+    // Cancel leaves without changing anything (UAT 3.24). Opened straight from a finding there is nothing to go back to, so the choice is Edit the fix
+    foot = <><button style={quietBtn} onClick={close}>Cancel</button><button style={quietBtn} onClick={() => { setEditedFix(true); setStep('choose') }}>{straight && !editedFix ? 'Edit the fix' : 'Back'}</button><button style={{ ...primaryBtn, opacity: preview.willChange && !busy && !tooBig ? 1 : 0.5 }} disabled={preview.willChange === 0 || busy || !!tooBig} onClick={begin}>{tooBig ? 'Change' : <>{deleting ? 'Delete from' : 'Change'} {upTo}{photosWord(preview.willChange)}{!scope && isVeryLongRun(preview.willChange) ? ' anyway' : ''}</>}</button></>
   } else if (step === 'run' && progress) {
     const p = progress
     const going = p.state === 'running' || p.state === 'undoing'
@@ -231,7 +251,8 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
       )
       // With clearing offered, that is the main thing to do here, so Close is quiet
       const retry = p.state === 'undone' && toPutBack(p) > 0   // some photos could not be put back (#349)
-      foot = <>{p.state === 'done' && toPutBack(p) > 0 && <button style={quietBtn} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Undo all</button>}{retry && <button style={quietBtn} disabled={busy} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Try Undo again</button>}<button style={quietBtn} onClick={newEdit}>Edit another tag</button><button style={offer > 0 ? quietBtn : primaryBtn} onClick={close}>Close</button></>
+      const nextHere = !!next && p.state === 'done' && !earlier   // the next finding, after a change made from this card (#408)
+      foot = <>{p.state === 'done' && toPutBack(p) > 0 && <button style={quietBtn} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Undo all</button>}{retry && <button style={quietBtn} disabled={busy} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Try Undo again</button>}<button style={quietBtn} onClick={newEdit}>Edit another tag</button><button style={offer > 0 || nextHere ? quietBtn : primaryBtn} onClick={close}>Close</button>{nextHere && <button style={offer > 0 ? quietBtn : primaryBtn} disabled={busy} onClick={fixNext}>{next.label}</button>}</>
     } else if (clearing && p.clearing) {
       const midway = p.clearing.midway
       const canGiveUp = midway === (p.clearing.blocked ?? 0)   // no photo is midway, or a Resume has already failed on the one that is

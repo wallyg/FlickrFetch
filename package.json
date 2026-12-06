@@ -1,7 +1,7 @@
 {
   "name": "flickr-fetch",
   "productName": "FlickrFetch",
-  "version": "3.23.0",
+  "version": "3.24.0",
   "description": "Mac desktop app to download photos from Flickr",
   "main": "out/main/index.js",
   "scripts": {
@@ -28,7 +28,7 @@
   "dependencies": {
     "@fontsource/lato": "^5.3.0",
     "archiver": "^5.3.2",
-    "axios": "^1.13.6",
+    "axios": "^1.21.1",
     "better-sqlite3": "^13.0.3",
     "electron-updater": "^6.8.11",
     "exiftool-vendored": "^39.1.0",

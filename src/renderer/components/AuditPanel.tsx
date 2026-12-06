@@ -8,7 +8,7 @@ import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
 import { GLUE_BOUNDARY_SOURCE, hasKeptSymbol, listNames } from '../../shared/tags'
 import { planChanged, usePlanChanged } from '../ui/planBus'
-import { editStart, counted, typedPhotos } from '../ui/tagFinding'
+import { editStart, counted, typedPhotos, nextAfter } from '../ui/tagFinding'
 import { logicOf, ruleById } from '../../shared/cleanupRules'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import type { AlbumFitPhoto, AuditCategory, AuditClue, AuditFinding, AuditOdd, AuditSort, AuditStatus, AuditSummary, OddCountStatus, TagMode } from '../../shared/types'
@@ -180,6 +180,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
   const [failed, setFailed] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [editCard, setEditCard] = useState<EditTagStart | null>(null)   // the Edit tag card, opened from a finding with its fix filled in (#312)
+  const [editAt, setEditAt] = useState<{ key: string; at: number; n: number } | null>(null)   // which row it was opened from, for Fix the next typo (#408)
   const [listSaved, setListSaved] = useState<string | null>(null)  // last list spreadsheet
   const requestRef = useRef(0)
   const pickedStart = useRef(false)
@@ -283,6 +284,13 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
     else onViewPhotos([display], 'any')
   }
   const keyOf = (f: AuditFinding): string => `${f.category}|${f.tag}`
+  const canEdit = (f: AuditFinding): boolean => f.category !== 'missing' && !(f.odd && f.odd.unread === 0 && f.odd.found === 0)
+  const openEdit = (f: AuditFinding, at: number): void => {
+    setEditAt(prev => ({ key: keyOf(f), at, n: (prev?.n ?? 0) + 1 }))
+    setEditCard(editStart(f, drafts[keyOf(f)] ?? f.replacement))
+  }
+  // The finding after the one the card was opened from: the row below it, or, once the list has been read again without it, the row now in its place
+  const nextFinding = editCard && editAt ? nextAfter(rows, keyOf, editAt, canEdit) : null
   const change = async (f: AuditFinding, next: 'open' | 'plan' | 'fine'): Promise<void> => {
     const twins = await window.flickrAPI.setAuditStatus({ tag: f.tag, category: f.category, status: next, replacement: drafts[keyOf(f)] ?? f.replacement })
     if (next === 'fine') askFineReason({ checkId: `tags:${f.category}`, key: `${f.category}|${f.tag}`, label: [f.display, ...twins.map(t => t.display)].join(' and ') })
@@ -306,7 +314,9 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
 
   return (
     <div style={styles.wrap}>
-      {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} typed={editCard.typed} onClose={() => setEditCard(null)} />}
+      {editCard && <EditTagCard key={editAt?.n} initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} typed={editCard.typed} straight
+        next={nextFinding ? { label: category === 'typo' ? 'Fix the next typo' : 'Fix the next one', go: () => openEdit(nextFinding.row, nextFinding.at) } : undefined}
+        onClose={() => { setEditCard(null); setEditAt(null) }} />}
       {tagPeek.peekNode}
       {typedView && <PhotoPeek photos={typedView.photos} start={0} sourceName={typedView.name} onClose={() => setTypedView(null)} />}
       {toolbarLeft ? createPortal(sectionSwitch, toolbarLeft) : <div style={dash.switchRow}>{sectionSwitch}</div>}
@@ -385,7 +395,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                     </div>
                     <div style={styles.actions}>
                       <RowActions status={f.status} onStatus={next => void change(f, next)}
-                        edit={f.odd && f.odd.unread === 0 && f.odd.found === 0 ? null : <button style={styles.primaryBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => setEditCard(editStart(f, drafts[key] ?? f.replacement))}>Edit tag…</button>}
+                        edit={f.odd && f.odd.unread === 0 && f.odd.found === 0 ? null : <button style={styles.primaryBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => openEdit(f, rows.indexOf(f))}>Edit tag…</button>}
                         menu={<TagMenu where="health" tag={f.display} flickrUrl={f.flickrUrl} onShow={() => { if (counted(f.odd)) showTyped(f.tag, f.odd); else onViewPhotos([f.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(f.tag, f.category)} />} />
                     </div>
                   </div>

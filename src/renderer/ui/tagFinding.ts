@@ -20,3 +20,11 @@ export async function typedPhotos(tag: string, odd: AuditOdd): Promise<{ photos:
   const photos = await window.flickrAPI.getPhotoCards(await window.flickrAPI.getAuditPhotoIds(tag, 'junk'))
   return { photos, name: `Spelled ${oddSpelled(odd)}` }
 }
+
+/** The finding after the one Edit tag was opened from (#408): the row below it, or, once the list has been read again without it, the row now in
+ * its place. Rows that cannot be edited are passed over. */
+export function nextAfter<T>(rows: readonly T[], keyOf: (r: T) => string, from: { key: string; at: number }, canEdit: (r: T) => boolean): { row: T; at: number } | null {
+  const was = rows.findIndex(r => keyOf(r) === from.key)
+  for (let i = was >= 0 ? was + 1 : Math.max(0, from.at); i < rows.length; i++) if (keyOf(rows[i]) !== from.key && canEdit(rows[i])) return { row: rows[i], at: i }
+  return null
+}
