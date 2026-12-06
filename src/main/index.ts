@@ -1576,14 +1576,16 @@ app.whenReady().then(() => {
 let quitAnyway = false
 app.on('before-quit', (event) => {
   const n = textSaves.pending
-  if (quitAnyway || n === 0 || !mainWindow) return
+  if (quitAnyway || n === 0) return
   event.preventDefault()
-  void dialog.showMessageBox(mainWindow, {
+  const options: Electron.MessageBoxOptions = {
     type: 'warning',
     message: n === 1 ? 'A title or description is still being saved to Flickr' : `${n} titles or descriptions are still being saved to Flickr`,
     detail: 'Quitting now can stop a save part way. Undo can still put back anything that was saved.',
     buttons: ['Quit when saved', 'Quit now', 'Cancel'], defaultId: 0, cancelId: 2
-  }).then(async r => {
+  }
+  // With the window closed (the app keeps running on a Mac), the question comes up on its own
+  void (mainWindow ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options)).then(async r => {
     if (r.response === 2) return
     if (r.response === 0) await textSaves.idle()
     quitAnyway = true

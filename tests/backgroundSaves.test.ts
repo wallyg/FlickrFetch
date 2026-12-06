@@ -130,3 +130,33 @@ test('the card says what was filled in, then the title on Flickr on its own line
   assert.match(card, /if \(last\?\.photoId === e\.photoId\) setLast\(null\)/)
   assert.match(read('src/renderer/components/SuggestedChange.tsx'), />Suggested fix:</)
 })
+
+test('idle waits for every save on its way, and a closed card forgets its saves once they settle (review of 3.24)', async () => {
+  const a = later<TextSaveResult>()
+  const t = saveTracker(() => a.p, () => undefined)
+  const id = t.send(req('1'))
+  let idle = false
+  void t.idle().then(() => { idle = true })
+  t.release([id])
+  assert.equal(t.entries().length, 1, 'a save still on its way is kept until it settles')
+  a.done({ ok: false, why: 'failed', message: 'no' })
+  await tick(); await tick()
+  assert.equal(idle, true)
+  assert.equal(t.entries().length, 0, 'a released save that failed is not kept')
+  const b = saveTracker(async () => ({ ok: false, why: 'failed', message: 'no' }), () => undefined)
+  const id2 = b.send(req('2'))
+  await tick()
+  assert.equal(b.entries().length, 1)
+  b.release([id2])
+  assert.equal(b.entries().length, 0)
+})
+
+test('the walk reads on only once saves have landed, and again if one lands mid-read; quitting asks even with the window closed (review of 3.24)', () => {
+  const panel = read('src/renderer/components/HealthPanel.tsx')
+  assert.match(panel, /await backgroundSaves\(\)\.idle\(\)[\s\S]{0,200}const offset = rowsRef\.current\.length/)
+  assert.match(panel, /if \(leftList\.current !== removed\)/)
+  assert.match(read('src/main/index.ts'), /mainWindow \? dialog\.showMessageBox\(mainWindow, options\) : dialog\.showMessageBox\(options\)/)
+  const card = read('src/renderer/components/EditTagCard.tsx')
+  assert.match(card, /if \(fromAll\.length && \(deleting \|\| toAll\.length\)\) toPreview\(\)/)
+  assert.match(card, /onClick=\{\(\) => \{ setEditedFix\(true\); toPreview\(\) \}\}>Preview/)
+})

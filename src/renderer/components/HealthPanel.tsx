@@ -26,7 +26,7 @@ import EditTextCard, { type TextTarget } from './EditTextCard'
 import TextUndoLine from './TextUndoLine'
 import SuggestedChange from './SuggestedChange'
 import { titleChanges } from '../../shared/titleDiff'
-import { markOf, useTextNews } from '../ui/textBus'
+import { backgroundSaves, markOf, useTextNews } from '../ui/textBus'
 import { textFieldOf } from '../../shared/textEdit'
 import { appended, nextUnsaved, withSaved, type Held } from '../../shared/textWalk'
 import { doThisBtn } from '../ui/kit'
@@ -98,6 +98,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const rowsRef = useRef(rows)
   rowsRef.current = rows
   const totalRef = useRef(total)
+  const leftList = useRef(0)   // photos taken out of what was read because they were saved: a walk reading on checks it did not change mid-read (#407)
   totalRef.current = total
   const walkFrom = useRef(0)
   useEffect(() => { loaded.current.count = rows.length }, [rows])
@@ -191,6 +192,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     // A photo just saved has left the open list: it is taken out of what was read (it stays on screen as a saved row), so reading on starts in the right place
     if (status === 'open' && news.mark?.editId != null && rowsRef.current.some(r => r.photoId === news.photoId)) {
       rowsRef.current = rowsRef.current.filter(r => r.photoId !== news.photoId)
+      leftList.current++
       totalRef.current = Math.max(0, totalRef.current - 1)
       setRows(rowsRef.current); setTotal(totalRef.current)
     }
@@ -208,9 +210,14 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
         const found = nextUnsaved(list, after, walkFrom.current, new Set(keptRef.current.keys()))
         if (found) return target(found)
         // None left in what is loaded: read on, if the list has more
+        // Saves still on their way take photos out of the list as they land, which moves where the next page starts: read on once they have
+        // landed, and read again if one lands while the page is on its way (#407)
+        await backgroundSaves().idle()
+        const removed = leftList.current
         const offset = rowsRef.current.length
         if (offset >= totalRef.current) return null
         const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: condition === 'title' && reason ? reason : undefined, offset, limit: PAGE })
+        if (leftList.current !== removed) { list = withSaved(rowsRef.current, keptRef.current); continue }
         const more = appended(rowsRef.current, page.rows)
         if (more.length === rowsRef.current.length) return null
         rowsRef.current = more

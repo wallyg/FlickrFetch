@@ -58,7 +58,7 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
   const alive = useRef(true)
   const titleRef = useRef<HTMLTextAreaElement | null>(null)
   const descriptionRef = useRef<HTMLTextAreaElement | null>(null)
-  useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
+  useEffect(() => { alive.current = true; return () => { alive.current = false; backgroundSaves().release(sent.current) } }, [])
   // Saves from this card that Flickr has: counted in the foot, and the Saved line flashes green as each one lands (UAT 3.24). An Undo takes one off.
   const sentPhotos = useRef(new Set<string>())
   const landed = useRef(new Map<string, number>())
@@ -300,7 +300,7 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
       </>
     )
     const off = (yes: boolean): React.CSSProperties => (yes ? {} : { opacity: 0.5 })
-    const saveButton = (main: boolean): React.JSX.Element => <button style={{ ...(main ? primaryBtn : quietBtn), ...off(canSave) }} disabled={!canSave} onClick={() => void save(false)}>{busy ? 'Saving…' : 'Save'}</button>
+    const saveButton = (main: boolean): React.JSX.Element => <button style={{ ...(main ? primaryBtn : quietBtn), ...off(canSave) }} disabled={!canSave} onClick={() => void save(false)}>{busy ? (backgroundSaves().entries().some(e => e.state === 'saving') ? 'Waiting for earlier saves…' : 'Saving…') : 'Save'}</button>
     const nextButton = (main: boolean): React.JSX.Element => <button style={{ ...(main ? primaryBtn : quietBtn), ...off(canSave) }} disabled={!canSave} onClick={() => void save(true)}>Save and next</button>
     const leave = walking ? <button style={quietBtn} disabled={busy} onClick={() => void advance()}>Skip</button> : <button style={quietBtn} onClick={onClose}>Cancel</button>
     foot = <>{leave}{saveButton(!walk || !walking)}{walk && nextButton(walking)}</>

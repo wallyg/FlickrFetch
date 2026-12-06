@@ -47,7 +47,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   const [asked, setAsked] = useState(0)                                 // goes up to ask the search again
   const [earlier, setEarlier] = useState(false)                        // the card opened on a result that finished while it was closed (#349)
   const [acted, setActed] = useState(false)                             // something was done from this card since, so the result now shown was watched
-  const [editedFix, setEditedFix] = useState(false)   // the choice has been opened from Before and After, so Back now goes back to it
+  const [editedFix, setEditedFix] = useState(false)   // Before and After was reached from the choice, so Back goes back to it
   const straightOnce = useRef(!!straight && !!initialFrom?.length && (!!startDeleting || !!initialTo?.length))   // go to Before and After the first time the choice would show
 
   const fromAll = withDraft(from, fromDraft)
@@ -107,9 +107,10 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   }
   // A finding with its fix filled in has nothing left to choose: show what will change. Back still reaches the choice.
   useEffect(() => {
+    if (step === 'run') straightOnce.current = false   // it opened on another edit: Edit another tag starts from the choice, as anywhere else
     if (step !== 'choose' || !straightOnce.current) return
     straightOnce.current = false
-    toPreview()
+    if (fromAll.length && (deleting || toAll.length)) toPreview()
   }, [step])
   const begin = (): void => {
     setBusy(true); setMessage('')
@@ -191,7 +192,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
         {message && <div style={styles.error} role="alert">{message}</div>}
       </>
     )
-    foot = <><button style={quietBtn} onClick={onClose}>Cancel</button><button style={{ ...primaryBtn, opacity: fromAll.length && (deleting || toAll.length) && !busy ? 1 : 0.5 }} disabled={!fromAll.length || (!deleting && !toAll.length) || busy} onClick={toPreview}>Preview</button></>
+    foot = <><button style={quietBtn} onClick={onClose}>Cancel</button><button style={{ ...primaryBtn, opacity: fromAll.length && (deleting || toAll.length) && !busy ? 1 : 0.5 }} disabled={!fromAll.length || (!deleting && !toAll.length) || busy} onClick={() => { setEditedFix(true); toPreview() }}>Preview</button></>
   } else if (step === 'preview' && preview) {
     const notice = scope ? null : longRunNotice(preview.willChange)   // one photo is never a long run
     const tooBig = scope ? null : respellTooBig(preview.respell, preview.photos)   // one photo is never too big
