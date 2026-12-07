@@ -339,7 +339,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
               ))}
             </div>
 
-            <div style={styles.searchGroup}>
+            <div className="ff-search" style={styles.searchGroup}>
               <span style={styles.searchIcon}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.77" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
@@ -439,7 +439,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
 
               <div style={styles.drawerRow}>
                 <span style={styles.drawerLabel}>Tags</span>
-                <div style={styles.searchGroup}>
+                <div className="ff-search" style={styles.searchGroup}>
                   <TagQueryBox value={tagQuery} onChange={setTagQuery} onSubmit={applyTagSearch} placeholder="paris, travel…" />
                   {tagQuery && (
                     <button style={styles.searchClearBtn} onClick={() => { if (activeTagQuery) dismissTagSearch(); else setTagQuery('') }}><Icon name="close" /></button>
@@ -553,7 +553,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
               isSelected={selectMode ? (selectedIds?.has(photo.id) ?? false) : undefined}
               selectMode={selectMode}
               onClick={(e) => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo)}
-              onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id)}
+              onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id, photo.media)}
             />
           ))}
         </div>
@@ -578,7 +578,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
                   ...(!selectMode && hoveredId === photo.id ? { transform: 'scale(1.015)', boxShadow: '0 4px 16px var(--ff-shadow-mid)', zIndex: 2 } : {})
                 }}
                 onClick={(e) => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo)}
-                onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id)}
+                onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id, photo.media)}
                 onMouseEnter={() => setHoveredId(photo.id)}
                 onMouseLeave={() => setHoveredId(null)}
               >
@@ -651,7 +651,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
                       ...(!selectMode && hoveredId === photo.id ? { transform: 'scale(1.015)', boxShadow: '0 4px 16px var(--ff-shadow-mid)', zIndex: 2 } : {})
                     }}
                     onClick={(e) => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo)}
-                    onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id)}
+                    onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id, photo.media)}
                     onMouseEnter={() => setHoveredId(photo.id)}
                     onMouseLeave={() => setHoveredId(null)}
                   >

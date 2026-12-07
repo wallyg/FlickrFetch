@@ -373,6 +373,7 @@ export async function getPhotoInfo(photoId: string, tokenData: FlickrTokenData):
     ownerPathAlias: photo.owner?.path_alias || photo.owner?.nsid || '',
     license: photo.license ?? '0',
     isPrivate,
+    isPublic: photo.visibility?.ispublic === 1,
   }
 }
 
@@ -940,7 +941,7 @@ export async function findDiscoverUser(query: string, tokenData: FlickrTokenData
       `&format=json&nojsoncallback=1`
     const authHeader = getOAuthHeader(findUrl, 'GET', tokenData)
     const r = await http.get(findUrl, { headers: { ...authHeader, 'User-Agent': USER_AGENT } })
-    if (r.data.stat !== 'ok') throw new Error(r.data.message ?? 'User not found')
+    if (r.data.stat !== 'ok') throw new Error(/user not found/i.test(String(r.data.message ?? 'User not found')) ? 'No one on Flickr has that username. Check the spelling and try again.' : r.data.message)
     nsid = r.data.user.nsid
   }
 

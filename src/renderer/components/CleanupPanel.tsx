@@ -93,13 +93,13 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
     '',
     'Each audit can be Off, a Warning or an Issue (change them in Tune checks).',
     '',
-    'Health Check never changes anything unless you choose to. For now you fix things on Flickr, then press Update to refresh the snapshot.',
+    'Health Check never changes anything unless you choose to. Fix things with Edit tag… and Edit, or on Flickr, then press Update to refresh the snapshot.',
     '',
-    view === 'tags' ? 'Tags: checked against your tag list.'
-      : view === 'photos' ? 'Photos: fix titles, descriptions, tags and locations on Flickr, then press Update.'
+    view === 'tags' ? 'Tags: checked against your library list.'
+      : view === 'photos' ? 'Photos: edit titles and descriptions here; add tags and locations on Flickr, then press Update.'
       : view === 'albums' ? 'Albums: uses the album list the snapshot keeps. A Rebuild reads every album.'
       : view === 'backup' ? 'Backup: also uses FlickrFetch’s own download records.'
-      : 'Overview: the front page across all the reports.'
+      : 'Overview: a one-page summary of all the reports.'
   ].join('\n')
   const refreshKey = (scan.status.lastScanAt ?? 0) + rules.version   // a changed check or a new scan means fresh numbers
   const offCount = CLEANUP_RULES.filter(r => rules.stateOf(r.id) === 'off').length

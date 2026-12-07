@@ -1,4 +1,4 @@
-import { replaceOnPhoto, MAX_TAGS_PER_PHOTO } from '../shared/tagEdit'
+import { replaceOnPhoto, MAX_TAGS_PER_PHOTO, QUOTE_NOTE, quotedTags } from '../shared/tagEdit'
 import { undoPlan } from '../shared/tagUndo'
 import { sameTag } from '../shared/tags'
 import type { ClearCounts, TagEditProgress, TagEditState } from '../shared/types'
@@ -124,6 +124,8 @@ export class TagEditor {
     // A photo left half-done whose save did go through, with something else changed since: it carries the edit, so it keeps its log for Undo (#349)
     if (!edit.changed && row.status === 'writing' && row.before && row.after && undoPlan(current, row.before, row.after).kind !== 'nothing') { save({ status: 'changed' }); return }
     if (!edit.changed) { save({ status: 'skipped', before: row.before, after: row.after, note: !carries && !hasAllNew ? NOT_CARRIED_NOTE : 'Already has these tags.' }); return }
+    const quoted = quotedTags(edit.next)
+    if (quoted.length > 0) { save({ status: 'skipped', note: `${QUOTE_NOTE}: ${quoted.slice(0, 8).join(', ')}.` }); return }   // #394
     const before = row.status === 'writing' && row.before ? row.before : current   // the first log of a photo is kept: it is what Undo returns to
     save({ status: 'writing', before, after: edit.next })      // logged before the write, so a stop in the middle can be picked up or undone
     try { await this.flickr.setTags(row.photoId, edit.next) } catch (err) {
@@ -163,12 +165,14 @@ export class TagEditor {
     if (midway) {
       // Not on the photo: either it never went on, or it came off and the run was cut off before saying so. Do this photo again from the start.
       if (!current.some(isOurs)) { save({ state: 'todo', before: undefined, note: undefined }); return }
+      if (quotedTags(current).length > 0) { save({ state: 'left', note: `${QUOTE_NOTE}.` }); return }   // #394
       try { await this.flickr.setTags(row.photoId, current.filter(t => !isOurs(t))) } catch (err) { blocked(err) }
       save({ state: 'cleared', note: undefined })
       return
     }
     if (tags.some(t => !t.machine && t.author && t.author !== this.opts.ownerNsid)) { save({ state: 'left', note: `${OTHERS_TAGS_NOTE}.` }); return }
     if (current.some(isOurs)) { save({ state: 'left', note: 'It has the tag now, so it was left alone.' }); return }
+    if (quotedTags(current).length > 0) { save({ state: 'left', note: `${QUOTE_NOTE}.` }); return }   // #394
     const withTag = [...current, ...row.add]
     if (withTag.length > MAX_TAGS_PER_PHOTO) { save({ state: 'left', note: 'Would pass 75 tags.' }); return }
     save({ state: 'adding', before: current })
@@ -226,6 +230,7 @@ export class TagEditor {
     if (plan.kind === 'nothing') { save(mayNotHave ? { status: 'failed', before: undefined, after: undefined, note: 'Was not saved.' } : { status: 'undone' }); return }
     if (plan.kind === 'toomany') { cannot('Would pass 75 tags.'); return }
     if (tags.some(t => !t.machine && t.author && t.author !== this.opts.ownerNsid)) { cannot(`${OTHERS_TAGS_NOTE}.`); return }
+    if (quotedTags(plan.next).length > 0) { cannot(`${QUOTE_NOTE}.`); return }   // #394
     try { await this.flickr.setTags(row.photoId, plan.next) } catch (err) {
       if (err instanceof StopEdit) throw err
       cannot(err instanceof Error ? err.message : "Couldn't put this photo's tags back.")

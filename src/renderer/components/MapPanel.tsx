@@ -408,7 +408,7 @@ export default function MapPanel({ active, onDownload, onFullRescan, refreshKey,
     return (
       <div style={styles.empty}>
         <div style={styles.emptyTitle}>No photo locations yet</div>
-        <div style={dash.muted}>The map uses the library list FlickrFetch keeps on this computer. A Rebuild reads it, along with the place each photo was taken.</div>
+        <div style={dash.muted}>The map uses your library list. Rebuild it once (Health Check &gt; Updated &gt; Rebuild from scratch) to read where each photo was taken.</div>
         <button style={primaryBtn} onClick={onFullRescan}>Rebuild</button>
       </div>
     )
@@ -458,7 +458,7 @@ export default function MapPanel({ active, onDownload, onFullRescan, refreshKey,
 
           <div style={{ ...sharedStyles.drawerRow, padding: '6px 24px' }}>
             <span style={sharedStyles.drawerLabel}>Tags</span>
-            <div style={sharedStyles.searchGroup}>
+            <div className="ff-search" style={sharedStyles.searchGroup}>
               <TagQueryBox value={tagText} onChange={setTagText} onTagsChange={v => setTagsApplied(v.trim())} onSubmit={() => setTagsApplied(tagText.trim())} placeholder="paris, travel…" ariaLabel="Tags" />
               {tagText && <button style={styles.xBtn} aria-label="Clear tags" onClick={() => { setTagText(''); setTagsApplied('') }}><Icon name="close" /></button>}
             </div>
@@ -564,7 +564,7 @@ export default function MapPanel({ active, onDownload, onFullRescan, refreshKey,
             </div>
             <div style={styles.sideActions}>
               {pick.cluster.count > 1 && <button style={quietBtn} onClick={zoomHere}>Zoom in here</button>}
-              <button style={quietBtn} disabled={busyDownload || total === 0} onClick={() => void downloadAll()}>{busyDownload ? 'Getting the list…' : `Download these ${n(total || pick.cluster.count)}`}</button>
+              <button style={quietBtn} disabled={busyDownload || total === 0} onClick={() => void downloadAll()}>{busyDownload ? 'Loading the list…' : `Download these ${n(total || pick.cluster.count)}`}</button>
             </div>
             <div style={styles.grid}>
               {photos.map((p, i) => (

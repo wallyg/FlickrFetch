@@ -21,7 +21,7 @@ export default function EditingSetup({ editing, keyStatus, onChanged }: { editin
       const result = await action()
       if (result.ok) after(); else setMessage(result.message)
     } catch {
-      setMessage('Something went wrong. Nothing was changed.')
+      setMessage("Couldn't save that. Nothing was changed.")
     }
     setBusy(false)
   }
@@ -48,7 +48,7 @@ export default function EditingSetup({ editing, keyStatus, onChanged }: { editin
             onFinish={() => void run(() => window.flickrAPI.finishEditingSignIn(code.replace(/[\s-]/g, '')), onChanged)} />)}
 
       {row(3, signedIn, !signedIn, 'Editing is on', signedIn
-        ? <span style={styles.hint}>You can turn it off in Settings any time. Flickr marks each edited photo as updated today, so smart download will offer to download it again.</span>
+        ? <span style={styles.hint}>You can turn it off in Settings any time. Flickr marks each edited photo as updated today, so Smart Download offers to download it again.</span>
         : null)}
 
       {message && <div style={styles.error} role="alert">{message}</div>}

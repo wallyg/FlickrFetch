@@ -20,6 +20,10 @@ extraResources:
 
 afterPack: scripts/adhocSign.cjs
 
+# better-sqlite3 ships ready-made Node-API files (prebuilds/) that work with any Electron, so nothing is rebuilt. The rebuild step's
+# helper could not name Electron 45 (#292); keeping it off avoids that and changes nothing in the app.
+npmRebuild: false
+
 mac:
   icon: assets/brand/icon.icns
   target:

@@ -3,6 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- What this page may load (#293): its own code and styles, pictures from Flickr (and data or blob pictures the app makes, such as map tiles
+         and the collage), video from https, and nothing else. No plugins, frames or forms. The dev server adds 'unsafe-inline' to script-src
+         for React's reload helper (electron.vite.config.ts); a built copy never has it. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.staticflickr.com https://*.flickr.com; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
     <title>FlickrFetch</title>
     <style>
       :root {
@@ -68,6 +72,9 @@
       :focus-visible { outline: 2px solid var(--ff-blue) !important; outline-offset: 2px !important; }
       /* A tab button (marked --ff-tab in ui/kit.ts) keeps its ring inside itself, with soft corners, so it does not butt against the bar around it. */
       button[style*="--ff-tab"]:focus-visible { outline-offset: -3px !important; border-radius: 6px; }
+      /* A search box (field, menu and buttons inside one border) shows one ring around the whole box, not a clipped ring on the field inside it (#418). */
+      .ff-search:focus-within { outline: 2px solid var(--ff-blue); outline-offset: 2px; }
+      .ff-search :focus-visible { outline: none !important; }
       /* A dialog takes focus as a whole when it opens; it needs no ring of its own. */
       [data-dialog]:focus-visible { outline: none !important; }
       /* Saving the Health Check dashboard as a PDF: the screen marks the page (data-printing) and everything but the dashboard is left out, so it prints

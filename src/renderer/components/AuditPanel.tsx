@@ -70,15 +70,15 @@ const CONF_VARIES: AuditCategory[] = ['glued', 'typo', 'runon', 'sentence', 'not
 const CONF_LABEL: Record<string, string> = { high: 'Very likely', medium: 'Possible', low: 'Unlikely' }
 // On two checks the lowest level means something milder than Unlikely, and says what
 const LOW_LABEL: Partial<Record<AuditCategory, { label: string; hint: string }>> = {
-  typo: { label: 'Less certain', hint: 'Found by looking a little wider than usual: more of these are meant. See the (i) note for how this check decides.' },
-  sentence: { label: 'Maybe a long name', hint: 'Mostly capitalized, so it may be a long name you meant. See the (i) note for how this check decides.' }
+  typo: { label: 'Less certain', hint: 'Found with a looser match, so more of these are on purpose.' },
+  sentence: { label: 'Maybe a long name', hint: 'Mostly capitalized, so it may be a long name you meant.' }
 }
 const confLabel = (c: AuditCategory, level: string): string => (level === 'low' ? LOW_LABEL[c]?.label : undefined) ?? CONF_LABEL[level]
 const confHint = (c: AuditCategory, level: string): string => (level === 'low' ? LOW_LABEL[c]?.hint : undefined) ?? CONFIDENCE_HINT[level]
 const CONFIDENCE_HINT: Record<string, string> = {
-  high: 'Very likely a real problem. See the (i) note for how this check decides.',
-  medium: 'Possible: worth a look, it could be on purpose. See the (i) note for how this check decides.',
-  low: 'Unlikely to be a problem: check before changing it. See the (i) note for how this check decides.'
+  high: 'Very likely a real problem.',
+  medium: 'Possible: worth a look, it could be on purpose.',
+  low: 'Unlikely to be a problem: check before changing it.'
 }
 // What each clue means, for the Why? note on a Photos missing a tag row
 const CLUE_TEXT: Record<AuditClue['key'], (n: string, top?: string) => string> = {
@@ -143,7 +143,7 @@ function MissingRow({ f, onChange, onShow }: { f: AuditFinding; onChange: (f: Au
       </div>
       <div style={styles.actions}>
         <RowActions status={f.status} onStatus={next => onChange(f, next)}
-          planTitle="Park it on your plan until you have added the tag. It drops off the plan by itself after an Update once no photo needs it."
+          planTitle="Add it to your plan until you have added the tag. It leaves the plan by itself after an Update, once no photo needs it."
           lead={f.unflagged ? undefined : <button style={styles.secondaryBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</button>}
           noFix={picking && ticked.size === 0 ? (photos && photos.length === 0 ? 'Couldn\'t load the photos.' : 'Select a photo to add the tag in Flickr\'s organizer') : undefined}
           fix={f.unflagged ? undefined : {
@@ -261,14 +261,14 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
   useEffect(() => window.flickrAPI.onOddCountProgress(s => afterRead.current(s)), [])
   const startCount = (): void => {
     setOddNote('')
-    void window.flickrAPI.startOddCount().then(r => { if (!r.ok) setOddNote(r.message) }).catch(() => setOddNote("Counting couldn't start. Try again."))
+    void window.flickrAPI.startOddCount().then(r => { if (!r.ok) setOddNote(r.message) }).catch(() => setOddNote("Couldn't start counting. Try again."))
   }
   const showTyped = (tag: string, odd: AuditOdd): void => { void typedPhotos(tag, odd).then(v => { if (v.photos.length) setTypedView(v) }).catch(() => undefined) }
   const countBar = category === 'junk' && status !== 'fine' && oddCount && (oddCount.running || oddCount.toRead > 0 || oddCount.message || oddNote) ? (
     <div style={styles.countBar}>
       <span style={{ flex: '1 1 320px', minWidth: 0 }}>
         {oddCount.running ? `Counting odd spellings: ${oddCount.done.toLocaleString()} of ${oddCount.total.toLocaleString()} photos. You can keep working.`
-          : oddCount.toRead > 0 ? `${oddCount.rows.toLocaleString()} row${oddCount.rows === 1 ? ' is' : 's are'} not counted yet, so ${oddCount.rows === 1 ? 'its number includes' : 'their numbers include'} photos spelled normally. Counting reads ${oddCount.toRead.toLocaleString()} photo${oddCount.toRead === 1 ? '' : 's'} from Flickr, ${readTime(oddCount.toRead)}, and changes nothing.` : ''}
+          : oddCount.toRead > 0 ? `${oddCount.rows.toLocaleString()} row${oddCount.rows === 1 ? ' is' : 's are'} not counted yet, so ${oddCount.rows === 1 ? 'its number also includes' : 'their numbers also include'} photos spelled normally. Counting reads ${oddCount.toRead.toLocaleString()} photo${oddCount.toRead === 1 ? '' : 's'} from Flickr (${readTime(oddCount.toRead)}) and changes nothing.` : ''}
         {!oddCount.running && (oddNote || oddCount.message) ? <span style={{ display: 'block' }} role="status">{oddNote || oddCount.message}</span> : null}
       </span>
       {oddCount.running
@@ -309,7 +309,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
 
   const sectionSwitch = <SectionSwitch section={section} onChange={setSection} />
   if (summary && !summary.hasIndex) {
-    return <div style={styles.empty}>Build your library list first (Health Check tab, or Tags tab), then come back to check it.</div>
+    return <div style={styles.empty}>Build your library list first (the Updated button, top right).</div>
   }
 
   return (

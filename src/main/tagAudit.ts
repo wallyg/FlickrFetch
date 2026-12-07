@@ -529,7 +529,7 @@ export function startOddCount(getWindow: () => BrowserWindow | null): { ok: true
       const data = await flickrCall(token, 'flickr.photos.getInfo', { photo_id: photoId })
       return ((data.photo as { tags?: { tag?: { raw?: string }[] } } | undefined)?.tags?.tag ?? []).map(t => String(t.raw ?? '')).filter(Boolean)
     }
-  }).catch(err => { console.error('Counting odd spellings stopped:', err); tell({ running: false, done: counting.done, total: counting.total, message: 'Something went wrong. What was read is kept.' }) })
+  }).catch(err => { console.error('Counting odd spellings stopped:', err); tell({ running: false, done: counting.done, total: counting.total, message: "Couldn't finish counting. What was read is kept." }) })
   return { ok: true }
 }
 

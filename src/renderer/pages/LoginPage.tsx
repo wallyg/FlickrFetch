@@ -50,7 +50,7 @@ export default function LoginPage({ onAuthSuccess, notice }: LoginPageProps): Re
 
   const handleVerify = async (): Promise<void> => {
     const code = normalizeCode(verifierCode).trim()
-    if (!code) { setError('Enter the code Flickr gave you.'); return }
+    if (!code) { setError('Enter the code from Flickr.'); return }
     setStep('verifying')
     setError(null)
     try {
@@ -144,12 +144,9 @@ export default function LoginPage({ onAuthSuccess, notice }: LoginPageProps): Re
 
                 <div style={styles.stepsArea}>
                   <p style={styles.stepLabel}>1. Approve access in your browser</p>
-                  <p style={styles.stepBody}>
-                    Approve FlickrFetch's access on Flickr. Flickr will then give you a code.
-                  </p>
                   {step === 'waiting' && (
                     <p style={styles.statusText}>
-                      Continue in your browser, then paste your code below.
+                      When you have the code, paste it below.
                     </p>
                   )}
                   <button

@@ -12,7 +12,7 @@ import { isAppOwner } from './appOwner'
 import { hasEditingKey, ownKeyHint, saveOwnKey, clearOwnKey } from './credentials'
 import { SignInRevokedError } from './signInCheck'
 import { getUserInfo, getPhotos, getPhotoSizes, getPhotoInfo, getPhotoExif, getAlbums, getAlbumPhotos, getPublicAlbumPhotos, getCollectionTree, getDiscoverCollectionTree, resolveVideoUrl, getRecentlyUpdated, findDiscoverUser, getPublicPhotos, getUserPublicAlbums, getContacts, getUserGroups, getGroupPhotos, getInterestingness, requestLog, checkTokenPerms, checkSignIn, onSignInTakenBack } from './flickr'
-import { downloadPhoto, downloadToFolder, describeSize } from './downloader'
+import { downloadPhoto, downloadToFolder } from './downloader'
 import { noteSize, resetSizeTally, smallerSoFar } from './sizeTally'
 import { changedSinceSaved } from './smartFilter'
 import { endExifTool } from './exiftool'
@@ -29,10 +29,14 @@ import { registerCorrectionIpc } from './correctionLog'
 import { registerAlbumsIpc } from './albumChecks'
 import { registerLibraryStatsIpc } from './libraryStats'
 import { registerDashboardPdfIpc } from './dashboardPdf'
+import { registerLibraryExportIpc } from './libraryExport'
 import { registerMapIpc } from './mapPoints'
 import { registerTileIpc } from './mapTiles'
 import { registerDatesIpc } from './dateViews'
-import { registerShareIpc } from './share'
+import { registerShareIpc, copyPhotoImage } from './share'
+import { openWebSignIn, webSignInState, webSignOut } from './flickrWeb'
+import { afterFailure } from './busyPause'
+import { okToDownloadOriginals } from './originalsGate'
 import { registerBatchIpc, batchUrl } from './batchEdit'
 import { registerBackupIpc } from './backupReport'
 import { safeFolderName } from './safeName'
@@ -176,7 +180,7 @@ function openAccountDatabase(nsid: string): void {
 // Signing out (or a sign-in Flickr took back): stop what is running for this account, then close its database, so nothing carries over to the next account
 async function endAccountSession(): Promise<void> {
   batchQueue = []
-  isPaused = false
+  endPause()
   resumeResolve?.()
   resumeResolve = null
   const running = activeBatchController
@@ -186,6 +190,7 @@ async function endAccountSession(): Promise<void> {
   await pauseTagEditForSignOut()
   await stopTagScan()
   closeDatabase()
+  await webSignOut().catch(() => { /* nothing to forget */ })   // the flickr.com sign-in for originals belongs to this account (#421)
 }
 
 // The About box: opened from the Mac menu bar and from the avatar menu in the window
@@ -263,6 +268,10 @@ ipcMain.handle('editing:finish', async (_e, code: string): Promise<KeyResult> =>
   return { ok: true }
 })
 ipcMain.handle('editing:revoke', (): KeyResult => { clearEditToken(); return { ok: true } })
+// Signed in to flickr.com, for originals of friends, family and private photos (#421)
+ipcMain.handle('flickrWeb:status', (): Promise<'yes' | 'no' | 'unknown'> => webSignInState())
+ipcMain.handle('flickrWeb:signIn', (): Promise<boolean> => openWebSignIn(mainWindow))
+ipcMain.handle('flickrWeb:signOut', async (): Promise<boolean> => { await webSignOut(); return false })
 
 // Return the current auth state (user info if logged in, null if not)
 // Any signed call that Flickr refuses because the sign-in was taken back signs you out and shows the sign-in page with a note (#316). The token
@@ -357,6 +366,7 @@ ipcMain.handle('photos:download', async (_event, photoId: string, photoTitle: st
   const tokenData = loadToken()
   if (!tokenData) throw new Error('Not authenticated')
   if (!mainWindow) throw new Error('No window available')
+  if (!(await okToDownloadOriginals(mainWindow, downloadSize ?? loadSettings().downloadSize, { kind: 'photos', ids: [photoId] }))) return { filePath: null }
   const controller = new AbortController()
   activeDownloadController = controller
   try {
@@ -367,9 +377,9 @@ ipcMain.handle('photos:download', async (_event, photoId: string, photoTitle: st
     const { fileNaming, metadata, downloadSize: globalDownloadSize } = loadSettings()
     const effectiveSize = downloadSize ?? globalDownloadSize
     const filename = buildFilename(fileNaming, photoId, photoTitle, photoInfo, undefined, effectiveSize)
-    const filePath = await downloadPhoto(sizes, filename, mainWindow, controller.signal, photoInfo, metadata, effectiveSize)
-    if (filePath && track) writePhotoRecord(photoId, lastUpdate, photoTitle, thumbnailUrl, describeSize(sizes, effectiveSize))
-    return { filePath }
+    const saved = await downloadPhoto(sizes, filename, mainWindow, controller.signal, photoInfo, metadata, effectiveSize)
+    if (saved && track) writePhotoRecord(photoId, lastUpdate, photoTitle, thumbnailUrl, saved.size)
+    return { filePath: saved?.filePath ?? null }
   } finally {
     if (activeDownloadController === controller) activeDownloadController = null   // (not another download's, started since)
   }
@@ -416,7 +426,7 @@ ipcMain.handle('app:checkSignIn', async (): Promise<SignInChecks | null> => {
 })
 ipcMain.handle('app:health', (): AppHealth | null => {
   if (!isAppOwner()) return null
-  return { stats: requestLog.stats(), key: { own: hasEditingKey(), hint: ownKeyHint() }, editing: editingStatus(), version: app.getVersion() }
+  return { stats: requestLog.stats(), key: { own: hasEditingKey(), hint: ownKeyHint() }, editing: editingStatus(), version: app.getVersion(), electron: process.versions.electron }
 })
 
 // Your own Flickr key (#124). It is used only to save tag edits (#318), so adding, replacing or forgetting it never signs you out of viewing.
@@ -451,6 +461,7 @@ registerCorrectionIpc(() => mainWindow)
 registerAlbumsIpc(() => mainWindow)
 registerLibraryStatsIpc()
 registerDashboardPdfIpc(() => mainWindow)
+registerLibraryExportIpc(() => mainWindow)
 registerMapIpc()
 registerTileIpc()
 registerDatesIpc(() => mainWindow)
@@ -509,6 +520,7 @@ interface BatchJob {
   collectionPath?: string[]    // folders for collection batch downloads: the collection, then any sub-collection the album sits in
   // Export
   zipMode?: boolean             // zip all downloads into a single archive
+  downloadSize?: DownloadSize   // the Download size when the job was queued: it runs at that size, as the warning about originals assumed (#421)
 }
 
 let batchQueue: BatchJob[] = []
@@ -519,19 +531,56 @@ let batchIdCounter = 0
 let isPaused = false
 let resumeResolve: (() => void) | null = null
 
+// The settings a running batch uses: the saved ones, with the Download size the batch was queued at
+let runningJobSize: DownloadSize | null = null
+function batchSettings(): ReturnType<typeof loadSettings> {
+  const s = loadSettings()
+  return runningJobSize ? { ...s, downloadSize: runningJobSize } : s
+}
+
+// Pause when Flickr keeps saying it's busy (third review, 6 Dec). Every original already waits out a busy Flickr together (flickrWeb). If photo
+// after photo still fails with "too many requests", the download pauses itself and says why, instead of failing the rest of a big archive one
+// photo at a time; that photo is tried again after Resume. Pause also stops a wait for a busy Flickr (the photo is then tried again).
+let busyFailures = 0
+let pausedReason: 'busy' | undefined
+let pauseController = new AbortController()
+
+/** After a photo fails: true when it should be tried again after a pause (Pause pressed during a wait, or Flickr busy too many times in a row). */
+function tryAgainAfterPause(err: unknown): boolean {
+  const next = afterFailure(err, busyFailures, isPaused)
+  busyFailures = next.busyFailures
+  if (!next.pause) return next.retry
+  isPaused = true
+  pausedReason = 'busy'
+  pauseController.abort()
+  if (lastBatchProgress) {
+    lastBatchProgress = { ...lastBatchProgress, paused: true, pausedReason }   // remembered, so a later update of the bar keeps it (fourth review)
+    mainWindow?.webContents.send('batch:progress', lastBatchProgress)
+  }
+  return true
+}
+
+/** Clears a pause (Resume, Cancel, Skip): downloads may wait for Flickr again, and the reason goes. */
+function endPause(): void {
+  isPaused = false
+  pausedReason = undefined
+  if (pauseController.signal.aborted) pauseController = new AbortController()
+}
+
 async function waitIfPaused(): Promise<void> {
   if (!isPaused) return
   await new Promise<void>(resolve => { resumeResolve = resolve })
 }
 
 function enqueueBatch(job: Omit<BatchJob, 'id'>): void {
-  const jobWithId: BatchJob = { ...job, id: String(++batchIdCounter) }
+  const jobWithId: BatchJob = { ...job, downloadSize: job.downloadSize ?? loadSettings().downloadSize, id: String(++batchIdCounter) }
   batchQueue.push(jobWithId)
   // If a batch is already running, immediately push a progress update so the
   // renderer sees the new queue count without waiting for the next file download.
   if (activeBatchController !== null && lastBatchProgress) {
     mainWindow?.webContents.send('batch:progress', {
       ...lastBatchProgress,
+      paused: isPaused, pausedReason: isPaused ? pausedReason : undefined,
       queuedCount: batchQueue.length,
       queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount }))
     } satisfies BatchProgress)
@@ -545,7 +594,9 @@ async function runNextBatch(): Promise<void> {
   if (!job) return
 
   activeBatchController = new AbortController()
+  runningJobSize = job.downloadSize ?? null
   resetSizeTally()   // the count of photos that came down smaller starts again for each batch (#126)
+  busyFailures = 0
   try {
     if (job.type === 'selected') {
       await runSelectedBatch(job.photos!, job.albumTitle, job.track ?? true, job.zipMode, job.folderName, job.targetFolder)
@@ -568,6 +619,7 @@ async function runNextBatch(): Promise<void> {
     } satisfies BatchProgress)
   }
   activeBatchController = null
+  runningJobSize = null
   activeBatchAlbumId = null   // a batch that failed must not stay marked as running
   runNextBatch()
 }
@@ -578,7 +630,7 @@ async function runAlbumBatch(albumId: string, albumTitle: string, mediaType?: 'p
   if (!tokenData) return
 
   activeBatchAlbumId = albumId
-  const { fileNaming, downloadFolder, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = loadSettings()
+  const { fileNaming, downloadFolder, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = batchSettings()
   const safeAlbumTitle = safeFolderName(albumTitle)
   const safeCollectionParts = (collectionPath ?? []).map(safeFolderName).filter(Boolean)
   const zipParentDir = join(downloadFolder, ...safeCollectionParts)
@@ -591,7 +643,7 @@ async function runAlbumBatch(albumId: string, albumTitle: string, mediaType?: 'p
   else ensureDownloadFolder(zipParentDir)
 
   const sendProgress = (p: Omit<BatchProgress, 'queuedCount' | 'queuedAlbums'>): void => {
-    const full = { ...p, saveFolder: tempDir ? undefined : albumFolder, zipMode: !!tempDir, smallerCount: smallerSoFar(), paused: isPaused, queuedCount: batchQueue.length, queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount })) }
+    const full = { ...p, saveFolder: tempDir ? undefined : albumFolder, zipMode: !!tempDir, smallerCount: smallerSoFar(), paused: isPaused, pausedReason: isPaused ? pausedReason : undefined, queuedCount: batchQueue.length, queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount })) }
     lastBatchProgress = full
     mainWindow?.webContents.send('batch:progress', full)
     if (showDockProgress) {
@@ -637,7 +689,6 @@ async function runAlbumBatch(albumId: string, albumTitle: string, mediaType?: 'p
     status: 'running', allTitles: filteredBatch.map((p) => p.title)
   })
 
-  let albumSeqNum = 1
   let lastFilePath: string | null = null
   const written = new Set<string>()   // names saved so far in this batch: two photos with one name never replace each other
   let skippedCount = 0
@@ -665,12 +716,13 @@ async function runAlbumBatch(albumId: string, albumTitle: string, mediaType?: 'p
           withTimeout(getPhotoSizes(photo.id, tokenData), 30000),
           withTimeout(getPhotoInfo(photo.id, tokenData), 30000)
         ])
-        const filename = buildFilename(fileNaming, photo.id, photo.title, photoInfo, albumSeqNum++, downloadSize)
-        const outcome = await downloadToFolder(sizes, filename, downloadDir, activeBatchController?.signal, photoInfo, conflictBehavior, downloadSize, metadata, written)
+        const filename = buildFilename(fileNaming, photo.id, photo.title, photoInfo, i + 1, downloadSize)
+        const outcome = await downloadToFolder(sizes, filename, downloadDir, activeBatchController?.signal, photoInfo, conflictBehavior, downloadSize, metadata, written, { pause: pauseController.signal })
+        busyFailures = 0   // Flickr answered
         if (outcome.status === 'downloaded') {
           downloadedCount++
           if (!zipMode) lastFilePath = outcome.filePath
-          { const size = noteSize(describeSize(sizes, downloadSize)); if (track) writePhotoRecord(photo.id, photo.lastUpdate ?? 0, photo.title, photo.thumbnailUrl, size) }
+          { const size = noteSize(outcome.size); if (track) writePhotoRecord(photo.id, photo.lastUpdate ?? 0, photo.title, photo.thumbnailUrl, size) }
           if (zipMode) manifestPhotos.push({ id: photo.id, title: photo.title, filename: basename(outcome.filePath) })
           sendProgress({ current: i + 1, total, albumTitle, activeTitle: '', latestTitle: photo.title, latestFilePath: outcome.filePath, status: 'running', skippedCount, skippedSizeUnavailableCount, failedCount })
         } else if (outcome.reason === 'size-unavailable') {
@@ -687,6 +739,7 @@ async function runAlbumBatch(albumId: string, albumTitle: string, mediaType?: 'p
           if (track) writeBatchLog({ createdAt: Date.now(), source: albumTitle, sourceType: 'album', total: preSmartTotal, downloaded: downloadedCount, skippedCollision: skippedCount, failed: failedCount, status: 'cancelled', failedPhotos })
           return
         }
+        if (tryAgainAfterPause(err)) { i--; continue }   // Flickr busy, or paused during a wait: this photo again after Resume
         failedCount++
         failedPhotos.push({ id: photo.id, title: photo.title })
         process.stderr.write(`[flickrfetch] batch skip ${photo.id}: ${err}\n`)
@@ -730,7 +783,7 @@ async function runSelectedBatch(photos: { id: string; title: string; thumbnailUr
   const tokenData = loadToken()
   if (!tokenData) return
 
-  const { fileNaming, downloadFolder, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = loadSettings()
+  const { fileNaming, downloadFolder, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = batchSettings()
   const { baseTitle, folder: targetFolder, zipName, photostream } = selectedPlace({ downloadFolder, albumTitle, folderName, targetFolder: retryFolder })
 
   const tempDir = zipMode ? join(tmpdir(), `ff-zip-${Date.now()}`) : null
@@ -740,7 +793,7 @@ async function runSelectedBatch(photos: { id: string; title: string; thumbnailUr
   else ensureDownloadFolder(downloadFolder)
 
   const sendProgress = (p: Omit<BatchProgress, 'queuedCount' | 'queuedAlbums'>): void => {
-    const full = { ...p, saveFolder: tempDir ? undefined : targetFolder, zipMode: !!tempDir, smallerCount: smallerSoFar(), paused: isPaused, queuedCount: batchQueue.length, queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount })) }
+    const full = { ...p, saveFolder: tempDir ? undefined : targetFolder, zipMode: !!tempDir, smallerCount: smallerSoFar(), paused: isPaused, pausedReason: isPaused ? pausedReason : undefined, queuedCount: batchQueue.length, queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount })) }
     lastBatchProgress = full
     mainWindow?.webContents.send('batch:progress', full)
     if (showDockProgress) {
@@ -758,7 +811,6 @@ async function runSelectedBatch(photos: { id: string; title: string; thumbnailUr
     status: 'running', allTitles: photos.map((p) => p.title)
   })
 
-  let selSeqNum = 1
   let lastFilePath: string | null = null
   const written = new Set<string>()   // names saved so far in this batch: two photos with one name never replace each other
   let skippedCount = 0
@@ -785,12 +837,13 @@ async function runSelectedBatch(photos: { id: string; title: string; thumbnailUr
           withTimeout(getPhotoSizes(photo.id, tokenData), 30000),
           withTimeout(getPhotoInfo(photo.id, tokenData), 30000)
         ])
-        const filename = buildFilename(fileNaming, photo.id, photo.title, photoInfo, selSeqNum++, downloadSize)
-        const outcome = await downloadToFolder(sizes, filename, downloadDir, activeBatchController?.signal, photoInfo, conflictBehavior, downloadSize, metadata, written)
+        const filename = buildFilename(fileNaming, photo.id, photo.title, photoInfo, i + 1, downloadSize)
+        const outcome = await downloadToFolder(sizes, filename, downloadDir, activeBatchController?.signal, photoInfo, conflictBehavior, downloadSize, metadata, written, { pause: pauseController.signal })
+        busyFailures = 0   // Flickr answered
         if (outcome.status === 'downloaded') {
           downloadedCount++
           if (!zipMode) lastFilePath = outcome.filePath
-          { const size = noteSize(describeSize(sizes, downloadSize)); if (track) writePhotoRecord(photo.id, 0, photo.title, photo.thumbnailUrl, size) }
+          { const size = noteSize(outcome.size); if (track) writePhotoRecord(photo.id, 0, photo.title, photo.thumbnailUrl, size) }
           if (zipMode) manifestPhotos.push({ id: photo.id, title: photo.title, filename: basename(outcome.filePath) })
           sendProgress({ current: i + 1, total, albumTitle, activeTitle: '', latestTitle: photo.title, latestFilePath: outcome.filePath, status: 'running', skippedCount, skippedSizeUnavailableCount, failedCount })
         } else if (outcome.reason === 'size-unavailable') {
@@ -806,6 +859,7 @@ async function runSelectedBatch(photos: { id: string; title: string; thumbnailUr
           if (track) writeBatchLog({ createdAt: Date.now(), source: baseTitle, sourceType: 'selected', total, downloaded: downloadedCount, skippedCollision: skippedCount, failed: failedCount, status: 'cancelled', failedPhotos })
           return
         }
+        if (tryAgainAfterPause(err)) { i--; continue }   // Flickr busy, or paused during a wait: this photo again after Resume
         failedCount++
         failedPhotos.push({ id: photo.id, title: photo.title })
         process.stderr.write(`[flickrfetch] batch skip ${photo.id}: ${err}\n`)
@@ -853,12 +907,12 @@ async function runDiscoverSelectedBatch(photos: { id: string; title: string; thu
   if (!mainWindow) return
   const tokenData = loadToken()
   if (!tokenData) return
-  const { fileNaming, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = loadSettings()
+  const { fileNaming, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = batchSettings()
   const forcedMetadata = discoverMetadata(metadata)
   ensureDownloadFolder(targetFolder)
 
   const sendProgress = (p: Omit<BatchProgress, 'queuedCount' | 'queuedAlbums'>): void => {
-    const full = { ...p, smallerCount: smallerSoFar(), paused: isPaused, queuedCount: batchQueue.length, queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount })) }
+    const full = { ...p, smallerCount: smallerSoFar(), paused: isPaused, pausedReason: isPaused ? pausedReason : undefined, queuedCount: batchQueue.length, queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount })) }
     lastBatchProgress = full
     mainWindow?.webContents.send('batch:progress', full)
     if (showDockProgress) {
@@ -870,7 +924,6 @@ async function runDiscoverSelectedBatch(photos: { id: string; title: string; thu
   const total = photos.length
   sendProgress({ current: 0, total, albumTitle, activeTitle: '', latestTitle: '', latestFilePath: null, status: 'running', allTitles: photos.map(p => p.title) })
 
-  let seqNum = 1
   let lastFilePath: string | null = null
   const written = new Set<string>()   // names saved so far in this batch: two photos with one name never replace each other
   let skippedCount = 0
@@ -893,11 +946,13 @@ async function runDiscoverSelectedBatch(photos: { id: string; title: string; thu
         withTimeout(getPhotoSizes(photo.id, tokenData), 30000),
         withTimeout(getPhotoInfo(photo.id, tokenData), 30000)
       ])
-      const filename = buildFilename(fileNaming, photo.id, photo.title, photoInfo, seqNum++, downloadSize)
-      const outcome = await downloadToFolder(sizes, filename, targetFolder, activeBatchController?.signal, photoInfo, conflictBehavior, downloadSize, forcedMetadata, written)
+      const filename = buildFilename(fileNaming, photo.id, photo.title, photoInfo, i + 1, downloadSize)
+      const outcome = await downloadToFolder(sizes, filename, targetFolder, activeBatchController?.signal, photoInfo, conflictBehavior, downloadSize, forcedMetadata, written, { pause: pauseController.signal })
+      busyFailures = 0   // Flickr answered
       if (outcome.status === 'downloaded') {
         downloadedCount++
         lastFilePath = outcome.filePath
+        noteSize(outcome.size)   // counted in the download bar when Flickr held an original back
         if (track) writeDiscoverRecord(photo.id, 0, photo.title, photo.thumbnailUrl ?? '', albumTitle)
         sendProgress({ current: i + 1, total, albumTitle, activeTitle: '', latestTitle: photo.title, latestFilePath: outcome.filePath, status: 'running', skippedCount, skippedSizeUnavailableCount, failedCount })
       } else if (outcome.reason === 'size-unavailable') {
@@ -913,6 +968,7 @@ async function runDiscoverSelectedBatch(photos: { id: string; title: string; thu
         if (track) writeBatchLog({ createdAt: Date.now(), source: albumTitle, sourceType: 'discover', total, downloaded: downloadedCount, skippedCollision: skippedCount, failed: failedCount, status: 'cancelled', failedPhotos })
         return
       }
+      if (tryAgainAfterPause(err)) { i--; continue }   // Flickr busy, or paused during a wait: this photo again after Resume
       failedCount++
       failedPhotos.push({ id: photo.id, title: photo.title })
       sendProgress({ current: i + 1, total, albumTitle, activeTitle: '', latestTitle: photo.title, latestFilePath: null, status: 'running', skippedCount, skippedSizeUnavailableCount, failedCount })
@@ -943,12 +999,12 @@ async function runDiscoverPublicBatch(
   const tokenData = loadToken()
   if (!tokenData) return
 
-  const { fileNaming, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = loadSettings()
+  const { fileNaming, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = batchSettings()
   const forcedMetadata = discoverMetadata(metadata)
   ensureDownloadFolder(targetFolder)
 
   const sendProgress = (p: Omit<BatchProgress, 'queuedCount' | 'queuedAlbums'>): void => {
-    const full = { ...p, smallerCount: smallerSoFar(), paused: isPaused, queuedCount: batchQueue.length, queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount })) }
+    const full = { ...p, smallerCount: smallerSoFar(), paused: isPaused, pausedReason: isPaused ? pausedReason : undefined, queuedCount: batchQueue.length, queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount })) }
     lastBatchProgress = full
     mainWindow?.webContents.send('batch:progress', full)
     if (showDockProgress) {
@@ -982,7 +1038,6 @@ async function runDiscoverPublicBatch(
   const total = filteredPhotos.length
   sendProgress({ current: 0, total, albumTitle, activeTitle: '', latestTitle: '', latestFilePath: null, status: 'running', allTitles: filteredPhotos.map(p => p.title) })
 
-  let seqNum = 1
   let lastFilePath: string | null = null
   const written = new Set<string>()   // names saved so far in this batch: two photos with one name never replace each other
   let skippedCount = 0
@@ -1005,11 +1060,13 @@ async function runDiscoverPublicBatch(
         withTimeout(getPhotoSizes(photo.id, tokenData), 30000),
         withTimeout(getPhotoInfo(photo.id, tokenData), 30000)
       ])
-      const filename = buildFilename(fileNaming, photo.id, photo.title, photoInfo, seqNum++, downloadSize)
-      const outcome = await downloadToFolder(sizes, filename, targetFolder, activeBatchController?.signal, photoInfo, conflictBehavior, downloadSize, forcedMetadata, written)
+      const filename = buildFilename(fileNaming, photo.id, photo.title, photoInfo, i + 1, downloadSize)
+      const outcome = await downloadToFolder(sizes, filename, targetFolder, activeBatchController?.signal, photoInfo, conflictBehavior, downloadSize, forcedMetadata, written, { pause: pauseController.signal })
+      busyFailures = 0   // Flickr answered
       if (outcome.status === 'downloaded') {
         downloadedCount++
         lastFilePath = outcome.filePath
+        noteSize(outcome.size)   // counted in the download bar when Flickr held an original back
         if (track) writeDiscoverRecord(photo.id, photo.lastUpdate ?? 0, photo.title, photo.thumbnailUrl, albumTitle.replace(/^↓\s*/, ''))
         sendProgress({ current: i + 1, total, albumTitle, activeTitle: '', latestTitle: photo.title, latestFilePath: outcome.filePath, status: 'running', skippedCount, skippedSizeUnavailableCount, failedCount })
       } else if (outcome.reason === 'size-unavailable') {
@@ -1025,6 +1082,7 @@ async function runDiscoverPublicBatch(
         if (track) writeBatchLog({ createdAt: Date.now(), source: albumTitle, sourceType: batchSourceType, total: preSmartTotal, downloaded: downloadedCount, skippedCollision: skippedCount, failed: failedCount, status: 'cancelled', failedPhotos })
         return
       }
+      if (tryAgainAfterPause(err)) { i--; continue }   // Flickr busy, or paused during a wait: this photo again after Resume
       failedCount++
       failedPhotos.push({ id: photo.id, title: photo.title })
       process.stderr.write(`[flickrfetch] discover batch skip ${photo.id}: ${err}\n`)
@@ -1069,7 +1127,7 @@ async function runPhotostreamBatch(albumTitle: string, track = true, smartMode?:
   // Flickr's search call (needed for the interestingness order) stops at about 4,000 photos, so a full download uses posting order
   const sort = requestedSort?.startsWith('interestingness') ? 'date-posted-desc' : requestedSort
 
-  const { fileNaming, downloadFolder, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = loadSettings()
+  const { fileNaming, downloadFolder, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = batchSettings()
 
   const tempDir = zipMode ? join(tmpdir(), `ff-zip-${Date.now()}`) : null
   if (tempDir) mkdirSync(tempDir, { recursive: true })
@@ -1077,7 +1135,7 @@ async function runPhotostreamBatch(albumTitle: string, track = true, smartMode?:
   ensureDownloadFolder(downloadFolder)
 
   const sendProgress = (p: Omit<BatchProgress, 'queuedCount' | 'queuedAlbums'>): void => {
-    const full = { ...p, saveFolder: tempDir ? undefined : downloadFolder, zipMode: !!tempDir, smallerCount: smallerSoFar(), paused: isPaused, queuedCount: batchQueue.length, queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount })) }
+    const full = { ...p, saveFolder: tempDir ? undefined : downloadFolder, zipMode: !!tempDir, smallerCount: smallerSoFar(), paused: isPaused, pausedReason: isPaused ? pausedReason : undefined, queuedCount: batchQueue.length, queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount })) }
     lastBatchProgress = full
     mainWindow?.webContents.send('batch:progress', full)
     if (showDockProgress) {
@@ -1140,7 +1198,6 @@ async function runPhotostreamBatch(albumTitle: string, track = true, smartMode?:
     status: 'running', allTitles: filteredPhotos.map(p => p.title)
   })
 
-  let seqNum = 1
   let lastFilePath: string | null = null
   const written = new Set<string>()   // names saved so far in this batch: two photos with one name never replace each other
   let skippedCount = 0
@@ -1167,12 +1224,13 @@ async function runPhotostreamBatch(albumTitle: string, track = true, smartMode?:
           withTimeout(getPhotoSizes(photo.id, tokenData), 30000),
           withTimeout(getPhotoInfo(photo.id, tokenData), 30000)
         ])
-        const filename = buildFilename(fileNaming, photo.id, photo.title, photoInfo, seqNum++, downloadSize)
-        const outcome = await downloadToFolder(sizes, filename, downloadDir, activeBatchController?.signal, photoInfo, conflictBehavior, downloadSize, metadata, written)
+        const filename = buildFilename(fileNaming, photo.id, photo.title, photoInfo, i + 1, downloadSize)
+        const outcome = await downloadToFolder(sizes, filename, downloadDir, activeBatchController?.signal, photoInfo, conflictBehavior, downloadSize, metadata, written, { pause: pauseController.signal })
+        busyFailures = 0   // Flickr answered
         if (outcome.status === 'downloaded') {
           downloadedCount++
           if (!zipMode) lastFilePath = outcome.filePath
-          { const size = noteSize(describeSize(sizes, downloadSize)); if (track) writePhotoRecord(photo.id, photo.lastUpdate ?? 0, photo.title, photo.thumbnailUrl, size) }
+          { const size = noteSize(outcome.size); if (track) writePhotoRecord(photo.id, photo.lastUpdate ?? 0, photo.title, photo.thumbnailUrl, size) }
           if (zipMode) manifestPhotos.push({ id: photo.id, title: photo.title, filename: basename(outcome.filePath) })
           sendProgress({ current: i + 1, total, albumTitle, activeTitle: '', latestTitle: photo.title, latestFilePath: outcome.filePath, status: 'running', skippedCount, skippedSizeUnavailableCount, failedCount })
         } else if (outcome.reason === 'size-unavailable') {
@@ -1188,6 +1246,7 @@ async function runPhotostreamBatch(albumTitle: string, track = true, smartMode?:
           if (track) writeBatchLog({ createdAt: Date.now(), source: 'Photostream', sourceType: 'photostream', total: preSmartTotal, downloaded: downloadedCount, skippedCollision: skippedCount, failed: failedCount, status: 'cancelled', failedPhotos })
           return
         }
+        if (tryAgainAfterPause(err)) { i--; continue }   // Flickr busy, or paused during a wait: this photo again after Resume
         failedCount++
         failedPhotos.push({ id: photo.id, title: photo.title })
         process.stderr.write(`[flickrfetch] batch skip ${photo.id}: ${err}\n`)
@@ -1296,16 +1355,21 @@ ipcMain.handle('discover:downloadPhoto', async (_event, photoId: string, photoTi
       getPhotoInfo(photoId, tokenData)
     ])
     const effectiveSize = downloadSize ?? globalDownloadSize
+    // Someone else's photo: the warning about originals only when Flickr offers this one's original and it is not public
+    const offersOriginal = sizes.some(s => s.media === 'photo' && s.label === 'Original')
+    if (offersOriginal && !(await okToDownloadOriginals(mainWindow, effectiveSize, { kind: 'known', mayHavePrivate: photoInfo.isPublic !== true }))) return { filePath: null }
     const filename = buildFilename(fileNaming, photoId, photoTitle, photoInfo, undefined, effectiveSize)
-    const filePath = await downloadPhoto(sizes, filename, mainWindow, controller.signal, photoInfo, forcedMetadata, effectiveSize)
-    if (filePath) writeDiscoverRecord(photoId, lastUpdate, photoTitle, thumbnailUrl, source)
-    return { filePath }
+    const saved = await downloadPhoto(sizes, filename, mainWindow, controller.signal, photoInfo, forcedMetadata, effectiveSize)
+    if (saved) writeDiscoverRecord(photoId, lastUpdate, photoTitle, thumbnailUrl, source)
+    return { filePath: saved?.filePath ?? null }
   } finally {
     if (activeDownloadController === controller) activeDownloadController = null
   }
 })
 
-ipcMain.handle('batch:startDiscoverUser', (_event, nsid: string, username: string, displayTitle: string, track = true, smartMode?: 'updated' | 'never-downloaded') => {
+ipcMain.handle('batch:startDiscoverUser', async (_event, nsid: string, username: string, displayTitle: string, track = true, smartMode?: 'updated' | 'never-downloaded') => {
+  // A person's photos include the friends and family ones they share with you, so the warning about originals applies (groups are public)
+  if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'unknown' }))) return
   const { downloadFolder } = loadSettings()
   const safeUsername = safeFolderName(username)
   const discoverFolder = join(downloadFolder, 'Users', safeUsername)
@@ -1319,7 +1383,8 @@ ipcMain.handle('batch:startDiscoverGroup', (_event, groupId: string, groupName: 
   enqueueBatch({ type: 'discover-group', albumTitle: displayTitle, discoverGroupId: groupId, discoverFolder, track, smartMode })
 })
 
-ipcMain.handle('batch:startDiscoverSelected', (_event, photos: { id: string; title: string }[], displayTitle: string, folderParts: string[], track = true) => {
+ipcMain.handle('batch:startDiscoverSelected', async (_event, photos: { id: string; title: string }[], displayTitle: string, folderParts: string[], track = true) => {
+  if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'unknown' }))) return
   const { downloadFolder } = loadSettings()
   const safeParts = folderParts.map((s: string) => safeFolderName(s)).filter(Boolean)
   const discoverFolder = join(downloadFolder, ...safeParts)
@@ -1327,14 +1392,16 @@ ipcMain.handle('batch:startDiscoverSelected', (_event, photos: { id: string; tit
   enqueueBatch({ type: 'discover-selected', photos, albumTitle: displayTitle, discoverFolder, track })
 })
 
-ipcMain.handle('batch:retryDiscoverSelected', (_event, photos: { id: string; title: string }[], albumTitle: string, targetFolder: string) => {
+ipcMain.handle('batch:retryDiscoverSelected', async (_event, photos: { id: string; title: string }[], albumTitle: string, targetFolder: string) => {
+  if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'unknown' }))) return
   ensureDownloadFolder(targetFolder)
   enqueueBatch({ type: 'discover-selected', photos, albumTitle, discoverFolder: targetFolder, track: true })
 })
 
-ipcMain.handle('batch:startCollection', (_event, collection: import('../shared/types').FlickrCollection) => {
+ipcMain.handle('batch:startCollection', async (_event, collection: import('../shared/types').FlickrCollection) => {
   // Like a single album: one already waiting or downloading is not queued again (a second click would download everything twice)
   let queued = 0, skipped = 0
+  if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'albums', albumIds: collectionAlbums(collection).map(a => a.id) }))) return { queued, skipped }
   for (const { id, title, path } of collectionAlbums(collection)) {
     const already = (activeBatchController !== null && activeBatchAlbumId === id) || batchQueue.some(j => j.type === 'album' && j.albumId === id)
     if (already) { skipped++; continue }
@@ -1344,41 +1411,47 @@ ipcMain.handle('batch:startCollection', (_event, collection: import('../shared/t
   return { queued, skipped }
 })
 
-ipcMain.handle('batch:startAlbum', (_event, albumId: string, albumTitle: string, photoCount?: number, videoCount?: number, force?: boolean, mediaType?: 'photo' | 'video', privacyFilter?: string, track = true, smartMode?: 'updated' | 'never-downloaded', zipMode?: boolean) => {
+ipcMain.handle('batch:startAlbum', async (_event, albumId: string, albumTitle: string, photoCount?: number, videoCount?: number, force?: boolean, mediaType?: 'photo' | 'video', privacyFilter?: string, track = true, smartMode?: 'updated' | 'never-downloaded', zipMode?: boolean) => {
   if (!force) {
     const isDuplicate =
       (activeBatchController !== null && activeBatchAlbumId === albumId) ||
       batchQueue.some(j => j.type === 'album' && j.albumId === albumId)
     if (isDuplicate) return { alreadyQueued: true }
   }
+  if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'album', albumId, privacyFilter, mediaType }))) return { alreadyQueued: false }
+  // Asked again after the check above, which waits on Flickr: a second click meanwhile must not queue the album twice
+  if (!force && ((activeBatchController !== null && activeBatchAlbumId === albumId) || batchQueue.some(j => j.type === 'album' && j.albumId === albumId))) return { alreadyQueued: true }
   enqueueBatch({ type: 'album', albumId, albumTitle, photoCount, videoCount, mediaType, privacyFilter, track, smartMode, zipMode })
   return { alreadyQueued: false }
 })
 
-ipcMain.handle('batch:startSelected', (_event, photos: { id: string; title: string }[], albumTitle: string, track = true, zipMode?: boolean, folderName?: string) => {
+ipcMain.handle('batch:startSelected', async (_event, photos: { id: string; title: string }[], albumTitle: string, track = true, zipMode?: boolean, folderName?: string) => {
+  if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'photos', ids: photos.map(p => p.id) }))) return
   enqueueBatch({ type: 'selected', photos, albumTitle, track, zipMode, folderName: typeof folderName === 'string' ? folderName : undefined })
 })
 
 // Try again for photos that failed: into the folder the first try used
-ipcMain.handle('batch:retrySelected', (_event, photos: { id: string; title: string }[], albumTitle: string, targetFolder: string) => {
+ipcMain.handle('batch:retrySelected', async (_event, photos: { id: string; title: string }[], albumTitle: string, targetFolder: string) => {
   if (typeof targetFolder !== 'string' || targetFolder === '') return
+  if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'photos', ids: photos.map(p => p.id) }))) return
   enqueueBatch({ type: 'selected', photos, albumTitle, track: true, targetFolder })
 })
 
-ipcMain.handle('batch:startPhotostream', (_event, albumTitle: string, track = true, smartMode?: 'updated' | 'never-downloaded', privacyFilter?: string, sort?: string, zipMode?: boolean) => {
+ipcMain.handle('batch:startPhotostream', async (_event, albumTitle: string, track = true, smartMode?: 'updated' | 'never-downloaded', privacyFilter?: string, sort?: string, zipMode?: boolean) => {
+  if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'photostream', privacyFilter }))) return
   enqueueBatch({ type: 'album', albumId: '__photostream__', albumTitle, track, smartMode, privacyFilter, sort, zipMode })
 })
 
 ipcMain.on('batch:cancel', () => {
   batchQueue = []
-  isPaused = false
+  endPause()
   resumeResolve?.()
   resumeResolve = null
   activeBatchController?.abort()
 })
 
 ipcMain.on('batch:skipCurrent', () => {
-  isPaused = false
+  endPause()
   const r = resumeResolve
   resumeResolve = null
   r?.()
@@ -1387,17 +1460,21 @@ ipcMain.on('batch:skipCurrent', () => {
 
 ipcMain.on('batch:pause', () => {
   isPaused = true
+  pausedReason = undefined
+  pauseController.abort()   // a photo waiting for a busy Flickr stops waiting, and is tried again after Resume
   if (lastBatchProgress) {
-    mainWindow?.webContents.send('batch:progress', { ...lastBatchProgress, paused: true })
+    lastBatchProgress = { ...lastBatchProgress, paused: true, pausedReason: undefined }
+    mainWindow?.webContents.send('batch:progress', lastBatchProgress)
   }
 })
 
 ipcMain.on('batch:resume', () => {
-  isPaused = false
+  endPause()
   resumeResolve?.()
   resumeResolve = null
   if (lastBatchProgress) {
-    mainWindow?.webContents.send('batch:progress', { ...lastBatchProgress, paused: false })
+    lastBatchProgress = { ...lastBatchProgress, paused: false, pausedReason: undefined }
+    mainWindow?.webContents.send('batch:progress', lastBatchProgress)
   }
 })
 
@@ -1406,6 +1483,7 @@ ipcMain.handle('batch:removeFromQueue', (_event, id: string) => {
   if (lastBatchProgress) {
     mainWindow?.webContents.send('batch:progress', {
       ...lastBatchProgress,
+      paused: isPaused, pausedReason: isPaused ? pausedReason : undefined,
       queuedCount: batchQueue.length,
       queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount }))
     } satisfies BatchProgress)
@@ -1424,13 +1502,25 @@ ipcMain.on('shell:openExternal', (_event, url: string) => {
 })
 
 // Right-click menu on one of your own photos in a grid
-ipcMain.on('photo:contextMenu', (_event, photoId: string) => {
+ipcMain.on('photo:contextMenu', (_event, photoId: string, media?: string) => {
   if (!mainWindow || !/^\d+$/.test(photoId)) return
   const nsid = ownerNsid()
   const url = nsid ? `https://www.flickr.com/photos/${nsid}/${photoId}` : `https://www.flickr.com/photo.gne?id=${photoId}`
+  // Copy photo: an original can take a few seconds to fetch, so a problem is reported in a box rather than silently dropped
+  const copyPhoto = (which: 'messages' | 'original') => {
+    void copyPhotoImage(photoId, which).then(r => {
+      if (r === 'copied' || r === 'superseded' || !mainWindow) return
+      if (r === 'smaller') { void dialog.showMessageBox(mainWindow, { type: 'info', message: 'Copied at a smaller size', detail: 'Flickr held back the original file and sent a smaller copy. For full size, sign in to flickr.com in Settings > General > Flickr access.' }); return }
+      void dialog.showMessageBox(mainWindow, { type: 'warning', message: 'Couldn\'t copy the photo', detail: r === 'none' ? 'Flickr doesn\'t offer that size of this photo.' : r === 'busy' ? 'Flickr is busy right now. Try again in a minute.' : 'Check your internet connection and try again.' })
+    })
+  }
   Menu.buildFromTemplate([
     { label: 'Open on Flickr', click: () => { void shell.openExternal(url) } },
-    { label: 'Copy Flickr link', click: () => clipboard.writeText(url) },
+    { label: 'Copy Flickr link', click: () => { void clipboard.writeText(url) } },
+    ...(media === 'video' ? [] : [
+      { label: 'Copy photo (for messages)', click: () => copyPhoto('messages') },
+      { label: 'Copy photo (original)', click: () => copyPhoto('original') }
+    ]),
     { type: 'separator' },
     { label: "Open in Flickr's organizer", click: () => { void shell.openExternal(batchUrl([photoId])) } }
   ]).popup({ window: mainWindow })

@@ -7,7 +7,7 @@ import { auditOverview } from '../src/main/tagAudit'
 import { loadSettings, saveSettings } from '../src/main/settings'
 import { addTag, libraryTables } from './helpers'
 
-// The Health Check overview (#220): a photo is counted once, under its worst; nothing is "fixed"; no green; one row format everywhere.
+// The Health Check overview (#220): a photo is counted once, under its worst problem; nothing is "fixed"; no green; one row format everywhere.
 const ids = (prefix: string, n: number): string[] => Array.from({ length: n }, (_, i) => `${prefix}${i}`)
 const read = (f: string): string => readFileSync(join(__dirname, '..', f), 'utf8')
 
@@ -106,11 +106,11 @@ test('the "numbers differ" notice has an alert icon and a dismiss button, and co
   assert.match(code, /const pair = `\$\{status\.flickrTotal\}\|\$\{status\.indexedPhotos\}`/)
 })
 
-test('Save as PDF is in the Health Check toolbar with a download icon, and "every date" shortcuts show no date chip', () => {
+test('the PDF is in the Health Check toolbar, inside the Export menu (#354), and "every date" shortcuts show no date chip', () => {
   const front = read('src/renderer/components/LibraryOverview.tsx')
   assert.match(front, /createPortal\(pdfButton, toolbarRight\)/)
-  assert.match(front, /<Icon name="download" \/> PDF<\/button>/)                    // short, so it fits beside the other toolbar buttons
-  assert.match(front, /aria-label="Save as PDF"/)
+  assert.match(front, /<MoreMenu label="Export" items=/)                    // one short word, so it fits beside the other toolbar buttons
+  assert.match(front, /label: 'Dashboard as PDF…', onClick: \(\) => void savePdf\(\)/)
   for (const part of ['series={s} span={sp}', 'view="countries" n={10}', 'view="states" n={10}', 'mode="days"', 'mode="months"', 'n={25}']) assert.ok(front.includes(part), `the PDF has ${part}`)   // every view is printed, whatever is chosen on screen
   assert.match(read('src/renderer/components/CleanupPanel.tsx'), /toolbarRight=\{rightSlot\}/)
   const grid = read('src/renderer/components/PhotoGrid.tsx')

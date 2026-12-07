@@ -129,7 +129,7 @@ async function onPhoto<T extends TextSaveResult | TextUndoResult>(photoId: strin
     return result
   } catch (err) {
     console.error('Editing a title or description failed:', err)
-    return { ok: false, why: 'failed', message: 'Something went wrong. Open the photo on Flickr to see what it has now.' }
+    return { ok: false, why: 'failed', message: "Couldn't tell if it saved. Open the photo on Flickr to see what it has now." }
   } finally {
     busy.delete(photoId)
   }

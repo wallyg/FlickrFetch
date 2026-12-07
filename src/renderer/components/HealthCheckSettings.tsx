@@ -14,7 +14,7 @@ const WHEN_OPTIONS: { key: When; label: string }[] = [
   { key: 'off', label: 'Off' }
 ]
 const WHEN_HELP = [
-  'Every time I open it: about 30 seconds after you open FlickrFetch it quietly looks for new and edited photos (usually a few seconds), and checks again once a day if you leave the app open.',
+  'Every time I open it: shortly after FlickrFetch opens, it looks for new and edited photos (usually a few seconds). If you leave the app open, it checks again once a day.',
   'Once a day: while FlickrFetch is open it updates when the list is more than a day old. If it was closed for a while, it catches up shortly after you open it.',
   'Off: nothing updates by itself. Press Update on the Health Check tab.',
   'Automatic updates never rebuild the whole list and never change anything on Flickr.'

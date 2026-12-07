@@ -29,7 +29,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
   useEffect(() => window.flickrAPI.onSpellingChecked(() => setAttempt(n => n + 1)), [])   // a slow spell check finished
 
   if (!data) return <div style={dash.wrap}><span style={dash.muted}>{failed ? <>Couldn't load this. <button style={{ background: 'none', border: 'none', color: 'var(--ff-blue)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline', padding: 0 }} onClick={() => setAttempt(n => n + 1)}>Try again</button></> : 'Checking your photos…'}</span></div>
-  if (!data.hasData) return <div style={dash.wrap}><span style={dash.muted}>Rebuild your library list first (the data button, top right).</span></div>
+  if (!data.hasData) return <div style={dash.wrap}><span style={dash.muted}>Build your library list first (the Updated button, top right).</span></div>
 
   const fmt = (n: number): string => n.toLocaleString()
   const pct = (a: number, b: number): string => (b > 0 ? `${Math.round((a / b) * 100)}%` : '0%')
@@ -72,7 +72,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={dash.big}><b style={{ ...dash.bigNum, display: 'inline', marginRight: 6 }}>{fmt(data.photos)}</b>photos in your library</div>
             <StatusLegend rows={legend} withTags={false} />
-            <div style={{ ...dash.muted, marginTop: 8 }}>Each photo is counted once, under its worst.</div>
+            <div style={{ ...dash.muted, marginTop: 8 }}>Each photo is counted once, under its worst problem.</div>
           </div>
         </div>
       </div>

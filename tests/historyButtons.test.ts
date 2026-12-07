@@ -6,7 +6,7 @@ import { join } from 'node:path'
 // What each History button clears, and that the batch details are kept.
 const read = (f: string): string => readFileSync(join(process.cwd(), f), 'utf8')
 
-test('"Clear batch download history" clears only the batch list, not the record of downloaded photos', () => {
+test('"Clear the download list" clears only the batch list, not the record of downloaded photos', () => {
   assert.ok(/clearBatchHistory\(\)/.test(read('src/renderer/components/HistoryPanel.tsx')))
   assert.ok(/ipcMain\.handle\('db:clearBatchLog', \(\) => clearBatchLog\(\)\)/.test(read('src/main/index.ts')))
   assert.ok(!/db:clearHistory/.test(read('src/main/index.ts')), 'nothing wipes every record from a button any more')

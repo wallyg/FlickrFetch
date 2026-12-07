@@ -37,7 +37,7 @@ export default function AboutModal({ version, onClose }: AboutModalProps): React
             <div style={styles.rightCol}>
               <h2 style={styles.heading}>A local backup for your Flickr photos.</h2>
               <p style={styles.subtext}>
-                Download your Flickr photos and videos with your titles, tags, dates, locations and license written into the files. It also checks your library for tidy-ups: typos in tags, missing titles and locations, photos in the wrong album, and possible duplicates.
+                Download your Flickr photos and videos with your titles, tags, dates, locations and license written into the files. It also finds things to tidy: typos in tags, missing titles and locations, photos in the wrong album, and possible duplicates.
               </p>
 
               <a style={styles.deepLink} onClick={() => setShowProblem(true)}>

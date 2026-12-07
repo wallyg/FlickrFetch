@@ -136,7 +136,9 @@ export function writePhotoRecord(photoId: string, flickrLastUpdate: number, titl
       size_label = excluded.size_label,
       size_width = excluded.size_width,
       size_height = excluded.size_height,
-      size_limited = excluded.size_limited
+      -- Only a full Original clears the "smaller" mark: downloading the photo again at a smaller size still leaves the archive without its
+      -- original, so it stays on the Backup "smaller" list (third review, 6 Dec)
+      size_limited = CASE WHEN excluded.size_label = 'Original' THEN excluded.size_limited ELSE MAX(photo_download_record.size_limited, excluded.size_limited) END
   `).run({ photoId, now: Date.now(), flickrLastUpdate, title, thumbnailUrl, sizeLabel: size?.label ?? '', sizeWidth: size?.width ?? 0, sizeHeight: size?.height ?? 0, sizeLimited: size?.limited ? 1 : 0 })
 }
 

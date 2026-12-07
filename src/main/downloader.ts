@@ -1,10 +1,14 @@
 import { dialog, BrowserWindow } from 'electron'
-import { createWriteStream, unlinkSync, existsSync, writeFileSync, renameSync, readdirSync, statSync } from 'fs'
+import { createWriteStream, unlinkSync, existsSync, writeFileSync, renameSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from 'fs'
 import { join } from 'path'
 import { pipeline } from 'stream/promises'
 import axios from 'axios'
+import { Readable, Transform } from 'stream'
+import type { ReadableStream as WebReadableStream } from 'stream/web'
 import { USER_AGENT } from './userAgent'
 import { embedMetadata, shouldSkipGps } from './exiftool'
+import { originalDownloadUrl, HELD_BACK_HEADER, pictureSizeFrom, sizeFromFile, isPictureFile, looksLikeText, isStandIn } from './originals'
+import { fetchOriginal, isFlickrWebUrl } from './flickrWeb'
 import type { PhotoSize, PhotoInfo, DownloadSize, DownloadedSize, ConflictBehavior, MetadataSettings } from '../shared/types'
 
 
@@ -118,6 +122,105 @@ function resolveExtension(url: string): string {
   return 'jpg'
 }
 
+// Opens the download. An Original is asked for at Flickr's download link first, with the flickr.com sign-in when there is one (#421): that
+// sends the real file (a non-public photo's only when signed in). When Flickr is busy or throttling it waits and asks again, and fails the
+// photo if Flickr keeps refusing, rather than settle for the 1024 copy. Only when Flickr does not offer the original there is the
+// picture-server address used. `heldBack` = Flickr marked the reply as a smaller copy than the size asked for.
+interface OpenedDownload { stream: NodeJS.ReadableStream; totalBytes: number; encoded: boolean; heldBack: boolean; contentType: string; fromDownloadLink: boolean }
+
+/** Ways into a download that a test can stand in for, and the Pause signal of the batch it belongs to. */
+export interface DownloadHooks {
+  pause?: AbortSignal   // Pause pressed: a wait for a busy Flickr stops, and the photo is tried again after Resume
+  original?: (chosen: PhotoSize, signal?: AbortSignal, pause?: AbortSignal) => Promise<Response | null>
+}
+function fromDownloadLink(chosen: PhotoSize, signal?: AbortSignal, pause?: AbortSignal): Promise<Response | null> {
+  const link = originalDownloadUrl(chosen)
+  return link ? fetchOriginal(link, { signal, pause }) : Promise.resolve(null)
+}
+
+// A photo is never taken from anywhere but Flickr: a size Flickr doesn't have has been answered with a move to a "photo unavailable" picture
+// on another site, which would be saved in the photo's place (third review, 6 Dec)
+function stayOnFlickr(options: Record<string, unknown>): void {
+  const host = String(options.hostname ?? options.host ?? '')
+  if (!isFlickrWebUrl(`https://${host}/`)) throw new Error('Flickr sent a stand-in picture, not this photo. Try again later.')
+}
+
+async function openDownload(chosen: PhotoSize, signal?: AbortSignal, hooks: DownloadHooks = {}): Promise<OpenedDownload> {
+  const res = await (hooks.original ?? fromDownloadLink)(chosen, signal, hooks.pause)
+  if (res?.body) {
+    const encoding = (res.headers.get('content-encoding') ?? '').toLowerCase()
+    return { stream: Readable.fromWeb(res.body as unknown as WebReadableStream), totalBytes: Number(res.headers.get('content-length') ?? 0), encoded: !!encoding && encoding !== 'identity', heldBack: !!res.headers.get(HELD_BACK_HEADER), contentType: res.headers.get('content-type') ?? '', fromDownloadLink: true }
+  }
+  const response = await axios<NodeJS.ReadableStream>({
+    method: 'GET',
+    url: chosen.source,
+    responseType: 'stream',
+    signal,
+    timeout: 60000,   // no answer for a minute: fail instead of hanging
+    // The file as it is, not compressed for the trip: then the size Flickr gives is the size of what is saved (fourth review)
+    headers: { 'User-Agent': USER_AGENT, 'Accept-Encoding': 'identity' },
+    ...(chosen.media === 'photo' ? { beforeRedirect: stayOnFlickr } : {})
+  })
+  const encoding = String(response.headers['content-encoding'] ?? '').toLowerCase()
+  return { stream: response.data, totalBytes: parseInt(String(response.headers['content-length'] || '0'), 10), encoded: !!encoding && encoding !== 'identity', heldBack: !!response.headers[HELD_BACK_HEADER], contentType: String(response.headers['content-type'] ?? ''), fromDownloadLink: false }
+}
+
+/** The width and height of a saved picture, reading only the few bytes needed (not the whole file, and not a fixed 4 MB). */
+export function readPictureSize(filePath: string): { width: number; height: number } | null {
+  try {
+    const fd = openSync(filePath, 'r')
+    try {
+      const length = fstatSync(fd).size
+      return pictureSizeFrom((pos, len) => { const b = Buffer.alloc(len); return b.subarray(0, readSync(fd, b, 0, len, pos)) }, length)
+    } finally { closeSync(fd) }
+  } catch { return null }
+}
+
+function readHead(filePath: string, bytes = 64): Buffer {
+  const fd = openSync(filePath, 'r')
+  try { const b = Buffer.alloc(bytes); return b.subarray(0, readSync(fd, b, 0, bytes, 0)) } finally { closeSync(fd) }
+}
+
+/** Every saved file is checked before it takes the photo's name (third review, 6 Dec): not empty, every byte Flickr said it would send, and a
+ *  picture (or for a video, not a web page). A failure removes the half file and fails the photo, so it can be tried again; nothing that
+ *  isn't the photo is ever recorded as downloaded. Returns the picture's measured size (null for a video or a kind it can't measure). */
+export function checkSavedFile(partPath: string, opened: Pick<OpenedDownload, 'totalBytes' | 'encoded' | 'contentType'>, media: 'photo' | 'video'): { width: number; height: number } | null {
+  const bytes = statSync(partPath).size
+  if (bytes === 0) throw new Error('Flickr sent an empty file. Try again.')
+  if (opened.totalBytes > 0 && !opened.encoded && bytes !== opened.totalBytes) {
+    throw new Error(`Flickr sent only part of the file (${bytes.toLocaleString()} of ${opened.totalBytes.toLocaleString()} bytes). Try again.`)
+  }
+  const head = readHead(partPath)
+  if (media === 'photo' ? !isPictureFile(head) : (looksLikeText(head) || /^text\//i.test(opened.contentType))) {
+    throw new Error(media === 'photo' ? 'Flickr didn\'t send a picture (it may have sent an error page). Try again later.' : 'Flickr didn\'t send the video (it may have sent an error page). Try again later.')
+  }
+  return media === 'photo' ? readPictureSize(partPath) : null
+}
+
+// The file name extension for what Flickr really sent, when it is a different kind of picture than the address said (a JPEG in place of a
+// PNG original, say), so the file opens and takes its metadata. Null when it is the same kind, or not a picture this knows.
+export function sentExtension(contentType: string, planned: string): string | null {
+  const sent = CONTENT_TYPE_EXT[contentType.split(';')[0].trim().toLowerCase()]
+  if (!sent || !sent.match(/^(jpg|png|gif|webp|tif)$/)) return null
+  const same = (a: string): string => (a === 'jpeg' ? 'jpg' : a === 'tiff' ? 'tif' : a)
+  return same(planned.toLowerCase()) === sent ? null : sent
+}
+
+// Fails a download that stops arriving: no data for a minute ends it with an error (the half file is removed and the photo can be tried again),
+// instead of waiting forever. Used between Flickr's reply and the file on disk, so it watches every download.
+export const STALL_MS = 60000
+export function stallGuard(ms: number = STALL_MS): Transform {
+  let timer: NodeJS.Timeout | undefined
+  const guard: Transform = new Transform({
+    transform(chunk, _enc, done) { arm(); done(null, chunk) },
+    flush(done) { clearTimeout(timer); done() },
+    destroy(err, done) { clearTimeout(timer); done(err) }
+  })
+  const arm = (): void => { clearTimeout(timer); timer = setTimeout(() => guard.destroy(new Error('Flickr stopped sending the file. Try again.')), ms) }
+  arm()
+  return guard
+}
+
 export async function downloadPhoto(
   sizes: PhotoSize[],
   photoTitle: string,
@@ -126,7 +229,7 @@ export async function downloadPhoto(
   photoInfo?: PhotoInfo,
   metadataSettings?: MetadataSettings,
   downloadSize: DownloadSize = 'original',
-): Promise<string | null> {
+): Promise<{ filePath: string; size: DownloadedSize } | null> {
   const chosen = pickSize(sizes, downloadSize)
   if (!chosen) throw new Error('No downloadable size found')
 
@@ -141,19 +244,11 @@ export async function downloadPhoto(
 
   if (canceled || !filePath) return null
 
-  const response = await axios<NodeJS.ReadableStream>({
-    method: 'GET',
-    url: chosen.source,
-    responseType: 'stream',
-    signal,
-    timeout: 60000,   // no data for a minute: fail instead of hanging
-    headers: { 'User-Agent': USER_AGENT }
-  })
-
-  const totalBytes = parseInt(String(response.headers['content-length'] || '0'), 10)
+  const opened = await openDownload(chosen, signal)
+  const { stream, totalBytes } = opened
   let downloaded = 0
 
-  response.data.on('data', (chunk: Buffer) => {
+  stream.on('data', (chunk: Buffer) => {
     downloaded += chunk.length
     if (totalBytes > 0) {
       const percent = Math.round((downloaded / totalBytes) * 100)
@@ -164,8 +259,12 @@ export async function downloadPhoto(
   // Written under a temporary name and moved into place only when it is complete, so a failed or cancelled download never
   // damages a file that was already there (overwrite mode) and never leaves half a photo under the real name
   const partPath = `${filePath}.part`
+  const asked = describeSize(sizes, downloadSize)
+  let actual: { width: number; height: number } | null
   try {
-    await pipeline(response.data, createWriteStream(partPath))
+    await pipeline(stream, stallGuard(), createWriteStream(partPath))
+    actual = checkSavedFile(partPath, opened, chosen.media)
+    if (!opened.heldBack && isStandIn(asked, actual)) throw new Error('Flickr sent a stand-in picture, not this photo. Try again later.')
     renameSync(partPath, filePath)
   } catch (err) {
     if (existsSync(partPath)) unlinkSync(partPath)
@@ -183,11 +282,12 @@ export async function downloadPhoto(
 
   win.webContents.send('download:progress', { percent: 100 })
 
-  return filePath
+  const size = sizeFromFile(sizes, asked, opened.heldBack, actual, opened.fromDownloadLink)
+  return { filePath, size }
 }
 
 export type DownloadOutcome =
-  | { status: 'downloaded'; filePath: string }
+  | { status: 'downloaded'; filePath: string; size: DownloadedSize }   // size: what really came down (#421)
   | { status: 'skipped'; reason: 'collision' }
   | { status: 'skipped'; reason: 'size-unavailable' }
 
@@ -201,6 +301,7 @@ export async function downloadToFolder(
   downloadSize: DownloadSize = 'original',
   metadataSettings?: MetadataSettings,
   written?: Set<string>,   // the paths saved so far in this batch
+  hooks: DownloadHooks = {},
 ): Promise<DownloadOutcome> {
   const chosen = pickSize(sizes, downloadSize)
   if (!chosen) return { status: 'skipped', reason: 'size-unavailable' }
@@ -211,22 +312,29 @@ export async function downloadToFolder(
   const filePath = resolveConflict(rawPath, conflictBehavior, written)
   if (filePath === null) return { status: 'skipped', reason: 'collision' }
 
-  const response = await axios<NodeJS.ReadableStream>({
-    method: 'GET',
-    url: chosen.source,
-    responseType: 'stream',
-    signal,
-    timeout: 60000,   // no data for a minute: fail instead of hanging
-    headers: { 'User-Agent': USER_AGENT }
-  })
+  const opened = await openDownload(chosen, signal, hooks)
+  const { stream, contentType } = opened
+  // Named for what Flickr really sent, if that is a different kind of picture than planned
+  let target = filePath
+  const sent = chosen.media === 'photo' ? sentExtension(contentType, ext) : null
+  if (sent) {
+    const again = resolveConflict(join(destFolder, `${filename}.${sent}`), conflictBehavior, written)
+    if (again === null) { (stream as unknown as { destroy?: () => void }).destroy?.(); return { status: 'skipped', reason: 'collision' } }
+    target = again
+  }
 
   // Written under a temporary name and moved into place only when it is complete, so a failed or cancelled download never
   // damages a file that was already there (overwrite mode) and never leaves half a photo under the real name
-  const partPath = `${filePath}.part`
+  const partPath = `${target}.part`
+  const asked = describeSize(sizes, downloadSize)
+  let actual: { width: number; height: number } | null
   try {
-    await pipeline(response.data, createWriteStream(partPath))
-    renameSync(partPath, filePath)
-    written?.add(filePath.toLowerCase())
+    await pipeline(stream, stallGuard(), createWriteStream(partPath))
+    actual = checkSavedFile(partPath, opened, chosen.media)
+    // A picture asked for at a smaller size that comes down smaller still, with no word from Flickr that it held it back, is a stand-in
+    if (!opened.heldBack && isStandIn(asked, actual)) throw new Error('Flickr sent a stand-in picture, not this photo. Try again later.')
+    renameSync(partPath, target)
+    written?.add(target.toLowerCase())
   } catch (err) {
     if (existsSync(partPath)) unlinkSync(partPath)
     throw err
@@ -234,12 +342,14 @@ export async function downloadToFolder(
 
   if (photoInfo && metadataSettings) {
     try {
-      await embedMetadata(filePath, photoInfo, metadataSettings)
+      await embedMetadata(target, photoInfo, metadataSettings)
     } catch (err) {
       process.stderr.write(`[flickrfetch] ExifTool batch embed failed: ${err}\n`)
     }
-    writeSidecar(filePath, photoInfo, metadataSettings)
+    writeSidecar(target, photoInfo, metadataSettings)
   }
 
-  return { status: 'downloaded', filePath }
+  // What really came down, checked against the saved file itself (measured before the metadata was written into it)
+  const size = sizeFromFile(sizes, asked, opened.heldBack, actual, opened.fromDownloadLink)
+  return { status: 'downloaded', filePath: target, size }
 }

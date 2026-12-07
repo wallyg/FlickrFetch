@@ -296,8 +296,8 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     return (
       <div style={styles.center}>
         <EmptyState
-          title="Build your tag list"
-          body={"Flickr can't list tags by letter or count them, so FlickrFetch reads your photos once and keeps the tags on this computer. It takes a few minutes for a big library, and afterward browsing is instant.\n\nLater, Update reads only the photos changed since your last update, usually a few seconds. Rebuild reads every photo again, which is worth doing after you delete photos."}
+          title="Build your library list"
+          body={"Flickr can't list tags by letter or count them, so FlickrFetch reads your photos once and keeps the tags on this computer. It takes a few minutes for a big library, and afterward browsing is instant."}
         >
           <button style={styles.primaryBtn} onClick={() => void startScan('full')}>Scan my photos</button>
           {progress?.phase === 'cancelled' && <div style={styles.muted}>Scan canceled. Nothing was saved.</div>}
@@ -344,7 +344,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
       </div>
 
       <div style={styles.controls}>
-        <div style={styles.searchGroup}>
+        <div className="ff-search" style={styles.searchGroup}>
           <select style={styles.select} value={operator} onChange={e => setOperator(e.target.value as TagTextOperator)}>
             {(Object.keys(OPERATOR_LABELS) as TagTextOperator[]).map(op => <option key={op} value={op}>{OPERATOR_LABELS[op]}</option>)}
           </select>
@@ -365,7 +365,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
             <option value="alphaDesc">Z to A</option>
             <option value="count">Most photos first</option>
           </select>
-          <label style={styles.checkLabel} title={"Machine tags look like namespace:key=value.\nThey are added by apps."}>
+          <label style={styles.checkLabel} title={"Machine tags look like camera:make=canon.\nApps add them."}>
             <input type="checkbox" checked={includeMachine} onChange={e => setIncludeMachine(e.target.checked)} /> Machine tags
           </label>
           <button style={styles.editBtn} onClick={() => setEditCard({ from: [...selected.values()] })} title={"Replace a tag with other tags, on every photo that has it.\nYou see what will change first, and can undo it."}>Edit tag…</button>

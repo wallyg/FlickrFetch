@@ -120,7 +120,7 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
   return (
     <div style={styles.scroll}>
       <div style={styles.toolbar}>
-        <div style={styles.searchGroup}>
+        <div className="ff-search" style={styles.searchGroup}>
           <select
             style={styles.operatorSelect}
             value={searchOperator}

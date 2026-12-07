@@ -59,7 +59,7 @@ export function Totals({ stats, go }: { stats: LibraryStats; go: Go }): React.JS
     { label: 'Photos', value: fmt(stats.photos), sub: `${fmt(stats.addedLast12Months)} in the last 12 months`, title: 'Show your photos', onClick: () => go.range(ALL_FROM, ALL_TO, { media: 'photo' }) },
     { label: 'Videos', value: fmt(stats.videos), sub: `${percent(stats.videos, stats.items)} of everything`, title: stats.videos > 0 ? 'Show your videos' : '', onClick: stats.videos > 0 ? () => go.range(ALL_FROM, ALL_TO, { media: 'video' }) : undefined },
     { label: 'Albums', value: fmt(stats.albums), sub: `${fmt(stats.avgItemsPerAlbum)} ${unitWord(stats)} on average`, title: 'Open your albums', onClick: () => go.tab('albums') },
-    { label: 'Tags', value: fmt(stats.tags), sub: `${stats.avgTagsPerItem} on each item`, title: 'Open your tags', onClick: () => go.tab('tags') },
+    { label: 'Tags', value: fmt(stats.tags), sub: `${stats.avgTagsPerItem} per photo, on average`, title: 'Open your tags', onClick: () => go.tab('tags') },
     { label: 'Days with photos', value: fmt(stats.daysWithPhotos), sub: stats.records.oldest ? `${years(stats.records.oldest)} to ${years(stats.records.newest)}` : '', title: '' }
   ]
   return (

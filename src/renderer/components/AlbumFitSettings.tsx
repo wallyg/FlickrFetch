@@ -13,12 +13,12 @@ const NOT_FIT: Field[] = [
   { key: 'isolated', label: 'On its own: a run of this many photos or fewer', hint: 'A photo away from every visit, with this few neighbors, is flagged. Higher flags more.', min: 0, max: 20, step: 1 },
   { key: 'farTimes', label: 'Out of place: how far from the rest', hint: 'Flags a photo that is this many times farther from the album\'s middle than its typical photo. Lower flags more.', min: 1, max: 10, step: 0.1 },
   { key: 'farKm', label: '...and at least this many km beyond it', hint: 'Stops tiny differences in a very tight album from being flagged. Lower flags more.', min: 0, max: 20, step: 0.1 },
-  { key: 'wrongOn', label: 'Flag a photo filed in another place\'s album', hint: 'The title (or the photos taken right beside it) says another place, in an album for a different place, and the two albums do not overlap. Needs titles that start with a place.', min: 0, max: 1, step: 1, toggle: true },
+  { key: 'wrongOn', label: 'Flag a photo filed in another place\'s album', hint: 'The photo\'s title, or the photos taken right beside it, name a different place from its album, and the two places do not overlap. Needs titles that start with a place.', min: 0, max: 1, step: 1, toggle: true },
   { key: 'doubleOn', label: 'Flag a photo in two albums for different places', hint: 'A photo in two place albums whose areas do not overlap: one of them is probably wrong. Trip and theme albums are not judged this way.', min: 0, max: 1, step: 1, toggle: true },
   { key: 'vouchShare', label: 'Cleared by nearby photos: share of them in the album (%)', hint: 'A photo is left alone when at least this share of the photos taken right beside it are in the same album. 0 turns this off. Higher clears fewer photos.', min: 0, max: 100, step: 5 }
 ]
 const BELONG: Field[] = [
-  { key: 'titleMode', label: 'Use titles that start with a place, when enough of my photos have one', hint: 'Titles like "City: Subject" or "City - Neighborhood: Subject" (a colon or a pipe after the place) help find albums and wrong albums. Automatic uses them only when enough of your titles have a place; 0 never uses them.', min: 0, max: 1, step: 1, toggle: true },
+  { key: 'titleMode', label: 'Use titles that start with a place, when enough of my photos have one', hint: 'Titles that start with a place and a colon or pipe ("City: Subject", "City - Neighborhood: Subject") help find the right album. Automatic uses them only when enough of your titles have one; 0 turns this off.', min: 0, max: 1, step: 1, toggle: true },
   { key: 'titleAutoMin', label: '...automatic needs this share of photos to have one (%)', hint: 'Below this share the title rules switch themselves off, and the nearby-photos rule carries on alone.', min: 0, max: 100, step: 5 },
   { key: 'titleShare', label: 'Title place: share of its photos in the album (%)', hint: 'A photo whose title starts with a place ("City - Neighborhood:") is suggested for the album that holds at least this share of the photos with the same start. Higher is stricter.', min: 50, max: 100, step: 5 },
   { key: 'titleMin', label: '...and the place is used on at least this many photos', hint: 'A place used on fewer photos is too thin to go by. Higher is stricter.', min: 2, max: 50, step: 1 },
@@ -26,7 +26,7 @@ const BELONG: Field[] = [
   { key: 'nearMin', label: '...out of at least this many nearby photos', hint: 'Fewer nearby photos than this and the photo is not judged this way. Higher is stricter.', min: 1, max: 20, step: 1 },
   { key: 'nearMinutes', label: 'Nearby means within this many minutes', hint: 'Used by May not fit too. A longer time finds more nearby photos.', min: 1, max: 240, step: 1 },
   { key: 'nearMeters', label: '...and this many meters', hint: 'Used by May not fit too. A longer distance finds more nearby photos.', min: 20, max: 2000, step: 10 },
-  { key: 'bothOnly', label: 'Only when the title and the nearby photos agree', hint: 'Suggest a photo only when both signals point to the same album. Far fewer suggestions, and almost always right.', min: 0, max: 1, step: 1, toggle: true }
+  { key: 'bothOnly', label: 'Only when the title and the nearby photos agree', hint: 'Suggest a photo only when both clues point to the same album. Far fewer suggestions, and almost always right.', min: 0, max: 1, step: 1, toggle: true }
 ]
 const ALL: Field[] = [...NOT_FIT, ...BELONG]
 const asText = (s: Settings): Record<keyof Settings, string> => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, String(v)])) as Record<keyof Settings, string>

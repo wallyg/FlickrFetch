@@ -7,6 +7,19 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.25',
+    date: 'December 2026',
+    highlights: [
+      'Real originals again — Flickr had started sending a 1024-pixel copy in place of an original. Originals now come from Flickr\'s own download link at full size. For friends, family and private photos, sign in to flickr.com once in Settings > General > Flickr access; signed out, a download at Original size asks first. When Flickr is busy, downloads wait and ask again, and pause themselves if it keeps up. Every saved photo is checked: an error page or a stand-in fails so it can be tried again, and a smaller copy is counted as smaller. The Backup list of those can download them again',
+      'Library spreadsheets — Health Check has an Export menu with Dashboard as PDF… and Library spreadsheets (CSV)…, which saves five linked files in a new folder: photos, albums, which photo is in which album, tags with their spellings, and which tag is on which photo. They link by photo ID, album ID and tag, for a spreadsheet or an AI assistant. Made from the list on your Mac, so Flickr is not asked; photo locations only if you check the box',
+      'Find a photo by its ID — Photo ID… in the Photostream search now opens any of your photos, not only the ones already loaded, and Return opens it too. The search box shows one clear outline while you type',
+      'Copy a photo — the Copy menu beside a photo now has Photo (for messages), Photo (original) and Flickr link, beside Attribution and All details. Right-click one of your photos in a grid, or the big photo in the photo viewer, for the same two photo sizes under Copy Flickr link. For messages is about 2048 pixels, to paste into Messages, Mail or Notes',
+      'Clearer wording — the list FlickrFetch keeps of your photos is called your library list everywhere, problems start with what couldn\'t be done, and many notes in Health Check, Settings, Downloads and History are shorter and plainer',
+      'Safer tag edits — a photo with a tag that has a straight double quote (") in it is left alone and the edit says why, because Flickr would drop the quote or split the tag',
+      'Upkeep — FlickrFetch now runs on a current Electron, the framework it is built on, with its security fixes. The app\'s page now loads only its own code and Flickr\'s pictures'
+    ]
+  },
+  {
     version: '3.24',
     date: 'December 2026',
     highlights: [

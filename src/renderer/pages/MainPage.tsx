@@ -34,6 +34,7 @@ import DownloadConfirmModal, { type PendingDownload } from '../components/Downlo
 import HistoryPanel from '../components/HistoryPanel'
 import SmartDownloadButton from '../components/SmartDownloadButton'
 import DiscoverPage from './DiscoverPage'
+import { electronSupport } from '../../shared/electronSupport'
 
 
 function IconBtn({ label, onClick, children, badge, showLabel }: { label: string; onClick: () => void; children: React.ReactNode; badge?: boolean; showLabel?: boolean }) {
@@ -139,6 +140,14 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [isAppOwner, setIsAppOwner] = useState(false)   // the App health screen is for the app's owner only (#314); the main process decides
   const [showAppHealth, setShowAppHealth] = useState(false)
   useEffect(() => { void window.flickrAPI.isAppOwner().then(setIsAppOwner).catch(() => setIsAppOwner(false)) }, [user.nsid])
+  // App health has a note when the Electron the app is built on stops getting security fixes soon, or has (#419): a dot on the avatar says so
+  const [upkeepNote, setUpkeepNote] = useState(false)
+  useEffect(() => {
+    if (!isAppOwner) { setUpkeepNote(false); return }
+    void window.flickrAPI.getAppHealth()
+      .then(h => setUpkeepNote(!!h && electronSupport(h.electron, new Date()).state !== 'ok'))
+      .catch(() => setUpkeepNote(false))
+  }, [isAppOwner])
   // Album select state — independent from photostream so tab-switching preserves each
   const [albumSelectMode, setAlbumSelectMode] = useState(false)
   const [albumSelectedIds, setAlbumSelectedIds] = useState<Set<string>>(new Set())
@@ -555,6 +564,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           </IconBtn>
           <div style={{ position: 'relative' }}>
             <button style={styles.avatarBtn} onClick={() => setShowAvatarPopover(o => !o)}>
+              {upkeepNote && <span style={styles.upkeepDot} title="App health has a note" />}
               <img
                 src={user.avatarUrl}
                 alt={displayName}
@@ -594,7 +604,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                     <button
                       style={styles.avatarPopoverItem}
                       onClick={() => { setShowAvatarPopover(false); setShowAppHealth(true) }}
-                    >App health</button>
+                    >App health{upkeepNote && <span style={styles.upkeepDotInline} aria-label="has a note" />}</button>
                   )}
                   <button
                     style={styles.avatarPopoverSignOut}
@@ -690,7 +700,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                     title: modeTitle,
                     photoCount,
                     videoCount,
-                    note: `${(photoCount + videoCount).toLocaleString()} loaded — batch downloads your full photostream`,
+                    note: `${(photoCount + videoCount).toLocaleString()} loaded so far. The download includes your whole photostream.`,
                     onConfirm: (track, exportFormat) => {
                       window.flickrAPI.startPhotostreamBatch('Photostream', track, smartMode, undefined, photostreamSort, exportFormat === 'zip')
                     },
@@ -780,7 +790,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                         style={styles.overflowMenuItemDestructive}
                         onClick={() => { setShowAlbumOverflow(false); setResetError(null); setShowResetConfirm(true) }}
                       >
-                        Reset download records
+                        Clear download records
                       </button>
                     </div>
                   </>
@@ -1009,15 +1019,15 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       </main>
 
       {showResetConfirm && selectedAlbum && (
-        <Dialog label="Reset download records" size="small" onClose={() => setShowResetConfirm(false)} cardStyle={{ padding: 24 }}>
-            <p style={styles.confirmTitle}>Reset download records?</p>
+        <Dialog label="Clear download records" size="small" onClose={() => setShowResetConfirm(false)} cardStyle={{ padding: 24 }}>
+            <p style={styles.confirmTitle}>Clear download records?</p>
             <p style={styles.confirmBody}>
               This removes the download record for all {((selectedAlbum.photoCount ?? 0) + (selectedAlbum.videoCount ?? 0)).toLocaleString()} items in &ldquo;{selectedAlbum.title}&rdquo;.<br /><br />Smart Download will then treat them as never downloaded.<br /><br />Your downloaded files are not touched.
             </p>
             {resetError && <p role="alert" style={{ ...styles.confirmBody, color: 'var(--ff-error)', marginTop: -8 }}>{resetError}</p>}
             <div style={styles.confirmActions}>
               <button style={styles.confirmCancel} onClick={() => setShowResetConfirm(false)}>Cancel</button>
-              <button style={styles.confirmDestructive} onClick={handleResetRecords}>Reset records</button>
+              <button style={styles.confirmDestructive} onClick={handleResetRecords}>Clear records</button>
             </div>
 </Dialog>
       )}
@@ -1151,7 +1161,10 @@ const styles: Record<string, React.CSSProperties> = {
     letterSpacing: '0.06em',
     lineHeight: '1.4'
   },
+  upkeepDot: { position: 'absolute', top: -2, right: -2, width: 9, height: 9, borderRadius: '50%', background: 'var(--ff-warning)', border: '2px solid var(--ff-surface)' },
+  upkeepDotInline: { display: 'inline-block', width: 7, height: 7, borderRadius: '50%', background: 'var(--ff-warning)', marginLeft: 6, verticalAlign: 'middle' },
   avatarBtn: {
+    position: 'relative',
     display: 'flex',
     alignItems: 'center',
     gap: '4px',

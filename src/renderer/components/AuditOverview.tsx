@@ -25,7 +25,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
   }, [refreshKey, attempt])
 
   if (!data) return <div style={dash.wrap}><span style={dash.muted}>{failed ? <>Couldn't load this. <button style={{ background: 'none', border: 'none', color: 'var(--ff-blue)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline', padding: 0 }} onClick={() => setAttempt(n => n + 1)}>Try again</button></> : 'Checking your tags…'}</span></div>
-  if (!data.hasIndex) return <div style={dash.wrap}><span style={dash.muted}>Build your library list first (Tags tab).</span></div>
+  if (!data.hasIndex) return <div style={dash.wrap}><span style={dash.muted}>Build your library list first (the Updated button, top right).</span></div>
 
   const fmt = (n: number): string => n.toLocaleString()
   const pct = (a: number, b: number): string => (b > 0 ? `${Math.round((a / b) * 1000) / 10}%` : '0%')

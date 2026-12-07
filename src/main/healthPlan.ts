@@ -161,6 +161,6 @@ export function registerPlanIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('plan:set', (_event, req: PlanItemsRequest) => planItems(req))
   ipcMain.handle('plan:removeGroup', (_event, report: PlanReport, condition: string) => removePlanGroup(report, condition))
   ipcMain.handle('plan:photoIds', (_event, report: PlanReport, condition: string) => planPhotoIds(report, condition))
-  ipcMain.handle('plan:copy', () => { clipboard.writeText(fullPlanText()); return true })
+  ipcMain.handle('plan:copy', async () => { await clipboard.writeText(fullPlanText()); return true })
   ipcMain.handle('plan:saveCsv', () => saveCsvFile(getWindow, 'health-check-plan.csv', PLAN_CSV_HEADER, fullPlanCsvRows()))
 }

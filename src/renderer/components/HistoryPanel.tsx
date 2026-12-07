@@ -129,7 +129,7 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
   if (failed) return <LoadFailed onRetry={() => setAttempt(n => n + 1)} />
 
   if (entries.length === 0) return (
-    <EmptyState title="Your history starts here" body="Every batch you download shows up here, with what was saved and what was skipped. Batches are kept for 90 days." />
+    <EmptyState title="Your history starts here" body="Every download shows up here, with what was saved and what was skipped. Each is kept for 90 days." />
   )
 
   return (
@@ -187,7 +187,7 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
                   defaultExpanded={false}
                 >
                   <ul style={styles.expandableList}>
-                    <li style={styles.expandableItem}>These files were not downloaded because they already exist in your download folder. Change conflict behavior in Settings to overwrite or rename instead.</li>
+                    <li style={styles.expandableItem}>These files were not downloaded because they are already in your download folder. To replace them or save a second copy, change &ldquo;If file already exists&rdquo; in Settings.</li>
                   </ul>
                 </ExpandableSection>
               )}
@@ -200,7 +200,7 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
           style={confirming ? styles.confirmBtn : styles.clearBtn}
           onClick={handleClear}
         >
-          {confirming ? 'Click again to clear all batch history' : 'Clear batch download history'}
+          {confirming ? 'Click again to clear the download list' : 'Clear the download list'}
         </button>
         {confirming && (
           <button style={styles.cancelConfirm} onClick={() => setConfirming(false)}>Cancel</button>
@@ -735,7 +735,7 @@ function DiscoverTab() {
           style={confirming ? styles.confirmBtn : styles.clearBtn}
           onClick={handleClear}
         >
-          {confirming ? 'Tap again to confirm — clears Discover download records' : 'Clear Discover download history'}
+          {confirming ? 'Click again to clear Discover download records' : 'Clear Discover download history'}
         </button>
         {confirming && (
           <button style={styles.cancelConfirm} onClick={() => setConfirming(false)}>Cancel</button>

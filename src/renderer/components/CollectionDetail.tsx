@@ -3,6 +3,7 @@ import React, { useState } from 'react'
 import type { FlickrCollection, FlickrSet } from '../../shared/types'
 import { GridIcon, ListIcon, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize } from './PhotoGridShared'
 import BackToTop from '../ui/BackToTop'
+import EmptyState from './EmptyState'
 
 interface CollectionDetailProps {
   collection: FlickrCollection
@@ -21,7 +22,7 @@ export default function CollectionDetail({ collection, onCollectionSelect, onSet
   }
 
   if (!hasSubCollections && !hasSets) {
-    return <div style={styles.center}><p style={styles.message}>This collection is empty.</p></div>
+    return <div style={styles.center}><EmptyState title="This collection is empty" body="Albums added to it on Flickr will show up here." /></div>
   }
 
   return (
@@ -169,10 +170,6 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     justifyContent: 'center',
     height: '100%'
-  },
-  message: {
-    color: 'var(--ff-text-secondary)',
-    fontSize: '14px'
   },
   scroll: {
     height: '100%',

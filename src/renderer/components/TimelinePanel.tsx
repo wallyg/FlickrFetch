@@ -119,7 +119,7 @@ export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownl
   }, [data])
 
   if (!data) return <div style={styles.pad}>{failed ? <LoadFailed what="your photos" onRetry={() => void load()} /> : <span style={styles.muted}>Loading your photos…</span>}</div>
-  if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>Build your tag list first (Tags tab). It also keeps the dates the Timeline needs.</span></div>
+  if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>Build your library list first (Tags tab). It also keeps the dates the Timeline needs.</span></div>
 
   const strength = (n: number, max: number): number => (n === 0 ? 0 : 0.14 + 0.86 * Math.sqrt(n / max))
   const shade = (n: number, max: number = grid.max): string => (n === 0 ? 'var(--ff-warm)' : `rgba(0, 99, 220, ${strength(n, max).toFixed(2)})`)

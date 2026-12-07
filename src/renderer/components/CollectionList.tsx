@@ -55,7 +55,7 @@ export default function CollectionList({ onCollectionSelect, active = true }: Co
   return (
     <div style={styles.wrap}>
       <div style={styles.toolbar}>
-        <div style={styles.searchGroup}>
+        <div className="ff-search" style={styles.searchGroup}>
           <select
             style={styles.operatorSelect}
             value={searchOperator}

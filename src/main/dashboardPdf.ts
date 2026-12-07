@@ -18,7 +18,7 @@ export async function saveDashboardPdf(getWindow: () => BrowserWindow | null): P
     pdf = await win.webContents.printToPDF({
       printBackground: true,
       pageSize: LETTER_COUNTRIES.includes(app.getLocaleCountryCode()) ? 'Letter' : 'A4',
-      margins: { marginType: 'custom', top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 }
+      margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 }   // inches; Electron 45 dropped marginType (#292)
     })
   } catch (err) {
     await dialog.showMessageBox(win, { type: 'error', message: 'Couldn\'t make the PDF', detail: err instanceof Error ? err.message : String(err) })

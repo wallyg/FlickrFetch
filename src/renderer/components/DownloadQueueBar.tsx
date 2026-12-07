@@ -163,7 +163,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                 const bFolder = b.latestFilePath ? b.latestFilePath.substring(0, b.latestFilePath.lastIndexOf('/')) : null
                 const bParts = [`${bDownloaded.toLocaleString()} saved`]
                 if (bSkipped > 0) bParts.push(`${bSkipped.toLocaleString()} skipped`)
-                if (bSizeUnavailable > 0) bParts.push(`${bSizeUnavailable.toLocaleString()} size unavailable`)
+                if (bSizeUnavailable > 0) bParts.push(`${bSizeUnavailable.toLocaleString()} not available from Flickr`)
                 if (bFailed > 0) bParts.push(`${bFailed.toLocaleString()} failed`)
                 const bSmaller = smallerPart(b.smallerCount)
                 if (bSmaller) bParts.push(bSmaller)
@@ -262,7 +262,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                   {isDone && (() => {
                     const parts: string[] = [`${downloaded.toLocaleString()} saved`]
                     if (skipped > 0) parts.push(`${skipped.toLocaleString()} skipped`)
-                    if (sizeUnavailable > 0) parts.push(`${sizeUnavailable.toLocaleString()} size unavailable`)
+                    if (sizeUnavailable > 0) parts.push(`${sizeUnavailable.toLocaleString()} not available from Flickr`)
                     if (failed > 0) parts.push(`${failed.toLocaleString()} failed`)
                     if (smartFiltered > 0) parts.push(`${smartFiltered.toLocaleString()} already downloaded`)
                     return parts.join(' · ')
@@ -322,7 +322,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
               {!cancelling && isDone && (() => {
                 const parts: string[] = [`${downloaded.toLocaleString()} saved`]
                 if (skipped > 0) parts.push(`${skipped.toLocaleString()} skipped`)
-                if (sizeUnavailable > 0) parts.push(`${sizeUnavailable.toLocaleString()} size unavailable`)
+                if (sizeUnavailable > 0) parts.push(`${sizeUnavailable.toLocaleString()} not available from Flickr`)
                 if (failed > 0) parts.push(`${failed.toLocaleString()} failed`)
                 const sm = smallerPart(progress?.smallerCount)
                 if (sm) parts.push(sm)
@@ -340,7 +340,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                 const nd = (newest.total ?? 0) - ns - nsu - nf
                 const parts = [`${nd.toLocaleString()} saved`]
                 if (ns > 0) parts.push(`${ns.toLocaleString()} skipped`)
-                if (nsu > 0) parts.push(`${nsu.toLocaleString()} size unavailable`)
+                if (nsu > 0) parts.push(`${nsu.toLocaleString()} not available from Flickr`)
                 if (nf > 0) parts.push(`${nf.toLocaleString()} failed`)
                 const nsm = smallerPart(newest.smallerCount)
                 if (nsm) parts.push(nsm)
@@ -354,6 +354,9 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                 : null
               return name ? <span style={styles.labelSecondary}>{name}</span> : null
             })()}
+            {!cancelling && isRunning && isPaused && progress?.pausedReason === 'busy' && (
+              <span role="status" style={{ ...styles.labelSecondary, color: 'var(--ff-warning-text)' }}>Paused: Flickr keeps saying it&apos;s busy. Resume in a few minutes</span>
+            )}
           </div>
         </div>
         <div style={styles.right}>

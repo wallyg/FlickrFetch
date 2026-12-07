@@ -141,16 +141,33 @@ function CopyButton({ text }: { text: string }): React.JSX.Element {
   )
 }
 
-// One Copy button with a choice of what to copy (attribution, all the metadata); it says "Copied" for a moment afterwards
-function CopyMenu({ items }: { items: { key: string; label: string; title: string; getText: () => string }[] }): React.JSX.Element {
-  const [copied, setCopied] = useState(false)
+// One Copy button with a choice of what to copy (the photo, its link, attribution, all the details). Text copies at once; a photo is fetched
+// from Flickr first, so it says "Copying…" until it is ready to paste, then "Copied" for a moment, or what went wrong.
+export interface CopyChoice { key: string; label: string; title: string; getText?: () => string; copy?: () => Promise<'copied' | 'smaller' | 'none' | 'failed' | 'superseded' | 'busy'> }
+function CopyMenu({ items, resetKey }: { items: CopyChoice[]; resetKey: string }): React.JSX.Element {
+  const [note, setNote] = useState<{ text: string; ok: boolean } | null>(null)
+  const run = useRef(0)
+  useEffect(() => { run.current++; setNote(null) }, [resetKey])   // a new photo clears the note, and a copy still running for the old one stays quiet
+  const show = (n: number, text: string, ok: boolean, clearAfter?: number): void => {
+    if (n !== run.current) return
+    setNote({ text, ok })
+    if (clearAfter) setTimeout(() => { if (n === run.current) setNote(null) }, clearAfter)
+  }
+  const choose = (it: CopyChoice): void => {
+    const n = ++run.current
+    if (it.copy) {
+      show(n, 'Copying…', true)
+      void it.copy().then(r => r === 'superseded' ? undefined : r === 'copied' ? show(n, 'Copied', true, 1500)
+        : r === 'smaller' ? show(n, 'Copied at a smaller size: Flickr held back the original. For full size, sign in to flickr.com in Settings', true, 8000)
+        : show(n, r === 'none' ? 'Flickr doesn\'t offer that size' : r === 'busy' ? 'Flickr is busy. Try again in a minute' : 'Couldn\'t copy the photo', false, 6000))
+      return
+    }
+    navigator.clipboard.writeText(it.getText?.() ?? '').then(() => show(n, 'Copied', true, 1500)).catch(() => show(n, 'Couldn\'t copy that', false, 4000))
+  }
   return (
     <>
-      <MoreMenu small label="Copy" items={items.map(it => ({
-        key: it.key, label: it.label, title: it.title,
-        onClick: () => { navigator.clipboard.writeText(it.getText()).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) }).catch(() => {}) }
-      }))} />
-      {copied && <span style={{ fontSize: 12, color: 'var(--ff-text-secondary)', alignSelf: 'center' }}><Icon name="check" /> Copied</span>}
+      <MoreMenu small label="Copy" items={items.map(it => ({ key: it.key, label: it.label, title: it.title, onClick: () => choose(it) }))} />
+      {note && <span role="status" style={{ fontSize: 12, color: note.ok ? 'var(--ff-text-secondary)' : 'var(--ff-error-ink)', alignSelf: 'center' }}>{note.text === 'Copied' && <Icon name="check" />} {note.text}</span>}
     </>
   )
 }
@@ -370,7 +387,7 @@ export default function PhotoDetail({
       }
     } catch (err) {
       if (forId !== shownId.current) return
-      const raw = err instanceof Error ? err.message : 'Download failed'
+      const raw = err instanceof Error ? err.message : 'Couldn\'t download this photo.'
       const cleaned = raw.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
       if (cleaned.toLowerCase().includes('cancel') || cleaned.toLowerCase().includes('abort')) {
         setDownloadState('idle')
@@ -386,6 +403,10 @@ export default function PhotoDetail({
     await window.flickrAPI.deletePhotoRecord(photo.id)
     setLastDownloadedAt(null)
   }
+
+  // Right-click on the big photo: the same menu as a photo tile in a grid (UAT, 6 Dec). Your own photos only, as on the tiles: the menu's
+  // Flickr link is built from your own account
+  const photoMenu = discoverMode ? undefined : (e: React.MouseEvent): void => { e.preventDefault(); window.flickrAPI.showPhotoMenu(photo.id, photo.media) }
 
   const privacyBadge = discoverMode
     ? { label: 'Public', bg: 'var(--ff-success-bg)', color: 'var(--ff-success)' }
@@ -475,11 +496,12 @@ export default function PhotoDetail({
             controls
             autoPlay
             style={styles.videoPlayer}
+            onContextMenu={photoMenu}
             onError={() => { setVideoPlaying(false); setVideoError('Couldn\'t play the video.') }}
           />
         ) : (
           <>
-            <img key={photo.id} src={previewUrl} alt={title} style={styles.photo} />
+            <img key={photo.id} src={previewUrl} alt={title} style={styles.photo} onContextMenu={photoMenu} />
             {photo.media === 'video' && (
               <div
                 style={{ ...styles.videoPlayOverlay, cursor: videoResolving ? 'wait' : 'pointer', pointerEvents: 'auto' }}
@@ -545,9 +567,15 @@ export default function PhotoDetail({
           <div style={styles.actionRow}>
             <button style={styles.actionBtn} title="Open this photo's page on Flickr" onClick={() => window.flickrAPI.openExternal(photoUrl)}>Open on Flickr <Icon name="external" /></button>
             {info && (
-              <CopyMenu items={[
+              <CopyMenu resetKey={photo.id} items={[
+                // Someone else's photo offers the picture only when Flickr gives an Original, which it does only when the owner allows downloads
+                ...(photo.media !== 'video' && (!discoverMode || sizes.some(s => s.label === 'Original')) ? [
+                  { key: 'photo', label: 'Photo (for messages)', title: 'Copy the picture at about 2048 pixels, to paste into Messages, Mail or Notes', copy: () => window.flickrAPI.copyPhotoImage(photo.id, 'messages') },
+                  { key: 'original', label: 'Photo (original)', title: 'Copy the picture at full size. A big photo takes a few seconds', copy: () => window.flickrAPI.copyPhotoImage(photo.id, 'original') }
+                ] : []),
+                { key: 'link', label: 'Flickr link', title: 'Copy the link to this photo on Flickr', getText: () => photoUrl },
                 ...(canCopyAttribution(info.license) ? [{ key: 'attribution', label: 'Attribution', title: 'Copy a credit line for this Creative Commons photo', getText: () => buildAttribution(info.license, title, info.ownerName, photoUrl) }] : []),
-                { key: 'metadata', label: 'All metadata', title: 'Copy every field shown here as plain text', getText: buildMetadataText }
+                { key: 'metadata', label: 'All details', title: 'Copy every field shown here as plain text', getText: buildMetadataText }
               ]} />
             )}
           </div>
@@ -599,7 +627,7 @@ export default function PhotoDetail({
                   </div>
                 </>
               ) : (
-                <p style={styles.noGeoText}>No location data</p>
+                <p style={styles.noGeoText}>No location</p>
               )}
             </div>
           )}

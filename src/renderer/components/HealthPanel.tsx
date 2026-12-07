@@ -238,7 +238,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
       <div style={styles.empty}>
         <div style={styles.emptyTitle}>One more scan needed</div>
         <div style={styles.muted}>
-          Your tag list was built before the metadata report existed. A Rebuild reads every photo once more, this time also noting titles, descriptions, locations and thumbnails. It takes a few minutes.
+          Your library list was made by an older version of FlickrFetch. A Rebuild reads every photo once more, this time also noting titles, descriptions, locations and thumbnails. It takes a few minutes.
         </div>
         <button style={styles.primaryBtn} onClick={onFullRescan}>Rebuild</button>
       </div>

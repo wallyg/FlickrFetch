@@ -420,7 +420,7 @@ export const sharedStyles: Record<string, React.CSSProperties> = {
   searchClearBtn: { background: 'none', border: 'none', padding: '0 6px', fontSize: '11px', color: 'var(--ff-text-secondary)', cursor: 'pointer' },
   idStatus: { fontSize: '11px', color: 'var(--ff-text-muted)', padding: '0 6px', flexShrink: 0 },
   idStatusErr: { fontSize: '11px', color: 'var(--ff-error-ink)', padding: '0 6px', flexShrink: 0 },
-  idOpenDetailBtn: { ...linkBtn, fontSize: '11px', flexShrink: 0 } as React.CSSProperties,
+  idOpenDetailBtn: { ...linkBtn, fontSize: '11px', flexShrink: 0, padding: '0 6px' } as React.CSSProperties,   // room on the left so it never sits on the field's edge (#418)
   segGroup: { ...kitSegGroup },
   seg: { ...kitSegBtn, padding: '4px 8px', fontSize: '12px', lineHeight: 1 },
   segActive: { ...kitSelectedOn },

@@ -136,7 +136,7 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
   const candidates = useMemo(() => (data ? data.years.flatMap(y => expanded[y.year] ?? y.photos).filter(p => p.media !== 'video') : []), [data, expanded])
 
   if (!data) return <div style={styles.pad}>{failed ? <LoadFailed what="your photos" onRetry={() => void load()} /> : <span style={styles.muted}>Loading your photos…</span>}</div>
-  if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>Build your tag list first (Tags tab). It also keeps the dates On This Day needs.</span></div>
+  if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>Build your library list first (Tags tab). It also keeps the dates On This Day needs.</span></div>
 
   const ins = data.insights
   const isToday = month === now.getMonth() + 1 && day === now.getDate()

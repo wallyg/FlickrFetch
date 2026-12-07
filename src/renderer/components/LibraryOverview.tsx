@@ -3,7 +3,10 @@ import type { AlbumSummary, AuditOverview, HealthCondition, HealthOverview, Libr
 import { dash } from './DashboardParts'
 import { createPortal } from 'react-dom'
 import Icon from '../ui/Icon'
-import { quietBtn, segGroup, segBtn, selectedOn } from '../ui/kit'
+import { quietBtn, primaryBtn, segGroup, segBtn, selectedOn, headingDialog } from '../ui/kit'
+import MoreMenu from '../ui/MoreMenu'
+import Dialog from '../ui/Dialog'
+import CloseButton from '../ui/CloseButton'
 import SectionRule from '../ui/SectionRule'
 import TopSizeSeg from './TopSizeSeg'
 import HealthBand from './HealthBand'
@@ -46,6 +49,8 @@ export default function LibraryOverview({ refreshKey, offCount, onGoTags, onGoPh
   const [whatN, setWhatN] = useState(5)
   const [pdfNote, setPdfNote] = useState('')
   const [saving, setSaving] = useState(false)
+  const [sheets, setSheets] = useState<'closed' | 'asking' | 'saving'>('closed')   // the Library spreadsheets window (#354)
+  const [withLocation, setWithLocation] = useState(false)
   useEffect(() => {
     if (lastOverview?.key === refreshKey) { setData(lastOverview.data); return }
     let cancelled = false
@@ -77,8 +82,44 @@ export default function LibraryOverview({ refreshKey, offCount, onGoTags, onGoPh
     finally { document.documentElement.removeAttribute('data-printing'); setSaving(false) }
   }
 
+  // Library spreadsheets: five linked files in a new folder, made from the list on this computer (#354)
+  const saveSheets = async (): Promise<void> => {
+    setSheets('saving'); setPdfNote('')
+    try {
+      const r = await window.flickrAPI.exportLibrarySpreadsheets(withLocation)
+      setSheets('closed')
+      if (r) { setPdfNote(`Saved ${r.files} spreadsheets in ${r.folder.split('/').pop()}`); setTimeout(() => setPdfNote(''), 8000) }
+    } catch { setSheets('closed'); setPdfNote('Couldn\'t save the spreadsheets') }
+  }
+
+  // One Export menu holds what the dashboard can save: the page as a PDF, and the library as spreadsheets (#354)
   const pdfButton = (
-    <button style={styles.pdfBtn} onClick={() => void savePdf()} disabled={saving} title="Save this page as a PDF: every view, not just the ones chosen on screen" aria-label="Save as PDF" data-noprint=""><Icon name="download" /> PDF</button>
+    <span data-noprint="">
+      <MoreMenu label="Export" items={[
+        { key: 'pdf', label: 'Dashboard as PDF…', onClick: () => void savePdf(), disabled: saving, title: 'Save this page as a PDF: every view, not just the ones chosen on screen' },
+        { key: 'csv', label: 'Library spreadsheets (CSV)…', onClick: () => setSheets('asking'), title: 'Your photos, albums and tags as five linked spreadsheet files' }
+      ]} />
+    </span>
+  )
+  const sheetsDialog = sheets === 'closed' ? null : (
+    <Dialog label="Library spreadsheets" size="medium" onClose={() => { if (sheets !== 'saving') setSheets('closed') }} cardStyle={{ padding: 24, position: 'relative' }}>
+      <CloseButton onClick={() => setSheets('closed')} style={{ position: 'absolute', top: 14, right: 14 }} />
+      <h2 style={headingDialog}>Library spreadsheets</h2>
+      <p style={styles.sheetsLine}>Five files in a new folder, made from your library list. Nothing is asked of Flickr.</p>
+      <ul style={styles.sheetsList}>
+        <li><b>photos</b>: title, date taken and who can see each photo</li>
+        <li><b>albums</b>: title, description and photo count</li>
+        <li><b>album_photos</b>: which photo is in which album</li>
+        <li><b>tags</b>: each tag, its spellings and how many photos have it</li>
+        <li><b>photo_tags</b>: which tag is on which photo</li>
+      </ul>
+      <p style={styles.sheetsNote}>They link by photo ID, album ID and tag, and a short note in the folder says how.</p>
+      <label style={styles.sheetsCheck}><input type="checkbox" checked={withLocation} onChange={e => setWithLocation(e.target.checked)} /> Include photo locations</label>
+      <div style={styles.sheetsFoot}>
+        <button style={quietBtn} onClick={() => setSheets('closed')} disabled={sheets === 'saving'}>Cancel</button>
+        <button style={primaryBtn} onClick={() => void saveSheets()} disabled={sheets === 'saving'}>{sheets === 'saving' ? 'Saving…' : 'Choose a folder…'}</button>
+      </div>
+    </Dialog>
   )
 
   if (!data) return <div style={dash.wrap}><span style={dash.muted}>{failed ? <>Couldn't load this. <button style={styles.retry} onClick={() => setAttempt(n => n + 1)}>Try again</button></> : 'Checking your library…'}</span></div>
@@ -95,6 +136,7 @@ export default function LibraryOverview({ refreshKey, offCount, onGoTags, onGoPh
     <div style={dash.wrap} id="ff-dashboard">
       <div data-print-only="" style={styles.printHead}>FlickrFetch · Library overview · {new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}</div>
       {toolbarRight ? createPortal(pdfButton, toolbarRight) : null}
+      {sheetsDialog}
       <SectionRule label="Health" link={toolbarRight ? undefined : <span data-noprint="">{pdfButton}</span>} />
       <HealthBand audit={audit} health={health} albums={albums} photosTitle={photosTitle} onGoTags={onGoTags} onGoPhotos={onGoPhotos} onGoAlbums={onGoAlbums} />
       <div style={styles.tune} data-noprint="">
@@ -176,7 +218,11 @@ export default function LibraryOverview({ refreshKey, offCount, onGoTags, onGoPh
 const styles: Record<string, React.CSSProperties> = {
   tune: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 12, color: 'var(--ff-text-secondary)', marginTop: 8 },
   controls: { display: 'inline-flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' },
-  pdfBtn: { ...quietBtn, display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' },
+  sheetsLine: { margin: '6px 0 8px', fontSize: 13, color: 'var(--ff-text)' },
+  sheetsList: { margin: '0 0 8px', paddingLeft: 16, fontSize: 13, lineHeight: 1.6, color: 'var(--ff-text)' },
+  sheetsNote: { margin: '0 0 12px', fontSize: 12, color: 'var(--ff-text-secondary)' },
+  sheetsCheck: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--ff-text)', cursor: 'pointer' },
+  sheetsFoot: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 24 },
   saved: { marginLeft: 'auto', color: 'var(--ff-success-ink)' },
   printHead: { fontSize: 13, color: 'var(--ff-text-secondary)', marginBottom: 8 },
   retry: { background: 'none', border: 'none', color: 'var(--ff-blue)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline', padding: 0 }

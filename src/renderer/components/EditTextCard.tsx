@@ -177,7 +177,7 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
         }
       }
     } catch {
-      if (alive.current) setMessage('Something went wrong. Close this and open it again to see what Flickr has.')
+      if (alive.current) setMessage("Couldn't tell if it saved. Close this and open it again to see what Flickr has.")
     } finally {
       if (alive.current) setBusy(false)
     }

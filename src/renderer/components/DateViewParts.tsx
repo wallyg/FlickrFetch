@@ -50,7 +50,7 @@ export function PhotoTile({ photo, selected, onClick, selectMode = false }: { ph
       {...asButton(onClick)}
       aria-pressed={selectMode ? selected : undefined}
       aria-label={photo.title || '(no title)'}
-      onContextMenu={e => { e.preventDefault(); window.flickrAPI.showPhotoMenu(photo.id) }}
+      onContextMenu={e => { e.preventDefault(); window.flickrAPI.showPhotoMenu(photo.id, photo.media) }}
       title={`${photo.title || '(no title)'}\n${selectMode ? 'Click to select.' : 'Click to open.'} Right-click for more.`}
       style={{ position: 'relative', borderRadius: 8, overflow: 'hidden', background: 'var(--ff-border)', cursor: 'pointer',
         outline: selected ? '3px solid var(--ff-pink)' : 'none', outlineOffset: -3 }}

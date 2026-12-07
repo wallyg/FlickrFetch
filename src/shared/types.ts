@@ -108,6 +108,7 @@ export interface BatchProgress {
   zipMode?: boolean          // the batch was saved as a ZIP archive
   smartFilteredCount?: number // photos excluded by smart filter (Never Downloaded / Download Updated)
   paused?: boolean
+  pausedReason?: 'busy'   // paused by itself because Flickr kept saying it was busy (third review, 6 Dec)
   completedAt?: number  // ms epoch, set when stacked into completedBatches
 }
 
@@ -177,6 +178,7 @@ export interface PhotoInfo {
   ownerPathAlias: string
   license: string
   isPrivate: boolean
+  isPublic?: boolean   // visible to everyone (from Flickr's visibility); used to warn before downloading an original while signed out (#421)
 }
 
 export interface PhotoSize {
@@ -777,6 +779,7 @@ export interface AppHealth {
   key: KeyStatus
   editing: EditingStatus
   version: string
+  electron: string          // the Electron version FlickrFetch runs on, such as "45.4.1" (#419)
 }
 
 /** Tag edits (#311): where a run is, and how it has gone so far. */

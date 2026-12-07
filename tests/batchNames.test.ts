@@ -35,6 +35,6 @@ test('every batch passes the names it has saved so far to the download', () => {
   const src = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
   const calls = src.match(/downloadToFolder\([^\n]*\)/g) ?? []
   assert.equal(calls.length, 5)
-  for (const c of calls) assert.ok(/, written\)$/.test(c), c)
+  for (const c of calls) assert.ok(/, written, \{ pause: pauseController\.signal \}\)$/.test(c), c)
   assert.equal((src.match(/const written = new Set<string>\(\)/g) ?? []).length, 5)
 })

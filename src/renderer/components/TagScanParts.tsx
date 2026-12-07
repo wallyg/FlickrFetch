@@ -28,7 +28,7 @@ export function ScanProgressCard({ progress }: { progress: TagScanProgress | nul
   return (
     <div style={styles.center}>
       <div style={styles.progressCard}>
-        <div style={styles.cardTitle}>{progress?.mode === 'refresh' ? 'Updating your tag list' : 'Building your tag list'}</div>
+        <div style={styles.cardTitle}>{progress?.mode === 'refresh' ? 'Updating your library list' : 'Building your library list'}</div>
         <div style={styles.barTrack}><div style={{ ...styles.barFill, width: `${pct}%` }} /></div>
         <div style={styles.muted}>{label}</div>
         <button style={styles.secondaryBtn} onClick={() => window.flickrAPI.cancelTagScan()}>Cancel</button>
@@ -110,13 +110,13 @@ export function ScanNotices({ status, scanError, onRebuild }: { status: TagIndex
       {(libraryGap < 0 || libraryGap > 10) && gapDismissed !== pair && (
         <div style={{ ...styles.notice, display: 'flex', gap: 12, alignItems: 'flex-start' }} role="status">
           <span style={styles.alertIcon}><Icon name="warning" size={18} /></span>
-          <span style={{ flex: 1, minWidth: 0 }}>Flickr reports {status.flickrTotal?.toLocaleString()} photos but {status.indexedPhotos.toLocaleString()} are in your tag list. Photos may have been added or removed. Update picks up new and changed photos, but only a Rebuild drops deleted ones.</span>
+          <span style={{ flex: 1, minWidth: 0 }}>Flickr reports {status.flickrTotal?.toLocaleString()} photos but {status.indexedPhotos.toLocaleString()} are in your library list. Photos may have been added or removed. Update picks up new and changed photos, but only a Rebuild drops deleted ones.</span>
           <button style={styles.dismiss} onClick={() => dismissGap(pair)} aria-label="Dismiss this notice" title="Dismiss until the numbers change"><Icon name="close" /></button>
         </div>
       )}
       {status.hasIndex && (!status.hasCatalogV3 || !status.hasAlbums) && !hidden && (
         <div style={{ ...styles.notice, display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ flex: 1, minWidth: 260 }}>FlickrFetch has been updated since you last rebuilt your local library list. The new version checks a few more details about your photos and albums, so some checks stay empty until you rebuild. Press Rebuild once. It will take just a few minutes.</span>
+          <span style={{ flex: 1, minWidth: 260 }}>This version of FlickrFetch checks a few more details about your photos and albums, so some checks stay empty until you rebuild your library list. Press Rebuild once; it takes a few minutes.</span>
           <button style={styles.secondaryBtn} onClick={onRebuild}>Rebuild…</button>
           <button style={styles.linkBtn} onClick={hideUpgradeNotice} title="Hide this until you next open FlickrFetch">Not now</button>
         </div>

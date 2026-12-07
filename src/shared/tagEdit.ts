@@ -83,6 +83,11 @@ export function replaceOnPhoto(current: readonly string[], from: readonly string
 }
 
 /** How a tag list is sent to Flickr's setTags: separated by spaces, a tag with a space in it in double quotes. */
+/** Flickr wraps a tag with a space in straight double quotes when a tag list is sent, so a tag that holds one cannot be sent back as it is: the
+ * quote is dropped, or the tag splits in two (the 3.23 one-photo trial). A photo whose new tag list would hold one is left alone (#394). */
+export const QUOTE_NOTE = 'Has a tag with a straight double quote ("), which Flickr would drop or split if the tags were sent back'
+export const quotedTags = (tags: readonly string[]): string[] => tags.filter(t => t.includes('"'))
+
 export function tagsParam(tags: readonly string[]): string {
   return tags.map(t => (/\s/.test(t) ? `"${t}"` : t)).join(' ')
 }

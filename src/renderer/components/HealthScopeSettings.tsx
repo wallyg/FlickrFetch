@@ -30,7 +30,7 @@ function useScope(): [HealthScope, (p: Partial<HealthScope>) => void, boolean | 
   return [scope, p => { setScope(s => ({ ...s, ...p })); void change(p).catch(() => { /* the choice on screen stays; the next change saves the whole of it */ }) }, saved]
 }
 
-const REBUILD = 'Which photos are videos, and their privacy, is saved by one Rebuild of your library list (Health Check > Update > Rebuild). Until then this has no effect.'
+const REBUILD = 'This needs one Rebuild of your library list (Health Check > Updated > Rebuild from scratch) to learn which photos are videos and who can see them. Until then it has no effect.'
 
 /** The master switch, at the top of Tune checks. */
 export function VideoSwitch(): React.JSX.Element {
@@ -43,7 +43,7 @@ export function VideoSwitch(): React.JSX.Element {
       </label>
       {(!scope.videos || saved === false) && (
         <span style={styles.desc}>
-          {!scope.videos && 'Videos are left out of every Photos check, and out of the totals. No location can still have its own choice below.'}
+          {!scope.videos && 'Videos are left out of every Photos check, and out of the totals. The "No location" check can have its own choice below.'}
           {saved === false && <>{!scope.videos ? ' ' : ''}{REBUILD}</>}
         </span>
       )}

@@ -9,6 +9,10 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()]
   },
   renderer: {
-    plugins: [react()]
+    plugins: [
+      react(),
+      // Dev server only: React's reload helper is an inline script, which the page's security policy (#293) would block. A built copy keeps the strict policy.
+      { name: 'dev-csp', apply: 'serve', transformIndexHtml: (html: string) => html.replace("script-src 'self';", "script-src 'self' 'unsafe-inline';") }
+    ]
   }
 })

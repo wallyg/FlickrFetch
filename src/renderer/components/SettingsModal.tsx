@@ -461,7 +461,7 @@ export default function SettingsModal({ onClose, updateVersion, initialTab }: { 
                 </div>
                 <div style={s.optionList}>
                   {([
-                    ['rename',    'Add a number',  'Append _2, _3, etc. to make the name unique'],
+                    ['rename',    'Add a number',  'Add _2, _3 and so on to the new file\'s name'],
                     ['skip',      'Skip',          'Don\'t download if a file with that name already exists'],
                     ['overwrite', 'Overwrite',     'Replace the existing file'],
                   ] as [ConflictBehavior, string, string][]).map(([val, label, desc]) => (
@@ -502,7 +502,7 @@ export default function SettingsModal({ onClose, updateVersion, initialTab }: { 
               <div style={s.section}>
                 <div style={s.sectionRow}>
                   <p style={s.sectionTitle}>Core</p>
-                  <InfoTip text="The main part of every filename. The other parts go before or after it." />
+                  <InfoTip text="The main part of every file name. The other parts go before or after it." />
                 </div>
                 <div style={s.coreGrid}>
                   {([
@@ -659,8 +659,8 @@ export default function SettingsModal({ onClose, updateVersion, initialTab }: { 
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column' as const, gap: '4px' }}>
                     {([
-                      ['subStripParens',    subStripParens,    setSubStripParens,    'Strip parentheses',   'e.g. Title (2024) → Title 2024'],
-                      ['subStripBrackets',  subStripBrackets,  setSubStripBrackets,  'Strip square brackets', 'e.g. Title [edit] → Title edit'],
+                      ['subStripParens',    subStripParens,    setSubStripParens,    'Remove parentheses',   'For example, Title (2024) → Title 2024'],
+                      ['subStripBrackets',  subStripBrackets,  setSubStripBrackets,  'Remove square brackets', 'For example, Title [edit] → Title edit'],
                     ] as [string, boolean, (v: boolean) => void, string, string][]).map(([key, val, setter, label, example]) => (
                       <div key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '6px 8px', borderRadius: '6px', background: 'var(--ff-cream)', border: '1px solid var(--ff-border)' }}>
                         <div>
@@ -684,11 +684,11 @@ export default function SettingsModal({ onClose, updateVersion, initialTab }: { 
               <div style={s.section}>
                 <div style={s.sectionLabel}>Core metadata</div>
                 {([
-                  ['embedTitle',       'Title',       'Photo title embeds as XMP Title and IPTC Object Name.'],
-                  ['embedDescription', 'Description', 'Photo description embeds as XMP Description and IPTC Caption.'],
-                  ['embedTags',        'Tags',        'Flickr tags embed as XMP Subject and IPTC Keywords.\n\nMachine tags are excluded.'],
-                  ['embedDateTaken',   'Date taken',  'Date and time the photo was taken (DateTimeOriginal / CreateDate).'],
-                  ['embedCreator',     'Creator',     'Flickr account display name, embedded as XMP Creator and IPTC By-line.'],
+                  ['embedTitle',       'Title',       'Saves the photo\'s title in the file (XMP Title and IPTC Object Name).'],
+                  ['embedDescription', 'Description', 'Saves the photo\'s description in the file (XMP Description and IPTC Caption).'],
+                  ['embedTags',        'Tags',        'Saves the photo\'s Flickr tags in the file (XMP Subject and IPTC Keywords).\n\nMachine tags are left out.'],
+                  ['embedDateTaken',   'Date taken',  'Saves the date and time the photo was taken in the file (DateTimeOriginal and CreateDate).'],
+                  ['embedCreator',     'Creator',     'Saves the photo owner\'s Flickr name in the file as its creator (XMP Creator and IPTC By-line).'],
                 ] as [string, string, string][]).map(([key, label, tip]) => {
                   const stateMap: Record<string, [boolean, (v: boolean) => void]> = {
                     embedTitle:       [embedTitle,       setEmbedTitle],
@@ -756,9 +756,9 @@ export default function SettingsModal({ onClose, updateVersion, initialTab }: { 
               <div style={s.section}>
                 <div style={s.sectionLabel}>Rights and provenance</div>
                 {([
-                  ['embedLicense',  'CC license',     'Embeds the Flickr license as XMP Usage Terms (for example "CC BY 2.0").\n\nAlso embeds a link to the license page.'],
-                  ['embedPhotoUrl', 'Photo page URL', 'Embeds the Flickr photo page URL (flickr.com/photos/…) as XMP Source.'],
-                  ['embedPhotoId',  'Flickr photo ID', 'Embeds the unique Flickr numeric photo ID as XMP Identifier.'],
+                  ['embedLicense',  'CC license',     'Saves the photo\'s Flickr license in the file, for example "CC BY 2.0" (XMP Usage Terms).\n\nAlso saves a link to the license page.'],
+                  ['embedPhotoUrl', 'Photo page URL', 'Saves the address of the photo\'s Flickr page (flickr.com/photos/…) in the file (XMP Source).'],
+                  ['embedPhotoId',  'Flickr photo ID', 'Saves the Flickr photo ID in the file (XMP Identifier).'],
                 ] as [string, string, string][]).map(([key, label, tip]) => {
                   const stateMap: Record<string, [boolean, (v: boolean) => void]> = {
                     embedLicense:  [embedLicense,  setEmbedLicense],

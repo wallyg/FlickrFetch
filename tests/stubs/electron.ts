@@ -12,5 +12,6 @@ export const shell = { openExternal: async (): Promise<void> => {} }
 export const dialog = {}
 export const clipboard = { writeText: (): void => {} }
 export const BrowserWindow = class {}
+export const session = { fromPartition: (): never => { throw new Error('no web session in tests') } }
 export const Notification = class { static isSupported(): boolean { return false }; show(): void {}; on(): void {} }
-export default { app, ipcMain, safeStorage, shell, dialog, clipboard, BrowserWindow, Notification }
+export default { app, ipcMain, safeStorage, shell, dialog, clipboard, BrowserWindow, Notification, session }

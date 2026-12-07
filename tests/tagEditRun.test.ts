@@ -358,3 +358,18 @@ test('a photo is marked as one that can be given up on only once a Resume has fa
   assert.equal(store.clears.get('1')?.state, 'cleared')       // and a Resume that works finishes it
   assert.equal(store.clears.get('1')?.note, undefined)
 })
+
+test('a photo with a tag holding a straight double quote is left alone, by an edit and by Undo, and says why (#394)', async () => {
+  const store = memoryStore(); const id = store.createRun(['nyc'], ['New York'], ['1', '2'])
+  const flickr = fakeFlickr({ '1': [tag('nyc'), tag('12" vinyl')], '2': [tag('nyc')] })
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.deepEqual(flickr.sets, [['2', ['New York']]], 'only the photo without a quote mark is sent')
+  assert.equal(store.rows.get('1')?.status, 'skipped')
+  assert.match(store.rows.get('1')?.note ?? '', /straight double quote.*12" vinyl/)
+  // A quote-mark tag added on Flickr after the edit: Undo will not send that list back either
+  flickr.photos['2'] = [tag('New York'), tag('7" single')]
+  await ed.undo(id)
+  assert.equal(flickr.sets.length, 1, 'nothing more was sent')
+  assert.match(store.rows.get('2')?.note ?? '', /straight double quote/)
+})

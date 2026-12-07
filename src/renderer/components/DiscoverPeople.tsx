@@ -160,7 +160,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       setFoundUser(user)
       await openUser(user)
     } catch (err) {
-      setSearchError(plainError(err, 'User not found'))
+      setSearchError(plainError(err, 'No one on Flickr has that username. Check the spelling and try again.'))
       setSearching(false)
     }
   }, [searchQuery]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -698,7 +698,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                 </button>
               ))}
             </div>
-            <div style={ss.searchGroup}>
+            <div className="ff-search" style={ss.searchGroup}>
               <select style={ss.operatorSelect} value={albumPhotosSearchOperator} onChange={e => { setAlbumPhotosSearchOperator(e.target.value); setAlbumPhotosSearchInput('') }}>
                 <option value="contains">contains</option>
                 <option value="starts">starts with</option>
@@ -947,7 +947,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                 </div>
 
                 {/* Search (title or photo ID) */}
-                <div style={ss.searchGroup}>
+                <div className="ff-search" style={ss.searchGroup}>
                   <select
                     style={ss.operatorSelect}
                     value={searchOperator}

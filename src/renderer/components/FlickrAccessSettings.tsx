@@ -50,7 +50,7 @@ export default function FlickrAccessSettings(): React.JSX.Element | null {
       const result = await action()
       if (result.ok) after(); else setMessage(result.message)
     } catch {
-      setMessage('Something went wrong. Nothing was changed.')
+      setMessage("Couldn't save that. Nothing was changed.")
     }
     setBusy(false)
   }
@@ -69,7 +69,9 @@ export default function FlickrAccessSettings(): React.JSX.Element | null {
         <span style={styles.label}>Viewing</span>
         <b style={styles.value}>Uses FlickrFetch's shared key</b>
       </div>
-      <div style={styles.help}>Viewing and downloading need nothing set up.</div>
+      <div style={styles.help}>Viewing, and downloading public photos, need nothing set up.</div>
+
+      <OriginalsSignIn />
 
       {(editing.available || editing.hasWriteSignIn) && <div ref={editPanelRef} style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
       <div style={styles.row}>
@@ -90,7 +92,7 @@ export default function FlickrAccessSettings(): React.JSX.Element | null {
       )}
       {turnedOn && editing.on && <div style={styles.help} role="status">Editing is on. Use <b>Edit tag…</b> on any tag. For a title or description, press <b>Edit</b> beside a photo's title.</div>}
       {panel === 'none' && editing.on && (
-        <div style={styles.help}>Good to know: Flickr marks every edited photo as updated today, so smart download offers to download those photos again.</div>
+        <div style={styles.help}>Good to know: Flickr marks every edited photo as updated today, so Smart Download offers to download those photos again.</div>
       )}
       {turnedOff && (
         <div style={styles.help} role="status">
@@ -129,6 +131,45 @@ export default function FlickrAccessSettings(): React.JSX.Element | null {
 
       {message && <div style={styles.error} role="alert">{message}</div>}
       </div>}
+    </div>
+  )
+}
+
+// Originals (#421): Flickr sends the original of a friends, family or private photo only to someone signed in to flickr.com, so this signs
+// in once on Flickr's own page, in a window of its own. Public photos need nothing.
+function OriginalsSignIn(): React.JSX.Element {
+  const [state, setState] = useState<'yes' | 'no' | 'unknown' | null>(null)   // null: still asking Flickr; unknown: Flickr could not be asked
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState('')
+  const check = (): void => { setState(null); void window.flickrAPI.flickrWebStatus().then(setState).catch(() => setState('unknown')) }
+  useEffect(check, [])
+  const signIn = (): void => {
+    setBusy(true); setNote('')
+    window.flickrAPI.flickrWebSignIn()
+      .then(ok => { setState(ok ? 'yes' : 'no'); setNote(ok ? 'Signed in. Originals of all your photos now come down at full size.' : 'Not signed in. Public photos still come down at full size.') })
+      .catch(() => setNote('Couldn\'t open Flickr\'s sign-in page. Try again.'))
+      .finally(() => setBusy(false))
+  }
+  const signOut = (): void => {
+    setBusy(true); setNote('')
+    window.flickrAPI.flickrWebSignOut()
+      .then(() => { setState('no'); setNote('Signed out of flickr.com on this computer.') })
+      .catch(() => setNote('Couldn\'t sign out. Try again.'))
+      .finally(() => setBusy(false))
+  }
+  const value = state === null ? 'Checking…' : state === 'yes' ? 'All your photos, at full size' : state === 'no' ? 'Public photos only' : 'Can\'t check right now'
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
+      <div style={styles.row}>
+        <span style={styles.label}>Originals</span>
+        <b style={styles.value}>{value}</b>
+        {state === 'yes' && <button style={smallBtn} disabled={busy} onClick={signOut}>Sign out of flickr.com</button>}
+        {state === 'no' && <button style={doThisSmallBtn} disabled={busy} onClick={signIn}>{busy ? 'Signing in…' : 'Sign in to flickr.com…'}</button>}
+        {state === 'unknown' && <button style={smallBtn} onClick={check}>Check again</button>}
+      </div>
+      {state === 'no' && !note && <div style={styles.help}>Flickr sends the original of a friends, family or private photo only to someone signed in to flickr.com. Without it, those come down at 1024 pixels. You sign in on Flickr's own page; FlickrFetch never sees your password.</div>}
+      {state === 'unknown' && <div style={styles.help}>FlickrFetch couldn't reach flickr.com to see whether you're signed in. Check your internet connection.</div>}
+      {note && <div style={styles.help} role="status">{note}</div>}
     </div>
   )
 }

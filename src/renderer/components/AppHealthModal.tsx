@@ -5,6 +5,7 @@ import InfoTip from '../ui/InfoTip'
 import { headingDialog } from '../ui/kit'
 import { smallBtn } from '../ui/kit'
 import type { AppHealth, SignInCheck, SignInChecks } from '../../shared/types'
+import { electronSupport, electronSupportLine } from '../../shared/electronSupport'
 
 // App health (#314): numbers about how FlickrFetch is doing on this computer. For the app's owner only; the menu item that opens it shows for
 // that account alone, and the main process gives the numbers to no one else. Refreshes every few seconds while open.
@@ -34,7 +35,7 @@ export default function AppHealthModal({ onClose }: { onClose: () => void }): Re
     <Dialog label="App health" size="medium" onClose={onClose} cardStyle={{ padding: 24, position: 'relative' }}>
       <CloseButton onClick={onClose} style={{ position: 'absolute', top: 14, right: 14 }} />
       <h2 style={headingDialog}>App health</h2>
-      <p style={styles.note}>Only you see this. It is numbers about this computer.</p>
+      <p style={styles.note}>Only you see this. These numbers are about this computer only.</p>
       {failed && <p style={styles.note} role="alert">Couldn't read the numbers. Close this and open it again.</p>}
       {health && s && (
         <>
@@ -69,6 +70,11 @@ export default function AppHealthModal({ onClose }: { onClose: () => void }): Re
           <div style={styles.group}>
             <p style={styles.label}>Version</p>
             <p style={styles.line}>FlickrFetch {health.version}</p>
+            {(() => {
+              const support = electronSupport(health.electron, new Date())
+              const tone = support.state === 'ended' ? styles.upkeepEnded : support.state === 'soon' || support.state === 'unknown' ? styles.upkeepSoon : styles.muted
+              return <p style={tone}>{electronSupportLine(support)}</p>
+            })()}
           </div>
         </>
       )}
@@ -77,6 +83,8 @@ export default function AppHealthModal({ onClose }: { onClose: () => void }): Re
 }
 
 const styles: Record<string, React.CSSProperties> = {
+  upkeepSoon: { margin: '2px 0 0', fontSize: 12, color: 'var(--ff-warning-text)', fontWeight: 700 },
+  upkeepEnded: { margin: '2px 0 0', fontSize: 12, color: 'var(--ff-error-ink)', fontWeight: 700 },
   note: { margin: '4px 0 12px', fontSize: 12, color: 'var(--ff-text-secondary)' },
   group: { display: 'flex', flexDirection: 'column', gap: 4, padding: '12px 0', borderTop: '1px solid var(--ff-border)' },
   label: { margin: 0, fontSize: 12, fontWeight: 700, color: 'var(--ff-text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em' },

@@ -33,7 +33,7 @@ test('the Timeline also catches a failed read of one month\'s days', () => {
   assert.ok(/daysTry/.test(src) && /setDaysTry\(n => n \+ 1\)/.test(src), 'and Try again reads them again')
 })
 
-test('Reset download records keeps its box open and says why when it could not read the album', () => {
+test('Clear download records keeps its box open and says why when it could not read the album', () => {
   const src = read('pages/MainPage.tsx')
   const fn = src.slice(src.indexOf('const handleResetRecords'), src.indexOf('const handleBatchDismiss'))
   assert.ok(/try \{/.test(fn) && /catch \{/.test(fn) && /setResetError\('/.test(fn))

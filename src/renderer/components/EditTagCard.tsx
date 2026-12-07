@@ -118,7 +118,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
       if (!r.ok) { setMessage(r.message); return }
       setProgress(await window.flickrAPI.getTagEditStatus())
       setStep('run')
-    }).catch(() => setMessage('Something went wrong. Nothing was changed.')).finally(() => setBusy(false))
+    }).catch(() => setMessage("Couldn't start the edit. Nothing was changed.")).finally(() => setBusy(false))
   }
   const act = (action: () => Promise<{ ok: true; runId: number } | { ok: false; message: string } | void>): void => {
     setMessage(''); setBusy(true)
@@ -126,7 +126,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
       if (r && !r.ok) { setMessage(r.message); return }
       setActed(true)
       setProgress(await window.flickrAPI.getTagEditStatus())
-    }).catch(() => setMessage('Something went wrong. Try again.')).finally(() => setBusy(false))
+    }).catch(() => setMessage("Couldn't do that. Try again.")).finally(() => setBusy(false))
   }
   // Closing a finished screen is what says it has been seen; until then the card opens on it again
   const noteSeen = (): void => { if (step === 'run' && progress && (progress.state === 'done' || progress.state === 'undone')) void window.flickrAPI.markTagEditSeen(progress.runId).catch(() => undefined) }
@@ -175,7 +175,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
           <span style={styles.hint}>{scope
             ? (count === 0 ? 'This photo does not have this tag.' : 'This photo has it.')
             : limit ? (count === 0 ? `No photos are spelled ${typed?.spelled}.` : `${photosWord(count)} ${count === 1 ? 'is' : 'are'} spelled ${typed?.spelled}.`)
-            : count === 0 ? 'No photos in your Tags list have this tag. To update the list, close this, click the Updated button at the top of Tags and choose Update now, then try again.' : `${photosWord(count)} in your Tags list ${count === 1 ? 'has' : 'have'} ${fromAll.length === 1 ? 'it' : 'one of them'}.`}</span>
+            : count === 0 ? 'No photos in your library list have this tag. To refresh it, close this, click Updated at the top of Tags, choose Update now and try again.' : `${photosWord(count)} in your library list ${count === 1 ? 'has' : 'have'} ${fromAll.length === 1 ? 'it' : 'one of them'}.`}</span>
         )}
         {!deleting && (
           <>
@@ -208,7 +208,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
         {notice && !tooBig && <div style={styles.warn} role="note">{notice}</div>}
         <div style={styles.ba}><span style={styles.label}>Before</span>{chips(fromAll)}</div>
         <div style={styles.ba}><span style={styles.label}>After</span>{deleting ? <span style={styles.hint}>Deleted. Every other tag stays.</span> : chips(toAll)}</div>
-        <span style={styles.hint}>The counts come from your Tags list. Each photo is checked on Flickr as it is changed, so the final number can be a little lower.</span>
+        <span style={styles.hint}>The counts come from your library list. Each photo is checked on Flickr as it is changed, so the final number can be a little lower.</span>
         {message && <div style={styles.error} role="alert">{message}</div>}
       </>
     )
@@ -247,7 +247,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
             <div><BatchEditButton label={`Open ${p.clearing.stuckIds.length === 1 ? 'it' : 'them'} in Flickr's organizer`} style={styles.organizerBtn} getIds={async () => p.clearing?.stuckIds ?? []} /></div>
           )}
           {leftAlone && leftAlone.tags.length > 0 && <span style={styles.hint}>Added by someone else: {leftAlone.tags.join(', ')}.</span>}
-          {(p.changed > 0 || p.undone > 0 || (p.clearing?.cleared ?? 0) > 0) && <span style={styles.hint}>Your Tags list updates from Flickr by itself in a moment, so the change shows there. If it does not, close this, click the Updated button at the top of Tags and choose Update now.</span>}
+          {(p.changed > 0 || p.undone > 0 || (p.clearing?.cleared ?? 0) > 0) && <span style={styles.hint}>Your library list updates from Flickr by itself in a moment, so the change shows there. If it does not, close this, click the Updated button at the top of Tags and choose Update now.</span>}
         </>
       )
       // With clearing offered, that is the main thing to do here, so Close is quiet
@@ -284,7 +284,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
       )
       foot = going
         ? <>{p.state === 'running' && <button style={quietBtn} onClick={() => act(() => window.flickrAPI.pauseTagEdit())}>Pause</button>}<button style={quietBtn} onClick={() => act(() => window.flickrAPI.stopTagEdit())}>Stop</button></>
-        : <>{toPutBack(p) > 0 && <button style={quietBtn} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Undo all</button>}{changedSome && finishHere}{!changedSome && <button style={quietBtn} onClick={() => void window.flickrAPI.discardTagEdit(p.runId).then(r => { if (r.ok) newEdit(); else setMessage(r.message) }).catch(() => setMessage('Something went wrong. Try again.'))}>Discard</button>}{left > 0 && p.undone === 0 && <button style={primaryBtn} onClick={() => act(() => window.flickrAPI.resumeTagEdit(p.runId))}>Resume</button>}<button style={quietBtn} onClick={close}>Close</button></>
+        : <>{toPutBack(p) > 0 && <button style={quietBtn} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Undo all</button>}{changedSome && finishHere}{!changedSome && <button style={quietBtn} onClick={() => void window.flickrAPI.discardTagEdit(p.runId).then(r => { if (r.ok) newEdit(); else setMessage(r.message) }).catch(() => setMessage('Couldn\'t discard the edit. Try again.'))}>Discard</button>}{left > 0 && p.undone === 0 && <button style={primaryBtn} onClick={() => act(() => window.flickrAPI.resumeTagEdit(p.runId))}>Resume</button>}<button style={quietBtn} onClick={close}>Close</button></>
     }
     if (message) body = <>{body}<div style={styles.error} role="alert">{message}</div></>
   }

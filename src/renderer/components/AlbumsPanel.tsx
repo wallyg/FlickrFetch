@@ -212,9 +212,9 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                   </div>
                 )
               })}
-              {([['Biggest issues to address', summary.issues], ['Biggest warnings to heed', summary.warnings]] as const).map(([title, list]) => list.length === 0 ? null : (
+              {([['Albums with the most Issues', summary.issues], ['Albums with the most Warnings', summary.warnings]] as const).map(([title, list]) => list.length === 0 ? null : (
                 <div key={title} style={{ ...dash.card, marginTop: 12 }}>
-                  <h3 style={dash.cardTitle}>{title} <span style={dash.hint}>(albums with the most photos flagged; click for the list)</span></h3>
+                  <h3 style={dash.cardTitle}>{title} <span style={dash.hint}>(click one to see its photos)</span></h3>
                   {list.map(b => (
                     <div key={`${b.condition}|${b.albumId}`} style={dash.item} {...asButton(() => { setCondition(b.condition); setStatus('open'); setSearch(b.title); setSection('lists') })}>
                       <span>{b.title || '(no title)'}<span style={dash.pill}>{b.condition === 'missing' ? 'may be missing' : 'may not fit'}</span></span>

@@ -5,13 +5,14 @@ import Icon from '../ui/Icon'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { quietBtn, primaryBtn } from '../ui/kit'
 import { DEBOUNCE, useDebouncedEffect } from '../ui/useDebounce'
-import type { FlickrPhoto, PhotoSearchParams, SearchOperator, DateRangeField, TagMode, LicenseFilter } from '../../shared/types'
+import type { AlbumFitPhoto, FlickrPhoto, PhotoSearchParams, SearchOperator, DateRangeField, TagMode, LicenseFilter } from '../../shared/types'
 import { MediaFilter, PhotoViewMode, DownloadFilter, PrivacyFilter, PrivacyLevel, PRIVACY_OPTIONS, PRIVACY_LABELS, GRID_COLUMNS, JustifiedIcon, GridIcon, ListIcon, PrivacyIcon, Chip, PhotoListRow, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, LICENSE_FILTER_LABEL, sameSearchParams, getPrivacyLevel, sharedStyles, DateMode, getPresetDates, formatDateChip, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows, DOWNLOAD_FILTER_LABEL } from './PhotoGridShared'
 import InfoTip from '../ui/InfoTip'
 import EmptyState from './EmptyState'
 import BackToTop from '../ui/BackToTop'
 import DateInput from '../ui/DateInput'
 import { TagQueryBox } from '../ui/TagBox'
+import PhotoPeek from './PhotoPeek'
 
 type SortOrder = 'date-posted-desc' | 'date-posted-asc' | 'date-taken-desc' | 'date-taken-asc' | 'interestingness-desc'
 
@@ -76,6 +77,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
   const [searchOperator, setSearchOperator] = useState<SearchOperator>('contains')
   const [photoIdQuery, setPhotoIdQuery] = useState('')
   const [photoIdStatus, setPhotoIdStatus] = useState<'idle' | 'searching' | 'not-found'>('idle')
+  const [idPeek, setIdPeek] = useState<AlbumFitPhoto | null>(null)   // a photo found by its ID that is not among the photos loaded so far (#418)
   const [tagQuery, setTagQuery] = useState('')
   const [tagMode, setTagMode] = useState<TagMode>('any')
   const [dateField, setDateField] = useState<DateRangeField>('taken')
@@ -250,14 +252,8 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     try {
       const { sizes, info } = await window.flickrAPI.getPhotoDetail(trimmed)
       const thumb = sizes.find(s => s.label === 'Square') ?? sizes[0]
-      const photo: FlickrPhoto = {
-        id: trimmed,
-        title: info.title,
-        thumbnailUrl: thumb?.source ?? '',
-        dateTaken: info.dateTaken ?? '',
-        media: 'photo',
-      }
-      onPhotoSelect(photo)
+      // Not among the photos loaded so far, so the Photostream's own view cannot show it: open it in the one-photo view instead (#418)
+      setIdPeek({ photoId: trimmed, title: info.title, thumbUrl: thumb?.source ?? '', flickrUrl: `https://www.flickr.com/photo.gne?id=${trimmed}`, dateTaken: info.dateTaken ?? undefined })
       setPhotoIdStatus('idle')
     } catch {
       setPhotoIdStatus('not-found')
@@ -380,6 +376,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
 
   return (
     <div style={styles.wrapper}>
+      {idPeek && <PhotoPeek photos={[idPeek]} start={0} sourceName="Photostream" onClose={() => setIdPeek(null)} />}
       <style>{`@keyframes ff-pop { 0% { transform: scale(0.5); opacity: 0 } 65% { transform: scale(1.2) } 100% { transform: scale(1); opacity: 1 } } @keyframes ff-shimmer { 0%,100% { opacity: 0.55; } 50% { opacity: 1; } }`}</style>
       {selectMode && hasClientFilter && (
         <div style={styles.selectModeCount}>
@@ -401,7 +398,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
               ))}
             </div>
 
-            <div style={styles.searchGroup}>
+            <div className="ff-search" style={styles.searchGroup}>
               <span style={styles.searchIcon}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.77" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
@@ -456,6 +453,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                     placeholder="Enter photo ID…"
                     value={photoIdQuery}
                     onChange={e => { setPhotoIdQuery(e.target.value); setPhotoIdStatus('idle') }}
+                    onKeyDown={e => { if (e.key === 'Enter' && photoIdQuery.trim()) void handlePhotoIdLookup(photoIdQuery) }}   // Return does what Open does (#418)
                   />
                   {photoIdQuery.trim() && filteredPhotos.length === 0 && photoIdStatus !== 'searching' && (
                     photoIdStatus === 'not-found'
@@ -543,7 +541,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
               {/* Tags */}
               <div style={styles.drawerRow}>
                 <span style={styles.drawerLabel}>Tags</span>
-                <div style={styles.searchGroup}>
+                <div className="ff-search" style={styles.searchGroup}>
                   <TagQueryBox value={tagQuery} onChange={setTagQuery} onSubmit={triggerSearch} placeholder="paris, travel…" />
                   {tagQuery && (
                     <button style={styles.searchClearBtn} onClick={() => { if (activeSearch.tagQuery) dismissTagQuery(); else setTagQuery('') }}><Icon name="close" /></button>
@@ -688,7 +686,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                 Scan next 1,000
               </button>
               <button style={styles.keepSearchingBtn} onClick={() => { autoLoadCountRef.current = 0; setAutoLoadCapped(false); setScanAllMode(true) }}>
-                {(() => { const mins = Math.ceil((pages - page) / 60); return `Scan all remaining (est. ~${mins < 1 ? '< 1' : mins} min)` })()}
+                {(() => { const mins = Math.ceil((pages - page) / 60); return `Scan the rest (about ${mins < 1 ? '< 1' : mins} min)` })()}
               </button>
             </>
           )}
@@ -713,7 +711,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
               isSelected={selectMode ? (selectedIds?.has(photo.id) ?? false) : undefined}
               selectMode={selectMode}
               onClick={(e) => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo)}
-              onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id)}
+              onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id, photo.media)}
             />
           ))}
         </div>
@@ -740,7 +738,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                 onMouseEnter={() => setHoveredId(photo.id)}
                 onMouseLeave={() => setHoveredId(null)}
                 onClick={(e) => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo)}
-                onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id)}
+                onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id, photo.media)}
               >
                 <img
                   src={photo.url_m || photo.thumbnailUrl}
@@ -812,7 +810,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                     onMouseEnter={() => setHoveredId(photo.id)}
                     onMouseLeave={() => setHoveredId(null)}
                     onClick={(e) => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo)}
-                    onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id)}
+                    onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id, photo.media)}
                   >
                     <img
                       src={photo.url_m || photo.thumbnailUrl}

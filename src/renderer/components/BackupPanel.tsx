@@ -79,7 +79,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
       ? `Uploaded to Flickr after your last download on ${last}, and not downloaded yet. Any download counts, even a single photo.`
       : 'You have not downloaded anything with FlickrFetch yet.',
     changed: `Downloaded, then changed on Flickr since (edited, retitled, retagged and so on), so your copy may be out of date.${summary && summary.unknownUpdate > 0 ? ` ${summary.unknownUpdate.toLocaleString()} older download${summary.unknownUpdate === 1 ? '' : 's'} did not record Flickr's update time, so they cannot be checked.` : ''}`,
-    smaller: `Downloaded at a smaller size because Flickr did not offer the original (free accounts get sizes up to 1024 px). Downloading again gives the same size, so there is no button here.${summary && summary.sizeUnknown > 0 ? ` ${summary.sizeUnknown.toLocaleString()} earlier download${summary.sizeUnknown === 1 ? '' : 's'} did not record their size, so they are not counted.` : ''}`
+    smaller: `Downloaded at a smaller size because Flickr did not send the original. Free accounts get sizes up to 1024 px, and the original of a friends, family or private photo needs you signed in to flickr.com (Settings > General > Flickr access). Downloading again saves full-size copies in a new folder named for this list; the smaller files stay where they are, for you to delete.${summary && summary.sizeUnknown > 0 ? ` ${summary.sizeUnknown.toLocaleString()} earlier download${summary.sizeUnknown === 1 ? '' : 's'} did not record their size, so they are not counted.` : ''}`
   }
 
   const downloadList = async (): Promise<void> => {
@@ -117,7 +117,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
                   <div style={dash.big}>{NAMES[l]}</div>
                   <span style={dash.bigNum}>{count(l).toLocaleString()}</span>
                   <div style={{ ...dash.muted, marginTop: 4 }}>
-                    {l === 'not' ? 'Never downloaded' : l === 'new' ? (summary.lastDownloadAt ? `Uploaded after ${last}` : 'Nothing downloaded yet') : l === 'smaller' ? `Flickr did not offer the original${summary.sizeUnknown > 0 ? ` (${summary.sizeUnknown.toLocaleString()} earlier downloads have no recorded size)` : ''}` : `Edited on Flickr after you downloaded them${summary.unknownUpdate > 0 ? ` (${summary.unknownUpdate.toLocaleString()} cannot be checked)` : ''}`}
+                    {l === 'not' ? 'Never downloaded' : l === 'new' ? (summary.lastDownloadAt ? `Uploaded after ${last}` : 'Nothing downloaded yet') : l === 'smaller' ? `Flickr did not send the original${summary.sizeUnknown > 0 ? ` (${summary.sizeUnknown.toLocaleString()} earlier downloads have no recorded size)` : ''}` : `Edited on Flickr after you downloaded them${summary.unknownUpdate > 0 ? ` (${summary.unknownUpdate.toLocaleString()} cannot be checked)` : ''}`}
                   </div>
                 </div>
               ))}
@@ -132,14 +132,10 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
               {LISTS.map(l => <RailRow key={l} selected={list === l} dim={count(l) === 0} label={NAMES[l]} count={count(l)} onSelect={() => { setList(l); setSearch('') }} />)}
               <RailHead>Filter</RailHead>
               <input ref={filterRef} style={filterInput} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />
-              {list !== 'smaller' && (
-                <>
-                  <RailHead>This list</RailHead>
-                  <button style={{ ...primaryBtn, width: '100%' }} disabled={total === 0} onClick={() => void downloadList()} title="Opens the usual download confirmation">
-                    Download these {total.toLocaleString()}
-                  </button>
-                </>
-              )}
+              <RailHead>This list</RailHead>
+              <button style={{ ...primaryBtn, width: '100%' }} disabled={total === 0} onClick={() => void downloadList()} title={list === 'smaller' ? 'Opens the usual download confirmation. Full-size copies go in a new folder; the smaller files stay where they are' : 'Opens the usual download confirmation'}>
+                Download these {total.toLocaleString()}
+              </button>
             </div>
           </div>
           <div style={styles.main}>
@@ -157,7 +153,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
                       <div style={dash.muted}>{p.dateTaken ? `Taken ${p.dateTaken.slice(0, 10)}` : 'No date taken'}</div>
                       <div style={styles.actions}>
                         <button style={styles.mainActionBtn} onClick={() => window.flickrAPI.openExternal(p.flickrUrl)}>Open on Flickr <Icon name="external" /></button>
-                        {list !== 'smaller' && <button style={quietBtn} onClick={() => onDownload([{ id: p.photoId, title: p.title }], `Backup: ${p.title || p.photoId}`, 'One photo')}>Download this one</button>}
+                        <button style={quietBtn} onClick={() => onDownload([{ id: p.photoId, title: p.title }], `Backup: ${p.title || p.photoId}`, 'One photo')}>Download this one</button>
                       </div>
                     </div>
                   </div>

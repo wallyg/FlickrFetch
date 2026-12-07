@@ -27,7 +27,7 @@ export default function AlbumBox({ chosen, onToggle, minWidth = 200, inputRef }:
   const isOn = (id: string): boolean => chosen.some(a => a.id === id)
   return (
     <div style={{ position: 'relative' }}>
-      <div style={sharedStyles.searchGroup}>
+      <div className="ff-search" style={sharedStyles.searchGroup}>
         <input ref={inputRef} style={{ ...sharedStyles.searchInput, minWidth }} type="text" placeholder={chosen.length > 0 ? `${chosen.length} picked. Find another…` : 'Find an album…'} value={text} aria-label="Find an album"
           onChange={e => setText(e.target.value)} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)} />
       </div>

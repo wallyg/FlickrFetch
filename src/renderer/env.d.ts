@@ -16,7 +16,8 @@ declare global {
       onDownloadProgress: (callback: (percent: number) => void) => () => void
       showInFinder: (filePath: string) => void
       openExternal: (url: string) => void
-      showPhotoMenu: (photoId: string) => void
+      showPhotoMenu: (photoId: string, media?: string) => void
+      copyPhotoImage: (photoId: string, which: 'messages' | 'original') => Promise<'copied' | 'smaller' | 'none' | 'failed' | 'superseded' | 'busy'>
       cancelDownload: () => void
       getAlbums: (page: number) => Promise<AlbumPage>
       getAlbumPhotos: (albumId: string, page: number) => Promise<PhotoPage>
@@ -87,6 +88,7 @@ declare global {
       getHealthOverview: () => Promise<HealthOverview>
       getLibraryStats: () => Promise<LibraryStats>
       saveDashboardPdf: () => Promise<string | null>   // saves the Health Check dashboard as a PDF (the person picks where); null when cancelled
+      exportLibrarySpreadsheets: (withLocation: boolean) => Promise<{ folder: string; files: number; photos: number } | null>   // five linked CSV files in a new dated folder (#354); null when cancelled
       listHealthPhotos: (query: HealthListQuery) => Promise<HealthListPage>
       setHealthStatus: (req: HealthSetRequest) => Promise<void>
       saveHealthCsv: (query: HealthExportQuery) => Promise<string | null>
@@ -134,6 +136,9 @@ declare global {
       getEditingStatus: () => Promise<EditingStatus>
       startEditingSignIn: () => Promise<KeyResult>
       revokeEditing: () => Promise<KeyResult>
+      flickrWebStatus: () => Promise<'yes' | 'no' | 'unknown'>
+      flickrWebSignIn: () => Promise<boolean>
+      flickrWebSignOut: () => Promise<boolean>
       finishEditingSignIn: (code: string) => Promise<KeyResult>
       setSettings: (settings: Partial<AppSettings>) => Promise<void>
       resetSettings: () => Promise<AppSettings>

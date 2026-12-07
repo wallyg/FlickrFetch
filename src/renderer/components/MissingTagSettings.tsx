@@ -7,7 +7,7 @@ import type { MissingTagSettings as Settings, MissingTagStats } from '../../shar
 
 const DEFAULTS: Settings = { agree: 2, implication: 98, albumShare: 95, titleShare: 95 }
 const FIELDS: { key: keyof Settings; label: string; hint: string; min: number; max: number; step: number }[] = [
-  { key: 'agree', label: 'Clues that must agree (1 to 5)', hint: 'A tag is suggested for a photo only when at least this many of the five clues point to it (tag habits, album, title place, photos beside it, a title that names the tag). 1 finds the most and is the least sure; 3 or more finds few and is almost always right.', min: 1, max: 5, step: 1 },
+  { key: 'agree', label: 'Clues that must agree (1 to 5)', hint: 'A tag is suggested only when at least this many of the five clues agree: tag habits, album, title place, photos beside it, and a title that names the tag. 1 finds the most but is least sure; 3 or more finds few and is almost always right.', min: 1, max: 5, step: 1 },
   { key: 'implication', label: 'Tag habit: how often the tags go together (%)', hint: 'Clue 1: photos with one tag carry the other at least this often. Higher is stricter.', min: 80, max: 100, step: 1 },
   { key: 'albumShare', label: 'Album: share of its photos with the tag (%)', hint: 'Clue 2: an album of 30 or more photos where at least this share carry the tag. Higher is stricter.', min: 80, max: 100, step: 1 },
   { key: 'titleShare', label: 'Title place: share of its photos with the tag (%)', hint: 'Clue 3: photos whose title starts with the same place, where at least this share carry the tag. Higher is stricter. Needs titles that start with a place.', min: 80, max: 100, step: 1 }

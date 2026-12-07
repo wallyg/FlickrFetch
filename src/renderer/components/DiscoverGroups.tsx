@@ -425,7 +425,7 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
                 </div>
 
                 {/* Keyword search */}
-                <div style={ss.searchGroup}>
+                <div className="ff-search" style={ss.searchGroup}>
                   <span style={ss.searchIcon}>
                     <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" strokeWidth="2"/><path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
                   </span>
@@ -588,7 +588,7 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
         {poolLoading && <div style={s.loadingState}>Loading the group's photos…</div>}
         {poolError && <div style={s.errorState}>{poolError}</div>}
         {!poolLoading && !poolError && poolPhotos.length === 0 && (
-          <EmptyState title="This group pool is empty" body="No public photos have been added to it yet." />
+          <EmptyState title="This group has no photos yet" body="Photos added to the group on Flickr will show up here." />
         )}
         {!poolLoading && !poolError && poolPhotos.length > 0 && filteredPoolPhotos.length === 0 && (
           <EmptyState

@@ -59,7 +59,8 @@ contextBridge.exposeInMainWorld('flickrAPI', {
 
   // Open an external URL in the default browser/mail app
   openExternal: (url: string): void => ipcRenderer.send('shell:openExternal', url),
-  showPhotoMenu: (photoId: string): void => ipcRenderer.send('photo:contextMenu', photoId),
+  showPhotoMenu: (photoId: string, media?: string): void => ipcRenderer.send('photo:contextMenu', photoId, media),
+  copyPhotoImage: (photoId: string, which: 'messages' | 'original'): Promise<'copied' | 'smaller' | 'none' | 'failed' | 'superseded' | 'busy'> => ipcRenderer.invoke('photo:copyImage', photoId, which),
 
   // Cancel an in-progress download
   cancelDownload: (): void => ipcRenderer.send('photos:cancelDownload'),
@@ -107,6 +108,9 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   getEditingStatus: (): Promise<EditingStatus> => ipcRenderer.invoke('editing:status'),
   startEditingSignIn: (): Promise<KeyResult> => ipcRenderer.invoke('editing:start'),
   revokeEditing: (): Promise<KeyResult> => ipcRenderer.invoke('editing:revoke'),
+  flickrWebStatus: (): Promise<'yes' | 'no' | 'unknown'> => ipcRenderer.invoke('flickrWeb:status'),
+  flickrWebSignIn: (): Promise<boolean> => ipcRenderer.invoke('flickrWeb:signIn'),
+  flickrWebSignOut: (): Promise<boolean> => ipcRenderer.invoke('flickrWeb:signOut'),
   finishEditingSignIn: (code: string): Promise<KeyResult> => ipcRenderer.invoke('editing:finish', code),
   setSettings: (settings: Partial<AppSettings>): Promise<void> => ipcRenderer.invoke('settings:set', settings),
   resetSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:reset'),
@@ -199,6 +203,7 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   getHealthOverview: (): Promise<HealthOverview> => ipcRenderer.invoke('health:overview'),
   getLibraryStats: (): Promise<LibraryStats> => ipcRenderer.invoke('library:stats'),
   saveDashboardPdf: (): Promise<string | null> => ipcRenderer.invoke('dashboard:savePdf'),
+  exportLibrarySpreadsheets: (withLocation: boolean): Promise<{ folder: string; files: number; photos: number } | null> => ipcRenderer.invoke('library:exportSpreadsheets', withLocation),
   listHealthPhotos: (query: HealthListQuery): Promise<HealthListPage> => ipcRenderer.invoke('health:list', query),
   setHealthStatus: (req: HealthSetRequest): Promise<void> => ipcRenderer.invoke('health:set', req),
   saveHealthCsv: (query: HealthExportQuery): Promise<string | null> => ipcRenderer.invoke('health:saveCsv', query),
