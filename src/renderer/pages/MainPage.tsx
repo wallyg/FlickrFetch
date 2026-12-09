@@ -30,7 +30,7 @@ import DownloadQueueBar from '../components/DownloadQueueBar'
 import AboutModal from '../components/AboutModal'
 import AppHealthModal from '../components/AppHealthModal'
 import FreeAccountBanner from '../components/FreeAccountBanner'
-import DownloadConfirmModal, { type PendingDownload } from '../components/DownloadConfirmModal'
+import DownloadConfirmModal, { type PendingDownload, type DownloadChoices } from '../components/DownloadConfirmModal'
 import HistoryPanel from '../components/HistoryPanel'
 import SmartDownloadButton from '../components/SmartDownloadButton'
 import DiscoverPage from './DiscoverPage'
@@ -328,6 +328,13 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     }
   }
 
+  // The confirmation can leave out photos downloaded before (#437); a list of photos is cut down here, an album or photostream run uses Smart Download
+  const notSkipped = <T extends { id: string }>(photos: T[], choices: DownloadChoices): T[] => {
+    if (!choices.skipDownloaded) return photos
+    const before = new Set(choices.downloadedIds)
+    return photos.filter(p => !before.has(p.id))
+  }
+
   // Filters are on: download exactly the photos visible in the grid instead of the whole album/photostream
   // Downloads started from On This Day or the Timeline (the photos come from the local list)
   const startDateDownload = (photos: { id: string; title: string }[], title: string, note: string): void => {
@@ -337,8 +344,10 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       photoCount: photos.length,
       videoCount: 0,
       note,
-      onConfirm: (track, exportFormat) => {
-        window.flickrAPI.startSelectedBatch(photos, `${title} (${photos.length})`, track, exportFormat === 'zip', title)
+      scope: { photoIds: photos.map(p => p.id) },
+      onConfirm: (track, exportFormat, choices) => {
+        const go = notSkipped(photos, choices)
+        if (go.length > 0) window.flickrAPI.startSelectedBatch(go, `${title} (${go.length})`, track, exportFormat === 'zip', title)
       },
     })
   }
@@ -360,8 +369,10 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       photoCount,
       videoCount,
       note: 'Only the photos matching your filters are downloaded',
-      onConfirm: (track, exportFormat) => {
-        window.flickrAPI.startSelectedBatch(photos, `${displayTitle} (${photos.length} shown)`, track, exportFormat === 'zip', isPhotostream ? '' : displayTitle)
+      scope: { photoIds: photos.map(p => p.id) },
+      onConfirm: (track, exportFormat, choices) => {
+        const go = notSkipped(photos, choices)
+        if (go.length > 0) window.flickrAPI.startSelectedBatch(go, `${displayTitle} (${go.length} shown)`, track, exportFormat === 'zip', isPhotostream ? '' : displayTitle)
       },
     })
   }
@@ -377,8 +388,10 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       title: `Selected from "${albumTitle}"`,
       photoCount,
       videoCount,
-      onConfirm: (track, exportFormat) => {
-        window.flickrAPI.startSelectedBatch(photos, `${albumTitle} (${photos.length} selected)`, track, exportFormat === 'zip', albumTitle)
+      scope: { photoIds: photos.map(p => p.id) },
+      onConfirm: (track, exportFormat, choices) => {
+        const go = notSkipped(photos, choices)
+        if (go.length > 0) window.flickrAPI.startSelectedBatch(go, `${albumTitle} (${go.length} selected)`, track, exportFormat === 'zip', albumTitle)
         exitAlbumSelect()
       },
     })
@@ -394,8 +407,10 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       title: 'Selected from Photostream',
       photoCount,
       videoCount,
-      onConfirm: (track, exportFormat) => {
-        window.flickrAPI.startSelectedBatch(photos, `Photostream (${photos.length} selected)`, track, exportFormat === 'zip', '')
+      scope: { photoIds: photos.map(p => p.id) },
+      onConfirm: (track, exportFormat, choices) => {
+        const go = notSkipped(photos, choices)
+        if (go.length > 0) window.flickrAPI.startSelectedBatch(go, `Photostream (${go.length} selected)`, track, exportFormat === 'zip', '')
         exitPhotostreamSelect()
       },
     })
@@ -701,8 +716,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                     photoCount,
                     videoCount,
                     note: `${(photoCount + videoCount).toLocaleString()} loaded so far. The download includes your whole photostream.`,
-                    onConfirm: (track, exportFormat) => {
-                      window.flickrAPI.startPhotostreamBatch('Photostream', track, smartMode, undefined, photostreamSort, exportFormat === 'zip')
+                    scope: mode === 'all' ? { photostream: true } : undefined,
+                    onConfirm: (track, exportFormat, choices) => {
+                      window.flickrAPI.startPhotostreamBatch('Photostream', track, choices.skipDownloaded ? 'never-downloaded' : smartMode, undefined, photostreamSort, exportFormat === 'zip')
                     },
                   })
                 }}
@@ -752,14 +768,17 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                     const pf = albumPrivacyFilter !== 'all' ? albumPrivacyFilter : undefined
                     const photoCount = mt === 'video' ? 0 : selectedAlbum.photoCount
                     const videoCount = mt === 'photo' ? 0 : selectedAlbum.videoCount
-                    const smartMode = mode === 'all' ? undefined : mode
+                    const chosenMode = mode === 'all' ? undefined : mode
                     const modeTitle = mode === 'updated' ? `Album "${selectedAlbum.title}": updated photos` : mode === 'never-downloaded' ? `Album "${selectedAlbum.title}": never downloaded` : `Album "${selectedAlbum.title}"`
                     setPendingDownload({
                       title: modeTitle,
                       photoCount,
                       videoCount,
-                      onConfirm: async (track, exportFormat) => {
+                      // The whole album is counted from the library list; with a photo/video or privacy filter on, the count would not match, so it isn't asked
+                      scope: mode === 'all' && !mt && !pf ? { albumId: selectedAlbum.id } : undefined,
+                      onConfirm: async (track, exportFormat, choices) => {
                         const zipMode = exportFormat === 'zip'
+                        const smartMode = choices.skipDownloaded ? 'never-downloaded' as const : chosenMode
                         const result = await window.flickrAPI.startBatch(selectedAlbum.id, selectedAlbum.title, selectedAlbum.photoCount, selectedAlbum.videoCount, false, mt, pf, track, smartMode, zipMode)
                         if (result.alreadyQueued) {
                           const ok = await window.flickrAPI.confirm(

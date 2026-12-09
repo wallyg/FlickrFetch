@@ -1,7 +1,8 @@
 import Database from 'better-sqlite3'
 import { app } from 'electron'
+import { basename, dirname } from 'node:path'
 import { accountDbFile } from './accountDb'
-import type { BatchLogEntry, PhotoDownloadRecord, DiscoverDownloadRecord, DownloadedSize } from '../shared/types'
+import type { BatchLogEntry, PhotoDownloadRecord, DiscoverDownloadRecord, DownloadedSize, AlreadyDownloaded, FailedPhoto } from '../shared/types'
 
 let db: Database.Database | null = null
 
@@ -64,6 +65,17 @@ export function openDatabase(nsid: string): void {
       photo_id TEXT NOT NULL,
       title TEXT NOT NULL DEFAULT ''
     );
+
+    -- Where each download was saved (#437): history, not where the file is now. One row per place, so a photo saved in two
+    -- album folders has two rows. Downloads from before 3.26 have none and show as "downloaded before".
+    CREATE TABLE IF NOT EXISTS download_place (
+      photo_id TEXT NOT NULL,
+      folder TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      saved_at INTEGER NOT NULL,
+      PRIMARY KEY (photo_id, folder, file_name)
+    );
+    CREATE INDEX IF NOT EXISTS idx_download_place_photo ON download_place (photo_id);
   `)
 
   // Migration: add columns to existing installs
@@ -76,6 +88,9 @@ export function openDatabase(nsid: string): void {
   if (!cols.includes('size_height')) db.exec('ALTER TABLE photo_download_record ADD COLUMN size_height INTEGER NOT NULL DEFAULT 0')
   if (!cols.includes('size_limited')) db.exec('ALTER TABLE photo_download_record ADD COLUMN size_limited INTEGER NOT NULL DEFAULT 0')
   const discoverCols = (db.prepare("PRAGMA table_info(discover_download_record)").all() as Array<{ name: string }>).map(r => r.name)
+  const failureCols = (db.prepare('PRAGMA table_info(batch_log_failures)').all() as Array<{ name: string }>).map(r => r.name)
+  if (!failureCols.includes('reason')) db.exec("ALTER TABLE batch_log_failures ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
+  if (!failureCols.includes('gone')) db.exec('ALTER TABLE batch_log_failures ADD COLUMN gone INTEGER NOT NULL DEFAULT 0')   // 1 = no longer on Flickr (#425)
   if (!discoverCols.includes('source')) db.exec("ALTER TABLE discover_download_record ADD COLUMN source TEXT NOT NULL DEFAULT ''")
   // Failed-photo rows whose log entry is gone (left by earlier versions when the history was cleared)
   removeOrphanFailures(db)
@@ -101,7 +116,7 @@ export function writeBatchLog(entry: Omit<BatchLogEntry, 'id'>): number {
       (@createdAt, @source, @sourceType, @total, @downloaded, @skippedCollision, @failed, @status)
   `)
   const insertFailure = db.prepare(
-    'INSERT INTO batch_log_failures (batch_log_id, photo_id, title) VALUES (?, ?, ?)'
+    'INSERT INTO batch_log_failures (batch_log_id, photo_id, title, reason, gone) VALUES (?, ?, ?, ?, ?)'
   )
   const transaction = db.transaction(() => {
     const result = insertLog.run({
@@ -116,15 +131,20 @@ export function writeBatchLog(entry: Omit<BatchLogEntry, 'id'>): number {
     })
     const batchId = result.lastInsertRowid as number
     for (const f of entry.failedPhotos ?? []) {
-      insertFailure.run(batchId, f.id, f.title)
+      insertFailure.run(batchId, f.id, f.title, f.reason ?? '', 0)
     }
+    for (const f of entry.gonePhotos ?? []) insertFailure.run(batchId, f.id, f.title, f.reason ?? '', 1)
     return batchId
   })
   return transaction() as number
 }
 
-export function writePhotoRecord(photoId: string, flickrLastUpdate: number, title = '', thumbnailUrl = '', size?: DownloadedSize): void {
+export function writePhotoRecord(photoId: string, flickrLastUpdate: number, title = '', thumbnailUrl = '', size?: DownloadedSize, savedTo?: string): void {
   if (!db) return
+  if (savedTo) {
+    db.prepare('INSERT INTO download_place (photo_id, folder, file_name, saved_at) VALUES (?, ?, ?, ?) ON CONFLICT(photo_id, folder, file_name) DO UPDATE SET saved_at = excluded.saved_at')
+      .run(photoId, dirname(savedTo), basename(savedTo), Date.now())
+  }
   db.prepare(`
     INSERT INTO photo_download_record (photo_id, last_downloaded_at, flickr_last_update, title, thumbnail_url, size_label, size_width, size_height, size_limited)
     VALUES (@photoId, @now, @flickrLastUpdate, @title, @thumbnailUrl, @sizeLabel, @sizeWidth, @sizeHeight, @sizeLimited)
@@ -169,6 +189,27 @@ function inChunks<T>(ids: string[], run: (chunk: string[], marks: string) => T[]
   return out
 }
 
+/** Which of these photos were downloaded before, and where they were saved (#437). A photo saved in two folders counts in both;
+ *  one downloaded before 3.26 has no place and counts in noPlace. Folders are listed most photos first. */
+export function alreadyDownloaded(photoIds: string[]): AlreadyDownloaded {
+  const unique = [...new Set(photoIds)]
+  const empty: AlreadyDownloaded = { downloaded: 0, ids: [], places: [], noPlace: 0, of: unique.length }
+  if (!db || photoIds.length === 0) return empty
+  const ids = inChunks(unique, (chunk, marks) => (db!.prepare(`SELECT photo_id FROM photo_download_record WHERE photo_id IN (${marks})`).all(...chunk) as { photo_id: string }[]).map(r => r.photo_id))
+  if (ids.length === 0) return empty
+  const rows = inChunks(ids, (chunk, marks) => db!.prepare(`SELECT photo_id, folder FROM download_place WHERE photo_id IN (${marks})`).all(...chunk) as { photo_id: string; folder: string }[])
+  const byFolder = new Map<string, Set<string>>()
+  const placed = new Set<string>()
+  for (const r of rows) {
+    placed.add(r.photo_id)
+    let set = byFolder.get(r.folder)
+    if (!set) { set = new Set(); byFolder.set(r.folder, set) }
+    set.add(r.photo_id)
+  }
+  const places = [...byFolder].map(([folder, set]) => ({ folder, count: set.size })).sort((a, b) => b.count - a.count || a.folder.localeCompare(b.folder))
+  return { downloaded: ids.length, ids, places, noPlace: ids.length - placed.size, of: unique.length }
+}
+
 export function getPhotoRecordsBatch(photoIds: string[]): Map<string, PhotoDownloadRecord> {
   const map = new Map<string, PhotoDownloadRecord>()
   if (!db || photoIds.length === 0) return map
@@ -210,6 +251,7 @@ export function searchPhotoRecords(query: PhotoRecordQuery, limit?: number): Pho
 
 export function deletePhotoRecord(photoId: string): void {
   db?.prepare('DELETE FROM photo_download_record WHERE photo_id = ?').run(photoId)
+  db?.prepare('DELETE FROM download_place WHERE photo_id = ?').run(photoId)   // a cleared record forgets where it was saved too (code review, 8 Dec)
 }
 
 export function deletePhotoRecords(photoIds: string[]): void {
@@ -217,6 +259,7 @@ export function deletePhotoRecords(photoIds: string[]): void {
   for (let i = 0; i < photoIds.length; i += ID_CHUNK) {
     const chunk = photoIds.slice(i, i + ID_CHUNK)
     db.prepare(`DELETE FROM photo_download_record WHERE photo_id IN (${chunk.map(() => '?').join(',')})`).run(...chunk)
+    db.prepare(`DELETE FROM download_place WHERE photo_id IN (${chunk.map(() => '?').join(',')})`).run(...chunk)
   }
 }
 
@@ -229,6 +272,7 @@ export function clearPhotoRecords(beforeMs?: number, afterMs?: number): void {
   } else {
     db.prepare('DELETE FROM photo_download_record').run()
   }
+  db.prepare('DELETE FROM download_place WHERE photo_id NOT IN (SELECT photo_id FROM photo_download_record)').run()
 }
 
 export function getBatchLog(limit = 200): BatchLogEntry[] {
@@ -238,13 +282,15 @@ export function getBatchLog(limit = 200): BatchLogEntry[] {
   removeOrphanFailures(db)
   const rows = db.prepare('SELECT * FROM batch_log ORDER BY created_at DESC LIMIT ?').all(limit) as Record<string, unknown>[]
   const failureRows = db.prepare(
-    'SELECT batch_log_id, photo_id, title FROM batch_log_failures WHERE batch_log_id IN (SELECT id FROM batch_log ORDER BY created_at DESC LIMIT ?)'
-  ).all(limit) as { batch_log_id: number; photo_id: string; title: string }[]
-  const failuresByBatch = new Map<number, { id: string; title: string }[]>()
+    'SELECT batch_log_id, photo_id, title, reason, gone FROM batch_log_failures WHERE batch_log_id IN (SELECT id FROM batch_log ORDER BY created_at DESC LIMIT ?)'
+  ).all(limit) as { batch_log_id: number; photo_id: string; title: string; reason: string; gone: number }[]
+  const failuresByBatch = new Map<number, FailedPhoto[]>()
+  const goneByBatch = new Map<number, FailedPhoto[]>()
   for (const f of failureRows) {
-    const arr = failuresByBatch.get(f.batch_log_id) ?? []
-    arr.push({ id: f.photo_id, title: f.title })
-    failuresByBatch.set(f.batch_log_id, arr)
+    const map = f.gone ? goneByBatch : failuresByBatch
+    const arr = map.get(f.batch_log_id) ?? []
+    arr.push({ id: f.photo_id, title: f.title, reason: f.reason || undefined })
+    map.set(f.batch_log_id, arr)
   }
   return rows.map(row => ({
     id: row['id'] as number,
@@ -257,6 +303,7 @@ export function getBatchLog(limit = 200): BatchLogEntry[] {
     failed: row['failed'] as number,
     status: row['status'] as BatchLogEntry['status'],
     failedPhotos: failuresByBatch.get(row['id'] as number),
+    gonePhotos: goneByBatch.get(row['id'] as number),
   }))
 }
 
@@ -347,4 +394,26 @@ export function clearDiscoverRecords(beforeMs?: number, afterMs?: number): void 
   } else {
     db.prepare('DELETE FROM discover_download_record').run()
   }
+}
+
+/** Takes photos confirmed deleted from Flickr off the library list (agreed 8 Dec, #425): the same rows a Rebuild drops for a photo it no longer
+ *  sees, plus its album places, video details and raw tags. Only your own photos are on the list, so another person's is left alone. The
+ *  download record stays: it's the history of what you saved. Returns the ids taken off. */
+export function forgetGonePhotos(ids: readonly string[]): string[] {
+  if (!db || ids.length === 0) return []
+  const d = db
+  const has = (t: string): boolean => !!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t)
+  if (!has('photo_meta')) return []
+  const mine = ids.filter(id => d.prepare('SELECT 1 FROM photo_meta WHERE photo_id = ?').get(id))
+  if (mine.length === 0) return []
+  const tables = ['tag_photo', 'photo_meta', 'tag_indexed_photo', 'album_photo', 'video_detail', 'photo_raw'].filter(has)
+  d.transaction(() => {
+    for (const id of mine) for (const t of tables) d.prepare(`DELETE FROM ${t} WHERE photo_id = ?`).run(id)
+    if (has('tag_names')) {   // tag counts as a Rebuild leaves them
+      d.exec('UPDATE tag_names SET photo_count = (SELECT COUNT(*) FROM tag_photo WHERE tag_photo.tag_id = tag_names.id)')
+      d.exec('DELETE FROM tag_names WHERE photo_count = 0')
+      if (has('tag_raw')) d.exec('DELETE FROM tag_raw WHERE tag_id NOT IN (SELECT id FROM tag_names)')
+    }
+  })()
+  return mine
 }

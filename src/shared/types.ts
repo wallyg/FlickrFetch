@@ -102,15 +102,19 @@ export interface BatchProgress {
   skippedSizeUnavailableCount?: number    // photos where the requested size doesn't exist on Flickr
   smallerCount?: number                   // photos saved smaller than the Original that was asked for (free accounts, #126)
   failedCount?: number                    // photos that errored and were skipped
-  failedPhotos?: { id: string; title: string }[]
+  failedPhotos?: FailedPhoto[]
+  gonePhotos?: FailedPhoto[]   // no longer on Flickr: deleted, or no longer visible to you; not failed and not tried again (#425)
   discoverFolder?: string    // set on done events from Discover batch runners, used for retry routing
   saveFolder?: string        // the folder this batch saved into (not set for a ZIP), so Try again goes to the same place
   zipMode?: boolean          // the batch was saved as a ZIP archive
   smartFilteredCount?: number // photos excluded by smart filter (Never Downloaded / Download Updated)
   paused?: boolean
-  pausedReason?: 'busy'   // paused by itself because Flickr kept saying it was busy (third review, 6 Dec)
+  pausedReason?: 'busy' | 'disk'   // paused by itself: Flickr kept saying it was busy (third review, 6 Dec), or the disk is nearly full (3.26)
   completedAt?: number  // ms epoch, set when stacked into completedBatches
 }
+
+/** A photo a download couldn't save, and why (the reason is recorded from 3.26 on) */
+export interface FailedPhoto { id: string; title: string; reason?: string }
 
 export interface BatchLogEntry {
   id: number
@@ -122,7 +126,8 @@ export interface BatchLogEntry {
   skippedCollision: number
   failed: number
   status: 'complete' | 'partial' | 'cancelled' | 'error'
-  failedPhotos?: { id: string; title: string }[]
+  failedPhotos?: FailedPhoto[]
+  gonePhotos?: FailedPhoto[]   // no longer on Flickr: deleted, or no longer visible to you; not failed and not tried again (#425)
 }
 
 export interface PhotoDownloadRecord {
@@ -134,6 +139,29 @@ export interface PhotoDownloadRecord {
   sizeLabel?: string           // the Flickr size it came down at ('Original', 'Large', ...); empty for downloads from before 3.6
   sizeLimited?: boolean        // the Original was asked for and Flickr gave a smaller size (free accounts)
 }
+
+/** Photos in a download that were downloaded before, and where they were saved (#437) */
+export interface AlreadyDownloaded {
+  downloaded: number                          // how many of the photos have been downloaded before
+  ids: string[]                               // which ones
+  places: { folder: string; count: number }[] // where they were saved, most photos first; a photo saved twice counts in both
+  noPlace: number                             // downloaded before 3.26, so the folder is not known
+  of?: number                                 // how many photos it looked at (an album's or the library's, from the library list)
+}
+/** How big a download will be and whether it fits on the disk (#116). bytes is null when it couldn't be worked out. */
+export interface DownloadEstimate {
+  bytes: number | null
+  free: number | null              // free space on the download folder's disk
+  fit: DiskFit
+  measured: number                 // how many photos were measured to make the estimate
+  videosGuessed: boolean           // videos are a rough guess (Flickr doesn't say how big they are)
+  seconds: number | null           // about how long it will take, from recent downloads; null until one has been timed
+}
+/** no = bigger than the free space; low = would leave under 5 GB (the download would pause before the end); tight = would leave under 20 GB
+ *  and takes more than a quarter of what's free */
+export type DiskFit = 'yes' | 'tight' | 'low' | 'no' | 'unknown'
+/** What a download covers, so the confirmation can count the photos in it already downloaded */
+export type DownloadScope = { photoIds: string[] } | { albumId: string } | { photostream: true }
 
 export interface PhotoRecordQuery {
   title?: string
@@ -594,6 +622,22 @@ export interface AlbumFitStats {
 // ── Backup report (what is downloaded, from local records only) ─────────────
 // Which size a photo came down at, saved with its download record (older records have no label)
 export interface DownloadedSize { label: string; width: number; height: number; limited: boolean }   // limited: the original was asked for and Flickr gave a smaller size
+
+/** What the regular download loses for a video (#424), worst first; "original" = Flickr's app link really sends the original */
+export type VideoPill = 'broken' | 'resolution' | 'hdr' | 'compressed' | 'original'
+export interface VideoDetailRow {
+  photoId: string; title: string; thumbUrl: string; dateTaken: string
+  width: number; height: number; originalFormat: string   // the original's, as Flickr lists it
+  landed: string        // what Flickr's app link ended at: 1080p, 700, orig… ('' = not checked yet)
+  checked: boolean
+  pill: VideoPill
+  saved: boolean        // the original is saved (recorded as the Video Original)
+}
+export interface VideoSummary { total: number; saved: number; checked: number; byPill: Record<VideoPill, number>; lastChecked: number | null; fixCheck?: FixCheck | null }
+/** The daily check for Flickr fixing the app download (3.26): when it last ran, and whether one video's app link gave its original */
+export interface FixCheck { checkedAt: number; fixed: boolean }   // byPill counts videos not saved yet
+export interface VideoAlbumRow { albumId: string; title: string; videos: number; saved: number; byPill: Record<VideoPill, number> }
+export interface VideoReadProgress { phase: 'listing' | 'checking' | 'done' | 'failed'; done: number; total: number; message?: string }
 
 export type BackupList = 'not' | 'new' | 'changed' | 'smaller'
 export interface BackupSummary {

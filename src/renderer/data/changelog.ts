@@ -7,6 +7,17 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.26',
+    date: 'December 2026',
+    highlights: [
+      'Size and time before you download — Confirm download now says about how big a download is, how much space is free, and about how long it will take (worked out from your recent downloads, so the time shows after your first one). It warns only when a download won\'t fit, would leave the disk nearly full, or takes a big share of little room, and you can still go ahead. While downloading, FlickrFetch pauses if less than 5 GB is left, so you can free up space and press Resume',
+      'Already downloaded — FlickrFetch now remembers where each photo was saved. Confirm download says how many in a download you have saved before and in which folders, with Skip those or Download here too',
+      'Why a download failed — Download history says why each photo failed, with Open in FlickrFetch and Open on Flickr to look into it. A photo deleted on Flickr is counted as no longer on Flickr instead of failed; once Flickr says so twice, it is taken off your library list so it is not tried again',
+      'Video originals — Flickr keeps the original of every video, but apps now get a re-made copy. Health Check › Backup › Video originals lists your videos by album, each with what its regular download loses: Download broken, Lower resolution, No HDR in download or More compressed. FlickrFetch checks once a day whether Flickr has fixed this and says so when it does. Video downloads are now saved as the kind of file Flickr really sent and recorded as Flickr\'s copy, not the original',
+      'Smaller fixes — a one-photo download is named for the kind of picture Flickr sent, the Saved smaller list explains itself in plain words, an empty Backup list says so clearly, and the My audits button says what it is'
+    ]
+  },
+  {
     version: '3.25',
     date: 'December 2026',
     highlights: [

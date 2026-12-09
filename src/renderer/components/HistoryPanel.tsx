@@ -2,8 +2,10 @@ import React, { useEffect, useState, useMemo, useRef } from 'react'
 import { useEscapeToClose } from '../ui/Dialog'
 import Icon from '../ui/Icon'
 import { useFindShortcut } from '../hooks/useFindShortcut'
-import { quietBtn, dangerBtn, putAsideBtn, smallBtn, headingDialog } from '../ui/kit'
-import type { BatchLogEntry, PhotoDownloadRecord, DiscoverDownloadRecord, FlickrAlbum } from '../../shared/types'
+import { quietBtn, dangerBtn, putAsideBtn, smallBtn, headingDialog, linkBtn } from '../ui/kit'
+import PhotoPeek from './PhotoPeek'
+import { isGoneFromFlickr } from '../../shared/goneFromFlickr'
+import type { BatchLogEntry, PhotoDownloadRecord, DiscoverDownloadRecord, FlickrAlbum, FailedPhoto, AlbumFitPhoto } from '../../shared/types'
 import EmptyState from './EmptyState'
 import { sizeTag } from '../../shared/downloadLimits'
 import DateInput from '../ui/DateInput'
@@ -102,7 +104,37 @@ function LoadFailed({ onRetry }: { onRetry: () => void }): React.JSX.Element {
   return <p style={styles.empty}>Couldn't load this. <button style={{ background: 'none', border: 'none', color: 'var(--ff-blue)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline', padding: 0 }} onClick={onRetry}>Try again</button></p>
 }
 
+/** One photo a download couldn't save: its name, why (recorded from 3.26 on), and ways to look into it (3.26) */
+function FailedItem({ photo, onOpen }: { photo: FailedPhoto; onOpen: (p: AlbumFitPhoto) => void }): React.JSX.Element {
+  const [note, setNote] = useState('')
+  const flickrUrl = `https://www.flickr.com/photo.gne?id=${photo.id}`
+  const openHere = async (): Promise<void> => {
+    setNote('Opening…')
+    try {
+      const { sizes, info } = await window.flickrAPI.getPhotoDetail(photo.id)
+      const thumb = sizes.find(s => s.label === 'Square') ?? sizes[0]
+      onOpen({ photoId: photo.id, title: info.title, thumbUrl: thumb?.source ?? '', flickrUrl, dateTaken: info.dateTaken ?? undefined })
+      setNote('')
+    } catch (err) {
+      // Only Flickr's "not found" means the photo may be gone; being offline or Flickr being busy is said as such (code review, 8 Dec)
+      setNote(isGoneFromFlickr(err) ? 'Flickr couldn\u2019t find this photo. It may have been deleted, or made private by someone else.' : 'Couldn\u2019t open it right now. Check your connection, then try again.')
+    }
+  }
+  return (
+    <li style={styles.failedItem}>
+      <span style={styles.failedTitle}>{photo.title || `Photo ${photo.id}`}</span>
+      {photo.reason && <span style={styles.failedReason}>{photo.reason}</span>}
+      <span style={styles.failedLinks}>
+        <button style={styles.failedLink} onClick={() => void openHere()}>Open in FlickrFetch</button>
+        <button style={styles.failedLink} onClick={() => window.flickrAPI.openExternal(flickrUrl)}>Open on Flickr <Icon name="external" /></button>
+      </span>
+      {note && <span style={styles.failedReason} role="status">{note}</span>}
+    </li>
+  )
+}
+
 function BatchesTab({ onClear }: { onClear: () => void }) {
+  const [peek, setPeek] = useState<AlbumFitPhoto | null>(null)
   const [entries, setEntries] = useState<BatchLogEntry[]>([])
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
@@ -139,10 +171,10 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
           // smartFiltered is only meaningful on batches that ran to the end (complete or partial);
           // on cancelled/error the residual just means "not yet processed".
           const smartFiltered = entry.status === 'complete' || entry.status === 'partial'
-            ? entry.total - entry.downloaded - entry.skippedCollision - entry.failed
+            ? entry.total - entry.downloaded - entry.skippedCollision - entry.failed - (entry.gonePhotos?.length ?? 0)   // (no longer on Flickr is not "already downloaded", #425)
             : 0
           const isPartial = entry.downloaded > 0 && entry.failed > 0
-          const hasNoPills = entry.downloaded === 0 && entry.failed === 0 && entry.skippedCollision === 0 && smartFiltered === 0
+          const hasNoPills = entry.downloaded === 0 && entry.failed === 0 && entry.skippedCollision === 0 && smartFiltered === 0 && !(entry.gonePhotos?.length)
           return (
             <div key={entry.id} style={styles.row}>
               <div style={styles.rowTop}>
@@ -155,10 +187,10 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
                   <CountPill label={<><Icon name="check" /> {entry.downloaded} downloaded</>} color={C.downloaded} />
                 )}
                 {entry.failed > 0 && (
-                  <CountPill label={<><Icon name="close" /> {entry.failed} errors</>} color={C.error} />
+                  <CountPill label={<><Icon name="close" /> {entry.failed} {entry.failed === 1 ? 'error' : 'errors'}</>} color={C.error} />
                 )}
                 {entry.skippedCollision > 0 && (
-                  <CountPill label={`— ${entry.skippedCollision} skipped`} color={C.skipped} />
+                  <CountPill label={`— ${entry.skippedCollision} already in the folder`} color={C.skipped} />
                 )}
                 {smartFiltered > 0 && (
                   <CountPill label={`— ${smartFiltered} already downloaded`} color={C.skipped} />
@@ -167,6 +199,13 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
                   <CountPill label={entry.status === 'cancelled' ? '— canceled' : '— no downloads'} color={C.skipped} />
                 )}
               </div>
+              {entry.gonePhotos && entry.gonePhotos.length > 0 && (
+                <ExpandableSection label={`${entry.gonePhotos.length} no longer on Flickr — show details`} color={C.skipped} defaultExpanded={false}>
+                  <ul style={styles.expandableList}>
+                    {entry.gonePhotos.map(p => <FailedItem key={p.id} photo={p} onOpen={setPeek} />)}
+                  </ul>
+                </ExpandableSection>
+              )}
               {entry.failedPhotos && entry.failedPhotos.length > 0 && (
                 <ExpandableSection
                   label={`${entry.failed} failed — show details`}
@@ -174,15 +213,13 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
                   defaultExpanded={isPartial}
                 >
                   <ul style={styles.expandableList}>
-                    {entry.failedPhotos.map(p => (
-                      <li key={p.id} style={styles.expandableItem}>{p.title || p.id}</li>
-                    ))}
+                    {entry.failedPhotos.map(p => <FailedItem key={p.id} photo={p} onOpen={setPeek} />)}
                   </ul>
                 </ExpandableSection>
               )}
               {entry.skippedCollision > 0 && (
                 <ExpandableSection
-                  label={`${entry.skippedCollision} skipped — files already in folder`}
+                  label={`${entry.skippedCollision} already in the folder — show details`}
                   color={C.skipped}
                   defaultExpanded={false}
                 >
@@ -206,6 +243,7 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
           <button style={styles.cancelConfirm} onClick={() => setConfirming(false)}>Cancel</button>
         )}
       </div>
+      {peek && <PhotoPeek photos={[peek]} start={0} sourceName="Download history" onClose={() => setPeek(null)} />}
     </>
   )
 }
@@ -862,6 +900,11 @@ const styles: Record<string, React.CSSProperties> = {
     margin: '2px 0 0 0', padding: 0,
     listStyle: 'disc', listStylePosition: 'inside' as const,
   },
+  failedItem: { display: 'flex', flexDirection: 'column', gap: 2, fontSize: 12, color: C.subtle, padding: '4px 0' },
+  failedTitle: { color: 'var(--ff-text)' },
+  failedReason: { fontSize: 11, color: C.subtle, lineHeight: 1.4 },
+  failedLinks: { display: 'flex', gap: 12, flexWrap: 'wrap' },
+  failedLink: { ...linkBtn, fontSize: 11, padding: 0, display: 'inline-flex', alignItems: 'center', gap: 4 },
   expandableItem: { fontSize: 12, color: C.subtle, padding: '0px 0' },
   // Photos tab search bar
   photoSearchBar: {

@@ -126,3 +126,40 @@ export function isStandIn(asked: DownloadedSize, actual: { width: number; height
   const askedLong = Math.max(asked.width, asked.height)
   return askedLong > 0 && Math.max(actual.width, actual.height) + 2 < askedLong
 }
+
+// ── Videos (#424) ────────────────────────────────────────────────────────────
+// Flickr's "Video Original" link for apps no longer sends the original: it moves on to a re-made copy (1080p.mp4, or 700.mp4 / appletv.mp4 on
+// old videos), and the true original only comes from the owner's Download button on flickr.com. So a video is recorded by where Flickr's link
+// really landed, never by the label that was asked for.
+
+/** What a video download really was, from the address Flickr's link ended at: ".../orig.mov" is the original; anything else is Flickr's copy,
+ *  named for the size it is (1080p, 700, appletv…) and counted as smaller. An unknown end counts as Flickr's copy. */
+export function videoSizeFrom(sizes: readonly SizeLike[], landedAt: string): DownloadedSize {
+  let name = ''
+  try { name = (new URL(landedAt).pathname.split('/').pop() ?? '').replace(/\.[a-z0-9]+$/i, '') } catch { /* not an address: unknown */ }
+  if (name.toLowerCase() === 'orig') {
+    const original = sizes.find(s => s.media === 'video' && s.label === 'Video Original')
+    return { label: 'Video Original', width: original?.width ?? 0, height: original?.height ?? 0, limited: false }
+  }
+  const match = name ? sizes.find(s => s.media === 'video' && s.label.toLowerCase() === name.toLowerCase()) : undefined
+  return { label: name ? `Flickr copy (${name})` : 'Flickr copy', width: match?.width ?? 0, height: match?.height ?? 0, limited: true }
+}
+
+/** The kind of video a file is, from its first bytes (Flickr may call it "binary/octet-stream"): a QuickTime .mov, an .mp4, or an .avi.
+ *  Null when it can't tell. */
+export function videoKind(head: Uint8Array, contentType = ''): 'mov' | 'mp4' | 'avi' | null {
+  const text = (from: number, to: number): string => String.fromCharCode(...head.subarray(from, to))
+  if (head.length >= 12 && text(4, 8) === 'ftyp') return text(8, 12) === 'qt  ' ? 'mov' : 'mp4'
+  if (head.length >= 12 && text(0, 4) === 'RIFF' && text(8, 12) === 'AVI ') return 'avi'
+  if (head.length >= 8 && ['moov', 'mdat', 'wide', 'free'].includes(text(4, 8))) return 'mov'   // older QuickTime files start without ftyp
+  const type = contentType.split(';')[0].trim().toLowerCase()
+  return type === 'video/quicktime' ? 'mov' : type === 'video/mp4' ? 'mp4' : type === 'video/x-msvideo' || type === 'video/avi' ? 'avi' : null
+}
+
+/** The video sizes to try, in order, when the first one is gone (an old video's app link answers "not found"): the one chosen, then the
+ *  others from largest to smallest. Sizes Flickr lists without dimensions come last. */
+export function videoTries<T extends SizeLike>(sizes: readonly T[], chosen: T): T[] {
+  const others = sizes.filter(s => s.media === 'video' && s !== chosen && s.source !== chosen.source)
+    .sort((a, b) => Math.max(b.width, b.height) - Math.max(a.width, a.height))
+  return [chosen, ...others]
+}

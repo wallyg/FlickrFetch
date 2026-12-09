@@ -1,18 +1,18 @@
 import { dialog, BrowserWindow } from 'electron'
 import { createWriteStream, unlinkSync, existsSync, writeFileSync, renameSync, readdirSync, statSync, openSync, readSync, closeSync, fstatSync } from 'fs'
-import { join } from 'path'
+import { extname, join } from 'path'
 import { pipeline } from 'stream/promises'
 import axios from 'axios'
 import { Readable, Transform } from 'stream'
 import type { ReadableStream as WebReadableStream } from 'stream/web'
 import { USER_AGENT } from './userAgent'
 import { embedMetadata, shouldSkipGps } from './exiftool'
-import { originalDownloadUrl, HELD_BACK_HEADER, pictureSizeFrom, sizeFromFile, isPictureFile, looksLikeText, isStandIn } from './originals'
+import { originalDownloadUrl, HELD_BACK_HEADER, pictureSizeFrom, sizeFromFile, isPictureFile, looksLikeText, isStandIn, videoSizeFrom, videoKind, videoTries } from './originals'
 import { fetchOriginal, isFlickrWebUrl } from './flickrWeb'
 import type { PhotoSize, PhotoInfo, DownloadSize, DownloadedSize, ConflictBehavior, MetadataSettings } from '../shared/types'
 
 
-function pickSize(sizes: PhotoSize[], downloadSize: DownloadSize): PhotoSize | undefined {
+export function pickSize(sizes: PhotoSize[], downloadSize: DownloadSize): PhotoSize | undefined {
   const videoSizes = sizes.filter((s) => s.media === 'video')
   const photoSizes = sizes.filter((s) => s.media === 'photo')
 
@@ -126,7 +126,7 @@ function resolveExtension(url: string): string {
 // sends the real file (a non-public photo's only when signed in). When Flickr is busy or throttling it waits and asks again, and fails the
 // photo if Flickr keeps refusing, rather than settle for the 1024 copy. Only when Flickr does not offer the original there is the
 // picture-server address used. `heldBack` = Flickr marked the reply as a smaller copy than the size asked for.
-interface OpenedDownload { stream: NodeJS.ReadableStream; totalBytes: number; encoded: boolean; heldBack: boolean; contentType: string; fromDownloadLink: boolean }
+interface OpenedDownload { stream: NodeJS.ReadableStream; totalBytes: number; encoded: boolean; heldBack: boolean; contentType: string; fromDownloadLink: boolean; landedAt: string }   // landedAt: the address the file finally came from, after Flickr's moves (#424)
 
 /** Ways into a download that a test can stand in for, and the Pause signal of the batch it belongs to. */
 export interface DownloadHooks {
@@ -149,7 +149,7 @@ async function openDownload(chosen: PhotoSize, signal?: AbortSignal, hooks: Down
   const res = await (hooks.original ?? fromDownloadLink)(chosen, signal, hooks.pause)
   if (res?.body) {
     const encoding = (res.headers.get('content-encoding') ?? '').toLowerCase()
-    return { stream: Readable.fromWeb(res.body as unknown as WebReadableStream), totalBytes: Number(res.headers.get('content-length') ?? 0), encoded: !!encoding && encoding !== 'identity', heldBack: !!res.headers.get(HELD_BACK_HEADER), contentType: res.headers.get('content-type') ?? '', fromDownloadLink: true }
+    return { stream: Readable.fromWeb(res.body as unknown as WebReadableStream), totalBytes: Number(res.headers.get('content-length') ?? 0), encoded: !!encoding && encoding !== 'identity', heldBack: !!res.headers.get(HELD_BACK_HEADER), contentType: res.headers.get('content-type') ?? '', fromDownloadLink: true, landedAt: res.url || chosen.source }
   }
   const response = await axios<NodeJS.ReadableStream>({
     method: 'GET',
@@ -162,7 +162,20 @@ async function openDownload(chosen: PhotoSize, signal?: AbortSignal, hooks: Down
     ...(chosen.media === 'photo' ? { beforeRedirect: stayOnFlickr } : {})
   })
   const encoding = String(response.headers['content-encoding'] ?? '').toLowerCase()
-  return { stream: response.data, totalBytes: parseInt(String(response.headers['content-length'] || '0'), 10), encoded: !!encoding && encoding !== 'identity', heldBack: !!response.headers[HELD_BACK_HEADER], contentType: String(response.headers['content-type'] ?? ''), fromDownloadLink: false }
+  return { stream: response.data, totalBytes: parseInt(String(response.headers['content-length'] || '0'), 10), encoded: !!encoding && encoding !== 'identity', heldBack: !!response.headers[HELD_BACK_HEADER], contentType: String(response.headers['content-type'] ?? ''), fromDownloadLink: false, landedAt: String((response.request as { res?: { responseUrl?: string } } | undefined)?.res?.responseUrl ?? chosen.source) }
+}
+
+/** Opens a download. A video whose size answers "not found" (an old video's app link, #424) is tried at its other sizes, largest first;
+ *  anything else that goes wrong fails as before. */
+async function openWithFallback(sizes: PhotoSize[], chosen: PhotoSize, signal?: AbortSignal, hooks: DownloadHooks = {}): Promise<OpenedDownload> {
+  if (chosen.media !== 'video') return openDownload(chosen, signal, hooks)
+  for (const size of videoTries(sizes, chosen)) {
+    try { return await openDownload(size, signal, hooks) } catch (err) {
+      const status = (err as { response?: { status?: number } }).response?.status
+      if (status !== 404 && status !== 410) throw err
+    }
+  }
+  throw new Error('Flickr has no copy of this video for apps: every size answered "not found". The original can still be saved from its Flickr page.')
 }
 
 /** The width and height of a saved picture, reading only the few bytes needed (not the whole file, and not a fixed 4 MB). */
@@ -237,14 +250,15 @@ export async function downloadPhoto(
   const safeName = photoTitle.replace(/[/\\:*?"<>|]/g, '_').trim() || 'photo'
   const fileTypeName = ['mp4', 'mov', 'avi'].includes(ext) ? 'Video' : 'Image'
 
-  const { filePath, canceled } = await dialog.showSaveDialog(win, {
+  const picked = await dialog.showSaveDialog(win, {
     defaultPath: `${safeName}.${ext}`,
     filters: [{ name: fileTypeName, extensions: [ext] }]
   })
 
-  if (canceled || !filePath) return null
+  if (picked.canceled || !picked.filePath) return null
+  let filePath = picked.filePath
 
-  const opened = await openDownload(chosen, signal)
+  const opened = await openWithFallback(sizes, chosen, signal)
   const { stream, totalBytes } = opened
   let downloaded = 0
 
@@ -265,6 +279,13 @@ export async function downloadPhoto(
     await pipeline(stream, stallGuard(), createWriteStream(partPath))
     actual = checkSavedFile(partPath, opened, chosen.media)
     if (!opened.heldBack && isStandIn(asked, actual)) throw new Error('Flickr sent a stand-in picture, not this photo. Try again later.')
+    // Named for what Flickr really sent, as batch downloads are (#431): a JPEG sent for a PNG original, or a video's real kind
+    const planned = extname(filePath).slice(1)
+    const kind = chosen.media === 'video' ? videoKind(readHead(partPath), opened.contentType) : sentExtension(opened.contentType, planned)
+    if (kind && kind !== planned.toLowerCase()) {
+      const renamed = resolveConflict(`${filePath.slice(0, filePath.length - extname(filePath).length)}.${kind}`, 'rename')
+      if (renamed) filePath = renamed
+    }
     renameSync(partPath, filePath)
   } catch (err) {
     if (existsSync(partPath)) unlinkSync(partPath)
@@ -282,7 +303,7 @@ export async function downloadPhoto(
 
   win.webContents.send('download:progress', { percent: 100 })
 
-  const size = sizeFromFile(sizes, asked, opened.heldBack, actual, opened.fromDownloadLink)
+  const size = chosen.media === 'video' ? videoSizeFrom(sizes, opened.landedAt) : sizeFromFile(sizes, asked, opened.heldBack, actual, opened.fromDownloadLink)
   return { filePath, size }
 }
 
@@ -312,7 +333,7 @@ export async function downloadToFolder(
   const filePath = resolveConflict(rawPath, conflictBehavior, written)
   if (filePath === null) return { status: 'skipped', reason: 'collision' }
 
-  const opened = await openDownload(chosen, signal, hooks)
+  const opened = await openWithFallback(sizes, chosen, signal, hooks)
   const { stream, contentType } = opened
   // Named for what Flickr really sent, if that is a different kind of picture than planned
   let target = filePath
@@ -333,6 +354,13 @@ export async function downloadToFolder(
     actual = checkSavedFile(partPath, opened, chosen.media)
     // A picture asked for at a smaller size that comes down smaller still, with no word from Flickr that it held it back, is a stand-in
     if (!opened.heldBack && isStandIn(asked, actual)) throw new Error('Flickr sent a stand-in picture, not this photo. Try again later.')
+    // A video is named for the kind of file it really is (an iPhone original is a .mov, Flickr's copy an .mp4), whatever the address said (#424)
+    const kind = chosen.media === 'video' ? videoKind(readHead(partPath), contentType) : null
+    if (kind && kind !== ext) {
+      const renamed = resolveConflict(join(destFolder, `${filename}.${kind}`), conflictBehavior, written)
+      if (renamed === null) { unlinkSync(partPath); return { status: 'skipped', reason: 'collision' } }
+      target = renamed
+    }
     renameSync(partPath, target)
     written?.add(target.toLowerCase())
   } catch (err) {
@@ -349,7 +377,20 @@ export async function downloadToFolder(
     writeSidecar(target, photoInfo, metadataSettings)
   }
 
-  // What really came down, checked against the saved file itself (measured before the metadata was written into it)
-  const size = sizeFromFile(sizes, asked, opened.heldBack, actual, opened.fromDownloadLink)
+  // What really came down, checked against the saved file itself (measured before the metadata was written into it). A video by where
+  // Flickr's link landed: the original, or Flickr's copy (#424).
+  const size = chosen.media === 'video' ? videoSizeFrom(sizes, opened.landedAt) : sizeFromFile(sizes, asked, opened.heldBack, actual, opened.fromDownloadLink)
+  savedFiles++
+  try { savedBytes += statSync(target).size } catch { /* counted without its size */ }
   return { status: 'downloaded', filePath: target, size }
+}
+
+// Files and bytes a download has saved so far, for timing downloads (3.26): read and reset when each download starts and ends
+let savedFiles = 0
+let savedBytes = 0
+export function takeSaved(): { files: number; bytes: number } {
+  const out = { files: savedFiles, bytes: savedBytes }
+  savedFiles = 0
+  savedBytes = 0
+  return out
 }

@@ -35,7 +35,8 @@ const src = (p: string): string => readFileSync(join(process.cwd(), p), 'utf8')
 
 test('every download goes through the download-link step, and records the size that really came down', () => {
   const d = src('src/main/downloader.ts')
-  assert.equal((d.match(/await openDownload\(chosen, signal(, hooks)?\)/g) ?? []).length, 2, 'single and batch downloads both use it')
+  assert.equal((d.match(/await openWithFallback\(sizes, chosen, signal(, hooks)?\)/g) ?? []).length, 2, 'single and batch downloads both use it')
+  assert.match(d, /if \(chosen\.media !== 'video'\) return openDownload\(chosen, signal, hooks\)/, 'a photo goes straight to the download-link step; a video tries its sizes through it (#424)')
   assert.equal((d.match(/url: chosen\.source/g) ?? []).length, 1, 'only the download-link step asks the picture server, as its fallback')
   assert.ok(d.indexOf('url: chosen.source') > d.indexOf('async function openDownload'))
   assert.match(d, /HELD_BACK_HEADER/)

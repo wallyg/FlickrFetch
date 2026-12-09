@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
 import { createPortal } from 'react-dom'
-import type { BackupList, BackupSort, BackupSummary, HealthPhoto } from '../../shared/types'
+import type { BackupList, BackupSort, BackupSummary, HealthPhoto, VideoSummary } from '../../shared/types'
+import VideoOriginalsList from './VideoOriginalsList'
 import { dash, SectionSwitch } from './DashboardParts'
 import { RailHead, RailRow, ListHead, SortBox } from './RuleRail'
 import { quietBtn, primaryBtn, filterInput, doThisBtn, headingCard } from '../ui/kit'
@@ -23,13 +24,20 @@ interface Props {
 const PAGE = 100
 const NAMES: Record<BackupList, string> = { not: 'Not downloaded', new: 'New since last download', changed: 'Changed since download', smaller: 'Saved smaller than the original' }
 const LISTS: BackupList[] = ['not', 'new', 'changed', 'smaller']
+/** An empty list, said as good news in a box of its own, so it doesn't read as more of the description above it (3.26) */
+export const EMPTY: Record<BackupList, string> = {
+  not: 'Everything is downloaded.',
+  new: 'Nothing new since your last download.',
+  changed: 'No downloaded photo has changed on Flickr since.',
+  smaller: 'Every downloaded photo came down at full size.',
+}
 
 const when = (ms: number | null): string => ms === null ? 'never' : new Date(ms).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
 
 export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openRequest }: Props): React.JSX.Element {
   const [summary, setSummary] = useState<BackupSummary | null>(null)
   const [section, setSection] = useState<'overview' | 'lists'>('overview')
-  const [list, setList] = useState<BackupList>('not')
+  const [list, setList] = useState<BackupList | 'videos'>('not')   // 'videos' = Video originals (#424), a list of its own
   const [search, setSearch] = useState('')
   const typed = useDebouncedValue(search, search ? DEBOUNCE.typing : 0)   // typing waits a moment so every key does not search; clearing the box is at once
   const [sort, setSort] = useState<BackupSort>('uploaded')
@@ -55,6 +63,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
   }, [refreshKey, attempt])
 
   const loadRows = useCallback(async (offset: number): Promise<void> => {
+    if (list === 'videos') return
     const req = ++requestRef.current
     if (offset === 0) setLoading(true)
     const page = await window.flickrAPI.listBackupPhotos({ list, search: typed, sort, offset, limit: PAGE })
@@ -69,20 +78,32 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
     void loadRows(0)
   }, [loadRows, refreshKey, section])
 
-  const open = (l: BackupList): void => { setList(l); setSearch(''); setSection('lists') }
+  const open = (l: BackupList | 'videos'): void => { setList(l); setSearch(''); setSection('lists') }
+  const [videoSummary, setVideoSummary] = useState<VideoSummary | null>(null)
+  useEffect(() => { void window.flickrAPI.videoSummary().then(setVideoSummary).catch(() => {}) }, [refreshKey, section])
+  // The rail and card follow a read of the videos' details as it finishes (found on the 8 Dec dev walk: they stayed at 0)
+  useEffect(() => window.flickrAPI.onVideoProgress(p => { if (p.phase === 'done') void window.flickrAPI.videoSummary().then(setVideoSummary).catch(() => {}) }), [])
+  const videosRead = !!videoSummary && videoSummary.total > 0
+  const videosLeft = videoSummary ? videoSummary.total - videoSummary.saved : 0
   const count = (l: BackupList): number => !summary ? 0 : l === 'not' ? summary.notDownloaded : l === 'new' ? summary.newSince : l === 'changed' ? summary.changed : summary.smaller
   const last = summary ? when(summary.lastDownloadAt) : ''
 
-  const blurb: Record<BackupList, string> = {
+  const blurb: Record<BackupList, React.ReactNode> = {
     not: 'Photos and videos you have not downloaded with FlickrFetch.',
     new: summary?.lastDownloadAt
       ? `Uploaded to Flickr after your last download on ${last}, and not downloaded yet. Any download counts, even a single photo.`
       : 'You have not downloaded anything with FlickrFetch yet.',
     changed: `Downloaded, then changed on Flickr since (edited, retitled, retagged and so on), so your copy may be out of date.${summary && summary.unknownUpdate > 0 ? ` ${summary.unknownUpdate.toLocaleString()} older download${summary.unknownUpdate === 1 ? '' : 's'} did not record Flickr's update time, so they cannot be checked.` : ''}`,
-    smaller: `Downloaded at a smaller size because Flickr did not send the original. Free accounts get sizes up to 1024 px, and the original of a friends, family or private photo needs you signed in to flickr.com (Settings > General > Flickr access). Downloading again saves full-size copies in a new folder named for this list; the smaller files stay where they are, for you to delete.${summary && summary.sizeUnknown > 0 ? ` ${summary.sizeUnknown.toLocaleString()} earlier download${summary.sizeUnknown === 1 ? '' : 's'} did not record their size, so they are not counted.` : ''}`
+    // Rewritten 8 Dec around three questions a friend would ask: what is this, why, what do I do
+    smaller: <>
+      <span style={styles.para}><strong>Photos that came down smaller than you asked for.</strong> You downloaded these at full size, but Flickr sent a smaller copy.</span>
+      <span style={styles.para}><strong>Why:</strong> Flickr sends the full-size original of a friends, family or private photo only when you&apos;re signed in to flickr.com in FlickrFetch (Settings › General › Flickr access).</span>
+      <span style={styles.para}><strong>What to do:</strong> sign in, then press Download these. Full-size copies go into a new folder, and you can delete the smaller ones when you&apos;re ready. Anything still on the list after that, Flickr won&apos;t send at full size.{summary && summary.sizeUnknown > 0 ? ` ${summary.sizeUnknown.toLocaleString()} earlier download${summary.sizeUnknown === 1 ? '' : 's'} didn\u2019t record their size, so they aren\u2019t counted.` : ''}</span>
+    </>
   }
 
   const downloadList = async (): Promise<void> => {
+    if (list === 'videos') return
     const photos = await window.flickrAPI.getBackupPhotos({ list, search, sort })
     if (photos.length === 0) return
     onDownload(photos, `Backup: ${NAMES[list]}`, `${NAMES[list]}${search ? ` (title contains "${search}")` : ''}`)
@@ -121,6 +142,13 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
                   </div>
                 </div>
               ))}
+              <div style={{ ...dash.card, cursor: 'pointer' }} {...asButton(() => open('videos'))} title="Open this list">
+                <div style={dash.big}>Video originals</div>
+                <span style={dash.bigNum}>{videosRead ? videosLeft.toLocaleString() : '—'}</span>
+                <div style={{ ...dash.muted, marginTop: 4 }}>
+                  {videosRead ? `Still to save, of ${videoSummary.total.toLocaleString()} videos` : 'The regular video download is a lesser copy. Open to see what each video loses'}
+                </div>
+              </div>
             </div>
           )}
         </div>
@@ -130,21 +158,29 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
             <div style={styles.rail}>
               <RailHead first>Backup</RailHead>
               {LISTS.map(l => <RailRow key={l} selected={list === l} dim={count(l) === 0} label={NAMES[l]} count={count(l)} onSelect={() => { setList(l); setSearch('') }} />)}
-              <RailHead>Filter</RailHead>
-              <input ref={filterRef} style={filterInput} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />
-              <RailHead>This list</RailHead>
-              <button style={{ ...primaryBtn, width: '100%' }} disabled={total === 0} onClick={() => void downloadList()} title={list === 'smaller' ? 'Opens the usual download confirmation. Full-size copies go in a new folder; the smaller files stay where they are' : 'Opens the usual download confirmation'}>
-                Download these {total.toLocaleString()}
-              </button>
+              <RailRow selected={list === 'videos'} dim={videosRead && videosLeft === 0} label="Video originals" count={videosLeft} pending={!videosRead} pendingTip="Not checked yet: open it and press Read video details" onSelect={() => { setList('videos'); setSearch('') }} />
+              {list !== 'videos' && <>
+                <RailHead>Filter</RailHead>
+                <input ref={filterRef} style={filterInput} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />
+                <RailHead>This list</RailHead>
+                <button style={{ ...primaryBtn, width: '100%' }} disabled={total === 0} onClick={() => void downloadList()} title={list === 'smaller' ? 'Opens the usual download confirmation. Full-size copies, where Flickr offers the original, go in a new folder; the smaller files stay where they are' : 'Opens the usual download confirmation'}>
+                  Download these {total.toLocaleString()}
+                </button>
+              </>}
             </div>
           </div>
-          <div style={styles.main}>
+          {list === 'videos' ? <div style={styles.main}><VideoOriginalsList refreshKey={refreshKey} /></div> : <div style={styles.main}>
             <ListHead sort={<SortBox<BackupSort> value={sort} onChange={setSort} options={[
               { value: 'uploaded', label: 'Newest uploaded first' }, { value: 'uploadedOldest', label: 'Oldest uploaded first' },
               { value: 'taken', label: 'Newest taken first' }, { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />}>{blurb[list]}</ListHead>
             <div style={styles.list}>
               {loading && rows.length === 0 ? <div style={dash.muted}>Checking your library…</div>
-                : rows.length === 0 ? <div style={dash.muted}>Nothing in this list.</div>
+                : rows.length === 0 ? (
+                  <div style={styles.empty} role="status">
+                    <Icon name="check" size={18} />
+                    <span>{search ? `No photos with \u201c${search}\u201d in the title on this list.` : EMPTY[list]}</span>
+                  </div>
+                )
                 : rows.map(p => (
                   <div key={p.photoId} style={styles.card}>
                     {p.thumbUrl ? <img src={p.thumbUrl} alt="" loading="lazy" style={styles.thumb} /> : <div style={styles.thumb} />}
@@ -161,7 +197,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
               {rows.length < total && <button style={styles.moreBtn} onClick={() => void loadRows(rows.length)}>Show more ({(total - rows.length).toLocaleString()} left)</button>}
             </div>
             <BackToTop />
-          </div>
+          </div>}
         </div>
       )}
     </div>
@@ -184,5 +220,7 @@ const styles: Record<string, React.CSSProperties> = {
   mainActionBtn: { ...doThisBtn },
   moreBtn: { ...quietBtn, width: '100%', marginBottom: 12 },
   track: { height: 10, borderRadius: 6, background: 'var(--ff-warm)', overflow: 'hidden', marginTop: 8 },
-  fill: { height: 10, background: 'var(--ff-pink)' }
+  fill: { height: 10, background: 'var(--ff-pink)' },
+  para: { display: 'block', marginBottom: 4 },
+  empty: { display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px', marginTop: 8, borderRadius: 8, background: 'var(--ff-success-bg)', color: 'var(--ff-success-ink)', fontSize: 14, fontWeight: 700 }
 }

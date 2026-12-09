@@ -41,7 +41,8 @@ function listParts(db: Database.Database, list: BackupList): { from: string; whe
     const last = lastDownloadAt(db)
     return { from: 'photo_meta p', where: `${NOT_DOWNLOADED} AND p.date_upload > ?`, params: [last === null ? Number.MAX_SAFE_INTEGER : Math.floor(last / 1000)] }
   }
-  if (list === 'smaller') return { from: 'photo_meta p JOIN photo_download_record d ON d.photo_id = p.photo_id', where: 'd.size_limited = 1', params: [] }
+  // Videos are left out: every video saved through the app is Flickr's copy, and their originals have their own list, Video originals (#424)
+  if (list === 'smaller') return { from: 'photo_meta p JOIN photo_download_record d ON d.photo_id = p.photo_id', where: "d.size_limited = 1 AND p.media != 'video'", params: [] }
   return {
     from: 'photo_meta p JOIN photo_download_record d ON d.photo_id = p.photo_id JOIN tag_indexed_photo t ON t.photo_id = p.photo_id',
     where: 'd.flickr_last_update > 0 AND t.last_update > d.flickr_last_update', params: []

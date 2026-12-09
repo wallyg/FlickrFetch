@@ -523,14 +523,43 @@ export function startOddCount(getWindow: () => BrowserWindow | null): { ok: true
   stopCounting = false
   counting = { running: true, done: 0, total: ids.length, message: '' }
   const tell = (p: OddProgress): void => { if (db !== getDb()) return; counting = p; getWindow()?.webContents.send('audit:oddProgress', oddStatus()) }
+  const waiting = uncountedOddRows(db)   // the rows this count is for, to say afterward which turned out to have nothing to fix (3.26)
   void readSpellings(db, ids, {
     paceMs: COUNT_PACE_MS, stopped: () => stopCounting, progress: tell,
     read: async photoId => {
       const data = await flickrCall(token, 'flickr.photos.getInfo', { photo_id: photoId })
       return ((data.photo as { tags?: { tag?: { raw?: string }[] } } | undefined)?.tags?.tag ?? []).map(t => String(t.raw ?? '')).filter(Boolean)
     }
+  }).then(final => {
+    if (final.running || db !== getDb()) return
+    let gone = ''
+    try { gone = nothingLeftNote(waiting.filter(r => leftNothing(db, r.tag)).map(r => r.spelling)) } catch (err) { console.error('Odd spellings note:', err) }   // never turns a finished count into a failed one
+    if (gone) tell({ ...final, message: [gone, final.message].filter(Boolean).join(' ') })
   }).catch(err => { console.error('Counting odd spellings stopped:', err); tell({ running: false, done: counting.done, total: counting.total, message: "Couldn't finish counting. What was read is kept." }) })
   return { ok: true }
+}
+
+/** Odd characters rows still open and not fully counted, with the odd spelling each is about ('girl) */
+function uncountedOddRows(db: Database.Database): { tag: string; spelling: string }[] {
+  return (currentFindings(db) ?? []).filter(f => f.category === 'junk' && f.status === 'open')
+    .map(f => narrowOdd(db, f)).filter(n => n.finding.odd && n.unread.length > 0)
+    .map(n => ({ tag: n.finding.tag, spelling: n.finding.odd!.spellings[0] ?? n.finding.display }))
+}
+/** Counted, and no photo carries the odd spelling: the row leaves the list by itself */
+function leftNothing(db: Database.Database, tag: string): boolean {
+  const f = (currentFindings(db) ?? []).find(x => x.category === 'junk' && x.tag === tag)
+  if (!f) return false
+  const n = narrowOdd(db, f)
+  return !!n.finding.odd && n.unread.length === 0 && n.ids.length === 0
+}
+/** Why rows disappeared after counting (Wally, 8 Dec: "running count odd spellings made it go away. i dont understand what just happened") */
+export function nothingLeftNote(spellings: readonly string[]): string {
+  if (spellings.length === 0) return ''
+  const named = spellings.length <= 3 ? spellings : [...spellings.slice(0, 2), `${(spellings.length - 2).toLocaleString('en-US')} others`]
+  const list = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`
+  return spellings.length === 1
+    ? `Counted. No photo has ${list} anymore (Flickr still listed that spelling), so there's nothing to fix and it left the list.`
+    : `Counted. No photo has ${list} anymore (Flickr still listed those spellings), so there's nothing to fix and they left the list.`
 }
 
 // Counted, and no photo is typed the odd way: nothing is left to fix, so the row leaves Open and the plan by itself (Flickr can go on listing a

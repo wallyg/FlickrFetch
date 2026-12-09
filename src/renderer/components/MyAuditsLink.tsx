@@ -5,6 +5,10 @@ import { quietBtn } from '../ui/kit'
 // "My audits" in the Health Check toolbar (#384): there only when a personal audits page is in FlickrFetch's data folder, so most people never
 // see it. It brings the page up to date, then opens it in the browser. A button like its neighbors, and like them just an icon in a narrow window.
 
+// What the button is, for people who see it without knowing (3.26): Health Check's own checks are the same for everyone; this page holds checks
+// made just for your library, and lives outside the app
+export const MY_AUDITS_TIP = 'My audits: extra checks set up just for your library. Opens in your browser.'
+
 const NOT_OPENED = "Couldn't open your audits page"
 const NOT_REFRESHED = "Couldn't refresh it, so this is the page from last time"
 
@@ -39,7 +43,7 @@ export default function MyAuditsLink({ narrow }: { narrow?: boolean }): React.JS
 
   return (
     <span style={styles.wrap}>
-      <button style={styles.button} disabled={busy} aria-label="My audits" title="My audits: brings your own audits page up to date and opens it in your browser" onClick={() => void open()}>
+      <button style={styles.button} disabled={busy} aria-label="My audits" title={MY_AUDITS_TIP} onClick={() => void open()}>
         <span style={styles.inside}><Icon name={busy ? 'refresh' : 'audits'} size={narrow ? 20 : 17} />{narrow ? '' : busy ? 'Refreshing…' : 'My audits'}</span>
       </button>
       {problem && <span role="status" style={styles.problem}>{problem}</span>}
