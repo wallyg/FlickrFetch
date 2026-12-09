@@ -274,7 +274,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             <div style={styles.list}>
               {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
                 : loading && rows.length === 0 ? <div style={styles.muted}>Checking your albums…</div>
-                : rows.length === 0 ? <ListEmpty good={status === 'open' && !search}>{search ? `Nothing on this list matches \u201c${search}\u201d.` : status === 'open' ? 'Nothing left to fix.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</ListEmpty>
+                : rows.length === 0 ? <ListEmpty good={status === 'open' && !search && !reason}>{search ? `Nothing on this list matches \u201c${search}\u201d.` : reason ? 'Nothing on this list matches this Reason.' : status === 'open' ? 'Nothing left to fix.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</ListEmpty>
                 : rows.map(item => condition === 'missing' ? (
                   <MissingRow key={item.id} item={item} ticked={selected.has(item.id)} onTick={on => tick(item.id, on)} onStatus={next => void mark(item, next)} onKind={kind => void changeKind(item.albumId, kind)} here={albumHere(item)} />
                 ) : (

@@ -29,3 +29,10 @@ test('the description sits in a pale blue note, with no heading repeating the le
   assert.match(s, /background: 'var\(--ff-info-bg\)', border: '1px solid var\(--ff-info-line\)'/)
   assert.doesNotMatch(s, /export function ListHead\(\{ title/)
 })
+
+test('a list emptied by a filter is not said as good news (third review)', () => {
+  const h = src('src/renderer/components/HealthPanel.tsx')
+  assert.match(h, /<ListEmpty good=\{status === 'open' && !search && !year && !reason/)
+  assert.match(h, /Press Rebuild in the notice at the top\.' : search \?/, 'the Rebuild and spell-checker notices come before the search message')
+  for (const f of ['AuditPanel', 'AlbumsPanel']) assert.match(src(`src/renderer/components/${f}.tsx`), /<ListEmpty good=\{status === 'open' && !search && !reason\}>/, f)
+})
