@@ -253,7 +253,7 @@ export function GuessedNote({ stats, go }: { stats: LibraryStats; go: Go }): Rea
     <div style={{ ...styles.insight, ...styles.noteRow }}>
       <InfoTip text={GUESSED_HELP} />
       <span>
-        <b>{fmt(g.items)} {g.items === 1 ? 'item has' : 'items have'} a guessed or placeholder date</b>, so these date charts leave {g.items === 1 ? 'it' : 'them'} out. {g.items === 1 ? 'It is' : 'They are'} still counted everywhere else.{' '}
+        <b>{fmt(g.items)} {g.items === 1 ? 'item has' : 'items have'} a guessed or default date</b>, so these date charts leave {g.items === 1 ? 'it' : 'them'} out. {g.items === 1 ? 'It is' : 'They are'} still counted everywhere else.{' '}
         <button style={styles.link} onClick={() => go.list('datePlaceholder')}>Open the Unknown or default date check</button>
       </span>
     </div>

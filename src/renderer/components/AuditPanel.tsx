@@ -8,7 +8,7 @@ import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
 import { GLUE_BOUNDARY_SOURCE, hasKeptSymbol, listNames } from '../../shared/tags'
 import { planChanged, usePlanChanged } from '../ui/planBus'
-import { editStart, counted, typedPhotos, nextAfter } from '../ui/tagFinding'
+import { editStart, counted, typedPhotos, nextAfter, allPhotoCards } from '../ui/tagFinding'
 import { logicOf, ruleById } from '../../shared/cleanupRules'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import type { AlbumFitPhoto, AuditCategory, AuditClue, AuditFinding, AuditOdd, AuditSort, AuditStatus, AuditSummary, OddCountStatus, TagMode } from '../../shared/types'
@@ -123,7 +123,7 @@ function MissingRow({ f, onChange, onShow }: { f: AuditFinding; onChange: (f: Au
   useEffect(() => {
     if (!open || photos) return
     let alive = true
-    void window.flickrAPI.getAuditPhotoIds(f.tag, 'missing').then(ids => window.flickrAPI.getPhotoCards(ids))
+    void window.flickrAPI.getAuditPhotoIds(f.tag, 'missing').then(allPhotoCards)
       .then(p => { if (alive) { setPhotos(p); setTicked(new Set(p.map(x => x.photoId))) } }).catch(() => { if (alive) setPhotos([]) })
     return () => { alive = false }
   }, [open, photos, f.tag])
@@ -364,6 +364,10 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                     </optgroup>
                   )
                 })}
+                {/* A choice the filter has left with no rows stays in the menu at 0, so the menu never reads All while the list is narrowed */}
+                {reason && !(reason in reasons) && !REASON_GROUPS.some(g => `group:${g.key}` === reason && Object.keys(reasons).some(k => g.reasons.includes(k))) && (
+                  <option value={reason}>{reason.startsWith('group:') ? `All ${(REASON_GROUPS.find(g => `group:${g.key}` === reason)?.label ?? '').toLowerCase()}` : reason.charAt(0).toUpperCase() + reason.slice(1)} (0)</option>
+                )}
                 {Object.entries(reasons).filter(([k]) => !REASON_GROUPS.some(g => g.reasons.includes(k))).map(([k, n]) => <option key={k} value={k}>{k.charAt(0).toUpperCase() + k.slice(1)} ({n.toLocaleString()})</option>)}
               </select>
             </label>

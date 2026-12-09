@@ -37,3 +37,8 @@ test('the owner\'s answers are in', () => {
 test('names shown on the Tags overview come from the one list of checks', () => {
   assert.doesNotMatch(src('src/renderer/components/AuditOverview.tsx'), /'Names stuck together'|'Run-ons'/)
 })
+
+test('rule texts name other checks by their current names (review fix)', () => {
+  const text = src('src/shared/cleanupRules.ts')
+  for (const old of ['Plain tags that may need accents', 'Accented tags with no plain twin', 'Names stuck together', 'Placeholder date', 'Located at 0, 0', 'Possessive on its own']) assert.ok(!text.includes(old), old)
+})

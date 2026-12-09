@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { addIgnore, removeIgnore, readIgnores, IGNORES_MARK, PENDING_IGNORES } from '../src/main/myAudits'
+import { addIgnore, removeIgnore, readIgnores, insideFolder, IGNORES_MARK, PENDING_IGNORES } from '../src/main/myAudits'
 
 // #451 (3.27): My audits opens in its own FlickrFetch window. Photos you ignore there are kept in FlickrFetch's folder (my-audits/ignores.txt), in the
 // format the page's refresh script already reads, so the next refresh moves them into its settings for good.
@@ -35,10 +35,19 @@ test('the window keeps to its page: links open in the browser, and only it can u
   const s = src('src/main/myAudits.ts')
   assert.match(s, /preload: join\(__dirname, '\.\.\/preload\/audits\.js'\), contextIsolation: true, nodeIntegration: false, sandbox: true/)
   assert.match(s, /setWindowOpenHandler\(\(\{ url \}\) => \{ external\(url\); return \{ action: 'deny' \} \}\)/)
-  assert.match(s, /if \(!url\.startsWith\('file:'\)\) \{ event\.preventDefault\(\); external\(url\) \}/)
+  assert.match(s, /if \(url\.startsWith\('file:'\) && insideFolder\(url, home\)\) return\n\s*event\.preventDefault\(\); external\(url\)/)
   assert.match(s, /e\.sender === auditsWin\.webContents/)
   assert.match(s, /open: \(path: string\) => Promise<string> = showInWindow/, 'the My audits button opens the window')
   assert.match(src('electron.vite.config.ts'), /audits: 'src\/preload\/audits\.ts'/)
   const pre = src('src/preload/audits.ts')
   assert.deepEqual([...pre.matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map(m => m[1]), ['auditsWin:refresh', 'auditsWin:lastRefreshed', 'auditsWin:ignored', 'auditsWin:ignore', 'auditsWin:unignore'], 'nothing more than the page needs')
+})
+
+test('the audits window opens local pages only from the page\'s own folder (review fix)', () => {
+  const home = '/data/my-audits/'
+  assert.equal(insideFolder('file:///data/my-audits/other.html', home), true)
+  assert.equal(insideFolder('file:///data/my-audits/index.html#top', home), true)
+  assert.equal(insideFolder('file:///data/my-audits/../secrets.html', home), false)
+  assert.equal(insideFolder('file:///etc/passwd', home), false)
+  assert.equal(insideFolder('file:///data/my-audits-other/x.html', home), false)
 })

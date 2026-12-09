@@ -17,13 +17,17 @@ export const counted = (odd?: AuditOdd): odd is AuditOdd => !!odd && odd.unread 
 
 /** Only the photos spelled the odd way, for the viewer. */
 export async function typedPhotos(tag: string, odd: AuditOdd): Promise<{ photos: AlbumFitPhoto[]; name: string }> {
-  const ids = await window.flickrAPI.getAuditPhotoIds(tag, 'junk')
-  // The card list returns at most 400 a time, so a row with more is read in parts (#339)
-  const photos: AlbumFitPhoto[] = []
-  for (let i = 0; i < ids.length; i += CARD_PAGE) photos.push(...await window.flickrAPI.getPhotoCards(ids.slice(i, i + CARD_PAGE)))
+  const photos = await allPhotoCards(await window.flickrAPI.getAuditPhotoIds(tag, 'junk'))
   return { photos, name: `Spelled ${oddSpelled(odd)}` }
 }
 export const CARD_PAGE = 400   // photoCards' cap in the main process
+
+/** Cards for every id: the card list returns at most CARD_PAGE a time, so a longer list is read in parts (#339) */
+export async function allPhotoCards(ids: readonly string[]): Promise<AlbumFitPhoto[]> {
+  const photos: AlbumFitPhoto[] = []
+  for (let i = 0; i < ids.length; i += CARD_PAGE) photos.push(...await window.flickrAPI.getPhotoCards(ids.slice(i, i + CARD_PAGE)))
+  return photos
+}
 
 /** The finding after the one Edit tag was opened from (#408): the row below it, or, once the list has been read again without it, the row now in
  * its place. Rows that cannot be edited are passed over. */

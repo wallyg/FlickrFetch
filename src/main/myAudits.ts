@@ -1,7 +1,8 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { execFile } from 'child_process'
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { dirname, join, sep } from 'path'
+import { fileURLToPath } from 'url'
 import type { MyAuditsResult } from '../shared/types'
 
 // A link from Health Check to a personal audits page (#384). Some audits are too particular to one library to build into the app, so they live on
@@ -73,9 +74,19 @@ export function showInWindow(page: string): Promise<string> {
   // Flickr links (organizer batches, photo pages, searches) open in your browser, where you're signed in; the window never leaves the page
   const external = (url: string): boolean => { if (/^https?:\/\//i.test(url)) { void shell.openExternal(url); return true } return false }
   win.webContents.setWindowOpenHandler(({ url }) => { external(url); return { action: 'deny' } })
-  win.webContents.on('will-navigate', (event, url) => { if (!url.startsWith('file:')) { event.preventDefault(); external(url) } })
+  // Local pages open here only from the page's own folder, since every page here gets the window's preload (refresh, ignores)
+  const home = dirname(page) + sep
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url.startsWith('file:') && insideFolder(url, home)) return
+    event.preventDefault(); external(url)
+  })
   win.once('ready-to-show', () => win.show())
   return win.loadFile(page).then(() => '', (err: Error) => err.message)
+}
+
+/** Whether a file: address is inside the folder (which ends with a separator) */
+export function insideFolder(url: string, folder: string): boolean {
+  try { return fileURLToPath(url.split('#')[0].split('?')[0]).startsWith(folder) } catch { return false }
 }
 
 export const PENDING_IGNORES = 'ignores.txt'
