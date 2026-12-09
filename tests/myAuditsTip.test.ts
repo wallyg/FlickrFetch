@@ -8,5 +8,5 @@ test('My audits explains itself when you hover over it', () => {
   const s = readFileSync(join(process.cwd(), 'src/renderer/components/MyAuditsLink.tsx'), 'utf8')
   assert.match(s, /title=\{MY_AUDITS_TIP\}/)
   const tip = s.match(/export const MY_AUDITS_TIP = '([^']+)'/)?.[1] ?? ''
-  assert.equal(tip, 'My audits: extra checks set up just for your library. Opens in your browser.', 'option B, chosen 8 Dec')
+  assert.equal(tip, 'My audits: extra checks set up just for your library. Opens in its own window.', 'option B, chosen 8 Dec; its own window since 3.27')
 })

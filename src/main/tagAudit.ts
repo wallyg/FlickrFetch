@@ -11,7 +11,7 @@ import { cleanTag, foldLatinAccents, hasKeptSymbol, GLUE_BOUNDARY_SOURCE, CASE_O
 import { planLine, NOT_FLAGGED } from '../shared/planLine'
 import { decodeEntities } from '../shared/description'
 import { isGarbled, repairWhole } from '../shared/garbled'
-import { oddReason, splitSpellings } from '../shared/oddTags'
+import { oddReason, splitSpellings, reasonMatches } from '../shared/oddTags'
 import { oddTable, oddPhotos, readSpellings } from './oddCounts'
 import { flickrCall } from './tagIndex'
 import { loadToken } from './auth'
@@ -630,7 +630,7 @@ function matchingRows(q: AuditExportQuery): Finding[] {
     !needle || f.display.toLowerCase().includes(needle) || f.replacement.toLowerCase().includes(needle) || (f.evidence ?? '').toLowerCase().includes(needle)
   let rows: Finding[]
   rows = findings.filter(f => f.category === q.category && f.status === q.status && match(f))
-  if (q.reason && q.category === 'junk') rows = rows.filter(f => f.evidence === q.reason)   // Odd characters, one kind of problem
+  if (q.reason && q.category === 'junk') rows = rows.filter(f => reasonMatches(f.evidence, q.reason!))   // Odd characters, one kind of problem or one group of kinds (#455)
   return sortFindings(rows.map(f => narrowOdd(db, f).finding), q.sort)
 }
 

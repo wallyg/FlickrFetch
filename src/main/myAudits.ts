@@ -1,6 +1,6 @@
-import { app, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { execFile } from 'child_process'
-import { existsSync, realpathSync, statSync } from 'fs'
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import type { MyAuditsResult } from '../shared/types'
 
@@ -40,8 +40,9 @@ function refreshFailed(folder: string, limit: number): Promise<boolean> {
 
 let running: Promise<MyAuditsResult> | null = null
 
-/** Refreshes the page and opens it. A failed refresh still opens the page as it was. A second press while one is under way joins it. */
-export function openMyAudits(folder: string = dataFolder(), open: (path: string) => Promise<string> = p => shell.openPath(p), limit: number = REFRESH_LIMIT_MS): Promise<MyAuditsResult> {
+/** Refreshes the page and opens it (3.27: in its own FlickrFetch window, #451). A failed refresh still opens the page as it was. A second press while
+ *  one is under way joins it. */
+export function openMyAudits(folder: string = dataFolder(), open: (path: string) => Promise<string> = showInWindow, limit: number = REFRESH_LIMIT_MS): Promise<MyAuditsResult> {
   running ??= (async (): Promise<MyAuditsResult> => {
     if (!auditsPage(folder)) return { opened: false, refreshFailed: false }
     const failed = await refreshFailed(folder, limit)
@@ -51,7 +52,83 @@ export function openMyAudits(folder: string = dataFolder(), open: (path: string)
   return running
 }
 
+// ── The audits window (#451, 3.27) ───────────────────────────────────────────
+// The page opens in a FlickrFetch window, not the browser. Links to Flickr still open in the browser. The window's own preload (preload/audits.ts)
+// lets the page refresh itself and keep the photos you ignore, in my-audits/ignores.txt, FlickrFetch's own folder; the page's refresh script
+// moves them into its settings file (audits.txt), so they last.
+
+let auditsWin: BrowserWindow | null = null
+
+/** Opens the page in the audits window, or reloads it there if the window is open. Answers '' when it opened, like shell.openPath. */
+export function showInWindow(page: string): Promise<string> {
+  if (auditsWin && !auditsWin.isDestroyed()) {
+    return auditsWin.loadFile(page).then(() => { auditsWin?.show(); auditsWin?.focus(); return '' }, (err: Error) => err.message)
+  }
+  const win = new BrowserWindow({
+    width: 1200, height: 860, minWidth: 560, minHeight: 420, title: 'My audits', show: false,
+    webPreferences: { preload: join(__dirname, '../preload/audits.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  })
+  auditsWin = win
+  win.on('closed', () => { if (auditsWin === win) auditsWin = null })
+  // Flickr links (organizer batches, photo pages, searches) open in your browser, where you're signed in; the window never leaves the page
+  const external = (url: string): boolean => { if (/^https?:\/\//i.test(url)) { void shell.openExternal(url); return true } return false }
+  win.webContents.setWindowOpenHandler(({ url }) => { external(url); return { action: 'deny' } })
+  win.webContents.on('will-navigate', (event, url) => { if (!url.startsWith('file:')) { event.preventDefault(); external(url) } })
+  win.once('ready-to-show', () => win.show())
+  return win.loadFile(page).then(() => '', (err: Error) => err.message)
+}
+
+export const PENDING_IGNORES = 'ignores.txt'
+export const IGNORES_MARK = '# My Flickr audits: ignores saved from the page'   // the refresh script reads only a file that starts with this
+export interface PendingIgnore { list: string; photo: string; title: string }
+
+const oneLine = (s: unknown): string => String(s ?? '').replace(/[\r\n]+/g, ' ').trim()
+
+/** The ignores saved since the last refresh moved them into the page's settings */
+export function readIgnores(folder: string = dataFolder()): PendingIgnore[] {
+  let lines: string[]
+  try { lines = readFileSync(join(folder, PENDING_IGNORES), 'utf8').split('\n') } catch { return [] }
+  if (lines[0]?.trim() !== IGNORES_MARK) return []
+  return lines.slice(1).flatMap(line => {
+    if (!line.startsWith('ignore:')) return []
+    const [body, title = ''] = line.slice('ignore:'.length).split('  #')
+    const at = body.lastIndexOf('=')
+    const list = body.slice(0, at).trim(), photo = body.slice(at + 1).trim()
+    return list && /^\d+$/.test(photo) ? [{ list, photo, title: title.trim() }] : []
+  })
+}
+function writeIgnores(folder: string, rows: PendingIgnore[]): void {
+  writeFileSync(join(folder, PENDING_IGNORES), [IGNORES_MARK, ...rows.map(r => `ignore: ${r.list} = ${r.photo}${r.title ? `  # ${r.title}` : ''}`)].join('\n') + '\n')
+}
+/** Keeps one ignored photo. Only a photo number, and a list name and title on one line each, are accepted from the page. */
+export function addIgnore(folder: string, list: unknown, photo: unknown, title: unknown): boolean {
+  const l = oneLine(list), p = oneLine(photo), t = oneLine(title).replace(/  #/g, ' #')
+  if (!l || l.includes('  #') || !/^\d+$/.test(p)) return false
+  const rows = readIgnores(folder)
+  if (!rows.some(r => r.list === l && r.photo === p)) writeIgnores(folder, [...rows, { list: l, photo: p, title: t }])
+  return true
+}
+/** Brings one back, if it hasn't been moved into the page's settings yet */
+export function removeIgnore(folder: string, list: unknown, photo: unknown): boolean {
+  const rows = readIgnores(folder), l = oneLine(list), p = oneLine(photo)
+  const kept = rows.filter(r => !(r.list === l && r.photo === p))
+  if (kept.length === rows.length) return false
+  writeIgnores(folder, kept)
+  return true
+}
+
 export function registerMyAuditsIpc(): void {
   ipcMain.handle('audits:hasMine', () => auditsPage() !== null)
   ipcMain.handle('audits:openMine', () => openMyAudits())
+  // Only the audits window may use these
+  const fromWindow = (e: Electron.IpcMainInvokeEvent): boolean => !!auditsWin && !auditsWin.isDestroyed() && e.sender === auditsWin.webContents
+  ipcMain.handle('auditsWin:refresh', async e => {
+    if (!fromWindow(e)) return { refreshed: false }
+    const r = await openMyAudits()
+    return { refreshed: r.opened && !r.refreshFailed }
+  })
+  ipcMain.handle('auditsWin:lastRefreshed', e => { if (!fromWindow(e)) return null; const page = auditsPage(); try { return page ? statSync(page).mtimeMs : null } catch { return null } })
+  ipcMain.handle('auditsWin:ignored', e => (fromWindow(e) ? readIgnores() : []))
+  ipcMain.handle('auditsWin:ignore', (e, list: unknown, photo: unknown, title: unknown) => fromWindow(e) && addIgnore(dataFolder(), list, photo, title))
+  ipcMain.handle('auditsWin:unignore', (e, list: unknown, photo: unknown) => fromWindow(e) && removeIgnore(dataFolder(), list, photo))
 }

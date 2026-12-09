@@ -6,7 +6,9 @@ export default defineConfig({
     plugins: [externalizeDepsPlugin()]
   },
   preload: {
-    plugins: [externalizeDepsPlugin()]
+    plugins: [externalizeDepsPlugin()],
+    // Two preloads: the app's window, and the personal audits window's much smaller one (#451)
+    build: { rollupOptions: { input: { index: 'src/preload/index.ts', audits: 'src/preload/audits.ts' } } }
   },
   renderer: {
     plugins: [

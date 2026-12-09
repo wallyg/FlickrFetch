@@ -239,11 +239,11 @@ export function PartsCards({ stats }: { stats: LibraryStats }): React.JSX.Elemen
 const GUESSED_HELP = [
   '# What a guessed date is',
   "- A photo's date taken normally comes from the camera's clock, stored in the file. When a file has no date (a scan, a screenshot, an edited copy), Flickr fills one in and marks it as a guess.",
-  '- A placeholder is a stand-in date such as 1 January 1970 or 1 January 2000.',
+  '- A default date is a stand-in such as January 1, 1970 or January 1, 2000.',
   '# Why they are left out',
   '- They would put bars in the wrong places. Many guesses are simply the day the photo was uploaded.',
   '# What you can do',
-  '- The Placeholder date check lists them, so you can set the real dates on Flickr.'
+  '- The Unknown or default date check lists them, so you can set the real dates on Flickr.'
 ].join('\n')
 
 export function GuessedNote({ stats, go }: { stats: LibraryStats; go: Go }): React.JSX.Element | null {
@@ -254,7 +254,7 @@ export function GuessedNote({ stats, go }: { stats: LibraryStats; go: Go }): Rea
       <InfoTip text={GUESSED_HELP} />
       <span>
         <b>{fmt(g.items)} {g.items === 1 ? 'item has' : 'items have'} a guessed or placeholder date</b>, so these date charts leave {g.items === 1 ? 'it' : 'them'} out. {g.items === 1 ? 'It is' : 'They are'} still counted everywhere else.{' '}
-        <button style={styles.link} onClick={() => go.list('datePlaceholder')}>Open the Placeholder date check</button>
+        <button style={styles.link} onClick={() => go.list('datePlaceholder')}>Open the Unknown or default date check</button>
       </span>
     </div>
   )
