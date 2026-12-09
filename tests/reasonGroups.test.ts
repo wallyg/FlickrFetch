@@ -16,7 +16,7 @@ test('every reason the check can give sits in one of the two groups', () => {
 })
 
 test('the filter matches one reason or a whole group', () => {
-  assert.equal(reasonMatches('garbled characters', 'group:broken'), true)
+  assert.equal(reasonMatches('scrambled characters', 'group:broken'), true)
   assert.equal(reasonMatches('stray quote mark', 'group:broken'), false)
   assert.equal(reasonMatches(oddReason('MoMA:')!, 'group:stray'), true)
   assert.equal(reasonMatches('hashtag symbol', 'hashtag symbol'), true)
@@ -24,5 +24,5 @@ test('the filter matches one reason or a whole group', () => {
 })
 
 test('the description says what the filter does', () => {
-  assert.match(readFileSync(join(process.cwd(), 'src/shared/cleanupRules.ts'), 'utf8'), /Use the Reason menu to see one kind at a time: broken characters or stray punctuation\./)
+  assert.match(readFileSync(join(process.cwd(), 'src/shared/cleanupRules.ts'), 'utf8'), /To see one kind at a time, use the Reason menu\./)
 })

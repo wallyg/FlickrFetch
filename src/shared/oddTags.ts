@@ -9,8 +9,8 @@ import type { AuditOdd } from './types'
 /** What is odd about one typed spelling, or null when nothing is. */
 export function oddReason(raw: string): string | null {
   const s = raw.trim()
-  if (isGarbled(raw)) return 'garbled characters'
-  if (hasWebCode(raw)) return 'web code (HTML) instead of a character'
+  if (isGarbled(raw)) return 'scrambled characters'
+  if (hasWebCode(raw)) return 'web code instead of a character'
   if (/["“”`]/.test(raw)) return 'stray quote mark'
   if (s.startsWith('#') || s.endsWith('#')) return 'hashtag symbol'
   if (s && !/[\p{L}\p{N}\p{M}]/u.test(s[0]) && !'([¿¡'.includes(s[0])) return 'starts with punctuation'
@@ -21,7 +21,7 @@ export function oddReason(raw: string): string | null {
 
 /** Odd characters' reasons in the two kinds the owner thinks of them as (#455, 3.27): clearly broken, or tidiness. The Reason filter groups by these. */
 export const REASON_GROUPS: { key: 'broken' | 'stray'; label: string; reasons: string[] }[] = [
-  { key: 'broken', label: 'Broken characters', reasons: ['garbled characters', 'web code (HTML) instead of a character', 'no letters or digits'] },
+  { key: 'broken', label: 'Broken characters', reasons: ['scrambled characters', 'web code instead of a character', 'no letters or digits'] },
   { key: 'stray', label: 'Stray punctuation', reasons: ['stray quote mark', 'hashtag symbol', 'starts with punctuation', 'ends with punctuation'] },
 ]
 /** Whether a row's reason fits the filter: one reason, or a whole group ("group:broken") */

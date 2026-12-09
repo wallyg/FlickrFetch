@@ -81,7 +81,8 @@ export function showInWindow(page: string): Promise<string> {
     event.preventDefault(); external(url)
   })
   win.once('ready-to-show', () => win.show())
-  return win.loadFile(page).then(() => '', (err: Error) => err.message)
+  // A page that fails to load would leave the window hidden but alive, which stops the app quitting on Windows and Linux
+  return win.loadFile(page).then(() => '', (err: Error) => { if (!win.isDestroyed() && !win.isVisible()) win.destroy(); return err.message })
 }
 
 /** Whether a file: address is inside the folder (which ends with a separator) */
@@ -113,11 +114,34 @@ function writeIgnores(folder: string, rows: PendingIgnore[]): void {
 }
 /** Keeps one ignored photo. Only a photo number, and a list name and title on one line each, are accepted from the page. */
 export function addIgnore(folder: string, list: unknown, photo: unknown, title: unknown): boolean {
-  const l = oneLine(list), p = oneLine(photo), t = oneLine(title).replace(/  #/g, ' #')
+  const l = oneLine(list), p = oneLine(photo), t = oneLine(title).replace(/\s+/g, ' ')   // one space at most, so the title can't hold the "  #" that starts it
   if (!l || l.includes('  #') || !/^\d+$/.test(p)) return false
   const rows = readIgnores(folder)
   if (!rows.some(r => r.list === l && r.photo === p)) writeIgnores(folder, [...rows, { list: l, photo: p, title: t }])
   return true
+}
+/** Keeps a whole group at once (a section or an album group on the page): one list, many photos, one write. Answers how many were taken. */
+export function addIgnores(folder: string, list: unknown, items: unknown): number {
+  const l = oneLine(list)
+  if (!l || l.includes('  #') || !Array.isArray(items)) return 0
+  const rows = readIgnores(folder), have = new Set(rows.filter(r => r.list === l).map(r => r.photo))
+  let taken = 0
+  for (const it of items.slice(0, 20_000)) {
+    const p = oneLine((it as { photo?: unknown })?.photo), t = oneLine((it as { title?: unknown })?.title).replace(/\s+/g, ' ')
+    if (!/^\d+$/.test(p)) continue
+    taken++
+    if (!have.has(p)) { have.add(p); rows.push({ list: l, photo: p, title: t }) }
+  }
+  if (taken > 0) writeIgnores(folder, rows)
+  return taken
+}
+/** Brings a whole group back, if it hasn't been moved into the page's settings yet. Answers how many came back. */
+export function removeIgnores(folder: string, list: unknown, photos: unknown): number {
+  if (!Array.isArray(photos)) return 0
+  const l = oneLine(list), drop = new Set(photos.map(p => oneLine(p)))
+  const rows = readIgnores(folder), kept = rows.filter(r => !(r.list === l && drop.has(r.photo)))
+  if (kept.length !== rows.length) writeIgnores(folder, kept)
+  return rows.length - kept.length
 }
 /** Brings one back, if it hasn't been moved into the page's settings yet */
 export function removeIgnore(folder: string, list: unknown, photo: unknown): boolean {
@@ -141,5 +165,7 @@ export function registerMyAuditsIpc(): void {
   ipcMain.handle('auditsWin:lastRefreshed', e => { if (!fromWindow(e)) return null; const page = auditsPage(); try { return page ? statSync(page).mtimeMs : null } catch { return null } })
   ipcMain.handle('auditsWin:ignored', e => (fromWindow(e) ? readIgnores() : []))
   ipcMain.handle('auditsWin:ignore', (e, list: unknown, photo: unknown, title: unknown) => fromWindow(e) && addIgnore(dataFolder(), list, photo, title))
+  ipcMain.handle('auditsWin:ignoreAll', (e, list: unknown, items: unknown) => (fromWindow(e) ? addIgnores(dataFolder(), list, items) : 0))
+  ipcMain.handle('auditsWin:unignoreAll', (e, list: unknown, photos: unknown) => (fromWindow(e) ? removeIgnores(dataFolder(), list, photos) : 0))
   ipcMain.handle('auditsWin:unignore', (e, list: unknown, photo: unknown) => fromWindow(e) && removeIgnore(dataFolder(), list, photo))
 }

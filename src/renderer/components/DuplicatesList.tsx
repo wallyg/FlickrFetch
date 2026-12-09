@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import Icon from '../ui/Icon'
+import { ListEmpty } from './RuleRail'
 import SelectBar from './SelectBar'
 import RowActions from './RowActions'
 import NotFlagged from './NotFlagged'
@@ -110,7 +111,7 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
 
   if (loading && groups.length === 0) return <div style={styles.muted}>Checking for duplicates…</div>
   if (failed) return <div style={styles.muted}>Couldn't load this. <button style={styles.link} onClick={() => setAttempt(n => n + 1)}>Try again</button></div>
-  if (groups.length === 0) return <div style={styles.muted}>{status === 'open' ? 'No possible duplicates left to review.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
+  if (groups.length === 0) return <ListEmpty good={status === 'open' && !search}>{search ? `Nothing on this list matches \u201c${search}\u201d.` : status === 'open' ? 'No possible duplicates left to review.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</ListEmpty>
 
   return (
     <>

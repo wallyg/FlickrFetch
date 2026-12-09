@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import Icon from '../ui/Icon'
+import { ListEmpty } from './RuleRail'
 import { quietBtn, primaryBtn, linkBtn, segGroup, segBtn, selectedOn, headingCard } from '../ui/kit'
 import type { VideoAlbumRow, VideoDetailRow, VideoPill, VideoReadProgress, VideoSummary } from '../../shared/types'
 import { PILL_NAMES, PILL_ORDER_SHOWN, videoDetailLine, videoCountLine } from '../../shared/videoText'
@@ -103,7 +104,7 @@ export default function VideoOriginalsList({ refreshKey }: { refreshKey: number 
                   {open === a.albumId && <div style={styles.inner}>{openRows.map(v => <VideoRow key={v.photoId} v={v} />)}</div>}
                 </div>
               ))}
-              {albums.length === 0 && <p style={styles.muted}>None of your videos are in an album.</p>}
+              {albums.length === 0 && <ListEmpty>None of your videos are in an album.</ListEmpty>}
             </div>
           ) : (
             <div style={styles.list}>

@@ -5,7 +5,7 @@ import type { CleanupRuleState } from '../../shared/cleanupRules'
 import type { DuplicateSort, HealthCondition, HealthPhoto, HealthSort, HealthSummary, PlanStatus } from '../../shared/types'
 import HealthOverview from './HealthOverview'
 import { dash, SectionSwitch } from './DashboardParts'
-import RuleRail, { RailHead, RailRow, ListHead, SortBox } from './RuleRail'
+import RuleRail, { RailHead, RailRow, ListHead, ListEmpty, SortBox } from './RuleRail'
 import { forgetOverview } from './LibraryOverview'
 import { quietBtn, primaryBtn, selectedOn, filterInput, linkBtn, chip as kitChip, headingCard, faded } from '../ui/kit'
 import BatchEditButton from './BatchEditButton'
@@ -330,7 +330,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           {condition !== 'duplicates' && <div style={styles.list}>
             {failed && shown.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : loading && shown.length === 0 ? <div style={styles.muted}>Checking your photos…</div>
-              : shown.length === 0 ? <div style={styles.muted}>{condition === 'titleSpelling' && summary?.spelling === 'unavailable' ? 'Couldn\'t reach your Mac\'s spell checker, so this list isn\'t complete. It tries again in a few minutes.' : condition === 'titleSpelling' && summary?.spelling === 'checking' ? 'Still checking spelling. The list fills in when it\'s done.' : needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? 'This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.' : status === 'open' ? 'Nothing left to fix.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
+              : shown.length === 0 ? <ListEmpty good={status === 'open' && !search && !(condition === 'titleSpelling' && (summary?.spelling === 'unavailable' || summary?.spelling === 'checking')) && !(needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild)}>{search ? `Nothing on this list matches \u201c${search}\u201d.` : condition === 'titleSpelling' && summary?.spelling === 'unavailable' ? 'Couldn\'t reach your Mac\'s spell checker, so this list isn\'t complete. It tries again in a few minutes.' : condition === 'titleSpelling' && summary?.spelling === 'checking' ? 'Still checking spelling. The list fills in when it\'s done.' : needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? 'This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.' : status === 'open' ? 'Nothing left to fix.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</ListEmpty>
               : shown.map(p => {
                 // Saved here since you came to this list (#337): the row says so and offers Undo, instead of what the check said about the old text
                 const held = kept.has(p.photoId)

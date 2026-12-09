@@ -50,14 +50,14 @@ test('ordinary titles are left alone', () => {
 test('a garbled tag with a scrambled long vowel is now found under Odd characters, with the repair filled in', () => {
   const bad = scramble('Manjusrī')
   const found = detectFindings([{ id: 1, name: bad.toLowerCase(), display: bad, count: 1, raws: [bad] }]).find(f => f.category === 'junk')
-  assert.equal(found?.evidence, 'garbled characters')
+  assert.equal(found?.evidence, 'scrambled characters')
   assert.equal(found?.replacement, 'Manjusrī')
 })
 
 test('a tag that can only be half repaired is not offered half repaired', () => {
   const half = `${scramble('大')}${String.fromCharCode(0xe6, 0xbe)}`   // one whole character, then one that lost its last byte
   const found = detectFindings([{ id: 1, name: half, display: half, count: 1, raws: [half] }]).find(f => f.category === 'junk')
-  assert.equal(found?.evidence, 'garbled characters')
+  assert.equal(found?.evidence, 'scrambled characters')
   assert.equal(found?.replacement, half)
 })
 

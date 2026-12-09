@@ -243,7 +243,7 @@ const GUESSED_HELP = [
   '# Why they are left out',
   '- They would put bars in the wrong places. Many guesses are simply the day the photo was uploaded.',
   '# What you can do',
-  '- The Unknown or default date check lists them, so you can set the real dates on Flickr.'
+  '- The “Unknown or default date” check lists them, so you can set the real dates on Flickr.'
 ].join('\n')
 
 export function GuessedNote({ stats, go }: { stats: LibraryStats; go: Go }): React.JSX.Element | null {
@@ -254,7 +254,7 @@ export function GuessedNote({ stats, go }: { stats: LibraryStats; go: Go }): Rea
       <InfoTip text={GUESSED_HELP} />
       <span>
         <b>{fmt(g.items)} {g.items === 1 ? 'item has' : 'items have'} a guessed or default date</b>, so these date charts leave {g.items === 1 ? 'it' : 'them'} out. {g.items === 1 ? 'It is' : 'They are'} still counted everywhere else.{' '}
-        <button style={styles.link} onClick={() => go.list('datePlaceholder')}>Open the Unknown or default date check</button>
+        <button style={styles.link} onClick={() => go.list('datePlaceholder')}>Open the “Unknown or default date” check</button>
       </span>
     </div>
   )

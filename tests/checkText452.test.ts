@@ -30,7 +30,7 @@ test('the owner\'s answers are in', () => {
   assert.match(CLEANUP_RULES.find(r => r.id === 'tags:generic')!.blurb, /You choose the words/)
   assert.match(logicOf('tags:numbers')!, /press This one is fine/)
   assert.match(logicOf('photos:locFar')!, /# What to do/)
-  assert.match(logicOf('photos:locNull')!, /show under No location too/)
+  assert.match(logicOf('photos:locNull')!, /show under “No location” too/)
   assert.equal(CLEANUP_RULES.find(r => r.id === 'photos:titleGarbled')!.blurb, 'Titles with web codes like &#39;, three or more question marks, or scrambled letters.', 'kept as is')
 })
 

@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import { asButton } from '../ui/a11y'
 import { railItem, railSel, linkBtn } from '../ui/kit'
+import Icon from '../ui/Icon'
 import RichNote from '../ui/RichNote'
 
 // The left column of a Health Check list view: the checks grouped under Issues and Warnings (Off ones are left out),
@@ -19,23 +20,42 @@ export function RailHead({ children, first }: { children: React.ReactNode; first
   )
 }
 
-// The list's heading line: what the check means on the left, how the list is ordered on the right
+// The list's heading: what the check means, in a note of its own, with how the list is ordered beside it. The check's name is already
+// selected in the left column, so it isn't repeated here; the info mark and the pale blue note panel are what set the description apart, from
+// the list below and from an empty list's message (3.27 UAT).
 // The description says what the list is, why it matters and what to do, in two or three lines; Show details opens the full rules right there
 // (#452, 3.27: replaces the (i) hover). It stays open or shut as you move between checks.
 export function ListHead({ children, sort, tip }: { children: React.ReactNode; sort: React.ReactNode; tip?: string }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   return (
-    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 16, margin: '2px 0 8px' }}>
-      <div style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 1.5, color: 'var(--ff-text-secondary)' }}>
-        {children}
-        {tip && (
-          <div>
-            <button style={{ ...linkBtn, fontSize: 13, marginTop: 4 }} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide details' : 'Show details'}</button>
-            {open && <div style={{ marginTop: 6, padding: '8px 12px', borderRadius: 8, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', color: 'var(--ff-text)' }}><RichNote text={tip} /></div>}
-          </div>
-        )}
+    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 16, margin: '2px 0 12px' }}>
+      <div style={{ flex: 1, minWidth: 0, display: 'flex', gap: 8, padding: '8px 12px', borderRadius: 8, background: 'var(--ff-info-bg)', border: '1px solid var(--ff-info-line)' }}>
+        <span style={{ color: 'var(--ff-blue)', flexShrink: 0, marginTop: 2 }} aria-hidden><Icon name="info" size={16} /></span>
+        <div style={{ minWidth: 0, maxWidth: 760, fontSize: 13, lineHeight: 1.5, color: 'var(--ff-text)' }}>
+          {children}
+          {tip && (
+            <div>
+              <button style={{ ...linkBtn, fontSize: 13, marginTop: 4 }} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide details' : 'Show details'}</button>
+              {open && <div style={{ marginTop: 6, padding: '8px 12px', borderRadius: 8, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', color: 'var(--ff-text)' }}><RichNote text={tip} /></div>}
+            </div>
+          )}
+        </div>
       </div>
       {sort}
+    </div>
+  )
+}
+
+// An empty list, said in a box of its own under the heading (as Backup has since 3.26), so it doesn't read as more of the description.
+// good: nothing left to fix, said as good news. Otherwise a plain note (nothing in your plan yet, a check still waiting on something).
+export function ListEmpty({ good, children }: { good?: boolean; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <div role="status" style={{
+      display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px', borderRadius: 8, fontSize: 14,
+      ...(good ? { background: 'var(--ff-success-bg)', color: 'var(--ff-success-ink)', fontWeight: 700 } : { background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', color: 'var(--ff-text-secondary)' })
+    }}>
+      <Icon name={good ? 'check' : 'info'} size={18} />
+      <span>{children}</span>
     </div>
   )
 }

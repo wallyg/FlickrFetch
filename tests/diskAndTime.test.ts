@@ -87,7 +87,6 @@ test('times read plainly', () => {
 test('an empty Backup list is said as good news in a box of its own, not as more description', () => {
   const s = readFileSync(join(process.cwd(), 'src/renderer/components/BackupPanel.tsx'), 'utf8')
   assert.doesNotMatch(s, /Nothing in this list/)
-  assert.match(s, /<div style=\{styles\.empty\} role="status">/)
-  assert.match(s, /empty: \{[^}]*background: 'var\(--ff-success-bg\)'/)
+  assert.match(s, /<ListEmpty good=\{!search\}>/, 'the shared empty box, the same on every Health Check list (3.27)')
   assert.match(s, /smaller: 'Every downloaded photo came down at full size\.'/)
 })

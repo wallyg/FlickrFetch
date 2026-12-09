@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import AuditOverview from './AuditOverview'
 import { dash, SectionSwitch } from './DashboardParts'
-import RuleRail, { RailHead, RailRow, ListHead, SortBox } from './RuleRail'
+import RuleRail, { RailHead, RailRow, ListHead, ListEmpty, SortBox } from './RuleRail'
 import { forgetOverview } from './LibraryOverview'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
@@ -381,7 +381,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
           <div style={styles.list}>
             {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : loading && rows.length === 0 ? <div style={styles.muted}>Checking your tags…</div>
-              : rows.length === 0 ? <div style={styles.muted}>{status === 'open' ? 'Nothing left to review.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
+              : rows.length === 0 ? <ListEmpty good={status === 'open' && !search}>{search ? `Nothing on this list matches \u201c${search}\u201d.` : status === 'open' ? 'Nothing left to review.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</ListEmpty>
               : rows.map(f => {
                 const key = keyOf(f)
                 if (category === 'missing') return <MissingRow key={key} f={f} onChange={(x, st) => void change(x, st)} onShow={() => showTag(f.display)} />

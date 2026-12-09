@@ -4,7 +4,7 @@ import { createPortal } from 'react-dom'
 import type { BackupList, BackupSort, BackupSummary, HealthPhoto, VideoSummary } from '../../shared/types'
 import VideoOriginalsList from './VideoOriginalsList'
 import { dash, SectionSwitch } from './DashboardParts'
-import { RailHead, RailRow, ListHead, SortBox } from './RuleRail'
+import { RailHead, RailRow, ListHead, ListEmpty, SortBox } from './RuleRail'
 import { quietBtn, primaryBtn, filterInput, doThisBtn, headingCard } from '../ui/kit'
 import { asButton } from '../ui/a11y'
 import BackToTop from '../ui/BackToTop'
@@ -176,10 +176,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
             <div style={styles.list}>
               {loading && rows.length === 0 ? <div style={dash.muted}>Checking your library…</div>
                 : rows.length === 0 ? (
-                  <div style={styles.empty} role="status">
-                    <Icon name="check" size={18} />
-                    <span>{search ? `No photos with \u201c${search}\u201d in the title on this list.` : EMPTY[list]}</span>
-                  </div>
+                  <ListEmpty good={!search}>{search ? `No photos with \u201c${search}\u201d in the title on this list.` : EMPTY[list]}</ListEmpty>
                 )
                 : rows.map(p => (
                   <div key={p.photoId} style={styles.card}>
@@ -222,5 +219,4 @@ const styles: Record<string, React.CSSProperties> = {
   track: { height: 10, borderRadius: 6, background: 'var(--ff-warm)', overflow: 'hidden', marginTop: 8 },
   fill: { height: 10, background: 'var(--ff-pink)' },
   para: { display: 'block', marginBottom: 4 },
-  empty: { display: 'flex', alignItems: 'center', gap: 8, padding: '12px 16px', marginTop: 8, borderRadius: 8, background: 'var(--ff-success-bg)', color: 'var(--ff-success-ink)', fontSize: 14, fontWeight: 700 }
 }
