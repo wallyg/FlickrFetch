@@ -1,8 +1,8 @@
-import React from 'react'
+import React, { useState } from 'react'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import { asButton } from '../ui/a11y'
-import { railItem, railSel } from '../ui/kit'
-import HoverNote from '../ui/HoverNote'
+import { railItem, railSel, linkBtn } from '../ui/kit'
+import RichNote from '../ui/RichNote'
 
 // The left column of a Health Check list view: the checks grouped under Issues and Warnings (Off ones are left out),
 // and single rows such as the Open / Fix choices. Shared by the Tags and Photos lists.
@@ -20,10 +20,21 @@ export function RailHead({ children, first }: { children: React.ReactNode; first
 }
 
 // The list's heading line: what the check means on the left, how the list is ordered on the right
+// The description says what the list is, why it matters and what to do, in two or three lines; Show details opens the full rules right there
+// (#452, 3.27: replaces the (i) hover). It stays open or shut as you move between checks.
 export function ListHead({ children, sort, tip }: { children: React.ReactNode; sort: React.ReactNode; tip?: string }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
   return (
     <div style={{ display: 'flex', alignItems: 'flex-start', gap: 16, margin: '2px 0 8px' }}>
-      <div style={{ flex: 1, minWidth: 0, fontSize: 13, color: 'var(--ff-text-secondary)' }}><HoverNote text={tip} block>{children}</HoverNote></div>
+      <div style={{ flex: 1, minWidth: 0, fontSize: 13, lineHeight: 1.5, color: 'var(--ff-text-secondary)' }}>
+        {children}
+        {tip && (
+          <div>
+            <button style={{ ...linkBtn, fontSize: 13, marginTop: 4 }} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide details' : 'Show details'}</button>
+            {open && <div style={{ marginTop: 6, padding: '8px 12px', borderRadius: 8, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', color: 'var(--ff-text)' }}><RichNote text={tip} /></div>}
+          </div>
+        )}
+      </div>
       {sort}
     </div>
   )

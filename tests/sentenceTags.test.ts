@@ -40,7 +40,7 @@ test('the check starts at 75 characters, and its rule text says the same (#404)'
   const rule = CLEANUP_RULES.find(r => r.id === 'tags:sentence')!
   assert.ok(rule.blurb.includes(`${SENTENCE_MIN} or more characters`))
   const text = logicOf('tags:sentence')
-  assert.ok(text.includes(`${SENTENCE_MIN} or more characters`) && text.includes(`from ${SENTENCE_MIN} to ${SENTENCE_STRONG - 1}`))
+  assert.ok(text.includes(`${SENTENCE_MIN} or more characters`) && text.includes(`${SENTENCE_MIN} to ${SENTENCE_STRONG - 1} characters`))
 })
 
 // A tag that stops being flagged only because the length changed is not a fix: it stays in the plan, and the corrections log says nothing

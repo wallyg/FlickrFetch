@@ -12,7 +12,7 @@ import { editStart, counted, typedPhotos, nextAfter } from '../ui/tagFinding'
 import { logicOf, ruleById } from '../../shared/cleanupRules'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import type { AlbumFitPhoto, AuditCategory, AuditClue, AuditFinding, AuditOdd, AuditSort, AuditStatus, AuditSummary, OddCountStatus, TagMode } from '../../shared/types'
-import { oddCountLabel, readTime } from '../../shared/oddTags'
+import { oddCountLabel, readTime, REASON_GROUPS } from '../../shared/oddTags'
 import { quietBtn, primaryBtn, selectedOn, filterInput, fieldBox, selectBox, linkBtn, chip as kitChip, faded } from '../ui/kit'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
 import TagMenu from './TagMenu'
@@ -353,7 +353,18 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
             <label style={styles.reasonBox}>Reason
               <select style={styles.reasonSelect} value={reason} aria-label="Show only one kind of problem" onChange={e => setReason(e.target.value)}>
                 <option value="">All ({Object.values(reasons).reduce((n, x) => n + x, 0).toLocaleString()})</option>
-                {Object.entries(reasons).sort((a, b) => b[1] - a[1]).map(([k, n]) => <option key={k} value={k}>{k.charAt(0).toUpperCase() + k.slice(1)} ({n.toLocaleString()})</option>)}
+                {/* Grouped by the two kinds: broken characters and stray punctuation (#455) */}
+                {REASON_GROUPS.map(g => {
+                  const here = Object.entries(reasons).filter(([k]) => g.reasons.includes(k)).sort((a, b) => b[1] - a[1])
+                  if (here.length === 0) return null
+                  return (
+                    <optgroup key={g.key} label={g.label}>
+                      <option value={`group:${g.key}`}>All {g.label.toLowerCase()} ({here.reduce((n, [, x]) => n + x, 0).toLocaleString()})</option>
+                      {here.map(([k, n]) => <option key={k} value={k}>{k.charAt(0).toUpperCase() + k.slice(1)} ({n.toLocaleString()})</option>)}
+                    </optgroup>
+                  )
+                })}
+                {Object.entries(reasons).filter(([k]) => !REASON_GROUPS.some(g => g.reasons.includes(k))).map(([k, n]) => <option key={k} value={k}>{k.charAt(0).toUpperCase() + k.slice(1)} ({n.toLocaleString()})</option>)}
               </select>
             </label>
           )}<SortBox<AuditSort> value={sortNow} onChange={setSort} options={[
