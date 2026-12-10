@@ -1,8 +1,9 @@
-import React from 'react'
+import React, { useState } from 'react'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import { asButton } from '../ui/a11y'
-import { railItem, railSel } from '../ui/kit'
-import HoverNote from '../ui/HoverNote'
+import { railItem, railSel, linkBtn, headingCard } from '../ui/kit'
+import RichNote from '../ui/RichNote'
+import Icon from '../ui/Icon'
 
 // The left column of a Health Check list view: the checks grouped under Issues and Warnings (Off ones are left out),
 // and single rows such as the Open / Fix choices. Shared by the Tags and Photos lists.
@@ -19,12 +20,40 @@ export function RailHead({ children, first }: { children: React.ReactNode; first
   )
 }
 
-// The list's heading line: what the check means on the left, how the list is ordered on the right
-export function ListHead({ children, sort, tip }: { children: React.ReactNode; sort: React.ReactNode; tip?: string }): React.JSX.Element {
+// The top of a list: the description in a soft panel across the full width, then a list bar with how many are in the list on the left
+// and Reason / Sort on the right (3.27, "Description and empty-state spacing": the owner's layout D, 9 Dec).
+// The description says what the list is, why it matters and what to do, in two or three lines; Show details opens the full rules right there
+// (#452, 3.27: replaces the (i) hover). It stays open or shut as you move between checks.
+export function ListHead({ children, sort, tip, count }: { children: React.ReactNode; sort: React.ReactNode; tip?: string; count?: string }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
   return (
-    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 16, margin: '2px 0 8px' }}>
-      <div style={{ flex: 1, minWidth: 0, fontSize: 13, color: 'var(--ff-text-secondary)' }}><HoverNote text={tip} block>{children}</HoverNote></div>
-      {sort}
+    <div style={{ flexShrink: 0 }}>
+      <div data-list-panel style={{ margin: '2px 0 0', padding: '12px 16px', borderRadius: 8, background: 'var(--ff-warm)', fontSize: 13, lineHeight: 1.6, color: 'var(--ff-text-secondary)' }}>
+        {children}
+        {tip && (
+          <div>
+            <button style={{ ...linkBtn, fontSize: 13, marginTop: 4 }} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide details' : 'Show details'}</button>
+            {open && <div style={{ marginTop: 6, padding: '8px 12px', borderRadius: 8, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', color: 'var(--ff-text)', lineHeight: 1.5 }}><RichNote text={tip} /></div>}
+          </div>
+        )}
+      </div>
+      <div data-list-bar style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '12px 0 8px', minHeight: 28 }}>
+        <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: 'var(--ff-text)' }} aria-live="polite">{count ?? ''}</span>
+        {sort}
+      </div>
+    </div>
+  )
+}
+
+// An empty list: a quiet centered box in the list area, so it can't be read as part of the description above (same change).
+// `clear` adds the green check for "nothing left": everything the check found is dealt with.
+export const ALL_CLEAR_LINE = 'Everything this check found is fixed, in your plan, or marked fine.'
+export function EmptyList({ title, children, clear }: { title?: string; children?: React.ReactNode; clear?: boolean }): React.JSX.Element {
+  return (
+    <div role="status" data-empty-list style={{ marginTop: 12, border: '1px dashed var(--ff-line-strong)', borderRadius: 12, padding: '32px 24px', textAlign: 'center', background: 'var(--ff-surface)' }}>
+      {clear && <div aria-hidden="true" style={{ width: 34, height: 34, borderRadius: '50%', background: 'var(--ff-success-bg)', color: 'var(--ff-success-ink)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: 8 }}><Icon name="check" size={18} /></div>}
+      {title && <div style={{ ...headingCard, marginBottom: 2 }}>{title}</div>}
+      {children && <div style={{ fontSize: 13, color: 'var(--ff-text-secondary)', maxWidth: 520, margin: '0 auto' }}>{children}</div>}
     </div>
   )
 }

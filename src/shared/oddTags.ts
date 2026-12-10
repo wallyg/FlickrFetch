@@ -19,6 +19,18 @@ export function oddReason(raw: string): string | null {
   return null
 }
 
+/** Odd characters' reasons in the two kinds the owner thinks of them as (#455, 3.27): clearly broken, or tidiness. The Reason filter groups by these. */
+export const REASON_GROUPS: { key: 'broken' | 'stray'; label: string; reasons: string[] }[] = [
+  { key: 'broken', label: 'Broken characters', reasons: ['garbled characters', 'web code (HTML) instead of a character', 'no letters or digits'] },
+  { key: 'stray', label: 'Stray punctuation', reasons: ['stray quote mark', 'hashtag symbol', 'starts with punctuation', 'ends with punctuation'] },
+]
+/** Whether a row's reason fits the filter: one reason, or a whole group ("group:broken") */
+export function reasonMatches(evidence: string, filter: string): boolean {
+  if (!filter) return true
+  if (filter.startsWith('group:')) return REASON_GROUPS.find(g => `group:${g.key}` === filter)?.reasons.includes(evidence) ?? false
+  return evidence === filter
+}
+
 /** A tag's spellings, split into the odd ones and the normal ones. With no normal one, every photo on the tag has an odd spelling, so the tag's count is right as it is. */
 export function splitSpellings(raws: readonly string[]): { odd: string[]; normal: string[] } {
   const odd: string[] = [], normal: string[] = []

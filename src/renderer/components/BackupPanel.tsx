@@ -5,6 +5,7 @@ import type { BackupList, BackupSort, BackupSummary, HealthPhoto, VideoSummary }
 import VideoOriginalsList from './VideoOriginalsList'
 import { dash, SectionSwitch } from './DashboardParts'
 import { RailHead, RailRow, ListHead, SortBox } from './RuleRail'
+import { onListCount } from '../ui/listCount'
 import { quietBtn, primaryBtn, filterInput, doThisBtn, headingCard } from '../ui/kit'
 import { asButton } from '../ui/a11y'
 import BackToTop from '../ui/BackToTop'
@@ -172,7 +173,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
           {list === 'videos' ? <div style={styles.main}><VideoOriginalsList refreshKey={refreshKey} /></div> : <div style={styles.main}>
             <ListHead sort={<SortBox<BackupSort> value={sort} onChange={setSort} options={[
               { value: 'uploaded', label: 'Newest uploaded first' }, { value: 'uploadedOldest', label: 'Oldest uploaded first' },
-              { value: 'taken', label: 'Newest taken first' }, { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />}>{blurb[list]}</ListHead>
+              { value: 'taken', label: 'Newest taken first' }, { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} count={loading && rows.length === 0 ? '' : onListCount(total)}>{blurb[list]}</ListHead>
             <div style={styles.list}>
               {loading && rows.length === 0 ? <div style={dash.muted}>Checking your library…</div>
                 : rows.length === 0 ? (

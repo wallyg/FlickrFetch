@@ -5,13 +5,14 @@ import { readFileSync } from 'fs'
 import type Database from 'better-sqlite3'
 import { getDb, onDatabaseChange } from './database'
 import { ownerNsid } from './owner'
+import { tagPageUrl, tagSearchUrl } from '../shared/tagLink'
 import enableWords from './data/enable1.txt?raw'
 import { csvCell, saveCsvFile } from './csv'
-import { cleanTag, foldLatinAccents, hasKeptSymbol, GLUE_BOUNDARY_SOURCE, CASE_ONLY_KIND } from '../shared/tags'
+import { cleanTag, flickrForm, foldLatinAccents, hasKeptSymbol, GLUE_BOUNDARY_SOURCE, CASE_ONLY_KIND } from '../shared/tags'
 import { planLine, NOT_FLAGGED } from '../shared/planLine'
 import { decodeEntities } from '../shared/description'
 import { isGarbled, repairWhole } from '../shared/garbled'
-import { oddReason, splitSpellings } from '../shared/oddTags'
+import { oddReason, splitSpellings, reasonMatches } from '../shared/oddTags'
 import { oddTable, oddPhotos, readSpellings } from './oddCounts'
 import { flickrCall } from './tagIndex'
 import { loadToken } from './auth'
@@ -445,18 +446,19 @@ function currentFindings(db: Database.Database): Finding[] | null {
 
 // This tag's page on the user's Flickr account (the owner id is read once from the stored sign-in)
 function tagUrl(cleanName: string): string {
-  const ownerId = ownerNsid()
-  return ownerId ? `https://www.flickr.com/photos/${ownerId}/tags/${encodeURIComponent(cleanName)}` : ''
+  return tagPageUrl(ownerNsid() ?? '', cleanName)   // an accented tag goes to Flickr's search instead, where it is found (UAT 3.27)
 }
 
-// Flickr's own tag page, signed in, says "no matches" for a tag with a symbol Flickr keeps in it (a garbled "Yaxcabã¡"), so a checklist or
-// spreadsheet links such a tag to the newest photo that has it, where Flickr lists the tags (#332, as On Flickr does in the app)
+// Flickr's own tag page, signed in, says "no matches" for a tag with a symbol Flickr keeps in it (a garbled "Yaxcabã¡"). It used to send a checklist
+// or spreadsheet to the newest photo with the tag (#332); a Flickr search for the tag finds them all (checked 9 Dec: "ãledefrance", 15 public photos),
+// the same as the Health Check rows do for accented tags (code review 3.27)
 function linkOut(db: Database.Database, tag: string, display: string, page: string): string {
   if (!hasKeptSymbol(display)) return page
-  const row = db.prepare('SELECT tp.photo_id AS id FROM tag_photo tp JOIN tag_names n ON n.id = tp.tag_id WHERE n.name = ? ORDER BY CAST(tp.photo_id AS INTEGER) DESC LIMIT 1').get(tag) as { id: string } | undefined
-  if (!row) return page
   const owner = ownerNsid()
-  return owner ? `https://www.flickr.com/photos/${owner}/${row.id}` : `https://www.flickr.com/photo.gne?id=${row.id}`
+  if (owner) return tagSearchUrl(owner, flickrForm(display))
+  // no account to search in: the newest photo with the tag, as before (#332)
+  const row = db.prepare('SELECT tp.photo_id AS id FROM tag_photo tp JOIN tag_names n ON n.id = tp.tag_id WHERE n.name = ? ORDER BY CAST(tp.photo_id AS INTEGER) DESC LIMIT 1').get(tag) as { id: string } | undefined
+  return row ? `https://www.flickr.com/photo.gne?id=${row.id}` : page
 }
 
 // ── Odd characters on a tag that is also typed normally (#338) ───────────────
@@ -630,7 +632,7 @@ function matchingRows(q: AuditExportQuery): Finding[] {
     !needle || f.display.toLowerCase().includes(needle) || f.replacement.toLowerCase().includes(needle) || (f.evidence ?? '').toLowerCase().includes(needle)
   let rows: Finding[]
   rows = findings.filter(f => f.category === q.category && f.status === q.status && match(f))
-  if (q.reason && q.category === 'junk') rows = rows.filter(f => f.evidence === q.reason)   // Odd characters, one kind of problem
+  if (q.reason && q.category === 'junk') rows = rows.filter(f => reasonMatches(f.evidence, q.reason!))   // Odd characters, one kind of problem or one group of kinds (#455)
   return sortFindings(rows.map(f => narrowOdd(db, f).finding), q.sort)
 }
 

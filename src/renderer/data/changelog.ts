@@ -7,6 +7,16 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.27',
+    date: 'December 2026',
+    highlights: [
+      'Clearer Health Check — above each check\'s list, two or three lines now say what it finds, why it matters and what to do. Press Show details, just below those lines, for the full rules. A bar above each list shows how many are on it, with Sort on the right, and an empty list now gets its own box. Some checks have clearer names: "Tags joined at a capital", "Unknown or default date", "Description looks blank" and "Pinned at 0, 0 (in the ocean)", among others',
+      'Odd characters (a check on the Tags tab of Health Check) — its Reason menu now groups the problems into broken characters and stray punctuation, so you can look at one kind at a time. Viewing a long list of its photos now shows all of them, not just the first 400',
+      'My audits (shown only if you have set up your own audits page) — the page opens in its own FlickrFetch window, with a Refresh button and the time it was last refreshed. Ignore hides one photo from a list, and Ignore all hides every photo in a section or group. FlickrFetch saves your choice, and after the next refresh those photos stay off the list. Until then, Show ignored lets you bring them back; after that, delete the photo\'s line in audits.txt',
+      'Smaller fixes — in Health Check\'s tag lists, Open › On Flickr now works for tags with accented letters like é. It opens a search of your photos for that tag, where before it opened a Flickr tag page with no photos. Also, if FlickrFetch\'s window doesn\'t appear within a few seconds, it now tries again instead of staying stuck on the opening picture'
+    ]
+  },
+  {
     version: '3.26',
     date: 'December 2026',
     highlights: [

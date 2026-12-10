@@ -1,3 +1,4 @@
+import { ruleById } from '../../shared/cleanupRules'
 import React, { useEffect, useState } from 'react'
 import type { AuditCategory, AuditOverview as Overview } from '../../shared/types'
 import { BarRow, Counts, RingParts, StatusLegend, COLORS, dash, pctLabel } from './DashboardParts'
@@ -6,11 +7,8 @@ import type { RingPart, StatusRow } from './DashboardParts'
 // The dashboard side of the tag audit: how many tags and photos are affected, and which problems are biggest.
 // Clicking a row opens that problem's list. Every list is the same row: name, bar, tags, photos (#220).
 
-const NAMES: Record<AuditCategory, string> = {
-  glued: 'Names stuck together', typo: 'Possible typos', notwin: 'Accented tags with no plain twin',
-  noaccent: 'Plain tags that may need accents', junk: 'Odd characters', runon: 'Run-ons', sentence: 'Sentence tags', spelling: 'Typed more than one way',
-  usedonce: 'Tags used only once', generic: 'Generic tags', numbers: 'Numbers only', filename: 'File-name tags', missing: 'Photos missing a tag', plural: 'Singular and plural', possessive: 'Possessive on its own'
-}
+// Each check's name, from the one list of checks, so a rename shows here too (#452)
+const nameOf = (c: AuditCategory): string => ruleById(`tags:${c}`)?.name ?? c
 
 export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: number; onOpenList: (category: AuditCategory) => void }): React.JSX.Element {
   const [data, setData] = useState<Overview | null>(null)
@@ -69,7 +67,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
         <h3 style={dash.cardTitle}>Issues by type</h3>
         {onRows.length === 0 && <span style={dash.muted}>No check is set to Issue, or nothing was found (see Tune checks).</span>}
         {onRows.map(r => (
-          <BarRow key={r.category} name={NAMES[r.category]} max={maxOn} squeeze number={<Counts tags={tagsOf(r)} photos={r.photos} />} onClick={() => onOpenList(r.category)}
+          <BarRow key={r.category} name={nameOf(r.category)} max={maxOn} squeeze number={<Counts tags={tagsOf(r)} photos={r.photos} />} onClick={() => onOpenList(r.category)}
             parts={[{ value: tagsOf(r), color: COLORS.open, title: `${fmt(tagsOf(r))} tags` }]} />
         ))}
         {onRows.length > 1 && <div style={{ ...dash.muted, marginTop: 8 }}>Bar length is tags, on a squeezed scale so small rows stay visible. Compare the numbers, not the bars.</div>}
@@ -79,7 +77,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
         <div style={{ ...dash.card, marginTop: 12 }}>
           <h3 style={dash.cardTitle}>Warnings by type <span style={dash.hint}>(never lowers the score)</span></h3>
           {optionalRows.map(r => (
-            <BarRow key={r.category} name={NAMES[r.category]} max={maxOptional} squeeze number={<Counts tags={tagsOf(r)} photos={r.photos} />} onClick={() => onOpenList(r.category)}
+            <BarRow key={r.category} name={nameOf(r.category)} max={maxOptional} squeeze number={<Counts tags={tagsOf(r)} photos={r.photos} />} onClick={() => onOpenList(r.category)}
               parts={[{ value: tagsOf(r), color: COLORS.warn, title: `${fmt(tagsOf(r))} tags` }]} />
           ))}
         </div>

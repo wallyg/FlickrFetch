@@ -1,7 +1,8 @@
-import { app, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { execFile } from 'child_process'
-import { existsSync, realpathSync, statSync } from 'fs'
+import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { fileURLToPath, pathToFileURL } from 'url'
 import type { MyAuditsResult } from '../shared/types'
 
 // A link from Health Check to a personal audits page (#384). Some audits are too particular to one library to build into the app, so they live on
@@ -40,8 +41,9 @@ function refreshFailed(folder: string, limit: number): Promise<boolean> {
 
 let running: Promise<MyAuditsResult> | null = null
 
-/** Refreshes the page and opens it. A failed refresh still opens the page as it was. A second press while one is under way joins it. */
-export function openMyAudits(folder: string = dataFolder(), open: (path: string) => Promise<string> = p => shell.openPath(p), limit: number = REFRESH_LIMIT_MS): Promise<MyAuditsResult> {
+/** Refreshes the page and opens it (3.27: in its own FlickrFetch window, #451). A failed refresh still opens the page as it was. A second press while
+ *  one is under way joins it. */
+export function openMyAudits(folder: string = dataFolder(), open: (path: string) => Promise<string> = showInWindow, limit: number = REFRESH_LIMIT_MS): Promise<MyAuditsResult> {
   running ??= (async (): Promise<MyAuditsResult> => {
     if (!auditsPage(folder)) return { opened: false, refreshFailed: false }
     const failed = await refreshFailed(folder, limit)
@@ -51,7 +53,151 @@ export function openMyAudits(folder: string = dataFolder(), open: (path: string)
   return running
 }
 
+// ── The audits window (#451, 3.27) ───────────────────────────────────────────
+// The page opens in a FlickrFetch window, not the browser. Links to Flickr still open in the browser. The window's own preload (preload/audits.ts)
+// lets the page refresh itself and keep the photos you ignore, in my-audits/ignores.txt, FlickrFetch's own folder; the page's refresh script
+// moves them into its settings file (audits.txt), so they last.
+
+let auditsWin: BrowserWindow | null = null
+
+/** Opens the page in the audits window, or reloads it there if the window is open. Answers '' when it opened, like shell.openPath. */
+export function showInWindow(page: string): Promise<string> {
+  if (auditsWin && !auditsWin.isDestroyed()) {
+    return auditsWin.loadFile(page).then(() => { auditsWin?.show(); auditsWin?.focus(); return '' }, (err: Error) => err.message)
+  }
+  const win = new BrowserWindow({
+    width: 1200, height: 860, minWidth: 560, minHeight: 420, title: 'My audits', show: false,
+    webPreferences: { preload: join(__dirname, '../preload/audits.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  })
+  auditsWin = win
+  win.on('closed', () => { if (auditsWin === win) auditsWin = null })
+  // Flickr links (organizer batches, photo pages, searches) open in your browser, where you're signed in; the window never leaves the page
+  const external = (url: string): boolean => { if (/^https?:\/\//i.test(url)) { void shell.openExternal(url); return true } return false }
+  win.webContents.setWindowOpenHandler(({ url }) => { external(url); return { action: 'deny' } })
+  // Only the page itself loads here; another local file (a CSV beside it) opens in its own app, so the window's connection stays with the page
+  const own = pathToFileURL(page).href
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url.split('#')[0] === own) return
+    event.preventDefault()
+    if (url.startsWith('file:')) void shell.openPath(fileURLToPath(url))
+    else external(url)
+  })
+  win.once('ready-to-show', () => win.show())
+  return win.loadFile(page).then(() => '', (err: Error) => err.message)
+}
+
+export const PENDING_IGNORES = 'ignores.txt'
+export const IGNORES_MARK = '# My Flickr audits: ignores saved from the page'   // the refresh script reads only a file that starts with this
+export interface PendingIgnore { list: string; photo: string; title: string }
+
+const oneLine = (s: unknown): string => String(s ?? '').replace(/[\r\n]+/g, ' ').trim()
+
+const NOT_RULE = 'not a rule:'   // a Rules to consider suggestion you said no to (code review 3.27): one line for the suggestion, not one per photo
+
+function pendingLines(folder: string): string[] {
+  let lines: string[]
+  try { lines = readFileSync(join(folder, PENDING_IGNORES), 'utf8').split('\n') } catch { return [] }
+  return lines[0]?.trim() === IGNORES_MARK ? lines.slice(1) : []
+}
+
+/** The suggestions marked Not a rule since the last refresh moved them into the page's settings */
+export function readNotRules(folder: string = dataFolder()): string[] {
+  return pendingLines(folder).filter(l => l.startsWith(NOT_RULE)).map(l => l.slice(NOT_RULE.length).trim()).filter(Boolean)
+}
+
+/** The ignores saved since the last refresh moved them into the page's settings */
+export function readIgnores(folder: string = dataFolder()): PendingIgnore[] {
+  return pendingLines(folder).flatMap(line => {
+    if (!line.startsWith('ignore:')) return []
+    const [body, title = ''] = line.slice('ignore:'.length).split('  #')
+    const at = body.lastIndexOf('=')
+    const list = body.slice(0, at).trim(), photo = body.slice(at + 1).trim()
+    return list && /^\d+$/.test(photo) ? [{ list, photo, title: title.trim() }] : []
+  })
+}
+function writePending(folder: string, rows: PendingIgnore[], notRules: string[]): void {
+  writeFileSync(join(folder, PENDING_IGNORES), [IGNORES_MARK, ...rows.map(r => `ignore: ${r.list} = ${r.photo}${r.title ? `  # ${r.title}` : ''}`),
+    ...notRules.map(r => `${NOT_RULE} ${r}`)].join('\n') + '\n')
+}
+function writeIgnores(folder: string, rows: PendingIgnore[]): void { writePending(folder, rows, readNotRules(folder)) }
+
+/** Keeps one Not a rule: the suggestion's rule line, on one line */
+export function addNotRule(folder: string, rule: unknown): boolean {
+  const r = oneLine(rule).replace(/\s+/g, ' ')
+  if (!r || r.length > 2000) return false
+  const have = readNotRules(folder)
+  if (!have.includes(r)) writePending(folder, readIgnores(folder), [...have, r])
+  return true
+}
+/** Takes back a Not a rule, if it hasn't been moved into the page's settings yet */
+export function removeNotRule(folder: string, rule: unknown): boolean {
+  const r = oneLine(rule).replace(/\s+/g, ' '), have = readNotRules(folder)
+  if (!have.includes(r)) return false
+  writePending(folder, readIgnores(folder), have.filter(x => x !== r))
+  return true
+}
+/** Keeps one ignored photo. Only a photo number, and a list name and title on one line each, are accepted from the page. */
+export function addIgnore(folder: string, list: unknown, photo: unknown, title: unknown): boolean {
+  const l = oneLine(list), p = oneLine(photo), t = oneLine(title).replace(/  #/g, ' #')
+  if (!l || l.includes('  #') || !/^\d+$/.test(p)) return false
+  const rows = readIgnores(folder)
+  if (!rows.some(r => r.list === l && r.photo === p)) writeIgnores(folder, [...rows, { list: l, photo: p, title: t }])
+  return true
+}
+/** Keeps many ignored photos of one list in one go (Ignore all). Answers how many were accepted. */
+export function addIgnores(folder: string, list: unknown, rows: unknown): number {
+  const l = oneLine(list)
+  if (!l || l.includes('  #') || !Array.isArray(rows)) return 0
+  const have = readIgnores(folder)
+  const seen = new Set(have.filter(r => r.list === l).map(r => r.photo))
+  const add: PendingIgnore[] = []
+  for (const r of rows.slice(0, 50_000) as { photo?: unknown; title?: unknown }[]) {
+    const p = oneLine(r?.photo)
+    if (!/^\d+$/.test(p)) continue
+    if (!seen.has(p)) { seen.add(p); add.push({ list: l, photo: p, title: oneLine(r?.title).replace(/  #/g, ' #') }) }
+  }
+  if (add.length) writeIgnores(folder, [...have, ...add])
+  return add.length
+}
+/** Brings many back (Bring back all), if they haven't been moved into the page's settings yet */
+export function removeIgnores(folder: string, list: unknown, photos: unknown): number {
+  const l = oneLine(list)
+  if (!Array.isArray(photos)) return 0
+  const drop = new Set(photos.map(oneLine))
+  const rows = readIgnores(folder)
+  const kept = rows.filter(r => !(r.list === l && drop.has(r.photo)))
+  if (kept.length !== rows.length) writeIgnores(folder, kept)
+  return rows.length - kept.length
+}
+/** Brings one back, if it hasn't been moved into the page's settings yet */
+export function removeIgnore(folder: string, list: unknown, photo: unknown): boolean {
+  const rows = readIgnores(folder), l = oneLine(list), p = oneLine(photo)
+  const kept = rows.filter(r => !(r.list === l && r.photo === p))
+  if (kept.length === rows.length) return false
+  writeIgnores(folder, kept)
+  return true
+}
+
 export function registerMyAuditsIpc(): void {
   ipcMain.handle('audits:hasMine', () => auditsPage() !== null)
   ipcMain.handle('audits:openMine', () => openMyAudits())
+  // Only the audits window may use these
+  const fromWindow = (e: Electron.IpcMainInvokeEvent): boolean => !!auditsWin && !auditsWin.isDestroyed() && e.sender === auditsWin.webContents
+  // Refresh from the window: reload only when the script worked, so a failure can be said on the page (code review, 9 Dec)
+  ipcMain.handle('auditsWin:refresh', async e => {
+    if (!fromWindow(e)) return { refreshed: false }
+    const folder = dataFolder()
+    if (await refreshFailed(folder, REFRESH_LIMIT_MS)) return { refreshed: false }
+    const page = auditsPage(folder)
+    if (page) await showInWindow(page)
+    return { refreshed: !!page }
+  })
+  ipcMain.handle('auditsWin:lastRefreshed', e => { if (!fromWindow(e)) return null; const page = auditsPage(); try { return page ? statSync(page).mtimeMs : null } catch { return null } })
+  ipcMain.handle('auditsWin:ignored', e => (fromWindow(e) ? readIgnores() : []))
+  ipcMain.handle('auditsWin:ignore', (e, list: unknown, photo: unknown, title: unknown) => fromWindow(e) && addIgnore(dataFolder(), list, photo, title))
+  ipcMain.handle('auditsWin:unignore', (e, list: unknown, photo: unknown) => fromWindow(e) && removeIgnore(dataFolder(), list, photo))
+  ipcMain.handle('auditsWin:ignoreMany', (e, list: unknown, rows: unknown) => (fromWindow(e) ? addIgnores(dataFolder(), list, rows) : 0))
+  ipcMain.handle('auditsWin:notRule', (e, rule: unknown) => fromWindow(e) && addNotRule(dataFolder(), rule))
+  ipcMain.handle('auditsWin:undoNotRule', (e, rule: unknown) => fromWindow(e) && removeNotRule(dataFolder(), rule))
+  ipcMain.handle('auditsWin:unignoreMany', (e, list: unknown, photos: unknown) => (fromWindow(e) ? removeIgnores(dataFolder(), list, photos) : 0))
 }

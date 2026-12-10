@@ -23,6 +23,7 @@ import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerPlanIpc } from './healthPlan'
 import { registerMyAuditsIpc } from './myAudits'
+import { watchStart } from './startWatch'
 import { registerVideoIpc } from './videoDetails'
 import { registerTextEditIpc, textSaves } from './textEdit'
 import { registerFineIpc } from './fineReasons'
@@ -1717,11 +1718,22 @@ app.whenReady().then(() => {
   const splash = createSplash()
   createWindow()
 
+  let ready = false
   mainWindow!.once('ready-to-show', () => {
+    ready = true
     setTimeout(() => {
-      splash.close()
-      mainWindow!.show()
+      if (!splash.isDestroyed()) splash.close()
+      mainWindow?.show()
     }, 1500)
+  })
+  // If the page stays blank (seen after a keychain prompt held up the start), reload it, and show the window late rather than never (UAT 3.27)
+  const started = mainWindow!
+  watchStart({
+    getURL: () => (started.isDestroyed() ? 'file:' : started.webContents.getURL()),
+    reload: () => { if (!started.isDestroyed()) started.webContents.reload() },
+    show: () => { if (!started.isDestroyed()) { if (!splash.isDestroyed()) splash.close(); started.show() } },
+    isVisible: () => started.isDestroyed() || started.isVisible(),
+    ready: () => ready
   })
 
   if (app.isPackaged) {

@@ -14,7 +14,8 @@ import { MissingRow, JudgedBy } from './AlbumFitRows'
 import RowActions, { type RowPlace } from './RowActions'
 import NotFlagged from './NotFlagged'
 import { useTagPeek } from './useTagPeek'
-import RuleRail, { RailHead, RailRow, ListHead, SortBox } from './RuleRail'
+import RuleRail, { RailHead, RailRow, ListHead, SortBox, EmptyList, ALL_CLEAR_LINE } from './RuleRail'
+import { listCount, emptyKind } from '../ui/listCount'
 import { quietBtn, primaryBtn, filterInput, selectBox, linkBtn, headingCard, faded } from '../ui/kit'
 import { asButton } from '../ui/a11y'
 import BatchEditButton from './BatchEditButton'
@@ -267,14 +268,15 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             )}<SortBox<AlbumSort> value={sort} onChange={setSort} options={[
               { value: 'newest', label: condition === 'noAlbum' ? 'Newest taken first' : 'Newest first' },
               { value: 'oldest', label: condition === 'noAlbum' ? 'Oldest taken first' : 'Oldest first' },
-              { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} /></span>} tip={logicOf(`albums:${condition}`)}>{INFO(condition).blurb}</ListHead>
+              { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} /></span>} tip={logicOf(`albums:${condition}`)} count={loading && rows.length === 0 ? '' : listCount(total, rows[0]?.isPhoto ? 'photo' : 'album', status)}>{INFO(condition).blurb}</ListHead>
 
             <SelectBar count={selected.size} shown={rows.length} ids={condition === 'noAlbum' || condition === 'misfit' ? () => [...new Set([...selected].map(k => k.split('|')[0]))] : undefined} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(rows.map(r => r.id)))} />
 
             <div style={styles.list}>
               {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
                 : loading && rows.length === 0 ? <div style={styles.muted}>Checking your albums…</div>
-                : rows.length === 0 ? <div style={styles.muted}>{status === 'open' ? 'Nothing left to fix.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
+                : rows.length === 0 ? ((k => k === 'clear' ? <EmptyList clear title="Nothing left to fix">{ALL_CLEAR_LINE}</EmptyList>
+                : <EmptyList>{k === 'filtered' ? 'Nothing on this list matches the filter.' : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!(condition === 'misfit' && reason))))
                 : rows.map(item => condition === 'missing' ? (
                   <MissingRow key={item.id} item={item} ticked={selected.has(item.id)} onTick={on => tick(item.id, on)} onStatus={next => void mark(item, next)} onKind={kind => void changeKind(item.albumId, kind)} here={albumHere(item)} />
                 ) : (

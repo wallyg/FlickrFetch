@@ -5,7 +5,8 @@ import type { CleanupRuleState } from '../../shared/cleanupRules'
 import type { DuplicateSort, HealthCondition, HealthPhoto, HealthSort, HealthSummary, PlanStatus } from '../../shared/types'
 import HealthOverview from './HealthOverview'
 import { dash, SectionSwitch } from './DashboardParts'
-import RuleRail, { RailHead, RailRow, ListHead, SortBox } from './RuleRail'
+import RuleRail, { RailHead, RailRow, ListHead, SortBox, EmptyList, ALL_CLEAR_LINE } from './RuleRail'
+import { listCount, emptyKind } from '../ui/listCount'
 import { forgetOverview } from './LibraryOverview'
 import { quietBtn, primaryBtn, selectedOn, filterInput, linkBtn, chip as kitChip, headingCard, faded } from '../ui/kit'
 import BatchEditButton from './BatchEditButton'
@@ -323,14 +324,18 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             ? <SortBox<DuplicateSort> value={dupSort} onChange={setDupSort} options={[{ value: 'gap', label: 'Biggest gap between uploads' }, { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' }]} />
             : <SortBox<HealthSort> value={sort} onChange={setSort} options={[
             { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' },
-            { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)}>{INFO(condition).blurb}</ListHead>
+            { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)} count={condition === 'duplicates' || (loading && shown.length === 0) ? '' : listCount(total, 'photo', status)}>{INFO(condition).blurb}</ListHead>
 
           {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
           {condition !== 'duplicates' && <SelectBar count={selected.size} shown={shown.length} ids={() => [...selected]} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(shown.map(r => r.photoId)))} />}
           {condition !== 'duplicates' && <div style={styles.list}>
             {failed && shown.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : loading && shown.length === 0 ? <div style={styles.muted}>Checking your photos…</div>
-              : shown.length === 0 ? <div style={styles.muted}>{condition === 'titleSpelling' && summary?.spelling === 'unavailable' ? 'Couldn\'t reach your Mac\'s spell checker, so this list isn\'t complete. It tries again in a few minutes.' : condition === 'titleSpelling' && summary?.spelling === 'checking' ? 'Still checking spelling. The list fills in when it\'s done.' : needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? 'This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.' : status === 'open' ? 'Nothing left to fix.' : status === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</div>
+              : shown.length === 0 ? (condition === 'titleSpelling' && summary?.spelling === 'unavailable' ? <EmptyList>Couldn't reach your Mac's spell checker, so this list isn't complete. It tries again in a few minutes.</EmptyList>
+                : condition === 'titleSpelling' && summary?.spelling === 'checking' ? <EmptyList>Still checking spelling. The list fills in when it's done.</EmptyList>
+                : needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? <EmptyList>This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.</EmptyList>
+                : (k => k === 'clear' ? <EmptyList clear title="Nothing left to fix">{ALL_CLEAR_LINE}</EmptyList>
+                : <EmptyList>{k === 'filtered' ? 'Nothing on this list matches the filter.' : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!year || !!(condition === 'title' && reason))))
               : shown.map(p => {
                 // Saved here since you came to this list (#337): the row says so and offers Undo, instead of what the check said about the old text
                 const held = kept.has(p.photoId)
