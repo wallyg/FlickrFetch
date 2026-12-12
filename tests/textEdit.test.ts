@@ -261,7 +261,7 @@ test('a word added or taken away is shown against nothing, and several changes a
 
 test("the card's buttons never change places, and say nothing about reading from Flickr just now", () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTextCard.tsx'), 'utf8')
-  assert.match(card, /foot = <>\{leave\}\{saveButton\(!walk \|\| !walking\)\}\{walk && nextButton\(walking\)\}<\/>/)   // Cancel or Skip, Save, Save and next; only the pink one moves
+  assert.match(card, /foot = <>\{fineFoot\}\{leave\}\{saveButton\(!walk \|\| !walking\)\}\{walk && nextButton\(walking\)\}<\/>/)   // Cancel or Skip, Save, Save and next; only the pink one moves
   assert.doesNotMatch(card, /Read from Flickr just now/)
   assert.match(card, /<Dialog label=\{heading\} width=\{560\}/)   // the width of the agreed mock-up
   assert.match(card, /spellCheck=\{false\}/)   // the Mac's red underlines would compete with the marked change

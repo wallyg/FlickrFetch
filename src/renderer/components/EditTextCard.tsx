@@ -4,7 +4,7 @@ import CloseButton from '../ui/CloseButton'
 import EditingSetup from './EditingSetup'
 import TextUndoLine from './TextUndoLine'
 import SuggestedChange from './SuggestedChange'
-import { titleChanges, keptSpelling } from '../../shared/titleDiff'
+import { titleChanges, keptSpelling, keptLabel } from '../../shared/titleDiff'
 import { headingDialog, primaryBtn, quietBtn, putAsideBtn, fieldBox } from '../ui/kit'
 import { backgroundSaves, clearNote, markOf, textNews, useBackgroundSaves, useTextNews } from '../ui/textBus'
 import { troubleLine, type BackgroundSave } from '../ui/saveTracker'
@@ -16,7 +16,7 @@ const READ_AHEAD_MS = 60_000   // a photo read ahead is used only if it was read
 // The card that edits one photo's title and description (#337). It reads both from Flickr as it opens, sends only what changed, and asks before it
 // removes a description. Save writes and closes. From a list, Save and next carries on down it: it hands the save over and opens the next photo
 // at once, read ahead while you work on this one, and a line at the foot says how the saves are going (#407). The buttons never change places:
-// Cancel (or Skip), Save, Save and next; the pink one is what Return does. The work itself is in the main process.
+// Cancel (or Skip), Save, Save and next; the pink one is what Return does. From a list, "This one is fine" sits apart at the left (#482). The work itself is in the main process.
 
 export interface TextTarget { photoId: string; title: string; thumbUrl?: string; dateTaken?: string }
 /** A list to carry on down: next gives the photo after this one (null at the end), count says where this one is, such as "3 of 349". */
@@ -241,12 +241,13 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
     const thumb = loaded?.thumbUrl || target.thumbUrl
     const now = loaded ? named(loaded.text.title) : ''
     const filledIn = !!suggestion && title === suggestion.title
-    // "This one is fine" sits with the field you came to look at, and says when it is the answer. For a spelling it names the word it keeps, so
-    // it can't be read as approving the fix filled in above; from a list it goes on to the next photo and says so (#482)
+    // "This one is fine" is a button at the left of the bottom row, apart from Cancel, Save and Save and next (#482, Option B: as a gray link under
+    // the suggestion it was easy to miss). For a spelling it names the word it keeps, so it can't be read as approving the fix filled in above;
+    // from a list it goes on to the next photo and says so
     const kept = fine?.label === 'This spelling is fine' && suggestion?.kind === 'fix' && loaded ? keptSpelling(loaded.text.title, suggestion.title) : null
-    const fineText = `${kept ? `Keep \u201c${kept}\u201d` : fine?.label ?? ''}${walk ? ', next' : ''}`
-    const fineLine = fine && (
-      <span style={styles.hint}>{fine.label === 'This spelling is fine' ? 'Not a typo? ' : 'Nothing to fix? '}<button style={putAsideBtn} disabled={busy} title={kept ? `Mark \u201c${kept}\u201d as spelled right, in every title that has it. Nothing is changed on Flickr.` : undefined} onClick={() => void markFine()}>{fineText}</button></span>
+    const fineText = `${kept ? `Keep \u201c${keptLabel(kept)}\u201d` : fine?.label ?? ''}${walk ? ', next' : ''}`
+    const fineFoot = fine && loaded && (
+      <span style={styles.fineFoot}><span style={styles.hint}>{fine.label === 'This spelling is fine' ? 'Not a typo?' : 'Nothing to fix?'}</span><button style={quietBtn} disabled={busy} title={kept ? `Mark \u201c${kept}\u201d as spelled right, in every title that has it. Nothing is changed on Flickr.` : undefined} onClick={() => void markFine()}>{fineText}</button></span>
     )
     body = (
       <>
@@ -261,20 +262,21 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
               <textarea id="ff-edit-title" ref={titleRef} style={styles.title} rows={1} value={title} placeholder="No title" autoComplete="off" spellCheck={false} disabled={busy}
                 onChange={e => { setTitle(e.target.value.replace(/[\r\n]+/g, ' ')); setAsking(null) }}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void save(walking) } }} />
-              {/* What was filled in, with its note; then the title as Flickr has it, on its own line; then Not a typo (UAT 3.24) */}
+              {/* What was filled in, with its note; then the title as Flickr has it, on its own line (UAT 3.24), in a panel of their own with room
+                  to read (#482) */}
+              <div style={styles.sugPanel}>
               {filledIn && suggestion.kind === 'fix' && titleChanges(loaded.text.title, suggestion.title).length > 0 && <SuggestedChange from={loaded.text.title} to={suggestion.title} note="(filled in above)" />}
               {filledIn && suggestion.kind === 'fix' && titleChanges(loaded.text.title, suggestion.title).length === 0 && <span style={styles.hint}>Suggested title filled in above.</span>}
               {filledIn && suggestion.kind === 'start' && <span style={styles.hint}>Started from the photos taken around it (filled in above).</span>}
               <div style={styles.onFlickr}><span style={styles.onFlickrLabel}>On Flickr now:</span><span style={styles.onFlickrText}>{now}</span></div>
               {suggestion && !filledIn && title === loaded.text.title && <span><button style={putAsideBtn} onClick={() => setTitle(suggestion.title)}>Use the suggestion: {suggestion.title}</button></span>}
-              {focus === 'title' && fineLine}
+              </div>
             </div>
             <div style={styles.field}>
               <label style={styles.label} htmlFor="ff-edit-description">Description</label>
               <textarea id="ff-edit-description" ref={descriptionRef} style={styles.area} rows={8} value={description} placeholder="No description" disabled={busy}
                 onChange={e => { setDescription(e.target.value); setAsking(null) }} />
               {HAS_CODE.test(description) && <span style={styles.hint}>Shown as Flickr stores it, link code included.</span>}
-              {focus === 'description' && fineLine}
             </div>
             {onFlickr !== null && <div style={styles.warn} role="note"><span>The description on Flickr now:</span><span style={styles.quoted}>{onFlickr || '(no description)'}</span></div>}
             <div style={styles.send}>{bareStart && !hasChange(change) ? 'Add the rest of the title, or change it.' : sendLine(change)}</div>
@@ -307,7 +309,7 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
     const saveButton = (main: boolean): React.JSX.Element => <button style={{ ...(main ? primaryBtn : quietBtn), ...off(canSave) }} disabled={!canSave} onClick={() => void save(false)}>{busy ? (backgroundSaves().entries().some(e => e.state === 'saving') ? 'Waiting for earlier saves…' : 'Saving…') : 'Save'}</button>
     const nextButton = (main: boolean): React.JSX.Element => <button style={{ ...(main ? primaryBtn : quietBtn), ...off(canSave) }} disabled={!canSave} onClick={() => void save(true)}>Save and next</button>
     const leave = walking ? <button style={quietBtn} disabled={busy} onClick={() => void advance()}>Skip</button> : <button style={quietBtn} onClick={onClose}>Cancel</button>
-    foot = <>{leave}{saveButton(!walk || !walking)}{walk && nextButton(walking)}</>
+    foot = <>{fineFoot}{leave}{saveButton(!walk || !walking)}{walk && nextButton(walking)}</>
   }
 
   const heading = step === 'setup' ? 'Turn on editing' : 'Edit title and description'
@@ -346,6 +348,8 @@ const styles: Record<string, React.CSSProperties> = {
   flashOn: { backgroundColor: 'var(--ff-success-bg)', transition: 'none' },
   tally: { fontSize: 12, fontWeight: 700, color: 'var(--ff-success-ink)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
   onFlickr: { display: 'flex', alignItems: 'baseline', gap: 12, fontSize: 13 },
+  sugPanel: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, padding: '8px 12px', background: 'var(--ff-warm)', borderRadius: 8 },
+  fineFoot: { display: 'flex', alignItems: 'center', gap: 8, marginRight: 'auto', minWidth: 0 },
   onFlickrLabel: { minWidth: 96, flexShrink: 0, color: 'var(--ff-text)' },
   onFlickrText: { color: 'var(--ff-text)', overflowWrap: 'anywhere', minWidth: 0 },
   savingLine: { display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 },

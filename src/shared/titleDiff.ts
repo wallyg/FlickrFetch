@@ -57,11 +57,18 @@ export function titleChanges(from: string, to: string): WordChange[] {
 }
 
 /** The one word a spelling fix would change, as it is on Flickr, so "This spelling is fine" can name it (#482: "Keep “Quélen”"). Null when
- *  the fix changes more than one word, adds or drops one, or the word is long: then the link keeps its general wording. */
+ *  the fix changes more than one word, or adds or drops one: then the button keeps its general wording. A long word is trimmed by keptLabel. */
 export function keptSpelling(onFlickr: string, suggested: string): string | null {
   const changes = titleChanges(onFlickr, suggested)
   if (changes.length !== 1) return null
   const word = changes[0].from.map(p => p.text).join('').trim()
   const fix = changes[0].to.map(p => p.text).join('').trim()
-  return word && fix && word.length <= 30 && !/\s/.test(word) ? word : null
+  return word && fix && !/\s/.test(word) ? word : null
+}
+
+/** The word as the button shows it: in full up to 20 letters, longer ones cut with … so the bottom row of the card stays on one line (#482).
+ *  The hover names the whole word. */
+export function keptLabel(word: string): string {
+  const letters = Array.from(word)
+  return letters.length > 20 ? `${letters.slice(0, 19).join('')}\u2026` : word
 }
