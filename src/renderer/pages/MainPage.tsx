@@ -3,7 +3,7 @@ import ErrorBoundary from '../ui/ErrorBoundary'
 import Dialog from '../ui/Dialog'
 import ScreenTop from '../ui/ScreenTop'
 import MoreMenu from '../ui/MoreMenu'
-import { tabMark, linkBtn, primaryBtn, quietBtn, headingCard, headingDialog } from '../ui/kit'
+import { tabMark, linkBtn, primaryBtn, quietBtn, smallBtn, headingCard, headingDialog } from '../ui/kit'
 import Icon from '../ui/Icon'
 import { useRememberScroll } from '../hooks/useRememberScroll'
 import MapPanel from '../components/MapPanel'
@@ -105,8 +105,10 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const showOnMap = (lat: number, lon: number): void => { setMapTarget({ lat, lon, nonce: Date.now() }); setMapVisited(true); setMapBack(true); setView('map') }
   useEffect(() => { if (view !== 'map') setMapBack(false) }, [view])
   // A finished download that came down smaller than the Original: open Health Check > Backup > Saved smaller than the original (#126)
-  const [backupRequest, setBackupRequest] = useState<{ list: 'smaller'; nonce: number } | null>(null)
+  const [backupRequest, setBackupRequest] = useState<{ list: 'smaller' | 'videos'; nonce: number } | null>(null)
   const showSmaller = (): void => { setBackupRequest({ list: 'smaller', nonce: Date.now() }); setCleanupVisited(true); setView('cleanup') }
+  // The save window's Go to Video originals (#453)
+  useEffect(() => window.flickrAPI.onOpenVideoOriginals(() => { setAppMode('you'); setBackupRequest({ list: 'videos', nonce: Date.now() }); setCleanupVisited(true); setView('cleanup') }), [])
   // Set by 'Open in Photostream' in On This Day or the Timeline; the photostream applies it as a date range
   const [dateSearchRequest, setDateSearchRequest] = useState<{ from: string; to: string; privacy?: PrivacyFilter; media?: 'photo' | 'video'; tag?: string; backLabel?: string; nonce: number } | null>(null)
   const handledDateSearch = useRef(0)
@@ -136,6 +138,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [batchProgress, setBatchProgress] = useState<BatchProgress | null>(null)
   const [completedBatches, setCompletedBatches] = useState<BatchProgress[]>([])
   const prevProgressRef = useRef<BatchProgress | null>(null)
+  const dismissedRef = useRef(false)   // the ended download was closed with ×, so it isn't put back into the list when the next one starts
   const [aboutVersion, setAboutVersion] = useState<string | null>(null)
   const [isAppOwner, setIsAppOwner] = useState(false)   // the App health screen is for the app's owner only (#314); the main process decides
   const [showAppHealth, setShowAppHealth] = useState(false)
@@ -188,11 +191,11 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     }
   }, [selectedAlbum])
 
-  const handleBatchDismiss = useCallback(() => setBatchProgress(null), [])
+  const handleBatchDismiss = useCallback(() => { dismissedRef.current = true; setBatchProgress(null) }, [])
   const handleStackedDismiss = useCallback((idx: number) => setCompletedBatches(prev => prev.filter((_, i) => i !== idx)), [])
   const handleDismissAll = useCallback(() => {
     setCompletedBatches([])
-    setBatchProgress(prev => (prev?.status === 'done' || prev?.status === 'cancelled') ? null : prev)
+    setBatchProgress(prev => { if (prev?.status === 'done' || prev?.status === 'cancelled') { dismissedRef.current = true; return null } return prev })
   }, [])
   const [photostreamRefreshKey, setPhotostreamRefreshKey] = useState(0)
   const [showAlbumOverflow, setShowAlbumOverflow] = useState(false)
@@ -206,9 +209,13 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   useEffect(() => {
     const unsubscribe = window.flickrAPI.onBatchProgress((p) => {
       const prev = prevProgressRef.current
-      if (prev && prev.status === 'done' && p.status === 'running') {
-        setCompletedBatches(old => [{ ...prev, completedAt: Date.now() }, ...old])
+      // A download that ended (finished or canceled) is stamped when it ends, not when the next one starts, and stays in the list (#479)
+      const ended = p.status === 'done' || p.status === 'cancelled'
+      if (ended) p = { ...p, completedAt: prev?.status === p.status && prev.completedAt ? prev.completedAt : Date.now() }
+      if (prev && (prev.status === 'done' || prev.status === 'cancelled') && p.status === 'running' && !dismissedRef.current) {
+        setCompletedBatches(old => [prev, ...old])
       }
+      if (p.status === 'running') dismissedRef.current = false
       prevProgressRef.current = p
       setBatchProgress(p)
     })
@@ -335,6 +342,20 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     return photos.filter(p => !before.has(p.id))
   }
 
+  // A download of listed photos, split by the Videos choice (#453): with Save originals the photos download as usual and the save window walks the
+  // videos into the same folder; with Skip only the photos download. Each keeps its number in the list, so file numbers match a download of all (#432).
+  // The save window opens first, so the photos wait for it from their first photo (3.28: they don't share the flickr.com sign-in at once)
+  const startListDownload = async (items: { id: string; title: string; media?: 'photo' | 'video' }[], choices: DownloadChoices, batchTitle: (n: number) => string, folderName: string, track: boolean, zip: boolean): Promise<void> => {
+    const numbered = items.map((p, i) => ({ id: p.id, title: p.title, seq: i + 1, video: p.media === 'video' }))
+    const videos = choices.videos === 'originals' ? numbered.filter(p => p.video).map(({ id, title, seq }) => ({ id, title, seq })) : []
+    if (videos.length > 0) await window.flickrAPI.saveVideoOriginals({ kind: 'list', title: batchTitle(videos.length), folderName, videos, skipSaved: choices.skipSavedOriginals }).catch(() => undefined)
+    const photos = choices.videos === 'regular' ? numbered : numbered.filter(p => !p.video)
+    const go = notSkipped(photos, choices).map(({ id, title, seq }) => ({ id, title, seq }))
+    const leftOut = choices.videos === 'regular' ? [] : items.filter(p => p.media === 'video').map(p => p.id)   // videos left out by the Videos choice, for the history and the bar (#473, #479)
+    const videosNote = leftOut.length > 0 ? { how: choices.videos === 'skip' ? 'skipped' as const : 'separately' as const, count: leftOut.length, ids: leftOut } : undefined
+    if (go.length > 0) window.flickrAPI.startSelectedBatch(go, batchTitle(go.length), track, zip, folderName, videosNote)
+  }
+
   // Filters are on: download exactly the photos visible in the grid instead of the whole album/photostream
   // Downloads started from On This Day or the Timeline (the photos come from the local list)
   const startDateDownload = (photos: { id: string; title: string }[], title: string, note: string): void => {
@@ -363,16 +384,14 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     if (shown.length === 0) return
     const photoCount = shown.filter(p => p.media !== 'video').length
     const videoCount = shown.filter(p => p.media === 'video').length
-    const photos = shown.map(p => ({ id: p.id, title: p.title }))
     setPendingDownload({
       title: `Shown in ${where}`,
       photoCount,
       videoCount,
       note: 'Only the photos matching your filters are downloaded',
-      scope: { photoIds: photos.map(p => p.id) },
+      scope: { photoIds: shown.map(p => p.id) },
       onConfirm: (track, exportFormat, choices) => {
-        const go = notSkipped(photos, choices)
-        if (go.length > 0) window.flickrAPI.startSelectedBatch(go, `${displayTitle} (${go.length} shown)`, track, exportFormat === 'zip', isPhotostream ? '' : displayTitle)
+        void startListDownload(shown, choices, n => `${displayTitle} (${n} shown)`, isPhotostream ? '' : displayTitle, track, exportFormat === 'zip')
       },
     })
   }
@@ -383,15 +402,13 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     const albumTitle = selectedAlbum?.title ?? ''
     const photoCount = selected.filter(p => p.media !== 'video').length
     const videoCount = selected.filter(p => p.media === 'video').length
-    const photos = selected.map(p => ({ id: p.id, title: p.title }))
     setPendingDownload({
       title: `Selected from "${albumTitle}"`,
       photoCount,
       videoCount,
-      scope: { photoIds: photos.map(p => p.id) },
+      scope: { photoIds: selected.map(p => p.id) },
       onConfirm: (track, exportFormat, choices) => {
-        const go = notSkipped(photos, choices)
-        if (go.length > 0) window.flickrAPI.startSelectedBatch(go, `${albumTitle} (${go.length} selected)`, track, exportFormat === 'zip', albumTitle)
+        void startListDownload(selected, choices, n => `${albumTitle} (${n} selected)`, albumTitle, track, exportFormat === 'zip')
         exitAlbumSelect()
       },
     })
@@ -402,15 +419,13 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     if (selected.length === 0) return
     const photoCount = selected.filter(p => p.media !== 'video').length
     const videoCount = selected.filter(p => p.media === 'video').length
-    const photos = selected.map(p => ({ id: p.id, title: p.title }))
     setPendingDownload({
       title: 'Selected from Photostream',
       photoCount,
       videoCount,
-      scope: { photoIds: photos.map(p => p.id) },
+      scope: { photoIds: selected.map(p => p.id) },
       onConfirm: (track, exportFormat, choices) => {
-        const go = notSkipped(photos, choices)
-        if (go.length > 0) window.flickrAPI.startSelectedBatch(go, `Photostream (${go.length} selected)`, track, exportFormat === 'zip', '')
+        void startListDownload(selected, choices, n => `Photostream (${n} selected)`, '', track, exportFormat === 'zip')
         exitPhotostreamSelect()
       },
     })
@@ -717,20 +732,29 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                     videoCount,
                     note: `${(photoCount + videoCount).toLocaleString()} loaded so far. The download includes your whole photostream.`,
                     scope: mode === 'all' ? { photostream: true } : undefined,
-                    onConfirm: (track, exportFormat, choices) => {
-                      window.flickrAPI.startPhotostreamBatch('Photostream', track, choices.skipDownloaded ? 'never-downloaded' : smartMode, undefined, photostreamSort, exportFormat === 'zip')
+                    onConfirm: async (track, exportFormat, choices) => {
+                      // With Save originals or Skip, the photostream download takes photos only; the save window walks the videos first (#453)
+                      const videosApart = videoCount > 0 && choices.videos !== 'regular'
+                      if (choices.videos === 'originals') await window.flickrAPI.saveVideoOriginals({ kind: 'photostream', skipSaved: choices.skipSavedOriginals, sort: photostreamSort }).catch(() => undefined)
+                      window.flickrAPI.startPhotostreamBatch('Photostream', track, choices.skipDownloaded ? 'never-downloaded' : smartMode, undefined, photostreamSort, exportFormat === 'zip', videosApart ? 'photo' : undefined, videosApart ? { how: choices.videos === 'skip' ? 'skipped' : 'separately' } : undefined)
                     },
                   })
                 }}
               />
             )}
-              <MoreMenu items={[
-                { key: 'refresh', label: 'Refresh photostream', onClick: () => { exitPhotostreamSelect(); setLoadedPhotostreamPhotos([]); setPhotostreamRefreshKey(k => k + 1) } }
-              ]}>
-                {photostreamFiltersActive && photostreamFilteredPhotos.length > 0 && (
+              {/* Refresh is a visible button now, not hidden in ⋯ (#470); ⋯ shows only when it has something in it */}
+              <button
+                style={{ ...smallBtn, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                title="Load your photostream again from Flickr, to show photos added or changed there since it last loaded"
+                onClick={() => { exitPhotostreamSelect(); setLoadedPhotostreamPhotos([]); setPhotostreamRefreshKey(k => k + 1) }}
+              >
+                <Icon name="refresh" /> Refresh
+              </button>
+              {photostreamFiltersActive && photostreamFilteredPhotos.length > 0 && (
+                <MoreMenu>
                   <BatchEditButton style={styles.menuLine} label={`Open ${photostreamFilteredPhotos.length.toLocaleString()} shown in Flickr's organizer`} getIds={async () => photostreamFilteredPhotos.map(p => p.id)} />
-                )}
-              </MoreMenu>
+                </MoreMenu>
+              )}
             </>}
           />
         </div>
@@ -779,14 +803,20 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                       onConfirm: async (track, exportFormat, choices) => {
                         const zipMode = exportFormat === 'zip'
                         const smartMode = choices.skipDownloaded ? 'never-downloaded' as const : chosenMode
-                        const result = await window.flickrAPI.startBatch(selectedAlbum.id, selectedAlbum.title, selectedAlbum.photoCount, selectedAlbum.videoCount, false, mt, pf, track, smartMode, zipMode)
+                        // With Save originals or Skip, the album download takes its photos only, and the save window walks its videos (#453)
+                        const videosApart = videoCount > 0 && choices.videos !== 'regular'
+                        if (choices.videos === 'originals' && videoCount > 0) await window.flickrAPI.saveVideoOriginals({ kind: 'album', albumId: selectedAlbum.id, albumTitle: selectedAlbum.title, skipSaved: choices.skipSavedOriginals, privacy: pf }).catch(() => undefined)
+                        if (videosApart && photoCount === 0) return   // videos only, and they're being saved (or skipped): no photo download
+                        const batchMt = videosApart ? 'photo' as const : mt
+                        const videosNote = videosApart ? { how: choices.videos === 'skip' ? 'skipped' as const : 'separately' as const } : undefined   // for the history (#473)
+                        const result = await window.flickrAPI.startBatch(selectedAlbum.id, selectedAlbum.title, selectedAlbum.photoCount, selectedAlbum.videoCount, false, batchMt, pf, track, smartMode, zipMode, videosNote)
                         if (result.alreadyQueued) {
                           const ok = await window.flickrAPI.confirm(
                             `"${selectedAlbum.title}" is already downloading or queued.`,
                             'Do you want to add it to the queue again?',
                             'Queue again'
                           )
-                          if (ok) window.flickrAPI.startBatch(selectedAlbum.id, selectedAlbum.title, selectedAlbum.photoCount, selectedAlbum.videoCount, true, mt, pf, track, smartMode, zipMode)
+                          if (ok) window.flickrAPI.startBatch(selectedAlbum.id, selectedAlbum.title, selectedAlbum.photoCount, selectedAlbum.videoCount, true, batchMt, pf, track, smartMode, zipMode, videosNote)
                         }
                       },
                     })
@@ -1041,7 +1071,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         <Dialog label="Clear download records" size="small" onClose={() => setShowResetConfirm(false)} cardStyle={{ padding: 24 }}>
             <p style={styles.confirmTitle}>Clear download records?</p>
             <p style={styles.confirmBody}>
-              This removes the download record for all {((selectedAlbum.photoCount ?? 0) + (selectedAlbum.videoCount ?? 0)).toLocaleString()} items in &ldquo;{selectedAlbum.title}&rdquo;.<br /><br />Smart Download will then treat them as never downloaded.<br /><br />Your downloaded files are not touched.
+              This removes the download record for all {((selectedAlbum.photoCount ?? 0) + (selectedAlbum.videoCount ?? 0)).toLocaleString()} items in &ldquo;{selectedAlbum.title}&rdquo;.<br /><br />Smart Download will then treat them as never downloaded.{(selectedAlbum.videoCount ?? 0) > 0 && ' Videos will show as not saved in Video originals.'}<br /><br />Your downloaded files are not touched.
             </p>
             {resetError && <p role="alert" style={{ ...styles.confirmBody, color: 'var(--ff-error)', marginTop: -8 }}>{resetError}</p>}
             <div style={styles.confirmActions}>

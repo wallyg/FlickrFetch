@@ -31,8 +31,8 @@ test('saving to the same place again does not add a second row', () => {
 })
 
 test('nothing downloaded: nothing to say', () => {
-  assert.deepEqual(alreadyDownloaded(['8001', '8002']), { downloaded: 0, ids: [], places: [], noPlace: 0, of: 2 })
-  assert.deepEqual(alreadyDownloaded([]), { downloaded: 0, ids: [], places: [], noPlace: 0, of: 0 })
+  assert.deepEqual(alreadyDownloaded(['8001', '8002']), { downloaded: 0, ids: [], places: [], noPlace: 0, of: 2, videoIds: [], originalIds: [] })
+  assert.deepEqual(alreadyDownloaded([]), { downloaded: 0, ids: [], places: [], noPlace: 0, of: 0, videoIds: [], originalIds: [] })
 })
 
 test('folders are named below the download folder, and the line stays short', () => {
@@ -58,6 +58,6 @@ test('every download of your own photos records where it went (a ZIP does not: i
 test('every download confirmation of your own photos asks what was downloaded before', () => {
   const m = src('src/renderer/pages/MainPage.tsx')
   assert.equal((m.match(/setPendingDownload\(\{/g) ?? []).length, (m.match(/\n\s+scope: /g) ?? []).length, 'each confirmation passes a scope')
-  assert.equal((m.match(/const go = notSkipped\(photos, choices\)/g) ?? []).length, 4, 'lists of photos leave out the ones downloaded before')
+  assert.equal((m.match(/const go = notSkipped\(photos, choices\)/g) ?? []).length, 2, 'lists of photos leave out the ones downloaded before (On This Day, and startListDownload for the rest)')
   assert.equal((m.match(/choices\.skipDownloaded \? 'never-downloaded'/g) ?? []).length, 2, 'album and photostream runs use Smart Download')
 })

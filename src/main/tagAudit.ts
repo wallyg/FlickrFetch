@@ -14,7 +14,8 @@ import { decodeEntities } from '../shared/description'
 import { isGarbled, repairWhole } from '../shared/garbled'
 import { oddReason, splitSpellings, reasonMatches } from '../shared/oddTags'
 import { oddTable, oddPhotos, readSpellings } from './oddCounts'
-import { flickrCall } from './tagIndex'
+import { flickrCall, onScanFinished } from './tagIndex'
+import { AUTO_ODD_MAX } from '../shared/oddTags'
 import { loadToken } from './auth'
 import { loadSettings } from './settings'
 import { photoCards } from './photoCards'
@@ -515,6 +516,17 @@ export function oddStatus(): OddCountStatus {
 
 const COUNT_PACE_MS = 1000   // about one photo a second, as edits are paced: the viewing key's hourly allowance is shared
 
+// #456: a few photos to read (they changed on Flickr since they were counted, often from your own tag fixes) are read by themselves after an
+// update, about a second each, so the Count button is only for big batches. More than AUTO_ODD_MAX waits for the button.
+/** After an update: counts the odd spellings again when only a few photos need reading. True when it started. */
+export function autoOddCount(getWindow: () => BrowserWindow | null): boolean {
+  if (counting.running || !loadToken()) return false
+  let n = 0
+  try { n = oddWork().ids.length } catch { return false }   // no library list yet
+  if (n === 0 || n > AUTO_ODD_MAX) return false
+  return startOddCount(getWindow).ok
+}
+
 export function startOddCount(getWindow: () => BrowserWindow | null): { ok: true } | { ok: false; message: string } {
   if (counting.running) return { ok: true }
   const token = loadToken()
@@ -843,6 +855,7 @@ export function listCsvRows(q: AuditExportQuery): string[][] {
 // ── IPC wiring ───────────────────────────────────────────────────────────────
 
 export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
+  onScanFinished(() => { autoOddCount(getWindow) })
   ipcMain.handle('audit:summary', () => auditSummary())
   ipcMain.handle('audit:overview', () => auditOverview())
   ipcMain.handle('audit:list', (_event, q: AuditListQuery) => auditList(q))

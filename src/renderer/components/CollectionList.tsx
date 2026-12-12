@@ -1,4 +1,4 @@
-import { chipLabel } from '../ui/kit'
+import { chipLabel, smallBtn } from '../ui/kit'
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import Icon from '../ui/Icon'
 import { useFindShortcut } from '../hooks/useFindShortcut'
@@ -21,12 +21,31 @@ export default function CollectionList({ onCollectionSelect, active = true }: Co
   const [searchQuery, setSearchQuery] = useState('')
   const [searchOperator, setSearchOperator] = useState<SearchOperator>('contains')
 
+  // Refresh (#480): the list loads once, so collections made or changed on Flickr since need a way in without restarting. The list stays on
+  // screen while the new one loads; a failed refresh keeps it and says so.
+  const [reloadKey, setReloadKey] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshNote, setRefreshNote] = useState<string | null>(null)
   useEffect(() => {
+    if (reloadKey > 0) { setRefreshing(true); setRefreshNote(null) }
     window.flickrAPI.getCollectionTree()
-      .then(setCollections)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Couldn\'t load collections.'))
-      .finally(() => setLoading(false))
-  }, [])
+      .then(c => { setCollections(c); setError(null) })
+      .catch((err: unknown) => {
+        if (reloadKey > 0 && !error) setRefreshNote('Couldn\u2019t refresh the collection list. Check your connection and try again.')
+        else setError(err instanceof Error ? err.message : 'Couldn\'t load collections.')
+      })
+      .finally(() => { setLoading(false); setRefreshing(false) })
+  }, [reloadKey])
+  const refreshBtn = (
+    <button
+      style={{ ...smallBtn, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+      disabled={refreshing}
+      title="Load the collection list again from Flickr, to show collections added or changed there since FlickrFetch opened"
+      onClick={() => setReloadKey(k => k + 1)}
+    >
+      <Icon name="refresh" /> {refreshing ? 'Refreshing…' : 'Refresh'}
+    </button>
+  )
 
   const filteredCollections = useMemo(() => {
     if (!searchQuery.trim()) return collections
@@ -45,11 +64,11 @@ export default function CollectionList({ onCollectionSelect, active = true }: Co
   }
 
   if (error) {
-    return <div style={styles.center}><p style={styles.message}>{error}</p></div>
+    return <div style={{ ...styles.center, flexDirection: 'column', gap: 8 }}><p style={styles.message}>{error}</p>{refreshBtn}</div>
   }
 
   if (collections.length === 0) {
-    return <div style={styles.center}><p style={styles.message}>You have no collections on Flickr yet.</p></div>
+    return <div style={{ ...styles.center, flexDirection: 'column', gap: 8 }}><p style={styles.message}>You have no collections on Flickr yet.</p>{refreshBtn}{refreshNote && <p role="alert" style={{ ...styles.message, color: 'var(--ff-error-ink)' }}>{refreshNote}</p>}</div>
   }
 
   return (
@@ -83,6 +102,9 @@ export default function CollectionList({ onCollectionSelect, active = true }: Co
             ? `${filteredCollections.length} of ${collections.length} collection${collections.length !== 1 ? 's' : ''}`
             : `${collections.length} collection${collections.length !== 1 ? 's' : ''}`}
         </span>
+        {refreshNote && <span role="alert" style={{ ...styles.countLabel, color: 'var(--ff-error-ink)' }}>{refreshNote}</span>}
+        {/* Refresh at the far right, in the same spot as on Photostream and Albums (#480) */}
+        {refreshBtn}
       </div>
 
       <div style={styles.scroll}>

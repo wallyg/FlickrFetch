@@ -57,7 +57,7 @@ test('sizes read as estimates', () => {
 
 test('Confirm download shows the size and the warning', () => {
   const m = readFileSync(join(process.cwd(), 'src/renderer/components/DownloadConfirmModal.tsx'), 'utf8')
-  assert.match(m, /window\.flickrAPI\.estimateDownload\(pending\.scope\)/)
+  assert.match(m, /window\.flickrAPI\.estimateDownload\(pending\.scope, originals\)/)   // follows the Videos choice (3.28)
   assert.match(m, /'Working out the size…'/)
   assert.match(m, /\{warning && <p style=\{s\.spaceWarning\} role="alert">\{warning\}<\/p>\}/)
 })

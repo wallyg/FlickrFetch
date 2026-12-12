@@ -8,7 +8,7 @@ import { classifyOriginalReply, retryDelayMs, ORIGINAL_ATTEMPTS } from './origin
 // in on Flickr's own page, FlickrFetch never sees your password, and Sign out of flickr.com (Settings > General > Flickr access) clears it.
 
 export const WEB_PARTITION = 'persist:flickr-web'
-const SIGN_IN_PAGE = 'https://www.flickr.com/signin/'
+export const SIGN_IN_PAGE = 'https://www.flickr.com/signin/'
 const ACCOUNT_PAGE = 'https://www.flickr.com/account/'
 
 /** Flickr's own web pages and picture servers, over https. The sign-in window goes nowhere else. */
@@ -49,6 +49,9 @@ function web(): Session {
   return s
 }
 
+/** The flickr.com sign-in session, set up (user agent, no permissions, app requests kept on Flickr). The save window shows pages in it (#453). */
+export function webSession(): Session { return web() }
+
 /** Fetches a Flickr address with the flickr.com sign-in, when there is one. Redirects are followed only within Flickr. */
 export async function webFetch(url: string, signal?: AbortSignal): Promise<Response | null> {
   if (!isFlickrWebUrl(url)) return null
@@ -74,6 +77,15 @@ let busyUntil = 0
 export function flickrBusyFor(now = Date.now()): number { return Math.max(0, busyUntil - now) }
 /** Forgets the busy time (a test starting fresh). */
 export function clearFlickrBusy(): void { busyUntil = 0 }
+
+// The download bar says when a download is waiting on Flickr (#472): told once when a photo starts waiting ('busy' = Flickr said too many
+// requests or unavailable; 'no-answer' = no reply or no connection), and null when that photo is done, saved or failed.
+export type FlickrWait = 'busy' | 'no-answer'
+let waitListener: ((wait: FlickrWait | null) => void) | null = null
+export function onFlickrWait(listener: ((wait: FlickrWait | null) => void) | null): void { waitListener = listener }
+function tellWait(wait: FlickrWait | null): void {
+  try { waitListener?.(wait) } catch { /* the bar must never break a download */ }
+}
 
 function wait(ms: number, signal?: AbortSignal, pause?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -104,9 +116,14 @@ export async function fetchOriginal(link: string, opts: FetchOriginalOptions = {
   let delay = 0
   let why = ''
   let busy = false
+  let waited = false
+  try {
   for (let attempt = 0; attempt < attempts; attempt++) {
     const hold = Math.max(delay, flickrBusyFor())
-    if (hold > 0) await wait(hold, signal, pause)
+    if (hold > 0) {
+      if (!waited) { waited = true; tellWait(busy || why === '' ? 'busy' : 'no-answer') }   // why is '' when the wait is the shared busy hold
+      await wait(hold, signal, pause)
+    }
     const noAnswer = new AbortController()
     const timer = setTimeout(() => noAnswer.abort(new Error('no answer')), replyTimeoutMs)
     let res: Response | null
@@ -134,6 +151,9 @@ export async function fetchOriginal(link: string, opts: FetchOriginalOptions = {
   }
   const message = `Couldn't get the original: ${why}. Try again later.`
   throw busy ? new FlickrBusyError(message) : new Error(message)
+  } finally {
+    if (waited) tellWait(null)
+  }
 }
 
 /** Whether this computer is signed in to flickr.com for originals: 'unknown' when Flickr could not be asked (offline, say). Asks Flickr:

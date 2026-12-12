@@ -88,6 +88,12 @@ export function openDatabase(nsid: string): void {
   if (!cols.includes('size_height')) db.exec('ALTER TABLE photo_download_record ADD COLUMN size_height INTEGER NOT NULL DEFAULT 0')
   if (!cols.includes('size_limited')) db.exec('ALTER TABLE photo_download_record ADD COLUMN size_limited INTEGER NOT NULL DEFAULT 0')
   const discoverCols = (db.prepare("PRAGMA table_info(discover_download_record)").all() as Array<{ name: string }>).map(r => r.name)
+  // 3.28: a canceled download says how many weren't tried, and a download says how many videos it left out and why (#473)
+  const logCols = (db.prepare('PRAGMA table_info(batch_log)').all() as Array<{ name: string }>).map(r => r.name)
+  if (!logCols.includes('not_tried')) db.exec('ALTER TABLE batch_log ADD COLUMN not_tried INTEGER NOT NULL DEFAULT -1')   // -1 = not recorded
+  if (!logCols.includes('videos_left')) db.exec('ALTER TABLE batch_log ADD COLUMN videos_left INTEGER NOT NULL DEFAULT 0')
+  if (!logCols.includes('videos_how')) db.exec("ALTER TABLE batch_log ADD COLUMN videos_how TEXT NOT NULL DEFAULT ''")
+  if (!logCols.includes('videos_not_saved')) db.exec('ALTER TABLE batch_log ADD COLUMN videos_not_saved INTEGER NOT NULL DEFAULT 0')   // of those sent to the save window
   const failureCols = (db.prepare('PRAGMA table_info(batch_log_failures)').all() as Array<{ name: string }>).map(r => r.name)
   if (!failureCols.includes('reason')) db.exec("ALTER TABLE batch_log_failures ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
   if (!failureCols.includes('gone')) db.exec('ALTER TABLE batch_log_failures ADD COLUMN gone INTEGER NOT NULL DEFAULT 0')   // 1 = no longer on Flickr (#425)
@@ -111,9 +117,9 @@ export function writeBatchLog(entry: Omit<BatchLogEntry, 'id'>): number {
   if (!db) return -1
   const insertLog = db.prepare(`
     INSERT INTO batch_log
-      (created_at, source, source_type, total, downloaded, skipped_collision, failed, status)
+      (created_at, source, source_type, total, downloaded, skipped_collision, failed, status, not_tried, videos_left, videos_how, videos_not_saved)
     VALUES
-      (@createdAt, @source, @sourceType, @total, @downloaded, @skippedCollision, @failed, @status)
+      (@createdAt, @source, @sourceType, @total, @downloaded, @skippedCollision, @failed, @status, @notTried, @videosLeft, @videosHow, @videosNotSaved)
   `)
   const insertFailure = db.prepare(
     'INSERT INTO batch_log_failures (batch_log_id, photo_id, title, reason, gone) VALUES (?, ?, ?, ?, ?)'
@@ -128,6 +134,10 @@ export function writeBatchLog(entry: Omit<BatchLogEntry, 'id'>): number {
       skippedCollision: entry.skippedCollision,
       failed: entry.failed,
       status: entry.status,
+      notTried: entry.notTried ?? -1,
+      videosLeft: entry.videosLeft ?? 0,
+      videosHow: entry.videosLeft ? (entry.videosHow ?? '') : '',
+      videosNotSaved: entry.videosLeft && entry.videosHow === 'separately' ? Math.min(entry.videosNotSaved ?? 0, entry.videosLeft) : 0,
     })
     const batchId = result.lastInsertRowid as number
     for (const f of entry.failedPhotos ?? []) {
@@ -158,8 +168,17 @@ export function writePhotoRecord(photoId: string, flickrLastUpdate: number, titl
       size_height = excluded.size_height,
       -- Only a full Original clears the "smaller" mark: downloading the photo again at a smaller size still leaves the archive without its
       -- original, so it stays on the Backup "smaller" list (third review, 6 Dec)
-      size_limited = CASE WHEN excluded.size_label = 'Original' THEN excluded.size_limited ELSE MAX(photo_download_record.size_limited, excluded.size_limited) END
+      -- A video's saved original is full too: saving it after Flickr's copy clears the mark, or the video would show "partly saved" for good (#471)
+      size_limited = CASE WHEN excluded.size_label IN ('Original', 'Video Original') THEN excluded.size_limited ELSE MAX(photo_download_record.size_limited, excluded.size_limited) END
   `).run({ photoId, now: Date.now(), flickrLastUpdate, title, thumbnailUrl, sizeLabel: size?.label ?? '', sizeWidth: size?.width ?? 0, sizeHeight: size?.height ?? 0, sizeLimited: size?.limited ? 1 : 0 })
+  recordsChanged()
+}
+
+// Told when the download records change (a download, a clear or a reset), so the grids redraw their downloaded marks (#474)
+let recordsListener: (() => void) | null = null
+export function onRecordsChanged(listener: (() => void) | null): void { recordsListener = listener }
+function recordsChanged(): void {
+  try { recordsListener?.() } catch { /* telling the screens must never break a write */ }
 }
 
 function rowToRecord(row: Record<string, unknown>): PhotoDownloadRecord {
@@ -191,23 +210,42 @@ function inChunks<T>(ids: string[], run: (chunk: string[], marks: string) => T[]
 
 /** Which of these photos were downloaded before, and where they were saved (#437). A photo saved in two folders counts in both;
  *  one downloaded before 3.26 has no place and counts in noPlace. Folders are listed most photos first. */
+const hasTable = (t: string): boolean => !!db?.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t)
+
 export function alreadyDownloaded(photoIds: string[]): AlreadyDownloaded {
   const unique = [...new Set(photoIds)]
-  const empty: AlreadyDownloaded = { downloaded: 0, ids: [], places: [], noPlace: 0, of: unique.length }
+  const empty: AlreadyDownloaded = { downloaded: 0, ids: [], places: [], noPlace: 0, of: unique.length, videoIds: [], originalIds: [] }
   if (!db || photoIds.length === 0) return empty
   const ids = inChunks(unique, (chunk, marks) => (db!.prepare(`SELECT photo_id FROM photo_download_record WHERE photo_id IN (${marks})`).all(...chunk) as { photo_id: string }[]).map(r => r.photo_id))
   if (ids.length === 0) return empty
+  // Videos among them, and those whose original is saved (#453): Save originals asks about those apart from the photos
+  const videoIds = hasTable('photo_meta') ? inChunks(ids, (chunk, marks) => (db!.prepare(`SELECT photo_id FROM photo_meta WHERE media = 'video' AND photo_id IN (${marks})`).all(...chunk) as { photo_id: string }[]).map(r => r.photo_id)) : []
+  const originalIds = [...savedOriginals(ids)]
   const rows = inChunks(ids, (chunk, marks) => db!.prepare(`SELECT photo_id, folder FROM download_place WHERE photo_id IN (${marks})`).all(...chunk) as { photo_id: string; folder: string }[])
-  const byFolder = new Map<string, Set<string>>()
-  const placed = new Set<string>()
-  for (const r of rows) {
-    placed.add(r.photo_id)
-    let set = byFolder.get(r.folder)
-    if (!set) { set = new Set(); byFolder.set(r.folder, set) }
-    set.add(r.photo_id)
+  // Where they went: all of them, and the photos alone (with the videos dealt with apart, the line names the photos' folders only, 3.28 dev check)
+  const where = (keep: (id: string) => boolean): { places: { folder: string; count: number }[]; noPlace: number } => {
+    const byFolder = new Map<string, Set<string>>()
+    const placed = new Set<string>()
+    for (const r of rows) {
+      if (!keep(r.photo_id)) continue
+      placed.add(r.photo_id)
+      let set = byFolder.get(r.folder)
+      if (!set) { set = new Set(); byFolder.set(r.folder, set) }
+      set.add(r.photo_id)
+    }
+    const places = [...byFolder].map(([folder, set]) => ({ folder, count: set.size })).sort((a, b) => b.count - a.count || a.folder.localeCompare(b.folder))
+    return { places, noPlace: ids.filter(keep).length - placed.size }
   }
-  const places = [...byFolder].map(([folder, set]) => ({ folder, count: set.size })).sort((a, b) => b.count - a.count || a.folder.localeCompare(b.folder))
-  return { downloaded: ids.length, ids, places, noPlace: ids.length - placed.size, of: unique.length }
+  const all = where(() => true)
+  const isVideo = new Set(videoIds)
+  const photos = where(id => !isVideo.has(id))
+  return { downloaded: ids.length, ids, places: all.places, noPlace: all.noPlace, of: unique.length, videoIds, originalIds, photoPlaces: photos.places, photoNoPlace: photos.noPlace }
+}
+
+/** Which of these videos have their original saved (#453): their download record says "Video Original". */
+export function savedOriginals(photoIds: string[]): Set<string> {
+  if (!db || photoIds.length === 0) return new Set()
+  return new Set(inChunks([...new Set(photoIds)], (chunk, marks) => (db!.prepare(`SELECT photo_id FROM photo_download_record WHERE size_label = 'Video Original' AND photo_id IN (${marks})`).all(...chunk) as { photo_id: string }[]).map(r => r.photo_id)))
 }
 
 export function getPhotoRecordsBatch(photoIds: string[]): Map<string, PhotoDownloadRecord> {
@@ -252,6 +290,7 @@ export function searchPhotoRecords(query: PhotoRecordQuery, limit?: number): Pho
 export function deletePhotoRecord(photoId: string): void {
   db?.prepare('DELETE FROM photo_download_record WHERE photo_id = ?').run(photoId)
   db?.prepare('DELETE FROM download_place WHERE photo_id = ?').run(photoId)   // a cleared record forgets where it was saved too (code review, 8 Dec)
+  recordsChanged()
 }
 
 export function deletePhotoRecords(photoIds: string[]): void {
@@ -261,6 +300,7 @@ export function deletePhotoRecords(photoIds: string[]): void {
     db.prepare(`DELETE FROM photo_download_record WHERE photo_id IN (${chunk.map(() => '?').join(',')})`).run(...chunk)
     db.prepare(`DELETE FROM download_place WHERE photo_id IN (${chunk.map(() => '?').join(',')})`).run(...chunk)
   }
+  recordsChanged()
 }
 
 export function clearPhotoRecords(beforeMs?: number, afterMs?: number): void {
@@ -273,6 +313,7 @@ export function clearPhotoRecords(beforeMs?: number, afterMs?: number): void {
     db.prepare('DELETE FROM photo_download_record').run()
   }
   db.prepare('DELETE FROM download_place WHERE photo_id NOT IN (SELECT photo_id FROM photo_download_record)').run()
+  recordsChanged()
 }
 
 export function getBatchLog(limit = 200): BatchLogEntry[] {
@@ -304,6 +345,10 @@ export function getBatchLog(limit = 200): BatchLogEntry[] {
     status: row['status'] as BatchLogEntry['status'],
     failedPhotos: failuresByBatch.get(row['id'] as number),
     gonePhotos: goneByBatch.get(row['id'] as number),
+    notTried: typeof row['not_tried'] === 'number' && row['not_tried'] >= 0 ? row['not_tried'] : undefined,
+    videosLeft: (row['videos_left'] as number) || undefined,
+    videosHow: row['videos_how'] === 'skipped' || row['videos_how'] === 'separately' ? row['videos_how'] : undefined,
+    videosNotSaved: (row['videos_not_saved'] as number) || undefined,
   }))
 }
 

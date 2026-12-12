@@ -1,4 +1,4 @@
-import type { AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult } from '../shared/types'
+import type { SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart } from '../shared/types'
 
 
 // Tells TypeScript about the window.flickrAPI object injected by the preload script
@@ -144,10 +144,10 @@ declare global {
       resetSettings: () => Promise<AppSettings>
       resolveVideoUrl: (sourceUrl: string) => Promise<string>
       pickFolder: () => Promise<string | null>
-      startBatch: (albumId: string, albumTitle: string, photoCount?: number, videoCount?: number, force?: boolean, mediaType?: 'photo' | 'video', privacyFilter?: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded', zipMode?: boolean) => Promise<{ alreadyQueued: boolean }>
-      startSelectedBatch: (photos: { id: string; title: string }[], displayTitle: string, track?: boolean, zipMode?: boolean, folderName?: string) => Promise<void>
-      retrySelectedBatch: (photos: { id: string; title: string }[], displayTitle: string, targetFolder: string) => Promise<void>
-      startPhotostreamBatch: (albumTitle: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded', privacyFilter?: string, sort?: string, zipMode?: boolean) => Promise<void>
+      startBatch: (albumId: string, albumTitle: string, photoCount?: number, videoCount?: number, force?: boolean, mediaType?: 'photo' | 'video', privacyFilter?: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded', zipMode?: boolean, videos?: VideosApart) => Promise<{ alreadyQueued: boolean }>
+      startSelectedBatch: (photos: { id: string; title: string; seq?: number }[], displayTitle: string, track?: boolean, zipMode?: boolean, folderName?: string, videos?: VideosApart) => Promise<void>
+      retrySelectedBatch: (photos: { id: string; title: string; seq?: number }[], displayTitle: string, targetFolder: string) => Promise<void>
+      startPhotostreamBatch: (albumTitle: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded', privacyFilter?: string, sort?: string, zipMode?: boolean, mediaType?: 'photo' | 'video', videos?: VideosApart) => Promise<void>
       cancelBatch: () => void
       skipBatch: () => void
       pauseBatch: () => void
@@ -172,8 +172,22 @@ declare global {
       videoAlbums: () => Promise<VideoAlbumRow[]>
       readVideoDetails: (all?: boolean) => Promise<{ started: boolean }>
       onVideoProgress: (cb: (p: VideoReadProgress) => void) => () => void
+      saveVideoOriginals: (req: SaveOriginalsRequest) => Promise<{ count: number; error?: string }>
+      onVideosSaved: (cb: () => void) => () => void
+      onOpenVideoOriginals: (cb: () => void) => () => void
+      saveWindow: {
+        state: () => Promise<SaveWindowState | null>
+        onUpdate: (cb: (s: SaveWindowState) => void) => () => void
+        placePage: (r: { x: number; y: number; width: number; height: number }) => void
+        skip: () => void
+        stop: () => void
+        showInFinder: () => void
+        openList: () => void
+        close: () => void
+      }
       estimateDownload: (scope: DownloadScope, videoOriginals?: boolean) => Promise<DownloadEstimate>
       deletePhotoRecord: (photoId: string) => Promise<void>
+      onRecordsChanged: (callback: () => void) => () => void
       deletePhotoRecords: (photoIds: string[]) => Promise<void>
       clearPhotoRecords: (beforeMs?: number, afterMs?: number) => Promise<void>
       discoverFindUser: (query: string) => Promise<DiscoverUser>

@@ -44,7 +44,11 @@ export interface PendingDownload {
 export interface DownloadChoices {
   skipDownloaded: boolean   // leave out photos downloaded before (#437)
   downloadedIds: string[]   // which photos those are, for a download of listed photos
+  videos: VideoChoice       // what happens to the videos in it (#453)
+  skipSavedOriginals: boolean   // with Save originals: leave out videos whose original is saved
 }
+/** Save originals = the save window walks the videos while the photos download; Regular download = Flickr's re-made copy, no clicks */
+export type VideoChoice = 'originals' | 'regular' | 'skip'
 
 interface DownloadConfirmModalProps {
   pending: PendingDownload
@@ -62,6 +66,8 @@ export default function DownloadConfirmModal({ pending, settingsKey, isPro, onCa
   const [skipDownloaded, setSkipDownloaded] = useState(true)
   const [estimate, setEstimate] = useState<DownloadEstimate | null>(null)
   const [estimating, setEstimating] = useState(false)
+  const [videoChoice, setVideoChoice] = useState<VideoChoice>('originals')
+  const [skipSaved, setSkipSaved] = useState(true)
 
   useEffect(() => {
     window.flickrAPI.getSettings().then(setSettings).catch(() => {})
@@ -72,25 +78,45 @@ export default function DownloadConfirmModal({ pending, settingsKey, isPro, onCa
     if (!pending.scope) return
     let live = true
     window.flickrAPI.alreadyDownloaded(pending.scope).then(f => { if (live) setFound(f) }).catch(() => {})
-    // How big it is and whether it fits (#116). A few photos are asked of Flickr, so it takes a moment; the download can start meanwhile.
-    setEstimating(true)
-    window.flickrAPI.estimateDownload(pending.scope).then(e => { if (live) setEstimate(e) }).catch(() => {}).finally(() => { if (live) setEstimating(false) })
     return () => { live = false }
   }, [pending])
+  // How big it is and whether it fits (#116). A few photos are asked of Flickr, so it takes a moment; the download can start meanwhile.
+  // Video originals are bigger than Flickr's copies, so the estimate follows the Videos choice (#453).
+  const hasVideos = pending.videoCount > 0
+  const originals = hasVideos && videoChoice === 'originals' && exportFormat === 'files'
+  useEffect(() => {
+    if (!pending.scope) return
+    let live = true
+    setEstimating(true)
+    window.flickrAPI.estimateDownload(pending.scope, originals).then(e => { if (live) setEstimate(e) }).catch(() => {}).finally(() => { if (live) setEstimating(false) })
+    return () => { live = false }
+  }, [pending, originals])
 
-  const someDownloaded = found !== null && found.downloaded > 0
+  // With Save originals or Skip, the videos are dealt with apart from the photos: "downloaded before" then counts photos only, and the
+  // Videos row asks about originals already saved (#453)
+  const videosApart = hasVideos && (originals || videoChoice === 'skip')
+  const videoSet = new Set(found?.videoIds ?? [])
+  const downloadedIds = found ? (videosApart ? found.ids.filter(id => !videoSet.has(id)) : found.ids) : []
+  const someDownloaded = found !== null && downloadedIds.length > 0
+  const shownFound = found && videosApart ? { ...found, downloaded: downloadedIds.length, places: found.photoPlaces ?? found.places, noPlace: found.photoNoPlace ?? found.noPlace } : found
+  const savedOriginals = originals ? (found?.originalIds?.length ?? 0) : 0
   // With Skip those, the size and time cover only what will download, and a download of nothing says so (3.26 UAT)
   // Scaled by the count the check looked at (an album's or the library's), not the photos on screen. Only an exact list of photos can have
   // nothing new: an album or the photostream is read from Flickr when it runs, so it may hold photos the library list doesn't yet (code review, 8 Dec).
   const lookedAt = found?.of ?? pending.photoCount + pending.videoCount
-  const skipping = someDownloaded && skipDownloaded ? Math.min(found.downloaded, lookedAt) : 0
+  const skipping = someDownloaded && skipDownloaded ? Math.min(downloadedIds.length, lookedAt) : 0
   const share = lookedAt > 0 ? (lookedAt - skipping) / lookedAt : 1
-  const allSkipped = lookedAt > 0 && skipping >= lookedAt
+  // With the videos dealt with apart, "nothing new" needs every photo downloaded before and no video left to save (#453)
+  const photosLooked = videosApart ? Math.max(0, lookedAt - pending.videoCount) : lookedAt
+  const videosToSave = originals ? Math.max(0, pending.videoCount - (skipSaved ? savedOriginals : 0)) : 0
+  const allSkipped = videosApart ? skipping >= photosLooked && videosToSave === 0 : lookedAt > 0 && skipping >= lookedAt
   const nothingNew = allSkipped && !!pending.scope && 'photoIds' in pending.scope
   const willBytes = estimate?.bytes != null ? estimate.bytes * share : null
   const warning = estimate && !nothingNew ? spaceWarning(fitOf(willBytes, estimate.free), willBytes, estimate.free) : ''
   const handleConfirm = (): void => {
-    pending.onConfirm(track, exportFormat, { skipDownloaded: someDownloaded && skipDownloaded, downloadedIds: someDownloaded ? found.ids : [] })
+    const videos: VideoChoice = !hasVideos ? 'regular' : originals ? 'originals' : videoChoice === 'skip' ? 'skip' : 'regular'
+    // Originals already saved are left out unless "Save here too" was chosen (when none are known to be saved, leaving them out changes nothing)
+    pending.onConfirm(track, exportFormat, { skipDownloaded: someDownloaded && skipDownloaded, downloadedIds: someDownloaded ? downloadedIds : [], videos, skipSavedOriginals: savedOriginals > 0 ? skipSaved : true })
     onCancel()
   }
 
@@ -123,9 +149,9 @@ export default function DownloadConfirmModal({ pending, settingsKey, isPro, onCa
           {someDownloaded && (
             <div style={s.downloadedBox} role="group" aria-label="Downloaded before">
               <p style={s.downloadedLine}>
-                <b>{found.downloaded === (found.of ?? totalCount) ? `All ${found.downloaded.toLocaleString()}` : found.downloaded.toLocaleString()}</b>
-                {found.downloaded === 1 && found.downloaded !== (found.of ?? totalCount) ? ' of these was downloaded before' : ' of these were downloaded before'}
-                {placesLine(found, folder) ? `: ${placesLine(found, folder)}.` : '.'}
+                <b>{downloadedIds.length === (found.of ?? totalCount) ? `All ${downloadedIds.length.toLocaleString()}` : downloadedIds.length.toLocaleString()}</b>
+                {videosApart ? (downloadedIds.length === 1 ? ' of these photos was downloaded before' : ' of these photos were downloaded before') : downloadedIds.length === 1 && downloadedIds.length !== (found.of ?? totalCount) ? ' of these was downloaded before' : ' of these were downloaded before'}
+                {placesLine(shownFound!, folder) ? `: ${placesLine(shownFound!, folder)}.` : '.'}
               </p>
               <div style={segGroup} role="radiogroup" aria-label="Photos downloaded before">
                 <button style={{ ...segBtn, ...(skipDownloaded ? selectedOn : {}) }} role="radio" aria-checked={skipDownloaded} onClick={() => setSkipDownloaded(true)}>Skip those</button>
@@ -200,6 +226,29 @@ export default function DownloadConfirmModal({ pending, settingsKey, isPro, onCa
           </div>
         </div>
 
+        {hasVideos && (
+          <div style={s.videoBox} role="group" aria-label="Videos">
+            <div style={s.formatRowInner}>
+              <span style={s.formatLabel}>{`Videos (${pending.videoCount.toLocaleString()})`}</span>
+              <div style={segGroup} role="radiogroup" aria-label="Videos">
+                <button style={{ ...segBtn, ...(originals ? selectedOn : {}) }} role="radio" aria-checked={originals} disabled={exportFormat === 'zip'} title={exportFormat === 'zip' ? 'To save originals, choose Individual files instead of ZIP archive' : undefined} onClick={() => setVideoChoice('originals')}>Save originals</button>
+                <button style={{ ...segBtn, ...(!originals && videoChoice !== 'skip' ? selectedOn : {}) }} role="radio" aria-checked={!originals && videoChoice !== 'skip'} onClick={() => setVideoChoice('regular')}>Regular download</button>
+                <button style={{ ...segBtn, ...(videoChoice === 'skip' ? selectedOn : {}) }} role="radio" aria-checked={videoChoice === 'skip'} onClick={() => setVideoChoice('skip')}>Skip</button>
+              </div>
+            </div>
+            <p style={s.videoNote}>{videoNote(originals, videoChoice, exportFormat)}</p>
+            {savedOriginals > 0 && (
+              <div style={s.savedBox}>
+                <span style={{ flex: 1 }}>{savedOriginals === 1 ? '1 of these videos already has its original saved.' : `${savedOriginals.toLocaleString()} of these videos already have their originals saved.`}</span>
+                <div style={segGroup} role="radiogroup" aria-label="Originals already saved">
+                  <button style={{ ...segBtn, ...(skipSaved ? selectedOn : {}) }} role="radio" aria-checked={skipSaved} onClick={() => setSkipSaved(true)}>Skip those</button>
+                  <button style={{ ...segBtn, ...(!skipSaved ? selectedOn : {}) }} role="radio" aria-checked={!skipSaved} onClick={() => setSkipSaved(false)}>Save another copy</button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div style={s.trackRow}>
           <label style={s.trackLabel}>
             <input
@@ -222,6 +271,15 @@ export default function DownloadConfirmModal({ pending, settingsKey, isPro, onCa
         </div>
 </Dialog>
   )
+}
+
+/** The line under the Videos choice (#453) */
+function videoNote(originals: boolean, choice: VideoChoice, format: 'files' | 'zip'): string {
+  if (originals) return 'Full quality. Photos download as usual, and a window opens each video\u2019s Flickr page, one at a time: click Download there, once per video, and FlickrFetch saves the original in the same folder as the photos.'
+  if (choice === 'skip') return 'Only the photos are downloaded.'
+  return format === 'zip' && choice === 'originals'
+    ? 'To save originals, choose Individual files instead of ZIP archive. A ZIP gets Flickr\u2019s regular copy of each video, often lower quality than the original.'
+    : 'Flickr\u2019s regular copy of each video, with no clicks. It\u2019s often lower quality than the original.'
 }
 
 const s: Record<string, React.CSSProperties> = {
@@ -300,6 +358,11 @@ const s: Record<string, React.CSSProperties> = {
   trackRow: {
     padding: '12px 16px 0',
   },
+  // The Videos row (#453): a pale blue panel, so the choice that changes how the download works stands out
+  videoBox: { margin: '12px 16px 0', padding: '8px 12px', borderRadius: 8, background: 'var(--ff-info-bg)', border: '1px solid var(--ff-info-line)', display: 'flex', flexDirection: 'column', gap: 8 },
+  formatRowInner: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
+  videoNote: { margin: 0, fontSize: 12, lineHeight: 1.5, color: 'var(--ff-text-secondary)' },
+  savedBox: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '6px 8px', borderRadius: 6, background: 'var(--ff-surface)', fontSize: 12, color: 'var(--ff-text)' },
   trackLabel: {
     display: 'flex', alignItems: 'center', fontSize: 13, color: 'var(--ff-text)',
     cursor: 'pointer', fontWeight: '400',

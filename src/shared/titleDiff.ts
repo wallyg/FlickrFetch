@@ -55,3 +55,13 @@ export function titleChanges(from: string, to: string): WordChange[] {
   }
   return out
 }
+
+/** The one word a spelling fix would change, as it is on Flickr, so "This spelling is fine" can name it (#482: "Keep “Quélen”"). Null when
+ *  the fix changes more than one word, adds or drops one, or the word is long: then the link keeps its general wording. */
+export function keptSpelling(onFlickr: string, suggested: string): string | null {
+  const changes = titleChanges(onFlickr, suggested)
+  if (changes.length !== 1) return null
+  const word = changes[0].from.map(p => p.text).join('').trim()
+  const fix = changes[0].to.map(p => p.text).join('').trim()
+  return word && fix && word.length <= 30 && !/\s/.test(word) ? word : null
+}

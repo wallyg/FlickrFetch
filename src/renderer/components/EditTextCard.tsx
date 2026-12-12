@@ -4,7 +4,7 @@ import CloseButton from '../ui/CloseButton'
 import EditingSetup from './EditingSetup'
 import TextUndoLine from './TextUndoLine'
 import SuggestedChange from './SuggestedChange'
-import { titleChanges } from '../../shared/titleDiff'
+import { titleChanges, keptSpelling } from '../../shared/titleDiff'
 import { headingDialog, primaryBtn, quietBtn, putAsideBtn, fieldBox } from '../ui/kit'
 import { backgroundSaves, clearNote, markOf, textNews, useBackgroundSaves, useTextNews } from '../ui/textBus'
 import { troubleLine, type BackgroundSave } from '../ui/saveTracker'
@@ -185,7 +185,8 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
 
   const markFine = async (): Promise<void> => {
     setBusy(true)
-    try { await fine!.mark(target.photoId); if (walking) await advance(); else onClose() }
+    // #482: opened from a list, it always moves on to the next photo, like Save and next (it used to close the card on the first photo)
+    try { await fine!.mark(target.photoId); if (walk) await advance(); else onClose() }
     catch { if (alive.current) setMessage("Couldn't mark it. Try again.") }
     finally { if (alive.current) setBusy(false) }
   }
@@ -240,9 +241,12 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
     const thumb = loaded?.thumbUrl || target.thumbUrl
     const now = loaded ? named(loaded.text.title) : ''
     const filledIn = !!suggestion && title === suggestion.title
-    // "This one is fine" sits with the field you came to look at, and says when it is the answer
+    // "This one is fine" sits with the field you came to look at, and says when it is the answer. For a spelling it names the word it keeps, so
+    // it can't be read as approving the fix filled in above; from a list it goes on to the next photo and says so (#482)
+    const kept = fine?.label === 'This spelling is fine' && suggestion?.kind === 'fix' && loaded ? keptSpelling(loaded.text.title, suggestion.title) : null
+    const fineText = `${kept ? `Keep \u201c${kept}\u201d` : fine?.label ?? ''}${walk ? ', next' : ''}`
     const fineLine = fine && (
-      <span style={styles.hint}>{fine.label === 'This spelling is fine' ? 'Not a typo? ' : 'Nothing to fix? '}<button style={putAsideBtn} disabled={busy} onClick={() => void markFine()}>{fine.label}</button></span>
+      <span style={styles.hint}>{fine.label === 'This spelling is fine' ? 'Not a typo? ' : 'Nothing to fix? '}<button style={putAsideBtn} disabled={busy} title={kept ? `Mark \u201c${kept}\u201d as spelled right, in every title that has it. Nothing is changed on Flickr.` : undefined} onClick={() => void markFine()}>{fineText}</button></span>
     )
     body = (
       <>

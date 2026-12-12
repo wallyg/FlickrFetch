@@ -1,7 +1,7 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { execFile } from 'child_process'
 import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 'fs'
-import { join } from 'path'
+import { dirname, join } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import type { MyAuditsResult } from '../shared/types'
 
@@ -121,19 +121,43 @@ function writePending(folder: string, rows: PendingIgnore[], notRules: string[])
 }
 function writeIgnores(folder: string, rows: PendingIgnore[]): void { writePending(folder, rows, readNotRules(folder)) }
 
-/** Keeps one Not a rule: the suggestion's rule line, on one line */
-export function addNotRule(folder: string, rule: unknown): boolean {
-  const r = oneLine(rule).replace(/\s+/g, ' ')
+const ruleOfLine = (line: string): string => line.split('  #')[0].trim()   // the rule, without the reason after it (#457)
+
+/** Keeps one Not a rule: the suggestion's rule line, on one line, with why (#457, 3.28: "not related", "inside: a > b", "other: …") */
+export function addNotRule(folder: string, rule: unknown, reason?: unknown): boolean {
+  const r = oneLine(rule).replace(/\s+/g, ' ').replace(/#/g, '')
   if (!r || r.length > 2000) return false
-  const have = readNotRules(folder)
-  if (!have.includes(r)) writePending(folder, readIgnores(folder), [...have, r])
+  const why = oneLine(reason).replace(/\s+/g, ' ').replace(/#/g, '').slice(0, 300)
+  const have = readNotRules(folder).filter(x => ruleOfLine(x) !== r)   // said again with a new reason: the new one counts
+  writePending(folder, readIgnores(folder), [...have, why ? `${r}  # ${why}` : r])
   return true
 }
 /** Takes back a Not a rule, if it hasn't been moved into the page's settings yet */
 export function removeNotRule(folder: string, rule: unknown): boolean {
-  const r = oneLine(rule).replace(/\s+/g, ' '), have = readNotRules(folder)
-  if (!have.includes(r)) return false
-  writePending(folder, readIgnores(folder), have.filter(x => x !== r))
+  const r = oneLine(rule).replace(/\s+/g, ' ').replace(/#/g, ''), have = readNotRules(folder)
+  if (!have.some(x => ruleOfLine(x) === r)) return false
+  writePending(folder, readIgnores(folder), have.filter(x => ruleOfLine(x) !== r))
+  return true
+}
+
+/** Not a rule › one tag is inside the other (#457): writes "inside > around" into place-rules.txt, the page's list of place rules. A place that
+ *  already has a line gets the bigger place added to it ("London > England, UK" becomes "London > England, UK, Europe"); nothing is written twice. */
+export function addInsideRule(rulesFile: string, inside: unknown, around: unknown): boolean {
+  const a = oneLine(inside).replace(/\s+/g, ' '), b = oneLine(around).replace(/\s+/g, ' ')
+  if (!a || !b || a.length > 200 || b.length > 200 || /[>#,]/.test(a + b) || a.toLowerCase() === b.toLowerCase()) return false
+  let text: string
+  try { text = readFileSync(rulesFile, 'utf8') } catch { return false }   // only an existing list of rules is changed
+  const lines = text.split('\n')
+  const at = lines.findIndex(l => !l.trim().startsWith('#') && l.includes(' > ') && l.split(' > ')[0].trim().toLowerCase() === a.toLowerCase())
+  if (at >= 0) {
+    const [left, right] = [lines[at].split(' > ')[0], lines[at].slice(lines[at].indexOf(' > ') + 3)]
+    const [rules, note = ''] = right.split('  #')
+    if (rules.split(',').some(x => x.trim().toLowerCase() === b.toLowerCase())) return true
+    lines[at] = `${left} > ${rules.trimEnd()}, ${b}${note ? `  #${note}` : ''}`
+    writeFileSync(rulesFile, lines.join('\n'))
+  } else {
+    writeFileSync(rulesFile, `${text}${text.endsWith('\n') || !text ? '' : '\n'}${a} > ${b}\n`)
+  }
   return true
 }
 /** Keeps one ignored photo. Only a photo number, and a list name and title on one line each, are accepted from the page. */
@@ -197,7 +221,12 @@ export function registerMyAuditsIpc(): void {
   ipcMain.handle('auditsWin:ignore', (e, list: unknown, photo: unknown, title: unknown) => fromWindow(e) && addIgnore(dataFolder(), list, photo, title))
   ipcMain.handle('auditsWin:unignore', (e, list: unknown, photo: unknown) => fromWindow(e) && removeIgnore(dataFolder(), list, photo))
   ipcMain.handle('auditsWin:ignoreMany', (e, list: unknown, rows: unknown) => (fromWindow(e) ? addIgnores(dataFolder(), list, rows) : 0))
-  ipcMain.handle('auditsWin:notRule', (e, rule: unknown) => fromWindow(e) && addNotRule(dataFolder(), rule))
+  ipcMain.handle('auditsWin:notRule', (e, rule: unknown, reason?: unknown) => fromWindow(e) && addNotRule(dataFolder(), rule, reason))
+  ipcMain.handle('auditsWin:insideRule', (e, inside: unknown, around: unknown) => {
+    if (!fromWindow(e)) return false
+    const page = auditsPage()
+    return !!page && addInsideRule(join(dirname(page), 'place-rules.txt'), inside, around)
+  })
   ipcMain.handle('auditsWin:undoNotRule', (e, rule: unknown) => fromWindow(e) && removeNotRule(dataFolder(), rule))
   ipcMain.handle('auditsWin:unignoreMany', (e, list: unknown, photos: unknown) => (fromWindow(e) ? removeIgnores(dataFolder(), list, photos) : 0))
 }

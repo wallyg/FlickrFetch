@@ -3,6 +3,8 @@ import Icon from '../ui/Icon'
 import { segGroup as kitSegGroup, segBtn as kitSegBtn, selectedOn as kitSelectedOn, fieldCompact, selectBox, linkBtn, quietBtn, smallBtn } from '../ui/kit'
 import type { FlickrPhoto, LicenseFilter, PhotoSearchParams } from '../../shared/types'
 import { privacyLevelOf, type PrivacyLevel } from '../../shared/privacy'
+import { DownloadDot } from '../ui/DownloadDot'
+import type { DownloadMark } from '../hooks/useDownloadMarks'
 export type { LicenseFilter, PrivacyLevel }
 
 // ── Shared types ──────────────────────────────────────────────────────────────
@@ -147,7 +149,7 @@ function formatRowDate(raw: string): string {
 
 interface PhotoListRowProps {
   photo: FlickrPhoto
-  isDownloaded: boolean
+  isDownloaded: boolean | DownloadMark | undefined   // true = downloaded (Discover, which doesn't record smaller copies)
   isSelected?: boolean
   selectMode?: boolean
   onClick: (e: React.MouseEvent) => void
@@ -196,12 +198,7 @@ export function PhotoListRow({ photo, isDownloaded, isSelected, selectMode, onCl
         <span style={{ flexShrink: 0 }}><PrivacyIcon level={privacyLevel} /></span>
       )}
       <span style={{ flexShrink: 0, width: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        {isDownloaded && (
-          <svg width="13" height="13" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M7 1v8M4 6.5l3 3 3-3" stroke="var(--ff-success)" strokeWidth="1.62" strokeLinecap="round" strokeLinejoin="round"/>
-            <path d="M2 11.5h10" stroke="var(--ff-success)" strokeWidth="1.62" strokeLinecap="round"/>
-          </svg>
-        )}
+        {isDownloaded && <DownloadDot mark={isDownloaded === 'part' ? 'part' : 'full'} onTile={false} />}
       </span>
     </div>
   )

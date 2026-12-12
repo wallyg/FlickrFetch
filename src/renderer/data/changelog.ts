@@ -7,6 +7,22 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.28',
+    date: 'December 2026',
+    highlights: [
+      'Save video originals — apps get only a re-made copy of each video, but Flickr\'s own Download button still gives you the original. When a download has videos, Confirm download now asks what to do with them: Save originals, Regular download or Skip. With Save originals, the photos download as usual, and a window opens each video\'s Flickr page, one at a time. Click Flickr\'s ↓ download arrow there (FlickrFetch rings it in pink), once per video. FlickrFetch saves the original in the same folder as the photos, named the same way, adds the title, description, tags and date from Flickr, and opens the next video',
+      'More on video originals — if Flickr sends a smaller copy, the save window says so and deletes it, so you can try again. The photos in that download wait until the save window finishes (or you press Stop or close it), then download by themselves. Stop keeps what\'s saved, and next time only the videos still missing are offered. Health Check › Backup › Video originals has a Save button on each album, and marks each saved video "Original saved"',
+      'A new downloaded mark — a small green dot at the bottom right of a thumbnail means the photo or video is downloaded. A hollow ring means the original wasn\'t saved, only a smaller copy. The mark stays while you select photos, and updates as soon as a download finishes or you clear download records',
+      'Refresh on Photostream, Albums and Collections — a Refresh button at the far right loads the list again from Flickr, so photos, albums and collections you just added there show up without restarting FlickrFetch. On Photostream it used to be hidden in the ⋯ menu',
+      'A clearer download bar — when Flickr is busy and FlickrFetch waits to try a photo again, the bar says so. It also counts failed photos as they happen, not only at the end. Each finished download in its list shows the time it ended and the videos it left out, and a canceled download stays on the bar until you close it',
+      'Download history — a canceled download now says so and shows how many weren\'t tried. Each download also notes the videos it skipped, or saved separately in the save window, because of what you chose for videos, and any whose original wasn\'t saved yet. Photos that didn\'t download are called "failed" everywhere. On a photo\'s page, Reset is now called Clear download record',
+      'File numbers that match — with numbers in file names turned on, a photo tried again, or downloaded using the Never downloaded choice, now gets its number from its place in the whole album or photostream, instead of starting over at 001',
+      'Odd characters (a check on the Tags tab of Health Check) — when only a few photos need counting again (they changed on Flickr, often from your own tag fixes), FlickrFetch recounts them by itself the next time it checks Flickr for changes. "Count odd spellings" is now only for big batches',
+      'My audits (shown only if you have set up your own audits page) — Not a rule now asks why: not related, one place inside the other, or another reason. Pick "inside" and FlickrFetch writes that rule into your place rules for you. The reason is saved with the line in audits.txt',
+      'Smaller fixes — the On This Day card at the bottom right no longer covers the buttons of a box like Confirm download. Clearing download records now also updates Health Check › Backup › Video originals right away. In Edit title and description, opened from a Health Check list, "This one is fine, next" now always moves on to the next photo (on the first photo it used to close the box). For a misspelled title it names the word it keeps, as in Keep “Quélen”, next'
+    ]
+  },
+  {
     version: '3.27',
     date: 'December 2026',
     highlights: [

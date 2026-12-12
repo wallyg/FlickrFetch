@@ -11,6 +11,8 @@ import EmptyState from './EmptyState'
 import BackToTop from '../ui/BackToTop'
 import DateInput from '../ui/DateInput'
 import { TagQueryBox } from '../ui/TagBox'
+import { useDownloadMarks } from '../hooks/useDownloadMarks'
+import { DownloadDot, DotRoom } from '../ui/DownloadDot'
 
 type AlbumPhotoViewMode = 'list' | 'grid' | 'justified'
 
@@ -69,7 +71,6 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
   const [privacyFilter, setPrivacyFilter] = useState<PrivacyFilter>('all')
   const [downloadFilter, setDownloadFilter] = useState<DownloadFilter>('all')
   const [licenseFilter, setLicenseFilter] = useState<LicenseFilter>('all')
-  const [downloadRecords, setDownloadRecords] = useState<Record<string, true>>({})
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [rowHeight, setRowHeight] = useState<number>(loadRowHeight)
   const [containerWidth, setContainerWidth] = useState(0)
@@ -218,6 +219,8 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
     })
   }, [photos, sort])
 
+  // Downloaded marks, refreshed whenever the records change (#471, #474)
+  const downloadRecords = useDownloadMarks(photos)
   const filteredPhotos = useMemo(() => {
     // Flickr's own tag form (lower case, no spaces or punctuation), so "New York" matches "newyork"
     const tagList = activeTagQuery ? activeTagQuery.split(',').map(cleanTag).filter(Boolean) : []
@@ -263,16 +266,6 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
   useEffect(() => { onMediaFilterChange?.(mediaFilter) }, [mediaFilter, onMediaFilterChange])
   useEffect(() => { onPrivacyFilterChange?.(privacyFilter) }, [privacyFilter, onPrivacyFilterChange])
 
-  useEffect(() => {
-    if (photos.length === 0) return
-    window.flickrAPI.getPhotoRecordsBatch(photos.map(p => p.id))
-      .then(records => {
-        const map: Record<string, true> = {}
-        Object.keys(records).forEach(id => { map[id] = true })
-        setDownloadRecords(map)
-      })
-      .catch(() => {})
-  }, [photos])
 
   // Auto-load remaining pages when any filter is active (albums are finite — no page cap)
   useEffect(() => {
@@ -549,7 +542,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
             <PhotoListRow
               key={photo.id}
               photo={photo}
-              isDownloaded={!!downloadRecords[photo.id]}
+              isDownloaded={downloadRecords[photo.id]}
               isSelected={selectMode ? (selectedIds?.has(photo.id) ?? false) : undefined}
               selectMode={selectMode}
               onClick={(e) => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo)}
@@ -601,16 +594,10 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
                     <PrivacyIcon level={privacyLevel} />
                   </div>
                 )}
-                {!selectMode && downloadRecords[photo.id] && (
-                  <div style={styles.downloadBadge}>
-                    <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M1.5 5.5l2.5 2.5 4.5-4.5"/>
-                    </svg>
-                  </div>
-                )}
+                {downloadRecords[photo.id] && <DownloadDot mark={downloadRecords[photo.id]} />}
                 {!selectMode && (
                   <div style={{ ...styles.overlay, opacity: hoveredId === photo.id ? 1 : 0, background: hoveredId === photo.id ? 'var(--ff-shadow-strong)' : 'transparent' }}>
-                    <span style={styles.overlayTitle}>{photo.title}</span>
+                    <span style={styles.overlayTitle}>{photo.title}{downloadRecords[photo.id] && <DotRoom />}</span>
                   </div>
                 )}
                 {selectMode && (
@@ -674,16 +661,10 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
                         <PrivacyIcon level={privacyLevel} />
                       </div>
                     )}
-                    {!selectMode && downloadRecords[photo.id] && (
-                      <div style={styles.downloadBadge}>
-                        <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M1.5 5.5l2.5 2.5 4.5-4.5"/>
-                        </svg>
-                      </div>
-                    )}
+                    {downloadRecords[photo.id] && <DownloadDot mark={downloadRecords[photo.id]} />}
                     {!selectMode && (
                       <div style={{ ...styles.overlay, opacity: hoveredId === photo.id ? 1 : 0, background: hoveredId === photo.id ? 'var(--ff-shadow-strong)' : 'transparent' }}>
-                        <span style={styles.overlayTitle}>{photo.title}</span>
+                        <span style={styles.overlayTitle}>{photo.title}{downloadRecords[photo.id] && <DotRoom />}</span>
                       </div>
                     )}
                     {selectMode && (
@@ -725,7 +706,6 @@ const styles: Record<string, React.CSSProperties> = {
   // Album tile uses opacity transition for hover overlay; PhotoGrid conditionally renders its overlay instead
   overlay: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, display: 'flex', alignItems: 'flex-end', padding: '8px', opacity: 0, transition: 'opacity 0.15s' },
   overlayTitle: { color: 'var(--ff-white)', fontSize: '12px', fontWeight: '400', textShadow: '0 1px 3px var(--ff-scrim-strong)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', width: '100%' } as React.CSSProperties,
-  downloadBadge: { position: 'absolute', bottom: '6px', right: '6px', width: '16px', height: '16px', borderRadius: '50%', backgroundColor: 'color-mix(in srgb, var(--ff-success) 90%, transparent)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2, boxShadow: '0 0 0 1.5px var(--ff-glass), 0 1px 4px var(--ff-shadow-soft)' },
   loadMore: { padding: '16px', textAlign: 'center' },
   loadMoreBtn: { background: 'var(--ff-surface)', border: '1px solid var(--ff-line-strong)', borderRadius: '6px', padding: '8px 16px', fontSize: '13px', color: 'var(--ff-text)', cursor: 'pointer' },
 }

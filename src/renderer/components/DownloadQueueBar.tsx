@@ -3,6 +3,7 @@ import { doThisSmallBtn, linkBtn, smallBtn } from '../ui/kit'
 import Icon from '../ui/Icon'
 import type { BatchProgress } from '../../shared/types'
 import { smallerPart } from '../../shared/downloadLimits'
+import { endedSummary } from '../../shared/batchSummary'
 import { batchErrorText } from '../../shared/batchError'
 
 interface DownloadQueueBarProps {
@@ -15,7 +16,6 @@ interface DownloadQueueBarProps {
 }
 
 const TOAST_MS = 2500
-const CANCEL_DISMISS_MS = 10000
 
 // Try the photos that failed again, into the folder the first try used (a ZIP goes back into a ZIP; the name on the bar is only a label)
 function retryFailed(b: BatchProgress): void {
@@ -43,7 +43,6 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
       return next
     })
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const dismissTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Auto-expand and reset folder when a new batch starts
   useEffect(() => {
@@ -80,19 +79,12 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
     if (progress?.status === 'cancelled') setCancelling(false)
   }, [progress?.status])
 
-  // Auto-dismiss after cancelled — always, at 6s
-  useEffect(() => {
-    if (progress?.status === 'cancelled') {
-      if (dismissTimer.current) clearTimeout(dismissTimer.current)
-      dismissTimer.current = setTimeout(onDismiss, CANCEL_DISMISS_MS)
-    }
-    return () => { if (dismissTimer.current) clearTimeout(dismissTimer.current) }
-  }, [progress?.status, onDismiss])
+  // A canceled download stays on the bar like a finished one, and moves into the list when the next starts (#479); it used to vanish after
+  // 10 seconds, leaving an older download on show as if it were the latest
 
   useEffect(() => {
     return () => {
       if (toastTimer.current) clearTimeout(toastTimer.current)
-      if (dismissTimer.current) clearTimeout(dismissTimer.current)
     }
   }, [])
 
@@ -105,7 +97,6 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
   const sizeUnavailable = progress?.skippedSizeUnavailableCount ?? 0
   const failed = progress?.failedCount ?? 0
   const gone = progress?.gonePhotos?.length ?? 0   // no longer on Flickr (#425)
-  const smartFiltered = progress?.smartFilteredCount ?? 0
   const downloaded = total - skipped - sizeUnavailable - failed - gone
   const percent = total > 0 ? Math.round((current / total) * 100) : 0
   const isRunning = status === 'running'
@@ -122,7 +113,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
     : isDone ? 'var(--ff-success)'
     : isCancelled ? 'var(--ff-warning)'
     : isError ? 'var(--ff-error)'
-    : completedBatches.length > 0 ? (((completedBatches[0].skippedCount ?? 0) + (completedBatches[0].skippedSizeUnavailableCount ?? 0) + (completedBatches[0].failedCount ?? 0) + (completedBatches[0].gonePhotos?.length ?? 0)) > 0 ? 'var(--ff-warning)' : 'var(--ff-success)')
+    : completedBatches.length > 0 ? completedBatches[0].status === 'cancelled' ? 'var(--ff-warning)' : (((completedBatches[0].skippedCount ?? 0) + (completedBatches[0].skippedSizeUnavailableCount ?? 0) + (completedBatches[0].failedCount ?? 0) + (completedBatches[0].gonePhotos?.length ?? 0)) > 0 ? 'var(--ff-warning)' : 'var(--ff-success)')
     : 'transparent'
 
   const handleCancel = (): void => {
@@ -133,10 +124,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
   const handlePause = (): void => window.flickrAPI.pauseBatch()
   const handleResume = (): void => window.flickrAPI.resumeBatch()
 
-  const handleDismiss = (): void => {
-    if (dismissTimer.current) clearTimeout(dismissTimer.current)
-    onDismiss()
-  }
+  const handleDismiss = (): void => onDismiss()
 
   return (
     <div style={styles.wrapper}>
@@ -159,22 +147,14 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                 const bSizeUnavailable = b.skippedSizeUnavailableCount ?? 0
                 const bFailed = b.failedCount ?? 0
                 const bGone = b.gonePhotos?.length ?? 0
-                const bSmartFiltered = b.smartFilteredCount ?? 0
                 const bDownloaded = (b.total ?? 0) - bSkipped - bSizeUnavailable - bFailed - bGone
                 const bHasIssues = bSkipped > 0 || bSizeUnavailable > 0 || bFailed > 0 || bGone > 0
-                const bFolder = b.latestFilePath ? b.latestFilePath.substring(0, b.latestFilePath.lastIndexOf('/')) : null
-                const bParts = [`${bDownloaded.toLocaleString()} saved`]
-                if (bSkipped > 0) bParts.push(`${bSkipped.toLocaleString()} already in the folder`)
-                if (bSizeUnavailable > 0) bParts.push(`${bSizeUnavailable.toLocaleString()} not available from Flickr`)
-                if (bFailed > 0) bParts.push(`${bFailed.toLocaleString()} failed`)
-                if (bGone > 0) bParts.push(`${bGone.toLocaleString()} no longer on Flickr`)
+                const bFolder = b.latestFilePath ? b.latestFilePath.substring(0, b.latestFilePath.lastIndexOf('/')) : b.saveFolder ?? null   // a download that isn't a ZIP keeps its folder here (code review, 12 Dec)
                 const bSmaller = smallerPart(b.smallerCount)
-                if (bSmaller) bParts.push(bSmaller)
-                if (bSmartFiltered > 0) bParts.push(`${bSmartFiltered.toLocaleString()} already downloaded`)
-                if (b.completedAt) bParts.push(new Date(b.completedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
+                const bCanceled = b.status === 'cancelled'
                 return (
                   <div key={i} style={styles.batchRow}>
-                    <span style={bHasIssues && bDownloaded === 0 ? styles.dotFailed : bHasIssues ? styles.dotSkipped : styles.dotDone}>{bHasIssues ? <Icon name="warning" /> : <Icon name="check" />}</span>
+                    <span style={bCanceled ? styles.dotCancelled : bHasIssues && bDownloaded === 0 ? styles.dotFailed : bHasIssues ? styles.dotSkipped : styles.dotDone}>{bCanceled ? <Icon name="close" /> : bHasIssues ? <Icon name="warning" /> : <Icon name="check" />}</span>
                     <div style={styles.batchInfo}>
                       <div style={styles.batchTitleRow}>
                         <span style={styles.batchTitle}>{b.albumTitle}</span>
@@ -185,7 +165,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                         )}
                         {bSmaller && onShowSmaller && <button style={styles.finderLink} onClick={onShowSmaller} title="Opens Health Check > Backup > Saved smaller than the original">See the list</button>}
                       </div>
-                      <span style={styles.batchMeta}>{bParts.join(' · ')}</span>
+                      <span style={styles.batchMeta}>{endedSummary(b, true)}</span>
                       {(b.failedPhotos ?? []).length > 0 && (
                         <>
                           <button style={styles.failureToggle} onClick={() => toggleFailures(`stacked-${i}`)}>
@@ -261,17 +241,8 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                   )}
                 </div>
                 <span style={styles.batchMeta}>
-                  {isRunning && `${current.toLocaleString()} of ${total.toLocaleString()}`}
-                  {isDone && (() => {
-                    const parts: string[] = [`${downloaded.toLocaleString()} saved`]
-                    if (skipped > 0) parts.push(`${skipped.toLocaleString()} already in the folder`)
-                    if (sizeUnavailable > 0) parts.push(`${sizeUnavailable.toLocaleString()} not available from Flickr`)
-                    if (failed > 0) parts.push(`${failed.toLocaleString()} failed`)
-                    if (gone > 0) parts.push(`${gone.toLocaleString()} no longer on Flickr`)
-                    if (smartFiltered > 0) parts.push(`${smartFiltered.toLocaleString()} already downloaded`)
-                    return parts.join(' · ')
-                  })()}
-                  {isCancelled && `${current.toLocaleString()} of ${total.toLocaleString()} before cancel`}
+                  {isRunning && `${current.toLocaleString()} of ${total.toLocaleString()} done${failed > 0 ? ` · ${failed.toLocaleString()} failed so far` : ''}`}
+                  {(isDone || isCancelled) && progress && endedSummary(progress, true)}
                   {isError && batchErrorText(progress?.error)}
                 </span>
                 {/* Live filename ticker */}
@@ -322,37 +293,10 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
           <div style={styles.labelCol}>
             <span style={styles.labelPrimary}>
               {cancelling && 'Cancelling…'}
-              {!cancelling && isRunning && `${isPaused ? '⏸ ' : ''}${current.toLocaleString()} of ${total.toLocaleString()}${progress?.queuedCount ? ` · +${progress.queuedCount} queued` : ''}`}
-              {!cancelling && isDone && (() => {
-                const parts: string[] = [`${downloaded.toLocaleString()} saved`]
-                if (skipped > 0) parts.push(`${skipped.toLocaleString()} already in the folder`)
-                if (sizeUnavailable > 0) parts.push(`${sizeUnavailable.toLocaleString()} not available from Flickr`)
-                if (failed > 0) parts.push(`${failed.toLocaleString()} failed`)
-                const sm = smallerPart(progress?.smallerCount)
-                if (sm) parts.push(sm)
-                if (smartFiltered > 0) parts.push(`${smartFiltered.toLocaleString()} already downloaded`)
-                return parts.join(' · ')
-              })()}
-              {!cancelling && isCancelled && `Canceled · ${current.toLocaleString()} of ${total.toLocaleString()}`}
+              {!cancelling && isRunning && `${isPaused ? '⏸ ' : ''}${current.toLocaleString()} of ${total.toLocaleString()} done${failed > 0 ? ` · ${failed.toLocaleString()} failed so far` : ''}${progress?.queuedCount ? ` · +${progress.queuedCount} queued` : ''}`}
+              {!cancelling && (isDone || isCancelled) && progress && endedSummary(progress)}
               {!cancelling && isError && 'Couldn\'t start this download'}
-              {!progress && completedBatches.length > 0 && (() => {
-                const newest = completedBatches[0]
-                const ns = newest.skippedCount ?? 0
-                const nsu = newest.skippedSizeUnavailableCount ?? 0
-                const nf = newest.failedCount ?? 0
-                const ng = newest.gonePhotos?.length ?? 0
-                const nsf = newest.smartFilteredCount ?? 0
-                const nd = (newest.total ?? 0) - ns - nsu - nf - ng
-                const parts = [`${nd.toLocaleString()} saved`]
-                if (ns > 0) parts.push(`${ns.toLocaleString()} already in the folder`)
-                if (nsu > 0) parts.push(`${nsu.toLocaleString()} not available from Flickr`)
-                if (nf > 0) parts.push(`${nf.toLocaleString()} failed`)
-                if (ng > 0) parts.push(`${ng.toLocaleString()} no longer on Flickr`)
-                const nsm = smallerPart(newest.smallerCount)
-                if (nsm) parts.push(nsm)
-                if (nsf > 0) parts.push(`${nsf.toLocaleString()} already downloaded`)
-                return parts.join(' · ')
-              })()}
+              {!progress && completedBatches.length > 0 && endedSummary(completedBatches[0])}
             </span>
             {!cancelling && (() => {
               const name = (isRunning || isDone || isCancelled || isError) ? albumTitle
@@ -361,7 +305,14 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
               return name ? <span style={styles.labelSecondary}>{name}</span> : null
             })()}
             {!cancelling && isRunning && isPaused && progress?.pausedReason === 'busy' && (
-              <span role="status" style={{ ...styles.labelSecondary, color: 'var(--ff-warning-text)' }}>Paused: Flickr keeps saying it&apos;s busy. Resume in a few minutes</span>
+              <span role="status" style={{ ...styles.labelSecondary, color: 'var(--ff-warning-text)' }}>Paused: Flickr keeps saying it&apos;s busy. Wait a few minutes, then click Resume to try the photo it stopped on again</span>
+            )}
+            {/* Waiting on Flickr before trying a photo again (#472): without this the bar sat on "1 of 4" for an hour and looked stuck */}
+            {!cancelling && isRunning && !isPaused && progress?.waiting && (
+              <span role="status" style={{ ...styles.labelSecondary, color: 'var(--ff-warning-text)' }}>{progress.waiting === 'busy' ? 'Flickr is busy. Trying again in a moment\u2026' : 'Flickr isn\u2019t responding. Trying again in a moment\u2026'}</span>
+            )}
+            {!cancelling && isRunning && isPaused && progress?.pausedReason === 'videos' && (
+              <span role="status" style={{ ...styles.labelSecondary, color: 'var(--ff-text-secondary)' }}>On hold while you save video originals. The photos start when the save window finishes, or when you press Stop or close it.</span>
             )}
             {!cancelling && isRunning && isPaused && progress?.pausedReason === 'disk' && (
               <span role="status" style={{ ...styles.labelSecondary, color: 'var(--ff-warning-text)' }}>Paused: less than 5 GB is free on this disk. Free up space, then Resume</span>
@@ -372,7 +323,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
           {isRunning && !isPaused && !cancelling && (
             <button style={styles.pauseBtn} onClick={handlePause}>Pause</button>
           )}
-          {isPaused && (
+          {isPaused && progress?.pausedReason !== 'videos' && (
             <button style={styles.resumeBtn} onClick={handleResume}>Resume</button>
           )}
           {isRunning && !cancelling && (progress?.queuedCount ?? 0) > 0 && (

@@ -761,8 +761,9 @@ export default function PhotoDetail({
               <p style={styles.lastDownloaded}>Last downloaded</p>
               <div style={styles.lastDownloadedRow}>
                 <p style={styles.lastDownloadedDate}>{formatDownloadDateTime(lastDownloadedAt)}</p>
-                <button style={styles.resetRecordBtn} onClick={handleResetRecord} title="Clear download record for this photo">
-                  Reset
+                {/* #481: "Reset" read as undo or download again; this says what it does, like the album menu's Clear download records */}
+                <button style={styles.resetRecordBtn} onClick={handleResetRecord} title="Forget that this photo was downloaded. Your file on your Mac isn\u2019t touched.">
+                  Clear download record
                 </button>
               </div>
             </div>

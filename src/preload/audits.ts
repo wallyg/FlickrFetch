@@ -12,6 +12,8 @@ contextBridge.exposeInMainWorld('flickrFetchAudits', {
   ignoreMany: (list: string, rows: { photo: string; title: string }[]): Promise<number> => ipcRenderer.invoke('auditsWin:ignoreMany', list, rows),
   unignoreMany: (list: string, photos: string[]): Promise<number> => ipcRenderer.invoke('auditsWin:unignoreMany', list, photos),
   // Not a rule on a Rules to consider list (code review 3.27): one line for the suggestion, so it isn't suggested again
-  notRule: (rule: string): Promise<boolean> => ipcRenderer.invoke('auditsWin:notRule', rule),
+  notRule: (rule: string, reason?: string): Promise<boolean> => ipcRenderer.invoke('auditsWin:notRule', rule, reason),
+  // Not a rule › one tag inside the other (#457, 3.28): FlickrFetch writes that rule into place-rules.txt
+  insideRule: (inside: string, around: string): Promise<boolean> => ipcRenderer.invoke('auditsWin:insideRule', inside, around),
   undoNotRule: (rule: string): Promise<boolean> => ipcRenderer.invoke('auditsWin:undoNotRule', rule),
 })

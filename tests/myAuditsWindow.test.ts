@@ -40,7 +40,7 @@ test('the window keeps to its page: links open in the browser, and only it can u
   assert.match(s, /open: \(path: string\) => Promise<string> = showInWindow/, 'the My audits button opens the window')
   assert.match(src('electron.vite.config.ts'), /audits: 'src\/preload\/audits\.ts'/)
   const pre = src('src/preload/audits.ts')
-  assert.deepEqual([...pre.matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map(m => m[1]), ['auditsWin:refresh', 'auditsWin:lastRefreshed', 'auditsWin:ignored', 'auditsWin:ignore', 'auditsWin:unignore', 'auditsWin:ignoreMany', 'auditsWin:unignoreMany', 'auditsWin:notRule', 'auditsWin:undoNotRule'], 'nothing more than the page needs')
+  assert.deepEqual([...pre.matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map(m => m[1]), ['auditsWin:refresh', 'auditsWin:lastRefreshed', 'auditsWin:ignored', 'auditsWin:ignore', 'auditsWin:unignore', 'auditsWin:ignoreMany', 'auditsWin:unignoreMany', 'auditsWin:notRule', 'auditsWin:insideRule', 'auditsWin:undoNotRule'], 'nothing more than the page needs (insideRule: #457)')
 })
 
 test('Ignore all keeps many photos of one list in one go, and Bring back all undoes it (9 Dec)', () => {

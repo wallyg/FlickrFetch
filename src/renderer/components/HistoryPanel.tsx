@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react'
+import { videoParts } from '../../shared/batchSummary'
 import { useEscapeToClose } from '../ui/Dialog'
 import Icon from '../ui/Icon'
 import { useFindShortcut } from '../hooks/useFindShortcut'
@@ -77,9 +78,9 @@ function StatusCircle({ status }: { status: BatchLogEntry['status'] }): React.JS
   )
 }
 
-function CountPill({ label, color }: { label: React.ReactNode; color: string }): React.JSX.Element {
+function CountPill({ label, color, tip }: { label: React.ReactNode; color: string; tip?: string }): React.JSX.Element {
   return (
-    <span style={{ ...styles.pill, color, border: `1px solid ${color}`, background: `color-mix(in srgb, ${color} 10%, transparent)` }}>
+    <span title={tip} style={{ ...styles.pill, color, border: `1px solid ${color}`, background: `color-mix(in srgb, ${color} 10%, transparent)` }}>
       {label}
     </span>
   )
@@ -174,7 +175,8 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
             ? entry.total - entry.downloaded - entry.skippedCollision - entry.failed - (entry.gonePhotos?.length ?? 0)   // (no longer on Flickr is not "already downloaded", #425)
             : 0
           const isPartial = entry.downloaded > 0 && entry.failed > 0
-          const hasNoPills = entry.downloaded === 0 && entry.failed === 0 && entry.skippedCollision === 0 && smartFiltered === 0 && !(entry.gonePhotos?.length)
+          const canceled = entry.status === 'cancelled'
+          const hasNoPills = !canceled && entry.downloaded === 0 && entry.failed === 0 && entry.skippedCollision === 0 && smartFiltered === 0 && !(entry.gonePhotos?.length) && !entry.videosLeft
           return (
             <div key={entry.id} style={styles.row}>
               <div style={styles.rowTop}>
@@ -187,7 +189,7 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
                   <CountPill label={<><Icon name="check" /> {entry.downloaded} downloaded</>} color={C.downloaded} />
                 )}
                 {entry.failed > 0 && (
-                  <CountPill label={<><Icon name="close" /> {entry.failed} {entry.failed === 1 ? 'error' : 'errors'}</>} color={C.error} />
+                  <CountPill label={<><Icon name="close" /> {entry.failed} failed</>} color={C.error} />
                 )}
                 {entry.skippedCollision > 0 && (
                   <CountPill label={`— ${entry.skippedCollision} already in the folder`} color={C.skipped} />
@@ -195,8 +197,24 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
                 {smartFiltered > 0 && (
                   <CountPill label={`— ${smartFiltered} already downloaded`} color={C.skipped} />
                 )}
+                {/* A canceled download always says so, and how many weren't tried, so it can't look finished (#473) */}
+                {canceled && (
+                  <CountPill label={entry.notTried ? `— Canceled · ${entry.notTried} not tried` : '— Canceled'} color={C.skipped} />
+                )}
+                {/* Videos the Videos choice left out of this download (#473), worded as on the bar: ones stopped in the save window before their
+                    original was saved say "not saved yet", not "saved separately" */}
+                {videoParts(entry).map(part => (
+                  <CountPill
+                    key={part}
+                    label={`— ${part}`}
+                    tip={part.endsWith('skipped') ? 'You chose Skip for videos in Confirm download, so this download took the photos only.'
+                      : part.endsWith('not saved yet') ? (part.startsWith('1 ') ? 'This video\u2019s original hadn\u2019t been saved when this download ended. To save it,' : 'These videos\u2019 originals hadn\u2019t been saved when this download ended. To save them,') + ' go to Health Check \u203a Backup \u203a Video originals.'
+                      : 'You chose Save originals for videos in Confirm download: they were saved one at a time from Flickr in the save window, not in this download.'}
+                    color={C.skipped}
+                  />
+                ))}
                 {hasNoPills && (
-                  <CountPill label={entry.status === 'cancelled' ? '— canceled' : '— no downloads'} color={C.skipped} />
+                  <CountPill label="— nothing downloaded" color={C.skipped} />
                 )}
               </div>
               {entry.gonePhotos && entry.gonePhotos.length > 0 && (
@@ -683,7 +701,7 @@ function PhotosTab() {
 
         {clearMode === 'confirm-preset' && (
           <div style={styles.clearChoiceRow}>
-            <span style={styles.clearWarning}>Clear download records from the {clearPresetLabel}?<span style={styles.clearNote}>Your files are not deleted. Smart Download will treat these photos as never downloaded.</span></span>
+            <span style={styles.clearWarning}>Clear download records from the {clearPresetLabel}?<span style={styles.clearNote}>Your files are not deleted. Smart Download will treat these photos as never downloaded. Videos will show as not saved in Video originals.</span></span>
             <button style={styles.confirmBtn} onClick={handleConfirmPresetClear}>Clear records</button>
             <button style={styles.cancelConfirm} onClick={() => setClearMode('idle')}>Cancel</button>
           </div>
@@ -691,7 +709,7 @@ function PhotosTab() {
 
         {clearMode === 'confirm-before' && (
           <div style={{ ...styles.clearChoiceRow, flexWrap: 'wrap' as const, gap: 6 }}>
-            <span style={styles.clearWarning}>Clear download records before this date:<span style={styles.clearNote}>Your files are not deleted. Smart Download will treat these photos as never downloaded.</span></span>
+            <span style={styles.clearWarning}>Clear download records before this date:<span style={styles.clearNote}>Your files are not deleted. Smart Download will treat these photos as never downloaded. Videos will show as not saved in Video originals.</span></span>
             <DateInput style={styles.dateInput} value={clearDate} onChange={e => setClearDate(e.target.value)} />
             <button style={styles.confirmBtn} onClick={handleConfirmClearBefore} disabled={!clearDate}>Clear records</button>
             <button style={styles.cancelConfirm} onClick={() => setClearMode('idle')}>Cancel</button>
@@ -700,7 +718,7 @@ function PhotosTab() {
 
         {clearMode === 'confirm-after' && (
           <div style={{ ...styles.clearChoiceRow, flexWrap: 'wrap' as const, gap: 6 }}>
-            <span style={styles.clearWarning}>Clear download records after this date:<span style={styles.clearNote}>Your files are not deleted. Smart Download will treat these photos as never downloaded.</span></span>
+            <span style={styles.clearWarning}>Clear download records after this date:<span style={styles.clearNote}>Your files are not deleted. Smart Download will treat these photos as never downloaded. Videos will show as not saved in Video originals.</span></span>
             <DateInput style={styles.dateInput} value={clearDate} onChange={e => setClearDate(e.target.value)} />
             <button style={styles.confirmBtn} onClick={handleConfirmClearAfter} disabled={!clearDate}>Clear records</button>
             <button style={styles.cancelConfirm} onClick={() => setClearMode('idle')}>Cancel</button>
@@ -709,7 +727,7 @@ function PhotosTab() {
 
         {clearMode === 'confirm-all' && (
           <div style={styles.clearChoiceRow}>
-            <span style={styles.clearWarning}>Clear all photo download records?<span style={styles.clearNote}>Your files are not deleted. Smart Download will treat these photos as never downloaded.</span></span>
+            <span style={styles.clearWarning}>Clear all photo download records?<span style={styles.clearNote}>Your files are not deleted. Smart Download will treat these photos as never downloaded. Videos will show as not saved in Video originals.</span></span>
             <button style={styles.confirmBtn} onClick={handleConfirmClearAll}>Clear all records</button>
             <button style={styles.cancelConfirm} onClick={() => setClearMode('idle')}>Cancel</button>
           </div>

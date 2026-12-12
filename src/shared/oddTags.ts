@@ -61,3 +61,6 @@ export function oddCountLabel(o: AuditOdd): string {
 
 /** How long reading this many photos takes, at about one a second. */
 export const readTime = (count: number): string => count < 90 ? 'about a minute' : `about ${n(Math.round(count / 60))} minutes`
+
+/** #456: this many photos or fewer to read are counted by themselves after an update; more wait for Count odd spellings */
+export const AUTO_ODD_MAX = 50

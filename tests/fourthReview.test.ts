@@ -106,7 +106,10 @@ test('2: the bar keeps showing a pause when the queue changes', () => {
 test('3: file numbers follow the photo\'s place in the list, so a photo tried again after a pause keeps its number', () => {
   const i = src('src/main/index.ts')
   assert.doesNotMatch(i, /[sS]eqNum\+\+/)
-  assert.equal((i.match(/buildFilename\(fileNaming, photo\.id, photo\.title, photoInfo, i \+ 1, downloadSize\)/g) ?? []).length, 5)
+  // 3.28 (#432): an album photo takes its number in the whole album, a listed or photostream photo the number it came with; Discover keeps the list's
+  assert.equal((i.match(/buildFilename\(fileNaming, photo\.id, photo\.title, photoInfo, i \+ 1, downloadSize\)/g) ?? []).length, 2)
+  assert.equal((i.match(/buildFilename\(fileNaming, photo\.id, photo\.title, photoInfo, photo\.seq \?\? i \+ 1, downloadSize\)/g) ?? []).length, 2)
+  assert.equal((i.match(/buildFilename\(fileNaming, photo\.id, photo\.title, photoInfo, photo\.seq, downloadSize\)/g) ?? []).length, 1)
 })
 
 test('UAT: the big photo in the viewer has the same right-click menu as a tile, for your own photos only', () => {

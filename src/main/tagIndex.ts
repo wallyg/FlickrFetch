@@ -487,6 +487,10 @@ export async function stopTagScan(): Promise<void> {
   for (let i = 0; i < 100 && scanning; i++) await new Promise(r => setTimeout(r, 100))
 }
 
+// Told when an update or rebuild finishes without a failure or a stop: Odd characters recounts a few changed photos then (#456)
+const afterScan: (() => void)[] = []
+export function onScanFinished(cb: () => void): void { afterScan.push(cb) }
+
 export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserWindow | null, silent = false, skipAlbums = false): { started: boolean } {
   if (scanning) {
     // The user pressed Update or Rebuild while the quiet one was running: let them see it from here on
@@ -508,6 +512,7 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
   cancelRequested = false
   const run = mode === 'full' ? runFullScan : (d: Database.Database, t: FlickrTokenData, s: Sender) => runRefresh(d, t, s, skipAlbums)
   run(db, tokenData, send)
+    .then(() => { if (!cancelRequested) setTimeout(() => afterScan.forEach(cb => { try { cb() } catch (err) { console.error('After an update:', err) } }), 0) })
     .catch(err => {
       const message = err instanceof Error ? err.message : String(err)
       send({ mode, phase: 'error', page: 0, pages: 0, photos: 0, total: 0, error: message })

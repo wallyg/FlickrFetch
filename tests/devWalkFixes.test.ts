@@ -19,6 +19,6 @@ test('a count keeps HDR in capitals ("7 no HDR in download")', () => {
   assert.doesNotMatch(v, /PILL_NAMES\[pill\]\.toLowerCase\(\)/)
 })
 
-test('Download history says "1 error", not "1 errors"', () => {
-  assert.match(src('src/renderer/components/HistoryPanel.tsx'), /\{entry\.failed === 1 \? 'error' : 'errors'\}/)
+test('Download history says "1 failed", the same word as its details (was "1 error"/"2 errors", #473)', () => {
+  assert.match(src('src/renderer/components/HistoryPanel.tsx'), /\{entry\.failed\} failed<\/>/)
 })

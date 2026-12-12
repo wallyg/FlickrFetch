@@ -33,7 +33,8 @@ test('3. skipping everything says so instead of closing silently', () => {
 test('4. the bar says why files were skipped: they were already in the folder', () => {
   const b = src('src/renderer/components/DownloadQueueBar.tsx')
   assert.doesNotMatch(b, /\} skipped`/)
-  assert.equal((b.match(/\} already in the folder`/g) ?? []).length, 4)
+  assert.match(src('src/shared/batchSummary.ts'), /\} already in the folder`/)   // 3.28 (#479): one summary for the whole bar
+  assert.doesNotMatch(src('src/shared/batchSummary.ts'), /skippedCount!\)\} skipped`/, 'files already there are not just "skipped" (videos left out can be)')
   assert.match(src('src/renderer/components/DownloadConfirmModal.tsx'), /title="Saves them again where this download saves\. Files already there follow your “If file already exists” setting/)
 })
 

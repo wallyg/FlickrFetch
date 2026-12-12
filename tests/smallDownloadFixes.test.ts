@@ -77,8 +77,10 @@ test('#425: every download counts a deleted photo apart, not as failed, and neve
   assert.equal(logs.length, 15)
   assert.deepEqual(logs.filter(l => !l.includes('failedPhotos, gonePhotos }')), [], 'every Download history entry keeps them')
   assert.deepEqual(i.split('\n').filter(l => l.includes("status: 'done'") && l.includes('failedPhotos') && !l.includes('gonePhotos')), [], 'and so does the bar when a download ends')
+  // 3.28 (#479): the bar's summary of an ended download is written once, in batchSummary, and the bar uses it everywhere
+  assert.equal((src('src/shared/batchSummary.ts').match(/no longer on Flickr`\)/g) ?? []).length, 1, 'the bar says so wherever it counts')
   const bar = src('src/renderer/components/DownloadQueueBar.tsx')
-  assert.equal((bar.match(/no longer on Flickr`\)/g) ?? []).length, 3, 'the bar says so wherever it counts')
+  assert.equal((bar.match(/endedSummary\(/g) ?? []).length, 4)
   assert.doesNotMatch(bar, /retryFailed\([^)]*gone/i, 'Try again is for failed photos only')
   assert.match(src('src/renderer/components/HistoryPanel.tsx'), /no longer on Flickr — show details/)
 })

@@ -123,7 +123,8 @@ export default function OnThisDayCard({ refreshKey, onOpen }: { refreshKey: numb
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  card: { position: 'fixed', right: 16, bottom: 16, zIndex: 'var(--ff-z-toast)' as unknown as number, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, width: 'max-content', maxWidth: 'min(560px, calc(100vw - 32px))', background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderLeft: '4px solid var(--ff-blue)', borderRadius: 6, padding: '8px 8px 8px 12px', boxShadow: '0 2px 12px color-mix(in srgb, var(--ff-navy) 22%, transparent)' },   // floats over the content, so it sits between no bars and shifts nothing
+  card: { position: 'fixed', right: 16, bottom: 16, zIndex: 'var(--ff-z-sticky)' as unknown as number,   // #477: it stays on screen, so it sits below menus and dialogs, not on the toast layer
+    display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 12, width: 'max-content', maxWidth: 'min(560px, calc(100vw - 32px))', background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderLeft: '4px solid var(--ff-blue)', borderRadius: 6, padding: '8px 8px 8px 12px', boxShadow: '0 2px 12px color-mix(in srgb, var(--ff-navy) 22%, transparent)' },   // floats over the content, so it sits between no bars and shifts nothing
   calendar: { width: 34, flexShrink: 0, borderRadius: 6, overflow: 'hidden', background: 'var(--ff-surface)', boxShadow: '0 1px 4px color-mix(in srgb, var(--ff-navy) 18%, transparent)', textAlign: 'center' },
   calMonth: { background: 'var(--ff-pink)', color: 'var(--ff-white)', fontSize: 11, fontWeight: 700, letterSpacing: '0.14em', padding: '2px 0 0px' },
   calDay: { fontSize: 14, fontWeight: 700, color: 'var(--ff-navy)', lineHeight: '20px' },

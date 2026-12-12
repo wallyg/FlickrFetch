@@ -4,6 +4,7 @@ import type { FlickrAlbum } from '../../shared/types'
 import { GridIcon, ListIcon, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize } from './PhotoGridShared'
 import BackToTop from '../ui/BackToTop'
 import { useFindShortcut } from '../hooks/useFindShortcut'
+import { smallBtn } from '../ui/kit'
 
 type AlbumSearchOperator = 'contains' | 'starts' | 'ends' | 'exact'
 
@@ -36,6 +37,10 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
   const [searchQuery, setSearchQuery] = useState('')
   const [searchOperator, setSearchOperator] = useState<AlbumSearchOperator>('contains')
   const [tooltip, setTooltip] = useState<{ title: string; x: number; y: number } | null>(null)
+  // Refresh (#470): the list loads once when the app opens, so albums made on Flickr since need a way in without restarting
+  const [reloadKey, setReloadKey] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshNote, setRefreshNote] = useState<string | null>(null)
 
   const setAndSaveViewMode = (mode: AlbumViewMode): void => {
     setViewMode(mode)
@@ -46,10 +51,13 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
     let cancelled = false
 
     const loadAll = async (): Promise<void> => {
+      if (reloadKey > 0) { setRefreshing(true); setRefreshNote(null) }   // the list stays on screen until the new one arrives
       try {
         const first = await window.flickrAPI.getAlbums(1)
         if (cancelled) return
         setAlbums(first.albums)
+        setRefreshing(false)
+        setError(null)
         setPageInfo({ page: first.page, pages: first.pages, total: first.total })
         setLoading(false)
 
@@ -66,7 +74,8 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : 'Couldn\'t load albums.')
+          if (reloadKey > 0) { setRefreshNote('Couldn\u2019t refresh the album list. Check your connection and try again.'); setRefreshing(false); setLoadingAll(false) }
+          else setError(err instanceof Error ? err.message : 'Couldn\'t load albums.')
           setLoading(false)
         }
       }
@@ -74,7 +83,7 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
 
     loadAll()
     return () => { cancelled = true }
-  }, [])
+  }, [reloadKey])
 
   const filteredAlbums = useMemo(() => {
     if (!searchQuery.trim()) return albums
@@ -144,6 +153,7 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
           )}
         </div>
         <div style={styles.rightGroup}>
+          {refreshNote && <span role="alert" style={{ ...styles.countLabel, color: 'var(--ff-error-ink)' }}>{refreshNote}</span>}
           <span style={styles.countLabel}>
             {searchQuery
               ? `${filteredAlbums.length.toLocaleString()} of ${pageInfo?.total.toLocaleString() ?? albums.length} album${(pageInfo?.total ?? albums.length) !== 1 ? 's' : ''}${loadingAll ? ' · loading more…' : ''}`
@@ -171,6 +181,15 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
               </button>
             ))}
           </div>
+          {/* Refresh sits at the far right, in the same spot as on Photostream and Collections (#480) */}
+          <button
+            style={{ ...smallBtn, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            disabled={refreshing || loadingAll}
+            title="Load the album list again from Flickr, to show albums added or changed there since FlickrFetch opened"
+            onClick={() => setReloadKey(k => k + 1)}
+          >
+            <Icon name="refresh" /> {refreshing ? 'Refreshing…' : 'Refresh'}
+          </button>
         </div>
       </div>
       {filteredAlbums.length === 0 && searchQuery && (

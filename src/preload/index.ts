@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
-import type { AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult } from '../shared/types'
+import type { SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart } from '../shared/types'
 import type { PixelSize } from '../shared/duplicateSizes'
 
 // Expose a safe, limited API surface to the renderer process.
@@ -230,16 +230,16 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   shareImage: (dataUrl: string, defaultName: string, x: number, y: number, text?: string): Promise<boolean> => ipcRenderer.invoke('share:shareImage', dataUrl, defaultName, x, y, text),
 
   // Batch downloads
-  startBatch: (albumId: string, albumTitle: string, photoCount?: number, videoCount?: number, force?: boolean, mediaType?: 'photo' | 'video', privacyFilter?: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded', zipMode?: boolean): Promise<{ alreadyQueued: boolean }> =>
-    ipcRenderer.invoke('batch:startAlbum', albumId, albumTitle, photoCount, videoCount, force, mediaType, privacyFilter, track, smartMode, zipMode),
+  startBatch: (albumId: string, albumTitle: string, photoCount?: number, videoCount?: number, force?: boolean, mediaType?: 'photo' | 'video', privacyFilter?: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded', zipMode?: boolean, videos?: VideosApart): Promise<{ alreadyQueued: boolean }> =>
+    ipcRenderer.invoke('batch:startAlbum', albumId, albumTitle, photoCount, videoCount, force, mediaType, privacyFilter, track, smartMode, zipMode, videos),
   confirm: (message: string, detail?: string, confirmLabel?: string): Promise<boolean> =>
     ipcRenderer.invoke('shell:confirm', message, detail, confirmLabel),
-  startSelectedBatch: (photos: { id: string; title: string }[], displayTitle: string, track?: boolean, zipMode?: boolean, folderName?: string): Promise<void> =>
-    ipcRenderer.invoke('batch:startSelected', photos, displayTitle, track, zipMode, folderName),
-  retrySelectedBatch: (photos: { id: string; title: string }[], displayTitle: string, targetFolder: string): Promise<void> =>
+  startSelectedBatch: (photos: { id: string; title: string; seq?: number }[], displayTitle: string, track?: boolean, zipMode?: boolean, folderName?: string, videos?: VideosApart): Promise<void> =>
+    ipcRenderer.invoke('batch:startSelected', photos, displayTitle, track, zipMode, folderName, videos),
+  retrySelectedBatch: (photos: { id: string; title: string; seq?: number }[], displayTitle: string, targetFolder: string): Promise<void> =>
     ipcRenderer.invoke('batch:retrySelected', photos, displayTitle, targetFolder),
-  startPhotostreamBatch: (albumTitle: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded', privacyFilter?: string, sort?: string, zipMode?: boolean): Promise<void> =>
-    ipcRenderer.invoke('batch:startPhotostream', albumTitle, track, smartMode, privacyFilter, sort, zipMode),
+  startPhotostreamBatch: (albumTitle: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded', privacyFilter?: string, sort?: string, zipMode?: boolean, mediaType?: 'photo' | 'video', videos?: VideosApart): Promise<void> =>
+    ipcRenderer.invoke('batch:startPhotostream', albumTitle, track, smartMode, privacyFilter, sort, zipMode, mediaType, videos),
 
   // Download history DB
   getBatchLog: (): Promise<BatchLogEntry[]> => ipcRenderer.invoke('db:getBatchLog'),
@@ -254,7 +254,27 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   readVideoDetails: (all?: boolean): Promise<{ started: boolean }> => ipcRenderer.invoke('videos:read', all),
   onVideoProgress: (cb: (p: VideoReadProgress) => void): (() => void) => { const h = (_e: IpcRendererEvent, p: VideoReadProgress): void => cb(p); ipcRenderer.on('videos:progress', h); return () => { ipcRenderer.removeListener('videos:progress', h) } },
   estimateDownload: (scope: DownloadScope, videoOriginals?: boolean): Promise<DownloadEstimate> => ipcRenderer.invoke('downloads:estimate', scope, videoOriginals),
+  // The save window for video originals (#453): start it, and the window's own controls
+  saveVideoOriginals: (req: SaveOriginalsRequest): Promise<{ count: number; error?: string }> => ipcRenderer.invoke('videos:saveOriginals', req),
+  onVideosSaved: (cb: () => void): (() => void) => { const h = (): void => cb(); ipcRenderer.on('videos:saved', h); return () => { ipcRenderer.removeListener('videos:saved', h) } },
+  onOpenVideoOriginals: (cb: () => void): (() => void) => { const h = (): void => cb(); ipcRenderer.on('app:openVideoOriginals', h); return () => { ipcRenderer.removeListener('app:openVideoOriginals', h) } },
+  saveWindow: {
+    state: (): Promise<SaveWindowState | null> => ipcRenderer.invoke('saveWin:state'),
+    onUpdate: (cb: (s: SaveWindowState) => void): (() => void) => { const h = (_e: IpcRendererEvent, s: SaveWindowState): void => cb(s); ipcRenderer.on('saveWin:update', h); return () => { ipcRenderer.removeListener('saveWin:update', h) } },
+    placePage: (r: { x: number; y: number; width: number; height: number }): void => ipcRenderer.send('saveWin:bounds', r),
+    skip: (): void => ipcRenderer.send('saveWin:skip'),
+    stop: (): void => ipcRenderer.send('saveWin:stop'),
+    showInFinder: (): void => ipcRenderer.send('saveWin:showInFinder'),
+    openList: (): void => ipcRenderer.send('saveWin:openList'),
+    close: (): void => ipcRenderer.send('saveWin:close'),
+  },
   deletePhotoRecord: (photoId: string): Promise<void> => ipcRenderer.invoke('db:deletePhotoRecord', photoId),
+  // The download records changed (a download, a clear or a reset): grids look again at which photos are downloaded (#474)
+  onRecordsChanged: (cb: () => void): (() => void) => {
+    const handler = (): void => cb()
+    ipcRenderer.on('records:changed', handler)
+    return () => ipcRenderer.removeListener('records:changed', handler)
+  },
   deletePhotoRecords: (photoIds: string[]): Promise<void> => ipcRenderer.invoke('db:deletePhotoRecords', photoIds),
   clearPhotoRecords: (beforeMs?: number, afterMs?: number): Promise<void> => ipcRenderer.invoke('db:clearPhotoRecords', beforeMs, afterMs),
   cancelBatch: (): void => ipcRenderer.send('batch:cancel'),

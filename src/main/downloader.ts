@@ -56,7 +56,7 @@ export function describeSize(sizes: PhotoSize[], downloadSize: DownloadSize = 'o
 }
 
 // Named "<file>.<ext>.json" so a photo and video sharing a base name get separate sidecars.
-function writeSidecar(filePath: string, info: PhotoInfo, settings: MetadataSettings): void {
+export function writeSidecar(filePath: string, info: PhotoInfo, settings: MetadataSettings): void {
   if (!settings.writeSidecarJson) return
   try {
     const record = shouldSkipGps(info, settings)

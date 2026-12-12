@@ -12,6 +12,8 @@ import EmptyState from './EmptyState'
 import BackToTop from '../ui/BackToTop'
 import DateInput from '../ui/DateInput'
 import { TagQueryBox } from '../ui/TagBox'
+import { useDownloadMarks } from '../hooks/useDownloadMarks'
+import { DownloadDot, DotRoom } from '../ui/DownloadDot'
 import PhotoPeek from './PhotoPeek'
 
 type SortOrder = 'date-posted-desc' | 'date-posted-asc' | 'date-taken-desc' | 'date-taken-asc' | 'interestingness-desc'
@@ -59,7 +61,6 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
   const [privacyFilter, setPrivacyFilter] = useState<PrivacyFilter>('all')
   const [downloadFilter, setDownloadFilter] = useState<DownloadFilter>('all')
   const [licenseFilter, setLicenseFilter] = useState<LicenseFilter>('all')
-  const [downloadRecords, setDownloadRecords] = useState<Record<string, true>>({})
 
   const [rowHeight, setRowHeight] = useState<number>(loadRowHeight)
   const [containerWidth, setContainerWidth] = useState(0)
@@ -260,6 +261,8 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     }
   }
 
+  // Downloaded marks, refreshed whenever the records change (#471, #474)
+  const downloadRecords = useDownloadMarks(photos)
   const filteredPhotos = useMemo(() => {
     let result = photos
       .filter(p => mediaFilter === 'all' || p.media === mediaFilter)
@@ -308,16 +311,6 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     }
   }, [mediaFilter, privacyFilter, licenseFilter, photos.length, page, pages, loadingMore, loading, sort, scanAllMode, autoLoadError])
 
-  useEffect(() => {
-    if (photos.length === 0) return
-    window.flickrAPI.getPhotoRecordsBatch(photos.map(p => p.id))
-      .then(records => {
-        const map: Record<string, true> = {}
-        Object.keys(records).forEach(id => { map[id] = true })
-        setDownloadRecords(map)
-      })
-      .catch(() => {})
-  }, [photos])
 
   useLayoutEffect(() => {
     if (loading) return
@@ -707,7 +700,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
             <PhotoListRow
               key={photo.id}
               photo={photo}
-              isDownloaded={!!downloadRecords[photo.id]}
+              isDownloaded={downloadRecords[photo.id]}
               isSelected={selectMode ? (selectedIds?.has(photo.id) ?? false) : undefined}
               selectMode={selectMode}
               onClick={(e) => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo)}
@@ -759,16 +752,10 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                     <PrivacyIcon level={privacyLevel} />
                   </div>
                 )}
-                {!selectMode && downloadRecords[photo.id] && (
-                  <div style={styles.downloadBadge}>
-                    <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M1.5 5.5l2.5 2.5 4.5-4.5"/>
-                    </svg>
-                  </div>
-                )}
+                {downloadRecords[photo.id] && <DownloadDot mark={downloadRecords[photo.id]} />}
                 {!selectMode && (
                   <div style={{ ...styles.overlay, opacity: hoveredId === photo.id ? 1 : 0 }}>
-                    <span style={styles.overlayTitle}>{photo.title}</span>
+                    <span style={styles.overlayTitle}>{photo.title}{downloadRecords[photo.id] && <DotRoom />}</span>
                   </div>
                 )}
                 {selectMode && (
@@ -831,16 +818,10 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                         <PrivacyIcon level={privacyLevel} />
                       </div>
                     )}
-                    {!selectMode && downloadRecords[photo.id] && (
-                      <div style={styles.downloadBadge}>
-                        <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M1.5 5.5l2.5 2.5 4.5-4.5"/>
-                        </svg>
-                      </div>
-                    )}
+                    {downloadRecords[photo.id] && <DownloadDot mark={downloadRecords[photo.id]} />}
                     {!selectMode && (
                       <div style={{ ...styles.overlay, opacity: hoveredId === photo.id ? 1 : 0 }}>
-                        <span style={styles.overlayTitle}>{photo.title}</span>
+                        <span style={styles.overlayTitle}>{photo.title}{downloadRecords[photo.id] && <DotRoom />}</span>
                       </div>
                     )}
                     {selectMode && (
@@ -888,7 +869,6 @@ const styles: Record<string, React.CSSProperties> = {
   thumbPlaceholder: { width: '100%', height: '100%', backgroundColor: 'var(--ff-line-strong)' },
   overlay: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'var(--ff-scrim-strong)', padding: '6px 8px', display: 'flex', alignItems: 'flex-start', gap: '6px', opacity: 0, transition: 'opacity 0.15s ease' },
   overlayTitle: { flex: 1, color: 'var(--ff-white)', fontSize: '12px', lineHeight: '1.3', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } as React.CSSProperties,
-  downloadBadge: { position: 'absolute', bottom: '6px', right: '6px', width: '16px', height: '16px', borderRadius: '50%', backgroundColor: 'color-mix(in srgb, var(--ff-success) 90%, transparent)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 2, boxShadow: '0 0 0 1.5px var(--ff-glass), 0 1px 4px var(--ff-shadow-soft)' },
   errorText: { color: 'var(--ff-error-ink)', fontSize: '14px', margin: 0 },
   retryButton: { ...primaryBtn },
   loadMoreRow: { display: 'flex', justifyContent: 'center', padding: '24px 16px' },

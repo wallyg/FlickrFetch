@@ -109,12 +109,16 @@ export interface BatchProgress {
   zipMode?: boolean          // the batch was saved as a ZIP archive
   smartFilteredCount?: number // photos excluded by smart filter (Never Downloaded / Download Updated)
   paused?: boolean
-  pausedReason?: 'busy' | 'disk'   // paused by itself: Flickr kept saying it was busy (third review, 6 Dec), or the disk is nearly full (3.26)
-  completedAt?: number  // ms epoch, set when stacked into completedBatches
+  waiting?: 'busy' | 'no-answer'   // waiting on Flickr before trying a photo again (#472): Flickr said it's busy, or didn't answer
+  pausedReason?: 'busy' | 'disk' | 'videos'   // paused by itself: Flickr kept saying it was busy (third review, 6 Dec), the disk is nearly full (3.26), or the save window is open (3.28)
+  completedAt?: number  // ms epoch: when the download finished or was canceled (#479)
+  videosLeft?: number         // on a finished or canceled download: videos the Videos choice left out (#479, as in the history)
+  videosHow?: VideosApart['how']
+  videosNotSaved?: number     // of those sent to the save window, how many still have no saved original (#473)
 }
 
 /** A photo a download couldn't save, and why (the reason is recorded from 3.26 on) */
-export interface FailedPhoto { id: string; title: string; reason?: string }
+export interface FailedPhoto { id: string; title: string; reason?: string; seq?: number }   // seq: its number in the album or photostream, for Try again (#432)
 
 export interface BatchLogEntry {
   id: number
@@ -128,7 +132,15 @@ export interface BatchLogEntry {
   status: 'complete' | 'partial' | 'cancelled' | 'error'
   failedPhotos?: FailedPhoto[]
   gonePhotos?: FailedPhoto[]   // no longer on Flickr: deleted, or no longer visible to you; not failed and not tried again (#425)
+  notTried?: number            // canceled: how many weren't tried yet (#473); undefined = recorded before 3.28
+  videosLeft?: number          // videos this download left out because of the Videos choice (#473)
+  videosHow?: VideosApart['how']
+  videosNotSaved?: number      // of the videos sent to the save window, how many had no saved original when this download ended (#473)
 }
+
+/** Videos a download leaves out because of the Videos choice (#473): skipped, or sent to the save window to save their originals. count and ids are
+ *  given for a list of photos; for an album or the photostream the download finds them itself. */
+export interface VideosApart { how: 'skipped' | 'separately'; count?: number; ids?: string[] }
 
 export interface PhotoDownloadRecord {
   photoId: string
@@ -147,6 +159,10 @@ export interface AlreadyDownloaded {
   places: { folder: string; count: number }[] // where they were saved, most photos first; a photo saved twice counts in both
   noPlace: number                             // downloaded before 3.26, so the folder is not known
   of?: number                                 // how many photos it looked at (an album's or the library's, from the library list)
+  videoIds?: string[]                         // which of `ids` are videos (#453)
+  originalIds?: string[]                      // which of `ids` are videos whose original is saved (#453)
+  photoPlaces?: { folder: string; count: number }[]   // places, for the photos alone (#453)
+  photoNoPlace?: number
 }
 /** How big a download will be and whether it fits on the disk (#116). bytes is null when it couldn't be worked out. */
 export interface DownloadEstimate {
@@ -874,3 +890,29 @@ export type SignInCheck =
   | { state: 'taken-back'; keyHint: string }
   | { state: 'key-mismatch'; keyHint: string }   // the sign-in was made with a different key than the one in use; Flickr was not asked
   | { state: 'unknown'; message: string; keyHint: string }
+
+// The save window (#453, 3.28): walks videos' Flickr pages; you click Download on each and FlickrFetch files the original.
+export type SaveSourceKind = 'album' | 'photostream' | 'list'
+/** What to save: an album's videos, the photostream's, or a list of videos (a selection, or what's shown). `seq` = the video's number in
+ *  the download it belongs to, so a sequence number in its file name matches the photos'. skipSaved = leave out videos whose original is saved. */
+export type SaveOriginalsRequest =
+  | { kind: 'album'; albumId: string; albumTitle: string; skipSaved: boolean; privacy?: string }   // privacy: the album's privacy filter, if on
+  | { kind: 'photostream'; skipSaved: boolean; sort?: string }
+  | { kind: 'list'; title: string; folderName: string; videos: { id: string; title: string; seq?: number }[]; skipSaved: boolean }
+export type SaveWindowPhase = 'loading' | 'signin' | 'ready' | 'saving' | 'finished' | 'stopped'
+export interface SaveWindowNote { kind: 'saved' | 'smaller' | 'repeat' | 'other' | 'failed'; title: string; detail: string }
+export interface SaveWindowState {
+  phase: SaveWindowPhase
+  source: string              // the album's title, "your photostream", or the selection's title
+  sourceKind: SaveSourceKind
+  index: number               // the video open now, from 0
+  total: number
+  currentTitle: string
+  saved: number               // originals saved in this window
+  skipped: number             // skipped, not counting those that came down smaller
+  smaller: number             // came down smaller than the original and then skipped or left
+  receivedBytes?: number      // while saving
+  totalBytes?: number
+  note: SaveWindowNote | null // what just happened
+  folders: string[]           // where originals were saved, for the summary
+}

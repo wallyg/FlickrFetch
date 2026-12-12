@@ -32,7 +32,7 @@ interface Props {
   onOpenRange: (from: string, to: string, opts?: { privacy?: PrivacyFilter; media?: 'photo' | 'video' }) => void   // the dashboard: the Photostream on a date range, with a way back here
   onOpenAlbum: (id: string, title: string, items: number) => void   // the dashboard: one album
   onGoTab: (v: 'albums' | 'tags') => void                           // the dashboard: the Albums or Tags tab of My Flickr
-  backupRequest?: { list: 'smaller'; nonce: number } | null   // a finished download asking for one Backup list
+  backupRequest?: { list: 'smaller' | 'videos'; nonce: number } | null   // a finished download asking for one Backup list
 }
 
 type View = 'overview' | 'tags' | 'photos' | 'albums' | 'backup'

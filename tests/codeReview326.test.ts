@@ -24,7 +24,7 @@ test('2. "downloaded before" says how many it looked at; only an exact list can 
   assert.equal(found.of, 3)
   const m = src('src/renderer/components/DownloadConfirmModal.tsx')
   assert.match(m, /const lookedAt = found\?\.of \?\? pending\.photoCount \+ pending\.videoCount/)
-  assert.match(m, /const allSkipped = lookedAt > 0 && skipping >= lookedAt/)
+  assert.match(m, /const allSkipped = videosApart \? skipping >= photosLooked && videosToSave === 0 : lookedAt > 0 && skipping >= lookedAt/)
   assert.match(m, /const nothingNew = allSkipped && !!pending\.scope && 'photoIds' in pending\.scope/)
   assert.match(m, /allSkipped \? 'Nothing new, as far as your library list knows'/)
 })
@@ -78,7 +78,7 @@ test('7. Download history uses the bar\'s words for files already there', () => 
 
 test('focused review: "All N downloaded before" counts the whole download; the hover names the real setting; the note never fails a count', () => {
   const m = src('src/renderer/components/DownloadConfirmModal.tsx')
-  assert.match(m, /found\.downloaded === \(found\.of \?\? totalCount\) \? `All/)
+  assert.match(m, /downloadedIds\.length === \(found\.of \?\? totalCount\) \? `All/)
   assert.match(m, /follow your “If file already exists” setting in Settings/)
   assert.match(src('src/main/tagAudit.ts'), /try \{ gone = nothingLeftNote\(/)
 })

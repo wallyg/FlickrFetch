@@ -13,7 +13,7 @@ import { editStart, counted, typedPhotos, nextAfter } from '../ui/tagFinding'
 import { logicOf, ruleById } from '../../shared/cleanupRules'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import type { AlbumFitPhoto, AuditCategory, AuditClue, AuditFinding, AuditOdd, AuditSort, AuditStatus, AuditSummary, OddCountStatus, TagMode } from '../../shared/types'
-import { oddCountLabel, readTime, REASON_GROUPS } from '../../shared/oddTags'
+import { oddCountLabel, readTime, REASON_GROUPS, AUTO_ODD_MAX } from '../../shared/oddTags'
 import { quietBtn, primaryBtn, selectedOn, filterInput, fieldBox, selectBox, linkBtn, chip as kitChip, faded } from '../ui/kit'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
 import TagMenu from './TagMenu'
@@ -269,12 +269,17 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
     <div style={styles.countBar}>
       <span style={{ flex: '1 1 320px', minWidth: 0 }}>
         {oddCount.running ? `Counting odd spellings: ${oddCount.done.toLocaleString()} of ${oddCount.total.toLocaleString()} photos. You can keep working.`
-          : oddCount.toRead > 0 ? `${oddCount.rows.toLocaleString()} row${oddCount.rows === 1 ? ' is' : 's are'} not counted yet, so ${oddCount.rows === 1 ? 'its number also includes' : 'their numbers also include'} photos spelled normally. Counting reads ${oddCount.toRead.toLocaleString()} photo${oddCount.toRead === 1 ? '' : 's'} from Flickr (${readTime(oddCount.toRead)}) and changes nothing.` : ''}
+          : oddCount.toRead > 0 && oddCount.toRead <= AUTO_ODD_MAX
+            // A few photos (#456): recounted by itself the next time FlickrFetch checks Flickr for changes; Count now does it at once
+            ? `${oddCount.rows.toLocaleString()} row${oddCount.rows === 1 ? '' : 's'} may show ${oddCount.rows === 1 ? 'a count' : 'counts'} that ${oddCount.rows === 1 ? 'is' : 'are'} too high, because ${oddCount.rows === 1 ? 'it still includes' : 'they still include'} photos where the tag is spelled normally. FlickrFetch recounts ${oddCount.rows === 1 ? 'it' : 'them'} the next time it checks Flickr for changes (Update). Or press Count now: it reads ${oddCount.toRead.toLocaleString()} photo${oddCount.toRead === 1 ? '' : 's'} from Flickr (${readTime(oddCount.toRead)}) and changes nothing.`
+            : oddCount.toRead > 0 ? `${oddCount.rows.toLocaleString()} row${oddCount.rows === 1 ? ' is' : 's are'} not counted yet, so ${oddCount.rows === 1 ? 'its number also includes' : 'their numbers also include'} photos spelled normally. That\u2019s too many photos to count by itself: counting reads ${oddCount.toRead.toLocaleString()} photo${oddCount.toRead === 1 ? '' : 's'} from Flickr (${readTime(oddCount.toRead)}) and changes nothing.` : ''}
         {!oddCount.running && (oddNote || oddCount.message) ? <span style={{ display: 'block' }} role="status">{oddNote || oddCount.message}</span> : null}
       </span>
       {oddCount.running
         ? <button style={styles.secondaryBtn} onClick={() => void window.flickrAPI.stopOddCount()}>Stop</button>
-        : oddCount.toRead > 0 && <button style={styles.primaryBtn} onClick={startCount}>Count odd spellings</button>}
+        : oddCount.toRead > 0 && (oddCount.toRead <= AUTO_ODD_MAX
+          ? <button style={styles.secondaryBtn} onClick={startCount}>Count now</button>
+          : <button style={styles.primaryBtn} onClick={startCount}>Count odd spellings</button>)}
     </div>
   ) : null
 

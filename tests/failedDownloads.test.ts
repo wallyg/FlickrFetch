@@ -24,7 +24,7 @@ const src = (p: string): string => readFileSync(join(process.cwd(), p), 'utf8')
 test('every download records why each photo failed', () => {
   const i = src('src/main/index.ts')
   assert.equal((i.match(/failedPhotos\.push\(why\.photo\)/g) ?? []).length, 5)
-  assert.match(i, /return \{ gone: false, photo: \{ id: photo\.id, title: photo\.title, reason: failureReason\(err\) \} \}/)
+  assert.match(i, /return \{ gone: false, photo: \{ id: photo\.id, title: photo\.title, reason: failureReason\(err\), \.\.\.\(photo\.seq \? \{ seq: photo\.seq \} : \{\}\) \} \}/)
   assert.doesNotMatch(i, /failedPhotos\.push\(\{ id: photo\.id, title: photo\.title \}\)/)
 })
 

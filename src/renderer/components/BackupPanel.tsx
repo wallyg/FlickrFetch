@@ -19,7 +19,7 @@ interface Props {
   refreshKey: number
   toolbarLeft?: HTMLElement | null     // where the Summary | Lists switch goes
   onDownload: (photos: { id: string; title: string }[], title: string, note: string) => void   // opens the usual download confirmation
-  openRequest?: { list: BackupList; nonce: number } | null   // someone asking for one list (a finished download that came down smaller)
+  openRequest?: { list: BackupList | 'videos'; nonce: number } | null   // 'videos': the save window's Go to Video originals (#453)   // someone asking for one list (a finished download that came down smaller)
 }
 
 const PAGE = 100
@@ -84,6 +84,8 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
   useEffect(() => { void window.flickrAPI.videoSummary().then(setVideoSummary).catch(() => {}) }, [refreshKey, section])
   // The rail and card follow a read of the videos' details as it finishes (found on the 8 Dec dev walk: they stayed at 0)
   useEffect(() => window.flickrAPI.onVideoProgress(p => { if (p.phase === 'done') void window.flickrAPI.videoSummary().then(setVideoSummary).catch(() => {}) }), [])
+  // An original saved in the save window: the rail and the Summary card count it (#453, dev check)
+  useEffect(() => window.flickrAPI.onVideosSaved(() => { void window.flickrAPI.videoSummary().then(setVideoSummary).catch(() => {}) }), [])
   const videosRead = !!videoSummary && videoSummary.total > 0
   const videosLeft = videoSummary ? videoSummary.total - videoSummary.saved : 0
   const count = (l: BackupList): number => !summary ? 0 : l === 'not' ? summary.notDownloaded : l === 'new' ? summary.newSince : l === 'changed' ? summary.changed : summary.smaller

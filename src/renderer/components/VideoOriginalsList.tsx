@@ -6,7 +6,8 @@ import { PILL_NAMES, PILL_ORDER_SHOWN, videoDetailLine, videoCountLine } from '.
 
 // Health Check › Backup › Video originals (#424). Flickr keeps every video's original; the regular download (what apps and FlickrFetch normally
 // get) is a re-made copy. Each video's tag says what that copy loses, worst first, and the albums with the most at-risk videos come first.
-// Saving an original needs your own Download click on the video's Flickr page.
+// Saving an original needs your own Download click on the video's Flickr page: Save on an album opens the save window for its videos (#453),
+// filed in the album's folder as an album download would be.
 
 const PILL_STYLE: Record<VideoPill, React.CSSProperties> = {
   broken: { color: 'var(--ff-error-ink)', background: 'var(--ff-error-bg)' },
@@ -50,6 +51,22 @@ export default function VideoOriginalsList({ refreshKey }: { refreshKey: number 
   }, [])
   useEffect(() => { void load().catch(() => {}) }, [load, refreshKey])
   useEffect(() => window.flickrAPI.onVideoProgress(p => { setProgress(p); if (p.phase === 'done' || p.phase === 'failed') void load().catch(() => {}) }), [load])
+  // An original saved in the save window: the counts and tags follow (#453)
+  useEffect(() => window.flickrAPI.onVideosSaved(() => { void load().catch(() => {}) }), [load])
+  // Download records cleared or changed elsewhere (History, a photo's page): the saved counts follow, a second after the last change, so a
+  // long photo download doesn't re-read the list for every photo (3.28 UAT: it kept showing originals as saved after a clear)
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | null = null
+    const off = window.flickrAPI.onRecordsChanged(() => { if (t) clearTimeout(t); t = setTimeout(() => { void load().catch(() => {}) }, 1000) })
+    return () => { off(); if (t) clearTimeout(t) }
+  }, [load])
+  const [saveNote, setSaveNote] = useState<string | null>(null)
+  const saveAlbum = (a: VideoAlbumRow): void => {
+    setSaveNote(null)
+    void window.flickrAPI.saveVideoOriginals({ kind: 'album', albumId: a.albumId, albumTitle: a.title, skipSaved: true })
+      .then(r => { if (r.error) setSaveNote(`Couldn\u2019t open the save window. ${r.error}`); else if (r.count === 0) setSaveNote(`Every video in ${a.title || 'this album'} already has its original saved.`) })
+      .catch(() => {})
+  }
   useEffect(() => {
     if (!open) return
     void window.flickrAPI.listVideos(open).then(setOpenRows).catch(() => setOpenRows([]))
@@ -61,8 +78,8 @@ export default function VideoOriginalsList({ refreshKey }: { refreshKey: number 
   return (
     <div style={styles.wrap}>
       <p style={styles.blurb}>
-        Flickr keeps your original of every video. The regular download is a re-made copy, and each video&apos;s tag says what that copy loses.
-        To save an original, open the video on Flickr and click Download there.
+        Flickr keeps your original of every video. The regular download is a re-made copy, and the label next to each video says what that copy loses.
+        To save originals, press an album&apos;s Save button below, or download an album or a selection and choose Videos: Save originals.
       </p>
 
       {summary?.fixCheck?.fixed && (
@@ -76,11 +93,12 @@ export default function VideoOriginalsList({ refreshKey }: { refreshKey: number 
         </button>
       </div>
       {progress?.phase === 'failed' && <p style={styles.problem} role="status">Couldn&apos;t read your videos: {progress.message}</p>}
+      {saveNote && <p style={saveNote.startsWith('Couldn') ? styles.problem : styles.muted} role="status">{saveNote}</p>}
 
       {summary && summary.total > 0 && (
         <>
           <div style={styles.legend}>
-            <span style={styles.muted}>Tags, worst first:</span>
+            <span style={styles.muted}>Labels, worst first:</span>
             {PILL_ORDER_SHOWN.map(p => <Pill key={p} pill={p} />)}
           </div>
           <div style={segGroup} role="radiogroup" aria-label="Show videos">
@@ -92,14 +110,21 @@ export default function VideoOriginalsList({ refreshKey }: { refreshKey: number 
             <div style={styles.list}>
               {albums.map(a => (
                 <div key={a.albumId} style={styles.card}>
-                  <button style={styles.albumHead} aria-expanded={open === a.albumId} onClick={() => setOpen(open === a.albumId ? null : a.albumId)}>
-                    <Icon name={open === a.albumId ? 'chevronDown' : 'chevronRight'} />
-                    <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-                      <span style={styles.title}>{a.title || '(untitled album)'}</span>
-                      <span style={styles.muted}>{` · ${a.videos.toLocaleString()} video${a.videos === 1 ? '' : 's'}${a.saved > 0 ? ` · ${a.saved.toLocaleString()} saved` : ''}`}</span>
-                    </span>
-                    <span style={styles.pills}>{PILL_ORDER_SHOWN.filter(p => a.byPill[p] > 0).map(p => <Pill key={p} pill={p} count={a.byPill[p]} />)}</span>
-                  </button>
+                  <div style={styles.albumLine}>
+                    <button style={styles.albumHead} aria-expanded={open === a.albumId} onClick={() => setOpen(open === a.albumId ? null : a.albumId)}>
+                      <Icon name={open === a.albumId ? 'chevronDown' : 'chevronRight'} />
+                      <span style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
+                        <span style={styles.title}>{a.title || '(untitled album)'}</span>
+                        <span style={styles.muted}>{` · ${a.videos.toLocaleString()} video${a.videos === 1 ? '' : 's'}${a.saved > 0 ? ` · ${a.saved.toLocaleString()} saved` : ''}`}</span>
+                      </span>
+                      <span style={styles.pills}>{PILL_ORDER_SHOWN.filter(p => a.byPill[p] > 0).map(p => <Pill key={p} pill={p} count={a.byPill[p]} />)}</span>
+                    </button>
+                    {a.videos - a.saved > 0 && (
+                      <button style={{ ...primaryBtn, whiteSpace: 'nowrap', marginRight: 12 }} title="Opens each video's Flickr page in turn. Click Download on each, and FlickrFetch saves the original in this album's folder." onClick={() => saveAlbum(a)}>
+                        {a.videos - a.saved === 1 ? 'Save this 1' : `Save these ${(a.videos - a.saved).toLocaleString()}`}
+                      </button>
+                    )}
+                  </div>
                   {open === a.albumId && <div style={styles.inner}>{openRows.map(v => <VideoRow key={v.photoId} v={v} />)}</div>}
                 </div>
               ))}
@@ -128,7 +153,8 @@ const styles: Record<string, React.CSSProperties> = {
   legend: { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12 },
   list: { display: 'flex', flexDirection: 'column', gap: 8 },
   card: { background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderRadius: 8 },
-  albumHead: { all: 'unset', boxSizing: 'border-box', width: '100%', display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', cursor: 'pointer' },
+  albumLine: { display: 'flex', alignItems: 'center', gap: 8 },
+  albumHead: { all: 'unset', boxSizing: 'border-box', flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', cursor: 'pointer' },
   inner: { display: 'flex', flexDirection: 'column', gap: 6, padding: '0 12px 12px 32px' },
   pills: { display: 'flex', gap: 4, flexWrap: 'wrap', justifyContent: 'flex-end' },
   pill: { fontSize: 11, fontWeight: 700, borderRadius: 8, padding: '2px 8px', whiteSpace: 'nowrap' },
