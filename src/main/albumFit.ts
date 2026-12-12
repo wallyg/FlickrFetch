@@ -83,6 +83,8 @@ const km = (aLat: number, aLon: number, bLat: number, bLon: number): number => {
 const days = (a: string, b: string): number => Math.round((Date.parse(b) - Date.parse(a)) / 86400000)
 const addDays = (iso: string, n: number): string => new Date(Date.parse(iso) + n * 86400000).toISOString().slice(0, 10)
 const month = (iso: string): string => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+// "Jan 27, 2024": the date on a photo's row, read once there so the reason below it doesn't repeat it
+export const dayText = (iso: string): string => new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
 const median = (xs: number[]): number => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)] }
 const pct = <T,>(sorted: T[], p: number): T => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]
 const list = (xs: string[]): string => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`)
@@ -333,7 +335,7 @@ export function compute(db: Database.Database, level: Level): Fit {
       if (prof.kind === 'date' && stray && !returnVisit) {
         types.push('date')
         // A photo with no geotag cannot be shown to be a later visit to the same place, so it is flagged and says why
-        why.push(`Taken ${month(info.date)}. This album is mostly ${visitText(prof)}.${awayAlbum && (info.lat === null || info.lon === null) ? ' This photo has no geotag, so it cannot be told apart from a later visit to the same place; add a location to clear it.' : ''}`)
+        why.push(`Most of this album is from ${visitText(prof)}.${awayAlbum && (info.lat === null || info.lon === null) ? ' This photo has no geotag, so it cannot be told apart from a later visit to the same place; add a location to clear it.' : ''}`)
       }
       if ((prof.kind === 'date' || prof.kind === 'place') && prof.loc && info.lat !== null && info.lon !== null) {
         const d = km(prof.loc.lat, prof.loc.lon, info.lat, info.lon)
@@ -547,7 +549,7 @@ export function fitQuery(q: AlbumExportQuery, limit: number, offset: number): Al
       if (!info || !prof) return []
       return [{
         id: key, title: info.title, thumbUrl: info.thumb, isPhoto: true, status: q.status, unflagged: true,
-        detail: `In ${prof.title}${info.date ? ` · Taken ${info.date}` : ''}`, why: NOT_SUGGESTED, flickrUrl: photoUrl(owner, photoId),
+        detail: `In “${prof.title}”${info.date ? ` · Taken ${dayText(info.date)}` : ''}`, why: NOT_SUGGESTED, flickrUrl: photoUrl(owner, photoId),
         albumId, albumUrl: albumUrl(owner, albumId), album: albumOf(albumId, prof.title), ...kindOf(albumId), sortDate: info.date, sortTitle: info.title.toLowerCase()
       }]
     })
@@ -558,7 +560,7 @@ export function fitQuery(q: AlbumExportQuery, limit: number, offset: number): Al
       const info = f.infos.get(m.photoId)!, prof = f.profiles.get(m.albumId)!
       return {
         id: `${m.photoId}|${m.albumId}`, title: info.title, thumbUrl: info.thumb, isPhoto: true, status: q.status,
-        detail: `In ${prof.title}${info.date ? ` · Taken ${info.date}` : ''}`, why: m.why, flickrUrl: photoUrl(owner, m.photoId),
+        detail: `In “${prof.title}”${info.date ? ` · Taken ${dayText(info.date)}` : ''}`, why: m.why, flickrUrl: photoUrl(owner, m.photoId),
         albumId: m.albumId, albumUrl: albumUrl(owner, m.albumId), album: albumOf(m.albumId, prof.title), ...kindOf(m.albumId), sortDate: info.date, sortTitle: info.title.toLowerCase()
       }
     })

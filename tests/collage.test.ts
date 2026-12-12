@@ -155,8 +155,8 @@ test('the day links: one line per year with its count, each a link to that day o
   assert.match(text, /2025 · 7 photos\nhttps:\/\/www\.flickr\.com\/search\/\?user_id=12345%40N01&min_taken_date=1764201600&max_taken_date=1764287999&view_all=1\n/)
   assert.match(text, /2018 · 1 photo\nhttps:\/\/www\.flickr\.com\/photos\/12345@N01\/53456789012\/\n/)
   assert.match(text, /2014 · 2 photos and 1 video\n/)
-  assert.match(text, /Public photos open for anyone/)
-  assert.ok(!/Public photos open for anyone/.test(dayLinkText('12345@N01', years, 11, 27, { everyone: true })))
+  assert.match(text, /Anyone can see the public photos\. The others are for my friends and family on Flickr: sign in to Flickr to see them\.$/)
+  assert.ok(!/Anyone can see the public photos/.test(dayLinkText('12345@N01', years, 11, 27, { everyone: true })))
   assert.equal(dayPageUrl('x', '2020', 3, 4), 'https://www.flickr.com/search/?user_id=x&min_taken_date=1583280000&max_taken_date=1583366399&view_all=1')
   assert.ok(!/archives/.test(dayPageUrl('x', '2020', 3, 4)), 'the archive pages need a sign-in, so they are not used')
   assert.equal(yearLinkUrl('x', { year: '2020', count: 1, videos: 0 }, 3, 4), dayPageUrl('x', '2020', 3, 4))   // no photo to name: the day page

@@ -36,6 +36,6 @@ export function dayLinkText(nsid: string, years: DayLinkYear[], month: number, d
   if (!nsid || list.length === 0) return ''
   const lines = list.map(y => `${opts.onlyYear ? itemsLabel(y.count, y.videos) : `${y.year} · ${itemsLabel(y.count, y.videos)}`}\n${yearLinkUrl(nsid, y, month, day)}`)
   const head = opts.onlyYear ? `On this day, ${date}, ${opts.onlyYear}, in my photos:` : `On this day, ${date}, in my photos:`
-  const tail = opts.everyone ? '' : '\n\nPublic photos open for anyone. Friends and family photos open when you are signed in to Flickr as my contact.'
+  const tail = opts.everyone ? '' : '\n\nAnyone can see the public photos. The others are for my friends and family on Flickr: sign in to Flickr to see them.'
   return `${head}\n\n${lines.join('\n')}${tail}`
 }

@@ -5,10 +5,12 @@ import type { DayPhoto } from '../../shared/types'
 //     photos than years, the busiest years give a second, third and so on.
 //   - One year only (#164): the photos spread evenly through that year's day.
 //   - Photos you ticked: all of them, or when fewer are wanted, spread evenly through them.
+//   - Any photos from this day (#308): drawn at random from every photo of the day, each one as likely as the next, so a year with more photos
+//     tends to get more places. The window opens on the same mix each time (see anyOrder); Shuffle draws a new one.
 // Shuffle gives a different set for the same choices. Pressing it again never gives back the set on screen when there is anything else to give.
 // `rand` is passed in so a test can fix the dice.
 
-export type ShuffleMode = 'years' | 'ticked' | 'year'
+export type ShuffleMode = 'years' | 'ticked' | 'year' | 'any'
 export const SHUFFLE_MAX = 8   // the most photos a collage holds
 export const START_MAX = 6     // a collage opens with at most this many photos
 
@@ -84,16 +86,27 @@ export function pickSpread(pool: DayPhoto[], n: number, rand?: () => number, jit
   return oldestFirst(withExtras(firsts, pool, n, rand))
 }
 
+/** "Any photos from this day": the day's photos in a mixed order that is the same each time for the same photos, so the window opens the same way
+ *  and one more photo is the next one along. */
+export function anyOrder(pool: DayPhoto[]): DayPhoto[] {
+  let seed = 2166136261
+  for (const p of oldestFirst(pool)) for (let i = 0; i < p.id.length; i++) seed = Math.imul(seed ^ p.id.charCodeAt(i), 16777619)
+  let a = seed >>> 0
+  const rand = (): number => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+  return permute(oldestFirst(pool), rand)
+}
+
 /** The photos a collage of `n` opens with for this source: the same every time. */
 export function planPicks(mode: ShuffleMode, pool: DayPhoto[], n: number): DayPhoto[] {
   if (n <= 0 || pool.length === 0) return []
   if (mode === 'years') return pickSpread(pool, n)
+  if (mode === 'any') return oldestFirst(anyOrder(pool).slice(0, n))
   return spreadList(oldestFirst(pool), Math.min(n, pool.length))
 }
 
-/** How many photos a collage opens with: the number of years (at most 6), or that year's photos (at most 6), or all the ticked ones. */
+/** How many photos a collage opens with: the number of years (at most 6), or that year's (or the day's) photos (at most 6), or all the ticked ones. */
 export function defaultCount(mode: ShuffleMode, yearCount: number, poolSize: number): number {
-  const n = mode === 'years' ? Math.min(yearCount, START_MAX) : mode === 'year' ? Math.min(poolSize, START_MAX) : Math.min(poolSize, SHUFFLE_MAX)
+  const n = mode === 'years' ? Math.min(yearCount, START_MAX) : mode === 'year' || mode === 'any' ? Math.min(poolSize, START_MAX) : Math.min(poolSize, SHUFFLE_MAX)
   return Math.max(1, n)
 }
 

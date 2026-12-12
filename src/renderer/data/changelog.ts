@@ -7,6 +7,21 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.29',
+    date: 'December 2026',
+    highlights: [
+      'Collage: change the photos — click a photo in the picture, or a small photo in step 3 (Photos), to select it. A toolbar above it lets you Replace it, Remove it, Keep it (📌: Shuffle then leaves it where it is), move it left or right, or Zoom in on it',
+      'More ways to change the photos — double-click a photo to replace it, drag one small photo onto another to swap them, and click + to add one. Changing How many no longer swaps out the photos you already have',
+      'Replace a photo — the Replace box shows every photo from that photo\'s year, earliest first, with a Year menu for other years and Show more for long lists. Point at a photo to see it bigger, with its title and the time it was taken. Double-click a photo to use it',
+      'Random photos from this day — a new choice in Photos from picks photos at random from all of the day\'s photos, so years with more photos are more likely to appear. Shuffle picks a new set',
+      'Two style changes — a new FlickrFetch style: a cream page with a soft blue-to-pink wave behind the heading and along the bottom. Tinted now fills the page with a clear color from your photos, and a Tint choice under the styles makes it Light, Medium or Strong',
+      'Remembers your look — the Collage or card window opens with the style, layout, shape, size and tint you used last',
+      'Clearer wording — the window\'s text was reviewed and rewritten. The question about photos that aren\'t public is asked once for a set of photos, not every time you save, copy or share, and the "Saved…" message clears as soon as you change the picture',
+      'Easier to use — Esc steps back one thing at a time (the enlarged photo, the Replace box, the selected photo) before it closes the window. Save, Copy and Share say Saving…, Copying… and Sharing… while they work. The year on each small photo is easier to read, and the window works better with the keyboard and screen readers',
+      'Health Check › Albums — in May not fit its album, each photo\'s date is shown once, as in "Taken Jan 27, 2024", and the line below it gives just the album\'s main dates'
+    ]
+  },
+  {
     version: '3.28',
     date: 'December 2026',
     highlights: [

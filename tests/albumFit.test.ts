@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { compute, levelFrom, loadPhotoInfos, nearbyPhotos, titleRulesOn, type Info } from '../src/main/albumFit'
+import { readFileSync } from 'node:fs'
+import { compute, dayText, levelFrom, loadPhotoInfos, nearbyPhotos, titleRulesOn, type Info } from '../src/main/albumFit'
 import { addAlbum, addPhotos, farDate, memoryDb, type PhotoRow } from './helpers'
 
 const info = (o: Partial<Info>): Info => ({ date: '2020-05-01', ts: 1000, lat: 48.85, lon: 2.35, title: '', thumb: '', ...o })
@@ -181,4 +182,12 @@ test('an album close in time but spread over many places is still picked as a da
   addPhotos(db, rows)
   addAlbum(db, 'C', 'Road trip', rows.map(r => r.id))
   assert.equal(compute(db, levelFrom({})).profiles.get('C')!.pick, 'date')
+})
+
+test('a photo’s row says its date once: "Taken Jan 27, 2024" on the row, and the reason only says when the album is from', () => {
+  assert.equal(dayText('2024-01-27'), 'Jan 27, 2024')
+  assert.equal(dayText('2016-12-05 18:42:00'), 'Dec 5, 2016')
+  const code = readFileSync('src/main/albumFit.ts', 'utf8')
+  assert.ok(!/Taken \$\{month\(info\.date\)\}\. This album/.test(code), 'the reason no longer starts with the month it was taken')
+  assert.equal((code.match(/· Taken \$\{dayText\(info\.date\)\}/g) ?? []).length, 2, 'both kinds of row')
 })
