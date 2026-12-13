@@ -37,6 +37,7 @@ declare global {
       getPhotoCards: (ids: string[]) => Promise<AlbumFitPhoto[]>
       setFineReason: (req: FineReasonRequest) => Promise<void>
       getFineSummary: () => Promise<FineReasonSummaryRow[]>
+      getFineReasons: (checkId: string, keys: string[]) => Promise<Record<string, string>>
       saveFineReasonsCsv: () => Promise<string | null>
       getCorrectionCount: () => Promise<number>
       saveCorrectionsCsv: () => Promise<string | null>
@@ -83,6 +84,8 @@ declare global {
       startOddCount: () => Promise<{ ok: true } | { ok: false; message: string }>
       stopOddCount: () => Promise<void>
       onSpellingChecked: (cb: () => void) => () => void
+      onTagSpellingChecked: (cb: () => void) => () => void
+      getSpellLanguages: () => Promise<{ available: string[]; chosen: string[] }>
       onOddCountProgress: (cb: (s: OddCountStatus) => void) => () => void
       getHealthSummary: () => Promise<HealthSummary>
       getHealthOverview: () => Promise<HealthOverview>

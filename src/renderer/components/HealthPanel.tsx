@@ -16,7 +16,7 @@ import { useTagPeek } from './useTagPeek'
 import BackToTop from '../ui/BackToTop'
 import LoadFailed from './LoadFailed'
 import { ruleById, logicOf } from '../../shared/cleanupRules'
-import SelectBar from './SelectBar'
+import SelectBar, { tickRows } from './SelectBar'
 import { planChanged, usePlanChanged } from '../ui/planBus'
 import DuplicatesList from './DuplicatesList'
 import { askFineReason } from '../ui/fineReason'
@@ -31,6 +31,7 @@ import { backgroundSaves, markOf, useTextNews } from '../ui/textBus'
 import { textFieldOf } from '../../shared/textEdit'
 import { appended, nextUnsaved, withSaved, type Held } from '../../shared/textWalk'
 import { doThisBtn } from '../ui/kit'
+import { useFineReasons, reasonLine } from '../ui/useFineReasons'
 
 // The Health view of the Tags tab: photos with missing or weak metadata, by problem, as a to-do list
 // to fix. On the title and description lists the fix is made here, with Edit (#337); the others are fixed on Flickr.
@@ -77,7 +78,9 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const [dupSort, setDupSort] = useState<DuplicateSort>('gap')   // Possible duplicates is ordered its own way
   const [rows, setRows] = useState<HealthPhoto[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())   // photos ticked for the batch editor
-  useEffect(() => { setSelected(new Set()) }, [condition, status, search, sort, dupSort, year])
+  useEffect(() => { setSelected(new Set()) }, [condition, status, search, reason, year])   // ticks clear when the list changes, and stay through a new sort (#487)
+  const lastTick = useRef<string | null>(null)
+  const fineWhy = useFineReasons(`photos:${condition}`, rows.map(r => r.photoId), status === 'fine')   // UX review 24
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
@@ -151,7 +154,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const mark = async (p: HealthPhoto, next: PlanStatus): Promise<void> => {
     await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition, status: next })
     if (keptRef.current.has(p.photoId)) { const rest = new Map(keptRef.current); rest.delete(p.photoId); keep(rest) }   // it leaves the list like any other
-    if (next === 'fine') askFineReason({ checkId: `photos:${condition}`, key: p.photoId, label: p.title || '(no title)' })
+    if (next === 'fine') askFineReason({ checkId: `photos:${condition}`, key: p.photoId, label: p.title || '(no title)', later: () => void mark(p, 'plan'),
+      undo: () => void (async () => { await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition, status: p.status === 'plan' ? 'plan' : 'open' }); forgetOverview(); await Promise.all([loadRows(0), loadSummary()]) })() })
     forgetOverview()
     setRows(prev => prev.filter(r => r.photoId !== p.photoId))
     setSelected(prev => { if (!prev.has(p.photoId)) return prev; const next = new Set(prev); next.delete(p.photoId); return next })   // a photo that left the list is no longer ticked
@@ -327,7 +331,6 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)} count={condition === 'duplicates' || (loading && shown.length === 0) ? '' : listCount(total, 'photo', status)}>{INFO(condition).blurb}</ListHead>
 
           {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
-          {condition !== 'duplicates' && <SelectBar count={selected.size} shown={shown.length} ids={() => [...selected]} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(shown.map(r => r.photoId)))} />}
           {condition !== 'duplicates' && <div style={styles.list}>
             {failed && shown.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : loading && shown.length === 0 ? <div style={styles.muted}>Checking your photos…</div>
@@ -341,9 +344,9 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                 const held = kept.has(p.photoId)
                 const done = held && (markOf(p.photoId)?.editId ?? null) !== null
                 return (
-                <div key={p.photoId} style={styles.card}>
-                  <input type="checkbox" style={styles.tick} checked={selected.has(p.photoId)} aria-label="Select this photo"
-                    onChange={e => setSelected(prev => { const next = new Set(prev); if (e.target.checked) next.add(p.photoId); else next.delete(p.photoId); return next })} />
+                <div key={p.photoId} style={{ ...styles.card, ...(selected.has(p.photoId) ? styles.cardOn : {}) }}>
+                  <input type="checkbox" style={styles.tick} checked={selected.has(p.photoId)} aria-label={`Select ${p.title || 'this photo'}`}
+                    onClick={e => { const on = e.currentTarget.checked, shift = e.shiftKey, last = lastTick.current; setSelected(prev => tickRows(prev, shown.map(r => r.photoId), p.photoId, on, shift, last)); lastTick.current = p.photoId }} onChange={() => undefined} />
                   {p.thumbUrl ? <img src={p.thumbUrl} alt="" loading="lazy" style={{ ...styles.thumb, ...faded(p.status) }} /> : <div style={{ ...styles.thumb, ...faded(p.status) }} />}
                   <div style={styles.cardBody}>
                     <div style={faded(p.status)}>
@@ -355,9 +358,10 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                     {p.shouldRead && !done && titleChanges(p.title, p.shouldRead).length > 0 ? <div style={{ marginTop: 2 }}><SuggestedChange from={p.title} to={p.shouldRead} />{p.why && <div style={styles.muted}>{p.why}</div>}</div>
                       : p.hint && !done && <div style={{ ...styles.muted, marginTop: 2 }}>{p.hint}</div>}
                     {!done && p.unflagged && <NotFlagged />}
+                    {status === 'fine' && reasonLine(fineWhy[p.photoId]) && <div style={{ ...styles.muted, marginTop: 2 }}>{reasonLine(fineWhy[p.photoId])}</div>}
                     </div>
                     <div style={styles.actions}>
-                      <RowActions status={p.status} onStatus={next => void mark(p, next)} fineLabel={fineLabel}
+                      <RowActions status={p.status} onStatus={next => void mark(p, next)} fineLabel={fineLabel} unflagged={p.unflagged}
                         fix={textField ? undefined : photoPage(p)}
                         edit={textField ? <button style={doThisBtn} onClick={() => setEditText(target(p))}>{textField === 'title' ? 'Edit title…' : 'Edit description…'}</button> : undefined}
                         places={textField ? [...otherPlaces(p), photoPage(p)] : otherPlaces(p)}
@@ -369,6 +373,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
               ) })}
             {failed && shown.length > 0 && <LoadFailed what="more" onRetry={() => void loadRows(rows.length)} />}
             {rows.length < total && <button style={styles.moreBtn} onClick={() => void loadRows(rows.length)}>Show more ({(total - rows.length).toLocaleString()} left)</button>}
+            <SelectBar count={selected.size} shown={shown.length} ids={() => [...selected]} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(shown.map(r => r.photoId)))} />
           </div>}
           <BackToTop />
         </div>
@@ -393,6 +398,7 @@ const styles: Record<string, React.CSSProperties> = {
   statusChipOn: { ...selectedOn },
   list: { flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 4 },
   card: { display: 'flex', gap: 12, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderRadius: 8, padding: 8, marginBottom: 8 },
+  cardOn: { background: 'var(--ff-tint)' },   // a ticked row has the soft pink selected look (#487)
   tick: { alignSelf: 'flex-start', marginTop: 4, flexShrink: 0, cursor: 'pointer' },
   thumb: { width: 76, height: 76, borderRadius: 6, objectFit: 'cover', background: 'var(--ff-border)', flexShrink: 0 },
   cardBody: { flex: 1, minWidth: 0 },

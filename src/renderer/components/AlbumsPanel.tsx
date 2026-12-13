@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import { ruleById, logicOf } from '../../shared/cleanupRules'
-import SelectBar from './SelectBar'
+import SelectBar, { tickRows } from './SelectBar'
 import { planChanged, usePlanChanged } from '../ui/planBus'
 import { forgetOverview } from './LibraryOverview'
 import { askFineReason } from '../ui/fineReason'
@@ -23,6 +23,7 @@ import BackToTop from '../ui/BackToTop'
 import LoadFailed from './LoadFailed'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
+import { useFineReasons, reasonLine } from '../ui/useFineReasons'
 
 // The Albums report in Health Check: photos that are in no album, and albums that look wrong (empty, one photo, no description,
 // same title, in no collection), worked out from the local album list. Nothing here changes Flickr.
@@ -59,7 +60,9 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const typed = useDebouncedValue(search, search ? DEBOUNCE.typing : 0)   // typing waits a moment so every key does not search; clearing the box is at once
   const [rows, setRows] = useState<AlbumItem[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())   // rows ticked: for the plan, and for the batch editor on photo rows
-  useEffect(() => { setSelected(new Set()) }, [condition, status, search, sort, reason])
+  useEffect(() => { setSelected(new Set()) }, [condition, status, search, reason])   // ticks stay through a new sort (#487)
+  const lastTick = useRef<string | null>(null)
+  const fineWhy = useFineReasons(`albums:${condition}`, rows.map(r => r.id), status === 'fine')   // UX review 24
   useEffect(() => { setReason('') }, [condition, status])
   const photoIdOf = (item: AlbumItem): string => item.id.split('|')[0]
   const [total, setTotal] = useState(0)
@@ -111,7 +114,8 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
 
   const mark = async (item: AlbumItem, next: PlanStatus): Promise<void> => {
     await window.flickrAPI.setAlbumStatus({ id: item.id, condition, status: next })
-    if (next === 'fine') askFineReason({ checkId: `albums:${condition}`, key: item.id, label: item.title || '(no title)' })
+    if (next === 'fine') askFineReason({ checkId: `albums:${condition}`, key: item.id, label: item.title || '(no title)', later: () => void mark(item, 'plan'),
+      undo: () => void (async () => { await window.flickrAPI.setAlbumStatus({ id: item.id, condition, status: item.status === 'plan' ? 'plan' : 'open' }); await Promise.all([loadRows(0), loadSummary()]) })() })
     setRows(prev => prev.filter(r => r.id !== item.id))
     setSelected(prev => { if (!prev.has(item.id)) return prev; const next = new Set(prev); next.delete(item.id); return next })   // a row that left the list is no longer ticked
     setTotal(t => Math.max(0, t - 1))
@@ -160,6 +164,13 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const open = (c: AlbumCondition): void => { setCondition(c); setStatus('open'); setSearch(''); setSection('lists') }
   const countOf = (c: AlbumCondition): number => { const r = summary?.rows.find(x => x.condition === c); return r ? r.open + r.plan : 0 }   // the summary: everything still to fix, planned or not
   // The summary and the rail count photos for the two fit checks (a photo flagged twice counts once); the list has one row per album or per photo in an album
+  // May not fit lists a photo once for each album it may not fit, so its rows can outnumber the photos the summary counts (UAT 3.30)
+  const countLine = (): string => {
+    const plain = listCount(total, rows[0]?.isPhoto ? 'photo' : 'album', status)
+    const photos = summary?.rows.find(x => x.condition === 'misfit')?.photos
+    if (condition !== 'misfit' || status !== 'open' || search || reason || photos === undefined || photos >= total) return plain
+    return `${listCount(photos, 'photo', 'open')} (${total.toLocaleString('en-US')} rows: a photo in more than one album it may not fit shows once for each)`
+  }
   const countShown = (c: AlbumCondition): number => { const r = summary?.rows.find(x => x.condition === c); return (c === 'misfit' || c === 'missing') && r?.photos !== undefined ? r.photos : r?.open ?? 0 }   // the rail: what is open, outside the plan
   const unitOf = (c: AlbumCondition): string => (c === 'noAlbum' || c === 'misfit' || c === 'missing' ? 'photos' : 'albums')
   const stateDot = (c: AlbumCondition): string => (stateOf(`albums:${c}`) === 'on' ? COLORS.open : COLORS.warn)
@@ -268,9 +279,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             )}<SortBox<AlbumSort> value={sort} onChange={setSort} options={[
               { value: 'newest', label: condition === 'noAlbum' ? 'Newest taken first' : 'Newest first' },
               { value: 'oldest', label: condition === 'noAlbum' ? 'Oldest taken first' : 'Oldest first' },
-              { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} /></span>} tip={logicOf(`albums:${condition}`)} count={loading && rows.length === 0 ? '' : listCount(total, rows[0]?.isPhoto ? 'photo' : 'album', status)}>{INFO(condition).blurb}</ListHead>
-
-            <SelectBar count={selected.size} shown={rows.length} ids={condition === 'noAlbum' || condition === 'misfit' ? () => [...new Set([...selected].map(k => k.split('|')[0]))] : undefined} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(rows.map(r => r.id)))} />
+              { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} /></span>} tip={logicOf(`albums:${condition}`)} count={loading && rows.length === 0 ? '' : countLine()}>{INFO(condition).blurb}</ListHead>
 
             <div style={styles.list}>
               {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
@@ -280,26 +289,29 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                 : rows.map(item => condition === 'missing' ? (
                   <MissingRow key={item.id} item={item} ticked={selected.has(item.id)} onTick={on => tick(item.id, on)} onStatus={next => void mark(item, next)} onKind={kind => void changeKind(item.albumId, kind)} here={albumHere(item)} />
                 ) : (
-                  <div key={item.id} style={styles.card}>
-                    <input type="checkbox" style={styles.tick} checked={selected.has(item.id)} aria-label={item.isPhoto ? 'Select this photo' : 'Select this album'}
-                      onChange={e => tick(item.id, e.target.checked)} />
+                  <div key={item.id} style={{ ...styles.card, ...(selected.has(item.id) ? styles.cardOn : {}) }}>
+                    <input type="checkbox" style={styles.tick} checked={selected.has(item.id)} aria-label={`Select ${item.title || (item.isPhoto ? 'this photo' : 'this album')}`}
+                      onClick={e => { const on = e.currentTarget.checked, shift = e.shiftKey, last = lastTick.current; setSelected(prev => tickRows(prev, rows.map(r => r.id), item.id, on, shift, last)); lastTick.current = item.id }} onChange={() => undefined} />
                     {item.thumbUrl ? <img src={item.thumbUrl} alt="" loading="lazy" style={{ ...styles.thumb, ...faded(item.status) }} /> : <div style={{ ...styles.thumb, ...faded(item.status) }} />}
                     <div style={styles.cardBody}>
                       <div style={faded(item.status)}>
                       <div style={styles.title}>{item.title || '(no title)'}</div>
                       <div style={styles.muted}>{item.detail}</div>
                       {item.why && <div style={{ ...styles.muted, marginTop: 2 }}>{item.why}</div>}
+                      {status === 'fine' && reasonLine(fineWhy[item.id]) && <div style={{ ...styles.muted, marginTop: 2 }}>{reasonLine(fineWhy[item.id])}</div>}
                       {item.unflagged && <NotFlagged />}
                       <JudgedBy item={item} onChange={kind => void changeKind(item.albumId, kind)} />
                       </div>
                       <div style={styles.actions}>
-                        <RowActions status={item.status} onStatus={next => void mark(item, next)} {...rowPlaces(item)} />
+                        <RowActions status={item.status} onStatus={next => void mark(item, next)} unflagged={item.unflagged} {...rowPlaces(item)} />
                       </div>
                     </div>
                   </div>
                 ))}
               {failed && rows.length > 0 && <LoadFailed what="more" onRetry={() => void loadRows(rows.length)} />}
               {rows.length < total && <button style={styles.moreBtn} onClick={() => void loadRows(rows.length)}>Show more ({(total - rows.length).toLocaleString()} left)</button>}
+              {(() => { const photoIds = (): string[] => [...new Set([...selected].map(k => k.split('|')[0]))]; const ofPhotos = condition === 'noAlbum' || condition === 'misfit'
+                return <SelectBar count={selected.size} unit={rows[0]?.isPhoto ? 'photo' : 'album'} photos={ofPhotos ? photoIds().length : undefined} shown={rows.length} ids={ofPhotos ? photoIds : undefined} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(rows.map(r => r.id)))} /> })()}
             </div>
             <BackToTop />
           </div>
@@ -320,6 +332,7 @@ const styles: Record<string, React.CSSProperties> = {
   main: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 },
   list: { flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 4 },
   card: { display: 'flex', gap: 12, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderRadius: 8, padding: 8, marginBottom: 8 },
+  cardOn: { background: 'var(--ff-tint)' },   // a ticked row has the soft pink selected look (#487)
   tick: { alignSelf: 'flex-start', marginTop: 4, flexShrink: 0, cursor: 'pointer' },
   thumb: { width: 76, height: 76, borderRadius: 6, objectFit: 'cover', background: 'var(--ff-border)', flexShrink: 0 },
   cardBody: { flex: 1, minWidth: 0 },

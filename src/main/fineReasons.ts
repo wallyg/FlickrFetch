@@ -48,6 +48,18 @@ export function clearFineReason(checkId: string, key: string): void {
   try { fineDb().prepare('DELETE FROM fine_reason WHERE check_id = ? AND item_key = ?').run(checkId, key) } catch { /* the reason is only a note; the decision already changed */ }
 }
 
+/** The reasons saved for some marked-fine items of one check, by key: what you typed under Other, or the reason you picked (UX review 24). */
+export function fineReasonsFor(checkId: string, keys: string[]): Record<string, string> {
+  if (typeof checkId !== 'string' || !Array.isArray(keys) || keys.length === 0) return {}
+  const out: Record<string, string> = {}
+  const get = fineDb().prepare('SELECT reason, note FROM fine_reason WHERE check_id = ? AND item_key = ?')
+  for (const key of keys.slice(0, 500)) {
+    const r = get.get(checkId, String(key)) as { reason: string; note: string | null } | undefined
+    if (r) out[key] = r.reason === 'Other' && r.note ? r.note : r.reason
+  }
+  return out
+}
+
 export function fineSummary(): FineReasonSummaryRow[] {
   return fineDb().prepare('SELECT check_id AS checkId, reason, COUNT(*) AS count FROM fine_reason GROUP BY check_id, reason ORDER BY check_id, COUNT(*) DESC').all() as FineReasonSummaryRow[]
 }
@@ -60,5 +72,6 @@ function csvRows(): string[][] {
 export function registerFineIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('fine:setReason', (_event, req: FineReasonRequest) => setFineReason(req))
   ipcMain.handle('fine:summary', () => fineSummary())
+  ipcMain.handle('fine:reasonsFor', (_event, checkId: string, keys: string[]) => fineReasonsFor(checkId, keys))
   ipcMain.handle('fine:saveCsv', () => saveCsvFile(getWindow, 'marked-fine-with-reasons.csv', ['Check', 'Item', 'Reason', 'Note', 'Date', 'Check id', 'Key (photo, tag or album id)'], csvRows()))
 }

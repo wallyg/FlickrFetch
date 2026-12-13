@@ -2,6 +2,7 @@ import { ruleById } from '../../shared/cleanupRules'
 import React, { useEffect, useState } from 'react'
 import type { AuditCategory, AuditOverview as Overview } from '../../shared/types'
 import { BarRow, Counts, RingParts, StatusLegend, COLORS, dash, pctLabel } from './DashboardParts'
+import { percent } from '../../shared/dashboardInsights'
 import type { RingPart, StatusRow } from './DashboardParts'
 
 // The dashboard side of the tag audit: how many tags and photos are affected, and which problems are biggest.
@@ -26,7 +27,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
   if (!data.hasIndex) return <div style={dash.wrap}><span style={dash.muted}>Build your library list first (the Updated button, top right).</span></div>
 
   const fmt = (n: number): string => n.toLocaleString()
-  const pct = (a: number, b: number): string => (b > 0 ? `${Math.round((a / b) * 1000) / 10}%` : '0%')
+  const pct = percent   // the same wording as the overviews: "under 0.1%", never "0%" while something is left (UAT 3.30)
   const tagsOf = (r: Overview['byType'][number]): number => r.open + r.plan
   const onRows = data.byType.filter(r => r.state === 'on' && tagsOf(r) > 0).sort((a, b) => tagsOf(b) - tagsOf(a))
   const optionalRows = data.byType.filter(r => r.state === 'optional' && tagsOf(r) > 0).sort((a, b) => tagsOf(b) - tagsOf(a))
@@ -35,7 +36,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
   const issueP = data.flaggedPhotos, warnP = data.optionalPhotos
   const fineP = Math.max(0, data.totalPhotos - issueP - warnP)   // each photo is counted once, under its worst
   const share = (n: number): number => (data.totalTags > 0 ? n / data.totalTags : 0)
-  const part = (n: number, color: string, short: string, what: string): RingPart => ({ n, color, short, fraction: share(n), title: `${fmt(n)} tags (${pct(n, data.totalTags)}) ${what}` })
+  const part = (n: number, color: string, short: string, what: string): RingPart => ({ n, color, short, fraction: share(n), title: `${fmt(n)} tag${n === 1 ? '' : 's'} (${pct(n, data.totalTags)}) ${what}` })
   const ringParts: RingPart[] = [
     part(issue, COLORS.open, 'issue', 'have an Issue'),
     part(warn, COLORS.warn, 'warning', 'have a Warning'),
@@ -68,7 +69,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
         {onRows.length === 0 && <span style={dash.muted}>No check is set to Issue, or nothing was found (see Tune checks).</span>}
         {onRows.map(r => (
           <BarRow key={r.category} name={nameOf(r.category)} max={maxOn} squeeze number={<Counts tags={tagsOf(r)} photos={r.photos} />} onClick={() => onOpenList(r.category)}
-            parts={[{ value: tagsOf(r), color: COLORS.open, title: `${fmt(tagsOf(r))} tags` }]} />
+            parts={[{ value: tagsOf(r), color: COLORS.open, title: `${fmt(tagsOf(r))} tag${tagsOf(r) === 1 ? '' : 's'}` }]} />
         ))}
         {onRows.length > 1 && <div style={{ ...dash.muted, marginTop: 8 }}>Bar length is tags, on a squeezed scale so small rows stay visible. Compare the numbers, not the bars.</div>}
       </div>
@@ -78,7 +79,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
           <h3 style={dash.cardTitle}>Warnings by type <span style={dash.hint}>(never lowers the score)</span></h3>
           {optionalRows.map(r => (
             <BarRow key={r.category} name={nameOf(r.category)} max={maxOptional} squeeze number={<Counts tags={tagsOf(r)} photos={r.photos} />} onClick={() => onOpenList(r.category)}
-              parts={[{ value: tagsOf(r), color: COLORS.warn, title: `${fmt(tagsOf(r))} tags` }]} />
+              parts={[{ value: tagsOf(r), color: COLORS.warn, title: `${fmt(tagsOf(r))} tag${tagsOf(r) === 1 ? '' : 's'}` }]} />
           ))}
         </div>
       )}

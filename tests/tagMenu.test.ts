@@ -73,7 +73,7 @@ test('both lines that leave the app for the browser carry the arrow, so the menu
 
 test('a Health Check finding row has Edit tag… and Open ▾, and its old View photos and organizer buttons are gone from the row', () => {
   const audit = src('src/renderer/components/AuditPanel.tsx')
-  const row = audit.slice(audit.indexOf('<button style={styles.primaryBtn} title="Change this tag on your photos'), audit.indexOf('<TagMenu where="health"') + 200)
+  const row = audit.slice(audit.indexOf('<button style={doThisBtn} title="Change this tag on your photos'), audit.indexOf('<TagMenu where="health"') + 200)
   assert.match(row, />Edit tag…<\/button>/)
   assert.doesNotMatch(row, />View photos</)
   assert.doesNotMatch(row, /<BatchEditButton/)
@@ -127,13 +127,13 @@ test('a video opened from On This Day or the Timeline keeps its media type all t
 test('every Typed more than one way finding has a working Edit tag…, whatever kind it is', () => {
   const audit = src('src/renderer/components/AuditPanel.tsx')
   assert.doesNotMatch(audit, /CASE_ONLY_NOTE|aria-disabled/)
-  assert.match(audit, /<button style=\{styles\.primaryBtn\} title="Change this tag on your photos on Flickr/)
+  assert.match(audit, /<button style=\{doThisBtn\} title="Change this tag on your photos on Flickr/)
   assert.match(src('src/main/tagAudit.ts'), /lowers\.size === 1 \? CASE_ONLY_KIND/)   // the check's own wording is unchanged
 })
 
 test('the photo limit for a spelling-only run lives in the card and in the engine, so no door skips it', () => {
   assert.match(src('src/renderer/components/EditTagCard.tsx'), /const tooBig = scope \? null : respellTooBig\(preview\.respell, preview\.photos\)/)
-  assert.match(src('src/renderer/components/EditTagCard.tsx'), /disabled=\{preview\.willChange === 0 \|\| busy \|\| !!tooBig\}/)
+  assert.match(src('src/renderer/components/EditTagCard.tsx'), /disabled=\{preview\.willChange === 0 \|\| busy \|\| !!tooBig \|\| !!inWay\}/)
   assert.match(src('src/main/tagEdit.ts'), /onlyPhotoId \|\| typed \? null : respellTooBig\(needsRespell\(from, to\), ids\.length\)/)
 })
 

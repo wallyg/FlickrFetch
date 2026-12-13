@@ -158,6 +158,13 @@ contextBridge.exposeInMainWorld('flickrAPI', {
     ipcRenderer.on('health:spelling', handler)
     return () => ipcRenderer.removeListener('health:spelling', handler)
   },
+  // The Mac's spell checker answered about tag words in your spelling languages (#406): read the tag lists again
+  getSpellLanguages: (): Promise<{ available: string[]; chosen: string[] }> => ipcRenderer.invoke('spelling:languages'),
+  onTagSpellingChecked: (cb: () => void): (() => void) => {
+    const handler = (): void => cb()
+    ipcRenderer.on('audit:spelling', handler)
+    return () => ipcRenderer.removeListener('audit:spelling', handler)
+  },
   onOddCountProgress: (cb: (s: OddCountStatus) => void): (() => void) => {
     const handler = (_evt: IpcRendererEvent, s: OddCountStatus): void => cb(s)
     ipcRenderer.on('audit:oddProgress', handler)
@@ -171,6 +178,7 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   getPhotoCards: (ids: string[]): Promise<AlbumFitPhoto[]> => ipcRenderer.invoke('photos:cards', ids),
   setFineReason: (req: FineReasonRequest): Promise<void> => ipcRenderer.invoke('fine:setReason', req),
   getFineSummary: (): Promise<FineReasonSummaryRow[]> => ipcRenderer.invoke('fine:summary'),
+  getFineReasons: (checkId: string, keys: string[]): Promise<Record<string, string>> => ipcRenderer.invoke('fine:reasonsFor', checkId, keys),
   saveFineReasonsCsv: (): Promise<string | null> => ipcRenderer.invoke('fine:saveCsv'),
   getCorrectionCount: (): Promise<number> => ipcRenderer.invoke('corrections:count'),
   saveCorrectionsCsv: (): Promise<string | null> => ipcRenderer.invoke('corrections:saveCsv'),

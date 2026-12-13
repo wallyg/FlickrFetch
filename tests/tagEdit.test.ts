@@ -89,12 +89,35 @@ import { parseTypedEntry } from '../src/shared/tagEdit'
 import { readFileSync as readSrc, readdirSync as listSrc } from 'node:fs'
 import { join as joinPath } from 'node:path'
 
-test('a typed entry is one tag with its spaces unless it has a comma; a pasted list with no commas splits at spaces', () => {
+test('typing and pasting read tags the same way: a space stays in a tag, separators end one, quotes only group (3.30)', async () => {
+  const { readTags, endsATag } = await import('../src/shared/tagEdit')
+  const cases: [string, string[]][] = [
+    ['New York', ['New York']],                                   // pasted used to split into New · York
+    ['"New York"', ['New York']],
+    ['New York, Brooklyn', ['New York', 'Brooklyn']],
+    ['"New York" Brooklyn', ['New York', 'Brooklyn']],            // typed used to make one chip with a quote mark in it
+    ['nyc "new york" brooklyn', ['nyc', 'new york', 'brooklyn']], // a Flickr-style list is read the Flickr way
+    ["Musée d'Orsay", ["Musée d'Orsay"]],
+    ['Musée d’Orsay', ['Musée d’Orsay']],                         // curly apostrophe left as typed (#484 decides)
+    ['“Times Square”', ['Times Square']],
+    ['‘Times Square’', ['Times Square']],
+    ['a\nb c\nd', ['a', 'b c', 'd']],
+    ['a\tb c', ['a', 'b c']],                                     // a tab ends a tag; the space does not
+    ["'90s", ["'90s"]],                                           // apostrophes kept, also at the ends
+    ["Kings'", ["Kings'"]],
+    ['  a  ', ['a']],
+    ['big   apple', ['big apple']],                               // the chip is what is sent
+    ['"Washington, D.C."', ['Washington, D.C.']],                 // a comma inside quotes stays in the tag
+    ['nyc brooklyn sunset', ['nyc brooklyn sunset']],             // no quotes, no separators: one tag
+    ['"a", , "b"', ['a', 'b']],
+    ['   ', []]
+  ]
+  for (const [text, tags] of cases) assert.deepEqual(readTags(text).tags, tags, text)
+  assert.deepEqual(readTags('bad"tag'), { tags: ['badtag'], strayQuote: true }, 'a stray straight quote is taken out, and said')
+  assert.equal(endsATag('"Washington,'), false, 'typing a comma inside an open quote does not finish the tag')
+  assert.equal(endsATag('paris,'), true)
   assert.deepEqual(parseTypedEntry('golden gate'), ['golden gate'])
-  assert.deepEqual(parseTypedEntry('"new york"'), ['new york'])
-  assert.deepEqual(parseTypedEntry('paris, travel'), ['paris', 'travel'])
-  assert.deepEqual(parseTypedEntry('   '), [])
-  assert.deepEqual(parseNewTags('golden gate'), ['golden', 'gate'])
+  assert.deepEqual(parseNewTags('golden gate'), ['golden gate'], 'pasted reads the same as typed')
 })
 
 // The class of mistake (#315): a tag filter that is a plain text box works differently from every other tag box
@@ -198,7 +221,8 @@ test('the card has a Replace | Delete switch at the top (not a hidden checkbox),
   assert.match(card, /role="tablist" aria-label="What to do with the tag"/)
   assert.match(card, /\[\[false, 'Replace'\], \[true, 'Delete'\]\]/)
   assert.doesNotMatch(card, /type="checkbox"/)
-  assert.match(card, /let title = 'Edit tag'/)
+  assert.match(card, /let title = shownTags\.length \? `Edit tag: \$\{shownTags\.join\(', '\)\}` : 'Edit tag'/, 'the title names the tag, never Replace or Delete')
+  assert.doesNotMatch(card, /title = deleting/)
   assert.match(card, /tabActive: \{ color: 'var\(--ff-pink\)', borderBottom: '2px solid var\(--ff-pink\)' \}/)   // the screens' own tabs (a pink underline), not a pink box that looks like a tag beside the tag chips
   assert.doesNotMatch(card, /segGroup|selectedOn/)
 })
@@ -369,5 +393,5 @@ test('a paused or stopped run that changed photos offers Finish here between Und
   assert.match(card, />Undo all<\/button>\}\{changedSome && finishHere\}[\s\S]*?>Resume<\/button>\}<button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
   assert.match(card, /const canGiveUp = midway === \(p\.clearing\.blocked \?\? 0\)/)
   assert.match(card, /\{canGiveUp && finishHere\}<button[\s\S]{0,200}>Resume<\/button><button style=\{quietBtn\} onClick=\{close\}>Close/)
-  assert.match(card, /\{retry && <button[\s\S]{0,160}>Try Undo again<\/button>\}<button style=\{quietBtn\} onClick=\{newEdit\}>Edit another tag/)
+  assert.match(card, /\{retry && <button[\s\S]{0,160}>Try Undo again<\/button>\}<button style=\{asAsked \? primaryBtn : quietBtn\} onClick=\{newEdit\}>\{asAsked \? `Go on to/)
 })

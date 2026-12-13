@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3'
 import { clearFineReason } from './fineReasons'
-import { askSpellChecker } from './spellChecker'
-import { respelled, startPlace, suspectPlaces, suspectWords, titleWords, wordKey, withPlace, type PlaceSuspect, type Suspect } from '../shared/titleSpelling'
+import { askSpellChecker, spellKey } from './spellChecker'
+import { oneEdit, respelled, startPlace, suspectPlaces, suspectWords, titleWords, wordKey, withPlace, type PlaceSuspect, type Suspect } from '../shared/titleSpelling'
 
 // Health Check > Photos > Misspelled title (#347): the suspected words of your titles, less those the Mac's spell checker knows, and the places at
 // the start of a title that look like a typo of one used much more (#369; the spell checker has no say there). The verdicts are kept, so the checker is
@@ -29,7 +29,19 @@ function tables(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS title_spelling_word (word TEXT PRIMARY KEY, known INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS title_spelling_ok (word TEXT PRIMARY KEY, at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS spell_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `)
+}
+
+// The spell checker's answers hold for the languages they were given in: choosing other languages (Tune checks, #406) asks again
+function sameLanguages(db: Database.Database): void {
+  const key = spellKey()
+  const was = (db.prepare("SELECT value FROM spell_meta WHERE key = 'title_languages'").get() as { value: string } | undefined)?.value
+  if (was === key) return
+  db.transaction(() => {
+    db.prepare('DELETE FROM title_spelling_word').run()
+    db.prepare("INSERT OR REPLACE INTO spell_meta (key, value) VALUES ('title_languages', ?)").run(key)
+  })()
 }
 
 const stampOf = (db: Database.Database): string => {
@@ -65,7 +77,8 @@ const titleCounts = (db: Database.Database): { title: string; n: number }[] => d
 /** The words flagged for the library as it is now. Works from what the spell checker has already answered: it never waits. */
 export function spellingNow(db: Database.Database): State {
   if (on !== db) { on = db; state = null; failed = null; tables(db) }
-  const stamp = stampOf(db)
+  sameLanguages(db)
+  const stamp = `${stampOf(db)}|${spellKey()}`
   if (state && state.stamp === stamp) return state
   const counts = titleCounts(db)
   state = { stamp, suspects: suspectWords(counts.map(c => c.title)), places: new Map(suspectPlaces(counts).map(p => [p.key, p])), flagged: new Map(), titles: new Set(), pending: [] }
@@ -101,13 +114,55 @@ export async function askAboutTitles(db: Database.Database): Promise<void> {
   await asking
 }
 
-export interface TitleSpellingFix { words: Flagged[]; place?: PlaceSuspect; shouldRead: string; why: string }
+export interface TitleSpellingFix { words: Flagged[]; place?: PlaceSuspect; shouldRead: string; why: string; inTags?: { word: string; photos: number }[] }
+
+// The words of your tags, each with the photos whose tags use it and its usual spelling, so a title fix can name a spelling your tags use (#483)
+let tagWords: { stamp: string; words: Map<string, { word: string; photos: number }> } | null = null
+function wordsOfTags(db: Database.Database, stamp: string): Map<string, { word: string; photos: number }> {
+  if (tagWords?.stamp === stamp) return tagWords.words
+  const words = new Map<string, { word: string; photos: number }>()
+  try {
+    for (const { display, n } of db.prepare('SELECT COALESCE(display, name) AS display, photo_count AS n FROM tag_names WHERE photo_count > 0').all() as { display: string; n: number }[]) {
+      for (const w of new Set(titleWords(display))) {
+        const k = wordKey(w), had = words.get(k)
+        if (!had) words.set(k, { word: w, photos: n }); else had.photos += n
+      }
+    }
+  } catch { /* no library list yet */ }
+  tagWords = { stamp, words }
+  return words
+}
+const TAG_ALTERNATIVE_MIN = 10   // a tag word on at least this many photos is worth naming beside the title suggestion
+/** Spellings one letter off a flagged word that your tags use often, other than the suggestion itself (Cemeterio: your tags use Cemitério on 31 photos). */
+function tagAlternatives(db: Database.Database, s: State, w: Flagged): { word: string; photos: number }[] {
+  const out: { word: string; photos: number }[] = []
+  for (const [k, v] of wordsOfTags(db, s.stamp)) if (v.photos >= TAG_ALTERNATIVE_MIN && k !== wordKey(w.suggestion) && oneEdit(w.key, k)) out.push(v)
+  return out.sort((a, b) => b.photos - a.photos).slice(0, 2)
+}
+/** The spelling to suggest for a flagged word: your titles' usual spelling, unless your tags use another spelling one letter off on more photos
+ *  than the titles use theirs (Horrison: Morrison is in 128 titles, but your tags say Harrison on 393 photos). Then the tags' spelling is
+ *  suggested, and the titles' is named as the other choice (UAT 3.30, Clara). */
+export function bestSpelling(alternatives: { word: string; photos: number }[], w: { suggestion: string; used: number }): { suggestion: string; fromTags?: { photos: number; titleWord: string; titleUsed: number } } {
+  const top = alternatives[0]
+  return top && top.photos > w.used ? { suggestion: top.word, fromTags: { photos: top.photos, titleWord: w.suggestion, titleUsed: w.used } } : { suggestion: w.suggestion }
+}
+
 
 const count = (n: number): string => n.toLocaleString('en-US')
 /** The evidence for a suggestion, in a sentence: what you write far more often. */
-function whyOf(words: Flagged[], place: PlaceSuspect | undefined): string {
-  const said = [...(place ? [`${count(place.used)} of your titles start “${place.suggestion}”`] : []), ...words.map(w => `“${w.suggestion}” is in ${count(w.used)} of your titles`)]
-  return said.length ? `Why: ${said.join('; ')}.` : ''
+const photosOf = (n: number): string => `${count(n)} photo${n === 1 ? '' : 's'}`
+function whyOf(words: Flagged[], place: PlaceSuspect | undefined, inTags: { word: string; photos: number }[] = [], picks: Map<string, ReturnType<typeof bestSpelling>> = new Map()): string {
+  const said = [...(place ? [`${count(place.used)} of your titles start “${place.suggestion}”`] : []), ...words.map(w => {
+    const pick = picks.get(w.key)
+    // When your tags win, the titles' spelling is still named, so you can pick it in Edit title if that's the one you meant
+    return pick?.fromTags ? `your tags use “${pick.suggestion}” on ${photosOf(pick.fromTags.photos)}, or “${pick.fromTags.titleWord}” is in ${count(pick.fromTags.titleUsed)} of your titles` : `“${w.suggestion}” is in ${count(w.used)} of your titles`
+  })]
+  const named = new Set([...picks.values()].filter(p => p.fromTags).map(p => wordKey(p.suggestion)))
+  const rest = inTags.filter(t => !named.has(wordKey(t.word)))
+  const tags = rest.length ? ` Your tags also use ${rest.map(t => `“${t.word}” (${photosOf(t.photos)})`).join(' and ')}.` : ''
+  if (!said.length) return ''
+  const line = said.join('; ')
+  return `Why: ${line.charAt(0).toUpperCase()}${line.slice(1)}.${tags}`
 }
 
 /** What looks misspelled in one title, and how the title would then read. */
@@ -120,7 +175,27 @@ export function spellingFix(db: Database.Database, title: string): TitleSpelling
   const left = new Set(titleWords(corrected).map(wordKey))
   const words = [...new Set(titleWords(title).map(wordKey))].filter(k => !place || left.has(k)).map(k => s.flagged.get(k)).filter((f): f is Flagged => !!f)
   if (!words.length && !place) return null
-  return { words, ...(place ? { place } : {}), shouldRead: respelled(corrected, new Map(words.map(w => [w.key, w.suggestion]))), why: whyOf(words, place) }
+  const alts = new Map(words.map(w => [w.key, tagAlternatives(db, s, w)]))
+  const picks = new Map(words.map(w => [w.key, bestSpelling(alts.get(w.key) ?? [], w)]))
+  const inTags = [...alts.values()].flat()
+  return { words, ...(place ? { place } : {}), shouldRead: respelled(corrected, new Map(words.map(w => [w.key, picks.get(w.key)?.suggestion ?? w.suggestion]))), why: whyOf(words, place, inTags, picks), ...(inTags.length ? { inTags } : {}) }
+}
+
+/** The words Misspelled title flags and you haven't accepted, for Possible typos to look for in your tags (#483). */
+export function titleTypoWords(db: Database.Database): { key: string; word: string; suggestion: string; photos: number; used: number; inTags: { word: string; photos: number }[]; fromTags?: { photos: number; titleWord: string; titleUsed: number } }[] {
+  const s = spellingNow(db)
+  if (s.flagged.size === 0) return []
+  const ok = acceptedWords(db)
+  return [...s.flagged.values()].filter(f => !ok.has(f.key)).map(f => {
+    const inTags = tagAlternatives(db, s, f), pick = bestSpelling(inTags, f)
+    return { key: f.key, word: f.word, suggestion: pick.suggestion, photos: f.photos, used: f.used, inTags: pick.fromTags ? inTags.filter(t => t.word !== pick.suggestion) : inTags, ...(pick.fromTags ? { fromTags: pick.fromTags } : {}) }
+  })
+}
+/** Accepts a spelling in every title that has it: a tag with the same word was marked fine (#483). */
+export function acceptTitleWord(db: Database.Database, key: string): void {
+  const s = spellingNow(db)
+  db.prepare('INSERT OR REPLACE INTO title_spelling_ok (word, at) VALUES (?, ?)').run(key, Date.now())
+  syncAccepted(db, s)
 }
 
 const acceptedWords = (db: Database.Database): Set<string> => new Set((db.prepare('SELECT word FROM title_spelling_ok').all() as { word: string }[]).map(r => r.word))

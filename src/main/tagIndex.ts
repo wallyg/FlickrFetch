@@ -8,6 +8,7 @@ import { loadSettings } from './settings'
 import { signedGet, clearTagSearchMemory } from './flickr'
 import { getDb } from './database'
 import { foldLatinAccents, cleanTag } from '../shared/tags'
+import { realWords } from './wordList'
 import { descriptionFlags } from '../shared/descriptionFlags'
 import { syncAlbums } from './albumSync'
 import { FollowUp } from './followUp'
@@ -285,8 +286,23 @@ function recomputeCounts(db: Database.Database): void {
 interface RawTagEntry { clean?: string; raw?: { _content?: string }[] }
 
 // A Caps Lock held a letter too long: a word that starts with two capitals and goes on in lower case ("LOndon", "New YOrk").
-// Two lower-case letters are asked for, so a plural such as "DJs" is not taken for one.
-const CAPS_SLIP = /(?:^|[^\p{L}])\p{Lu}{2}\p{Ll}{2}/u
+// Two lower-case letters are asked for, so a plural such as "DJs" is not taken for one. A name styled that way on purpose is not a slip (#397):
+// initials before a real word (BMike, TRex, KMart) or before an ending such as -ist or -er (SFist, DCist, NYer), when the whole word is not itself a
+// real word. "JAsper" and "Pearl HArbor" are slips (jasper, harbor are words); so are "HAupt" and "LExington" (aupt, exington are not).
+const CAPS_WORD = /(?:^|[^\p{L}])(\p{Lu}{2,}\p{Ll}{2,})/gu
+const STYLED_ENDINGS = new Set(['ist', 'ists', 'er', 'ers', 'ism', 'ite', 'ites', 'ian', 'ians'])
+export function styledName(word: string, words: ReadonlySet<string> = realWords()): boolean {
+  const lower = word.toLowerCase()
+  if (words.has(lower)) return false
+  const caps = word.match(/^\p{Lu}+/u)?.[0] ?? ''
+  const afterCaps = word.slice(caps.length).toLowerCase()
+  const fromLastCap = word.slice(caps.length - 1).toLowerCase()   // B|Mike, T|Rex: the last capital starts a real word
+  return STYLED_ENDINGS.has(afterCaps) || (fromLastCap.length >= 3 && words.has(fromLastCap))
+}
+export function hasCapsSlip(t: string, words: ReadonlySet<string> = realWords()): boolean {
+  for (const m of t.matchAll(CAPS_WORD)) if (!styledName(m[1], words)) return true
+  return false
+}
 
 // Pick the spelling to show: prefer one with spaces; then one with capitals over all lower case, and one without a Caps Lock slip over one with (#392);
 // then one with more capitals; then Flickr's order. A name only ever typed the odd way is still shown that way.
@@ -294,7 +310,7 @@ export function pickDisplay(spellings: string[]): string {
   let best = spellings[0]
   const score = (t: string): number => {
     const capitals = t.match(/\p{Lu}/gu)?.length ?? 0
-    const casing = capitals === 0 ? 0 : CAPS_SLIP.test(t) ? 1 : 2
+    const casing = capitals === 0 ? 0 : hasCapsSlip(t) ? 1 : 2
     return (t.includes(' ') ? 100000 : 0) + casing * 1000 + capitals
   }
   for (const t of spellings) if (score(t) > score(best)) best = t
@@ -302,7 +318,7 @@ export function pickDisplay(spellings: string[]): string {
 }
 
 // Goes up when the rule above changes, so the names already stored are chosen again at the next update even though your spellings are the same
-const DISPLAY_RULE = 2
+const DISPLAY_RULE = 3   // 3: styled names (SFist, BMike) are no longer taken for Caps Lock slips (#397)
 
 async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenData): Promise<boolean> {
   let entries: RawTagEntry[]

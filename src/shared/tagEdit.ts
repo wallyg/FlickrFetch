@@ -13,26 +13,81 @@ import type { Leftovers, TagEditPreview, TagEditProgress } from './types'
 
 export const MAX_TAGS_PER_PHOTO = 75
 
-/** The tags in a typed or pasted box. A comma, semicolon or new line separates them (so "new york, paris" is two); with none of those, a phrase in quotes is one tag and anything else splits at spaces. Quote marks around a tag are dropped. */
-export function parseNewTags(text: string): string[] {
-  const strip = (s: string): string => s.trim().replace(/^["'“‘]+|["'”’]+$/g, '').trim()
-  let parts: string[]
-  if (/[,;\n]/.test(text)) parts = text.split(/[,;\n]+/).map(strip)
-  else {
-    parts = []
-    const re = /["“]([^"”]+)["”]|(\S+)/g
-    let m: RegExpExecArray | null
-    while ((m = re.exec(text))) parts.push(strip(m[1] ?? m[2] ?? ''))
-  }
-  return parts.filter(Boolean)
+/**
+ * How the tag box reads what you type or paste (3.30): the same rules either way, so a pasted tag reads exactly as a typed one.
+ *   1. A comma, semicolon, new line or tab ends a tag. A space never does: "Musée d'Orsay" is one tag, typed or pasted.
+ *   2. The one exception is a list written the way Flickr writes tags: quoted phrases and no commas (nyc "new york" brooklyn). Then quotes hold a
+ *      phrase together and spaces separate the rest, as on Flickr.
+ *   3. Quote marks in pairs only group words and are dropped: "…", “…”, and ‘…’ or '…' around a whole tag. A comma inside a quoted phrase stays in it
+ *      ("Washington, D.C." is one tag). A straight double quote left over is taken out, because a tag with one in it can't be sent (#394).
+ *   4. Apostrophes stay as typed, also at the start or end ('90s, Kings').
+ *   5. Spaces are trimmed at the ends and two or more in a row become one, so the chip is what is sent.
+ * Whether a curly ’ or “ inside a tag is sent as it is or made straight is the Special Characters sprint's question (#484); nothing here changes them.
+ */
+export interface ReadTags { tags: string[]; strayQuote: boolean }
+const OPEN = new Set(['"', '“']), CLOSE_OF: Record<string, string> = { '"': '"', '“': '”' }
+const SEPARATOR = /[,;\n\t]/
+
+/** The text cut into pieces at separators outside quotes; each piece knows whether it held a quoted phrase. */
+function pieces(text: string, split: (ch: string) => boolean): { text: string; quoted: boolean }[] {
+  const chars = [...text]
+  const out: { text: string; quoted: boolean }[] = []
+  let cur = '', quoted = false, closing: string | null = null
+  chars.forEach((ch, i) => {
+    if (closing) { if (ch === closing) closing = null; cur += ch; return }
+    // A quote mark opens a phrase only when its partner comes later; a lone one is a stray mark, dealt with in tidy()
+    if (OPEN.has(ch) && chars.indexOf(CLOSE_OF[ch], i + 1) > i) { closing = CLOSE_OF[ch]; quoted = true; cur += ch; return }
+    if (split(ch)) { out.push({ text: cur, quoted }); cur = ''; quoted = false; return }
+    cur += ch
+  })
+  out.push({ text: cur, quoted })
+  return out
 }
 
-/** The tag (or tags) from one typed entry, finished with Return, Tab or a comma. With a comma, semicolon or new line it is a list; otherwise it is ONE tag, spaces and all ("golden gate" is one tag), unlike a pasted list with no commas, which splits at spaces. */
-export function parseTypedEntry(text: string): string[] {
-  if (/[,;\n]/.test(text)) return parseNewTags(text)
-  const one = text.trim().replace(/^["'“‘]+|["'”’]+$/g, '').trim()
-  return one ? [one] : []
+/** One tag as it will be sent: paired quotes around it dropped, a stray straight double quote taken out, spaces tidied. */
+function tidy(raw: string): { tag: string; stray: boolean } {
+  let t = raw.trim()
+  for (let again = true; again && t.length >= 2;) {
+    again = false
+    for (const [a, b] of [['"', '"'], ['“', '”'], ['‘', '’'], ["'", "'"]]) {
+      if (t.startsWith(a) && t.endsWith(b) && t.length > 2) { t = t.slice(1, -1).trim(); again = true; break }
+    }
+  }
+  // A phrase in quotes inside a longer piece ("Big" Apple): the marks only grouped words
+  t = t.replace(/“([^”]*)”/g, '$1').replace(/"([^"]*)"/g, '$1')
+  const stray = t.includes('"')
+  t = t.replace(/"/g, '').replace(/\s+/g, ' ').trim()
+  return { tag: t, stray }
 }
+
+export function readTags(text: string): ReadTags {
+  const parts = pieces(text, ch => SEPARATOR.test(ch))
+  const flickrList = parts.length === 1 && parts[0].quoted && !SEPARATOR.test(text)
+  const raw = flickrList ? pieces(text, ch => /\s/.test(ch)).map(p => p.text) : parts.map(p => p.text)
+  let strayQuote = false
+  const tags: string[] = []
+  for (const r of raw) {
+    const { tag, stray } = tidy(r)
+    if (stray) strayQuote = true
+    if (tag) tags.push(tag)
+  }
+  return { tags, strayQuote }
+}
+
+/** The tags in a pasted list (see readTags). */
+export const parseNewTags = (text: string): string[] => readTags(text).tags
+
+/** The tag (or tags) from one typed entry, finished with Return, Tab, a comma or a semicolon (see readTags). */
+export const parseTypedEntry = (text: string): string[] => readTags(text).tags
+
+/** Whether the text has a separator outside quotes: typing one finishes the tag before it, but not inside a quoted phrase ("Washington, D.C."). */
+export const endsATag = (text: string): boolean => {
+  const open = (text.match(/"/g) ?? []).length % 2 === 1 || (text.match(/“/g) ?? []).length > (text.match(/”/g) ?? []).length   // a quote still being typed
+  return !open && pieces(text, ch => SEPARATOR.test(ch)).length > 1
+}
+
+/** Said under the box when a stray quote mark was taken out of a tag. */
+export const STRAY_QUOTE_NOTE = 'Removed a " mark with no partner. Flickr tags can’t contain it.'
 
 // The checks whose suggestion is always one tag's name, so a comma in it is part of the name ("Washington, D.C."), not a gap between two tags
 const ONE_NAME_CHECKS: ReadonlySet<string> = new Set(['typo', 'junk', 'spelling', 'plural', 'possessive'])

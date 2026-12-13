@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { onFineAsk, fineLead, fineSaved, OTHER_REASON, type FineAsk } from '../ui/fineReason'
-import { fineReasonsFor, ruleById } from '../../shared/cleanupRules'
+import { onFineAsk, fineLead, fineSaved, fineUndone, shortLabel, OTHER_REASON, type FineAsk } from '../ui/fineReason'
+import { fineReasonsFor, ruleById, LATER_REASONS, PAIR_REASON } from '../../shared/cleanupRules'
 import { quietBtn } from '../ui/kit'
 
-// The bar that appears at the bottom after "This one is fine": a few quick reasons for that check, an Other box, and Skip. It stays
-// about 12 seconds (longer while you hover it or type), saves the reason with the decision on this computer, and never blocks anything.
+// The bar that appears at the bottom after "This one is fine": a few quick reasons for that check, an Other box, Skip and Undo. It stays
+// about 12 seconds (longer while you hover it, tab into it or type), saves the reason with the decision on this computer, and never blocks anything.
+// Undo takes the mark back, since the row has already left the list (UX review 22).
 
 const SHOW_MS = 12000
 const SAVED_MS = 3500   // long enough to read what was saved: the tag and the reason
@@ -27,16 +28,28 @@ export default function FineReasonHost(): React.JSX.Element | null {
     void window.flickrAPI.setFineReason({ checkId: ask.checkId, key: ask.key, label: ask.label, reason, note })
     setDone(fineSaved(ask.label, reason, note)); clear(); timer.current = setTimeout(() => setAsk(null), SAVED_MS)
   }
+  const undone = fineUndone(ask.label, false), undoneSaved = fineUndone(ask.label, true)
+  const undoLink = ask.undo && done !== undone && done !== undoneSaved ? <button style={styles.skip} onClick={() => { ask.undo?.(); setDone(done && !done.startsWith('Added') ? undoneSaved : undone); clear(); timer.current = setTimeout(() => setAsk(null), SAVED_MS) }}>Undo</button> : null
+  // With rows ticked, the tray sits at the bottom of the list: the bar sits just above it instead of over its buttons (#487)
   return (
-    <div role="status" style={styles.bar} onMouseEnter={() => { hold.current = true }} onMouseLeave={() => { hold.current = false }}>
-      {done ? <span>{done}</span> : (
+    <div role="status" style={{ ...styles.bar, bottom: 'calc(22px + var(--ff-tray-lift, 0px))' }} onMouseEnter={() => { hold.current = true }} onMouseLeave={() => { hold.current = false }}
+      onFocus={() => { hold.current = true }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hold.current = other !== null }}>
+      {done ? <><span>{done}</span>{undoLink}</> : (
         <>
           <span style={styles.lead}>{fineLead(ask.label, rule?.name)}</span>
           {other === null ? (
             <>
-              {fineReasonsFor(ask.checkId).map(r => <button key={r} style={styles.chip} onClick={() => save(r)}>{r}</button>)}
+              {fineReasonsFor(ask.checkId).map(r => {
+                // "I use carousell and carousel on purpose": the two tags named, saved as the one reason so the spreadsheet counts them together
+                const label = r === PAIR_REASON && ask.pair ? `I use ${ask.pair[0]} and ${ask.pair[1]} on purpose` : r
+                // An "I'll … later" reason puts the row in your plan instead of marking it fine, so it comes back to you
+                const later = LATER_REASONS.has(r) && ask.later
+                return <button key={r} style={styles.chip} title={later ? 'Adds it to your plan instead of marking it fine' : undefined}
+                  onClick={() => { if (later) { ask.later?.(); setDone(`Added "${shortLabel(ask.label)}" to your plan. Find it under Plan, at the top right.`); clear(); timer.current = setTimeout(() => setAsk(null), SAVED_MS) } else save(r) }}>{label}</button>
+              })}
               <button style={styles.chip} onClick={() => { setOther(''); hold.current = true }}>Other…</button>
-              <button style={styles.skip} onClick={() => { clear(); setAsk(null) }}>Skip</button>
+              <button style={styles.skip} onClick={() => { clear(); setAsk(null) }}>No reason</button>
+              {undoLink}
             </>
           ) : (
             <>

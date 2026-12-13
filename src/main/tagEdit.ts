@@ -269,7 +269,7 @@ type Reply = { ok: true; runId: number } | { ok: false; message: string }
  *  Not while a photo may have a tag added by clearing: that one is finished first, unless a Resume has already failed to take the tag off. */
 export function finishRunHere(runId: number): { ok: true; runId: number } | { ok: false; message: string } {
   const info = dbStore.getRun(runId)
-  if (!info || !['paused', 'stopped'].includes(info.state)) return { ok: false, message: 'This edit is not paused.' }
+  if (!info || !['paused', 'stopped'].includes(info.state)) return { ok: false, message: 'This edit has already finished or is running again. Close this and open Edit tag to see where it is.' }
   const c = dbStore.counts(runId)
   const blocked = c.clearing?.blocked ?? 0
   if ((c.clearing?.midway ?? 0) > blocked) return { ok: false, message: 'One photo may still have the added tag. Choose Resume to take it off first.' }
@@ -311,19 +311,22 @@ function goOn(runId: number, getWindow: () => BrowserWindow | null, way: 'run' |
   const opened = dbGeneration()
   const ended = (way === 'run' ? editor.run(runId) : editor.undo(runId)).catch(err => {
     console.error(way === 'run' ? 'Tag edit stopped:' : 'Undo stopped:', err)
-    if (dbGeneration() === opened) dbStore.setState(runId, way === 'run' ? 'paused' : 'stopped', way === 'run' ? 'Something went wrong. Pick up where it left off.' : 'Something went wrong. Try Undo again.')
+    if (dbGeneration() === opened) dbStore.setState(runId, way === 'run' ? 'paused' : 'stopped', way === 'run' ? 'The edit stopped partway. Press Resume to carry on.' : 'Undo stopped partway. Press Undo all to finish putting photos back.')
   }).catch(err => console.error('Could not note that the edit stopped:', err))
   current = { editor, runId, ended }
 }
+
+// Said when a start, Resume or Undo meets another edit that is running (3.30 copy review)
+export const BUSY_MESSAGE = 'Another tag edit is still running. Nothing was changed. Wait for it to finish, then try again.'
 
 export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string): TagEditPreview => previewEdit(from, to, oddTag))
   ipcMain.handle('tagEdit:status', (): TagEditProgress | null => { try { return latestProgress() } catch { return null } })
   ipcMain.handle('tagEdit:start', (_e, from: string[], to: string[], onlyPhotoId?: string, oddTag?: string): Reply => {
     try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
-    if (isBusy()) return { ok: false, message: 'Another edit is still running.' }
+    if (isBusy()) return { ok: false, message: BUSY_MESSAGE }
     // A paused or stopped run is the only place its Resume and Undo are offered, so a new edit never goes on top of it (#349)
-    if (['paused', 'stopped'].includes(latestProgress()?.state ?? '')) return { ok: false, message: 'An earlier edit is still waiting. Close this and open Edit tag again to deal with it first. Nothing was changed.' }
+    if (['paused', 'stopped'].includes(latestProgress()?.state ?? '')) return { ok: false, message: 'An earlier tag edit is paused. Nothing was changed. Close this and open Edit tag again to resume or undo it first.' }
     // One photo (the viewer's "on this photo"): just that photo, whether or not the local list has it yet; the run reads its real tags first
     const typed = onlyPhotoId ? null : typedPhotos(oddTag)
     if (!onlyPhotoId && oddTag && !typed) return { ok: false, message: NOT_COUNTED }   // never widen a limited edit to the whole tag
@@ -338,9 +341,9 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
   // A paused run that has changed no photo can be let go; one that has changed photos keeps Undo, so it cannot be
   ipcMain.handle('tagEdit:discard', (_e, runId: number): Reply => {
     const info = dbStore.getRun(runId)
-    if (!info || !['paused', 'stopped'].includes(info.state)) return { ok: false, message: 'This edit is not paused.' }
+    if (!info || !['paused', 'stopped'].includes(info.state)) return { ok: false, message: 'This edit has already finished or is running again. Close this and open Edit tag to see where it is.' }
     const c = dbStore.counts(runId)
-    if (c.changed + (c.unsure ?? 0) + (c.cutOff ?? 0) > 0) return { ok: false, message: 'Some photos were already changed, or may have been. Undo them first.' }
+    if (c.changed + (c.unsure ?? 0) + (c.cutOff ?? 0) > 0) return { ok: false, message: 'Some photos have changed, or may have, so this edit can’t be discarded. Press Undo all to put them back first.' }
     dbStore.setState(runId, 'done')
     markSeen(runId)
     return { ok: true, runId }
@@ -363,18 +366,18 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
   })
   ipcMain.handle('tagEdit:clearLeftovers', async (_e, runId: number): Promise<Reply> => {
     try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
-    if (isBusy()) return { ok: false, message: 'Another edit is still running.' }
+    if (isBusy()) return { ok: false, message: BUSY_MESSAGE }
     let found
     try { found = await leftoversOf(runId) } catch { return { ok: false, message: "Couldn't ask Flickr's search. Nothing was changed. Try again." } }
     if (found.cannotSearch) return { ok: false, message: "FlickrFetch can't check Flickr's search for this tag. Nothing was changed." }
     if (found.picks.length === 0) return { ok: false, message: "Flickr's search no longer lists these photos, so there is nothing to clear." }
-    if (isBusy()) return { ok: false, message: 'Another edit is still running.' }   // asked again: another may have started while Flickr was answering
+    if (isBusy()) return { ok: false, message: BUSY_MESSAGE }   // asked again: another may have started while Flickr was answering
     queueClearing(runId, found.picks)
     goOn(runId, getWindow)
     return { ok: true, runId }
   })
   ipcMain.handle('tagEdit:finishHere', (_e, runId: number): Reply => {
-    if (isBusy()) return { ok: false, message: 'Another edit is still running.' }
+    if (isBusy()) return { ok: false, message: BUSY_MESSAGE }
     const r = finishRunHere(runId)
     if (r.ok) { const p = latestProgress(); if (p) updateListAfter(p, getWindow) }
     return r
@@ -384,13 +387,13 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
   ipcMain.handle('tagEdit:stop', () => { current?.editor.stop() })
   ipcMain.handle('tagEdit:resume', (_e, runId: number): Reply => {
     try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
-    if (isBusy()) return { ok: false, message: 'Another edit is still running.' }
+    if (isBusy()) return { ok: false, message: BUSY_MESSAGE }
     goOn(runId, getWindow)
     return { ok: true, runId }
   })
   ipcMain.handle('tagEdit:undo', (_e, runId: number): Reply => {
     try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
-    if (isBusy()) return { ok: false, message: 'Another edit is still running.' }
+    if (isBusy()) return { ok: false, message: BUSY_MESSAGE }
     goOn(runId, getWindow, 'undo')
     return { ok: true, runId }
   })

@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { fieldBox, chipRemovable } from './kit'
 import Icon from './Icon'
-import { parseNewTags, parseTypedEntry, addTypedTags } from '../../shared/tagEdit'
+import { readTags, endsATag, addTypedTags, STRAY_QUOTE_NOTE } from '../../shared/tagEdit'
 
 // The one tag box for the whole app (#315). Wherever you enter tags: type a tag and press Return, Tab or a comma and it becomes a chip; paste a
-// list and each tag becomes a chip; Backspace on an empty box takes the last chip back; the cross on a chip removes it. A space inside a typed
-// tag stays in it ("golden gate" is one tag). Two entries that are the same tag on Flickr are added once, and the box says so.
+// list and each tag becomes a chip; Backspace on an empty box takes the last chip back; the cross on a chip removes it. Typing and pasting are read
+// the same way (readTags in shared/tagEdit.ts): a space stays inside a tag ("golden gate" is one tag), a comma, semicolon, new line or tab ends one,
+// and quotes only group words. Two entries that are the same tag on Flickr are added once, and the box says so.
 //
 // TagBox keeps its tags in a list. TagQueryBox (below) is the same box for a filter that keeps its tags as one comma-separated text.
 
@@ -30,13 +31,16 @@ export function TagBox({ tags, onChange, draft: draftProp, onDraft, onSubmit, pl
   const input = useRef<HTMLInputElement>(null)
   const setDraft = (d: string): void => { setTyped(d); onDraft?.(d) }
 
-  const add = (typed: string[]): void => {
-    if (typed.length === 0) return
+  const add = (texts: string[]): void => {
+    const read = texts.map(readTags)
+    const typed = read.flatMap(r => r.tags)
+    const stray = read.some(r => r.strayQuote) ? [STRAY_QUOTE_NOTE] : []
+    if (typed.length === 0) { setNote(stray.join(' ')); return }
     const r = addTypedTags(tags, typed, alsoHave)
     if (r.list.length !== tags.length) onChange(r.list)
-    setNote(r.notes.join(' '))
+    setNote([...stray, ...r.notes].join(' '))
   }
-  const commit = (): void => { const typed = parseTypedEntry(draft); setDraft(''); if (typed.length) add(typed) }
+  const commit = (): void => { const text = draft; setDraft(''); if (text.trim()) add([text]) }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, ...style }}>
@@ -59,9 +63,8 @@ export function TagBox({ tags, onChange, draft: draftProp, onDraft, onSubmit, pl
           spellCheck={false}
           onChange={e => {
             const v = e.target.value
-            // a comma or semicolon finishes the tag before it
-            const at = v.search(/[,;]/)
-            if (at >= 0) { const typed = parseTypedEntry(v); setDraft(''); if (typed.length) add(typed) } else { setDraft(v) }
+            // a comma or semicolon finishes the tag before it, unless it is inside a quoted phrase ("Washington, D.C.")
+            if (endsATag(v)) { setDraft(''); add([v]) } else { setDraft(v) }
           }}
           onKeyDown={e => {
             if (e.key === 'Enter') { e.preventDefault(); commit(); onSubmit?.() }
@@ -72,7 +75,7 @@ export function TagBox({ tags, onChange, draft: draftProp, onDraft, onSubmit, pl
             const text = e.clipboardData.getData('text')
             if (!text) return
             e.preventDefault()
-            const typed = [...parseTypedEntry(draft), ...parseNewTags(text)]; setDraft(''); add(typed)   // half-typed text is its own tag, not run into the pasted list
+            const half = draft; setDraft(''); add([half, text])   // half-typed text is its own tag, not run into the pasted list
           }}
           onBlur={() => { if (draft.trim()) commit() }}
         />

@@ -7,6 +7,22 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.30',
+    date: 'December 2026',
+    highlights: [
+      'Fewer false alarms in Health Check — Possible typos no longer flags names that differ only by an accent, like École Militaire, or a tag whose photos already carry the right spelling too. Names like SFist and DCist are no longer taken for a Caps Lock slip, and Singular and plural stops asking about a pair once you mark either one fine. Tags joined at a capital now also catches shorter joins, like ParkNYC',
+      'Choose your spelling languages — Settings › Health Check › Tune checks, under Misspelled title, Possible typos or Tags run together, lists every language your Mac can check. A word in one you pick is never flagged in a title. In Possible typos it is kept as Less certain, with its language named',
+      'Spelling across titles and tags — a word flagged in your titles is now flagged in your tags too, and marking the word fine in one place covers both. Suggestions also name the spellings your tags already use, as in "Your tags also use cemitério (67 photos)". When your tags use another spelling more often than your titles use theirs, that spelling is the one suggested, and the titles\' one is still named',
+      'Several tags in one — a new tag check finds a tag that holds a list of your own tags, like "streetart graffiti brooklyn", or two spellings joined by a comma. Edit tag… splits it into the tags shown',
+      'Sentence tags you can tune — choose how long a tag must be before it is flagged (75 letters and digits unless you change it in Settings › Health Check › Tune checks). Each row shows its length, and a new sort puts the longest first',
+      'Select several rows on any Health Check list — the bar for selected rows is now a tray at the bottom of every list, so selecting a row never pushes the list down. Tag checks get checkboxes too, and the tray says how many tags and photos, as in "3 tags selected · 2,400 photos". Shift-click selects a run of rows, Esc clears them, and changing the sort keeps them selected',
+      'This one is fine asks better questions — the reasons are clearer, and cover answers that used to need Other. A reason like "I\'ll rename it later" adds the row to your plan instead, so you come back to it. The bar has an Undo link and stays up while you use it from the keyboard, and Marked fine rows show the reason you gave',
+      'A steadier Edit tag — if another tag edit is running or paused, the card says so and waits, instead of the new edit quietly disappearing. The card is titled with the tag it edits, Esc or a click outside no longer closes it while you have tags typed or can still Undo all, and the list no longer jumps back to the top after a change. While an edit runs, a small Editing tags button at the top of Health Check and Tags shows how far along it is. Click it to open the edit',
+      'Typing tags — Return, Tab, a comma or a semicolon ends a tag, and a space never does, whether you type or paste. Quotes around a tag keep it in one piece. A quote mark with no partner is removed, and the card says so, instead of quietly breaking the edit',
+      'Smaller fixes — the tag counts on Health Check\'s Tags overview now match the lists, a row in your plan that is no longer flagged now offers just Remove from plan and Open, selected tags on the Tags page are deselected once their edit finishes, and Cmd+F in an open box no longer jumps to the list behind it'
+    ]
+  },
+  {
     version: '3.29',
     date: 'December 2026',
     highlights: [
@@ -14,11 +30,11 @@ const changelog: Release[] = [
       'More ways to change the photos — double-click a photo to replace it, drag one small photo onto another to swap them, and click + to add one. Changing How many no longer swaps out the photos you already have',
       'Replace a photo — the Replace box shows every photo from that photo\'s year, earliest first, with a Year menu for other years and Show more for long lists. Point at a photo to see it bigger, with its title and the time it was taken. Double-click a photo to use it',
       'Any year, at random — a new choice in Photos from picks photos at random from all of the day\'s photos, so years with more photos are more likely to appear. Shuffle picks a new set',
-      'Two style changes — a new FlickrFetch style: a cream page with a soft blue-to-pink wave behind the heading and along the bottom. Tinted now fills the page with a clear color from your photos, and a Tint choice under the styles makes it Light, Medium or Strong',
+      'Two style changes — a new FlickrFetch style: a cream page with a soft blue-to-pink wave behind the heading and along the bottom. Tinted now fills the page with a strong color picked from your photos, and a Tint choice under the styles makes it Light, Medium or Strong',
       'Remembers your look — the Collage or card window opens with the style, layout, shape, size and tint you used last',
       'Clearer wording — the window\'s text was reviewed and rewritten. The question about photos that aren\'t public is asked once for a set of photos, not every time you save, copy or share, and the "Saved…" message clears as soon as you change the picture',
       'Easier to use — Esc steps back one thing at a time (the enlarged photo, the Replace box, the selected photo) before it closes the window. Save, Copy and Share say Saving…, Copying… and Sharing… while they work. The year on each small photo is easier to read, and the window works better with the keyboard and screen readers',
-      'Health Check › Albums — in May not fit its album, each photo\'s date is shown once, as in "Taken Jan 27, 2024", and the line below it gives just the album\'s main dates'
+      'Health Check › Albums — in May not fit its album, each photo\'s date is shown once, as in "Taken Jan 27, 2024", and the line below it says when most of the album\'s photos were taken'
     ]
   },
   {

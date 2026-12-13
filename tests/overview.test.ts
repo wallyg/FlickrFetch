@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openDatabase, getDb } from '../src/main/database'
-import { auditOverview } from '../src/main/tagAudit'
+import { auditOverview, auditSet } from '../src/main/tagAudit'
 import { loadSettings, saveSettings } from '../src/main/settings'
 import { addTag, libraryTables } from './helpers'
 
@@ -131,4 +131,40 @@ test('every dashboard shortcut has a way back to Health Check: the Photostream, 
 test('the month, day and time-of-day cards stretch across the row: the guessed-dates note is not inside their grid', () => {
   assert.match(read('src/renderer/components/LibraryOverview.tsx'), /<PartsCards stats=\{stats\} \/>\s*<\/div>\s*<GuessedNote/)
   assert.ok(!/gridColumn: '1 \/ -1' \}\}>\s*<b>\{fmt\(g\.items\)\}/.test(read('src/renderer/components/DashboardCards.tsx')))
+})
+
+test('In plan and Marked fine count what those lists show, not every mark ever saved (#341)', () => {
+  auditOverview()   // reads the library and sets up the marks table
+  const db = getDb()!
+  auditSet({ tag: 'alleys', category: 'plural', status: 'fine', replacement: 'alley' })   // still flagged: counted under Marked fine
+  const mark = db.prepare('INSERT OR REPLACE INTO tag_audit_state (tag_name, category, status, replacement, display, photo_count, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1)')
+  mark.run('gonetags', 'plural', 'fine', 'gonetag', 'gonetags', 2)    // a mark on a tag the check no longer finds: not on the Marked fine list, so not counted
+  mark.run('oldplans', 'plural', 'plan', 'oldplan', 'oldplans', 4)    // parked, no longer flagged: listed under In plan as No longer flagged, so counted there
+  const plural = auditOverview().byType.find(r => r.category === 'plural')!
+  assert.equal(plural.fine, 1)
+  assert.equal(plural.plan, 1)
+  auditSet({ tag: 'alleys', category: 'plural', status: 'open', replacement: 'alley' })
+  db.prepare("DELETE FROM tag_audit_state WHERE tag_name IN ('gonetags', 'oldplans')").run()
+})
+
+test('a row in your plan that its check no longer flags offers only Remove from plan and the places to look (#363)', () => {
+  const actions = read('src/renderer/components/RowActions.tsx')
+  assert.match(actions, /if \(unflagged && status === 'plan'\) return \(\n\s*<div style=\{styles\.row\}>\n\s*<button style=\{quietBtn\} onClick=\{\(\) => onStatus\('open'\)\}>Remove from plan<\/button>\n\s*\{menu \?\?/)
+  for (const f of ['AuditPanel', 'AlbumsPanel', 'DuplicatesList', 'HealthPanel', 'AlbumFitRows'])
+    assert.match(read(`src/renderer/components/${f}.tsx`), /<RowActions [^\n]*unflagged=\{/, `${f} passes unflagged`)
+})
+
+test('Singular and plural: a fine mark covers the pair, whichever form is flagged, and Undo takes it back (#195)', async () => {
+  const { pairKey } = await import('../src/main/tagAudit')
+  const { fineReasonsFor } = await import('../src/shared/cleanupRules')
+  assert.equal(pairKey('alleys', 'alley'), pairKey('alley', 'Alleys'), 'the same pair from either side')
+  assert.notEqual(pairKey('alleys', 'alley'), pairKey('queens', 'queen'))
+  assert.deepEqual(fineReasonsFor('tags:plural'), ['Two different words, like queen and Queens', 'Both forms are meant'])
+  auditOverview()
+  auditSet({ tag: 'alleys', category: 'plural', status: 'fine', replacement: 'alley' })
+  assert.equal(auditOverview().byType.find(r => r.category === 'plural')!.fine, 1)
+  auditSet({ tag: 'alleys', category: 'plural', status: 'open', replacement: 'alley' })
+  assert.equal(auditOverview().byType.find(r => r.category === 'plural')!.fine, 0, 'Undo clears the pair')
+  const audit = read('src/main/tagAudit.ts')
+  assert.match(audit, /fineTwins\.has\(twinKey\(d\.category, d\.tag\)\) \|\| pairFine\(d\) \? 'fine' : 'open'/, 'the other form, flagged later, starts as fine')
 })

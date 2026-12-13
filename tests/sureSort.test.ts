@@ -32,5 +32,5 @@ test('the sort box offers Most sure first and Least sure first only where the ro
   assert.match(src, /label: 'Most sure first'/)
   assert.match(src, /label: 'Least sure first'/)
   assert.match(src, /sureSort \? \[/)
-  assert.match(src, /!sureSort && sort === 'unsure' \? 'suggested'/)
+  assert.match(src, /\(!sureSort && sort === 'unsure'\) \|\| \(category !== 'sentence' && sort === 'longest'\) \? 'suggested'/)
 })

@@ -170,7 +170,7 @@ test('it is a listed Photos check, a Warning, right after Garbled title, with it
   assert.equal(HEALTH_CONDITIONS.indexOf('titleSpelling'), HEALTH_CONDITIONS.indexOf('titleGarbled') + 1)
   assert.equal(ruleById('photos:titleSpelling')?.defaultState, 'optional')
   assert.match(logicOf('photos:titleSpelling') ?? '', /spell checker/)
-  assert.ok(fineReasonsFor('photos:titleSpelling').includes('It is a name'))
+  assert.ok(fineReasonsFor('photos:titleSpelling').includes('A name of a person, place or business'))
 })
 
 // The real checker, on the Mac the tests run on: what it returns arrives as text, which once made every word look misspelled

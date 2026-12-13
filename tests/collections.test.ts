@@ -212,7 +212,7 @@ test('the On This Day card floats in the corner over the content: it sits betwee
   assert.match(main, /<OnThisDayCard /)
   assert.ok(!/OnThisDayNote|TabCount/.test(main), 'no dot or fading note')
   const card = read('src/renderer/components/OnThisDayCard.tsx')
-  assert.match(card, /card: \{ position: 'fixed', right: 16, bottom: 16/)
+  assert.match(card, /card: \{ position: 'fixed', right: 16, bottom: 'calc\(16px \+ var\(--ff-tray-lift, 0px\)\)'/)
   assert.match(card, /setInterval\(load, /)                         // a window left open overnight changes to the new day by itself
   assert.match(card, /hideOnThisDayCardToday\(\)/)                   // it stays until you hide it for the day
 })

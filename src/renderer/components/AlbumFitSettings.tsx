@@ -97,7 +97,7 @@ export default function AlbumFitSettings(): React.JSX.Element {
         {!stats ? 'Counting…' : (
           <>
             {stat('Albums judged', n(stats.judged), `${n(stats.byKind.date)} by date · ${n(stats.byKind.place)} by place · ${n(stats.byKind.tag)} by tag · ${n(stats.byKind.anything)} left alone`)}
-            {stat('Flagged', `${n(stats.misfitPhotos)} photos`, `in ${n(stats.misfitAlbums)} albums`)}
+            {stat('Flagged', `${n(stats.misfitPhotos)} photo${stats.misfitPhotos === 1 ? '' : 's'}`, `in ${n(stats.misfitAlbums)} album${stats.misfitAlbums === 1 ? '' : 's'}`)}
             {stat('By reason', '', `${n(stats.byReason.date)} date · ${n(stats.byReason.place)} distance · ${n(stats.byReason.tag)} tag · ${n(stats.byReason.wrong)} another place's album · ${n(stats.byReason.double)} two places`)}
             {stat('Title rules', stats.titlesOn ? 'On' : 'Off', `${n(stats.titledPercent)}% of photos have a title that starts with a place`)}
             {stats.misfitMarked > 0 && stat('Marked fine', `${n(stats.misfitMarked)} photo${stats.misfitMarked === 1 ? '' : 's'}`, `${n(stats.misfitMarkedStill)} still flagged at these numbers, ${n(stats.misfitMarked - stats.misfitMarkedStill)} no longer`)}
@@ -109,7 +109,7 @@ export default function AlbumFitSettings(): React.JSX.Element {
       <div style={styles.stats} aria-live="polite">
         {!stats ? 'Counting…' : (
           <>
-            {stat('Suggested', `${n(stats.missingPhotos)} photos`, `in ${n(stats.missingAlbums)} albums · ${n(stats.missingBoth)} backed by both the title and the nearby photos`)}
+            {stat('Suggested', `${n(stats.missingPhotos)} photo${stats.missingPhotos === 1 ? '' : 's'}`, `in ${n(stats.missingAlbums)} album${stats.missingAlbums === 1 ? '' : 's'} · ${n(stats.missingBoth)} backed by both the title and the nearby photos`)}
             {stats.missingMarked > 0 && stat('Marked fine', `${n(stats.missingMarked)} album${stats.missingMarked === 1 ? '' : 's'}`, `${n(stats.missingMarkedStill)} still suggested at these numbers, ${n(stats.missingMarked - stats.missingMarkedStill)} no longer`)}
           </>
         )}

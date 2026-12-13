@@ -14,7 +14,8 @@ import { logicOf, ruleById } from '../../shared/cleanupRules'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import type { AlbumFitPhoto, AuditCategory, AuditClue, AuditFinding, AuditOdd, AuditSort, AuditStatus, AuditSummary, OddCountStatus, TagMode } from '../../shared/types'
 import { oddCountLabel, readTime, REASON_GROUPS, AUTO_ODD_MAX } from '../../shared/oddTags'
-import { quietBtn, primaryBtn, selectedOn, filterInput, fieldBox, selectBox, linkBtn, chip as kitChip, faded } from '../ui/kit'
+import { quietBtn, primaryBtn, doThisBtn, selectedOn, filterInput, fieldBox, selectBox, linkBtn, chip as kitChip, faded } from '../ui/kit'
+import SelectBar, { tickRows } from './SelectBar'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
 import TagMenu from './TagMenu'
 import RowActions from './RowActions'
@@ -26,6 +27,7 @@ import HoverNote from '../ui/HoverNote'
 import { askFineReason } from '../ui/fineReason'
 import BackToTop from '../ui/BackToTop'
 import LoadFailed from './LoadFailed'
+import { useFineReasons, reasonLine } from '../ui/useFineReasons'
 
 // The Audit view of the Tags tab: likely tag problems by type, each with an editable fix.
 // Nothing here changes Flickr or your files. "Add to plan" builds a checklist to work through;
@@ -44,6 +46,7 @@ const PAGE = 100
 // The words on the left of each row's box (the name and the description of each check come from the rules, shared with Tune checks)
 const ROW_LABEL: Record<AuditCategory, string> = {
   glued: 'Becomes these tags',
+  several: 'Split into',
   typo: 'Rename to',
   notwin: 'Keep both',
   noaccent: 'Keep both',
@@ -61,18 +64,20 @@ const ROW_LABEL: Record<AuditCategory, string> = {
 }
 // Only this check says something on a second line (the spellings that were typed); on the others it only repeated what the row already shows.
 // Odd characters shows its reason beside the name (and can be filtered by it), Singular and plural its other form beside the box, Photos missing a tag its clues behind Why?
-const SHOWS_EVIDENCE: AuditCategory[] = ['spelling']
+const SHOWS_EVIDENCE: AuditCategory[] = ['spelling', 'typo']   // Possible typos says why, including a word in another language or a name (#406)
+/** Sentence tags' description with the length the person set in place of the standard 75. */
+export const sentenceBlurb = (blurb: string, min: number): string => blurb.replace(/^(.*?)75 or more letters and digits/, `$1${min.toLocaleString('en-US')} or more letters and digits`)
 const CATEGORY_INFO: Record<AuditCategory, { name: string; blurb: string; label: string }> = Object.fromEntries(
   (Object.keys(ROW_LABEL) as AuditCategory[]).map(c => [c, { name: ruleById(`tags:${c}`)?.name ?? c, blurb: ruleById(`tags:${c}`)?.blurb ?? '', label: ROW_LABEL[c] }])
 ) as Record<AuditCategory, { name: string; blurb: string; label: string }>
 // How sure a row is, in plain words. Neutral marks (green, amber and red already mean Fine, Warning and Issue). Shown only on the checks where it differs
 // from row to row; on the others every row has the same level, so the mark would say nothing. The exact rule for each check is in its (i) note.
-const CONF_VARIES: AuditCategory[] = ['glued', 'typo', 'runon', 'sentence', 'notwin', 'noaccent', 'spelling', 'plural', 'possessive', 'missing']
+const CONF_VARIES: AuditCategory[] = ['glued', 'several', 'typo', 'runon', 'sentence', 'notwin', 'noaccent', 'spelling', 'plural', 'possessive', 'missing']
 const CONF_LABEL: Record<string, string> = { high: 'Very likely', medium: 'Possible', low: 'Unlikely' }
 // On two checks the lowest level means something milder than Unlikely, and says what
 const LOW_LABEL: Partial<Record<AuditCategory, { label: string; hint: string }>> = {
-  typo: { label: 'Less certain', hint: 'Found with a looser match, so more of these are on purpose.' },
-  sentence: { label: 'Maybe a long name', hint: 'Mostly capitalized, so it may be a long name you meant.' }
+  typo: { label: 'Less certain', hint: 'Less sure: a limit was loosened, or your Mac knows the word (in another language, or as a name). It may be on purpose. The line below says which.' },
+  sentence: { label: 'Maybe a long name', hint: 'Mostly capitalized, so it may be a long name, or a list of names, that you meant.' }
 }
 const confLabel = (c: AuditCategory, level: string): string => (level === 'low' ? LOW_LABEL[c]?.label : undefined) ?? CONF_LABEL[level]
 const confHint = (c: AuditCategory, level: string): string => (level === 'low' ? LOW_LABEL[c]?.hint : undefined) ?? CONFIDENCE_HINT[level]
@@ -91,12 +96,12 @@ const CLUE_TEXT: Record<AuditClue['key'], (n: string, top?: string) => string> =
 }
 // The left column groups the checks by what they are about (Issues first inside each group)
 const TAG_GROUPS: { title: string; ids: string[] }[] = [
-  { title: 'Typos and joined-up words', ids: ['glued', 'runon', 'sentence', 'typo', 'junk', 'plural', 'possessive', 'spelling'].map(c => `tags:${c}`) },
+  { title: 'Typos and joined-up words', ids: ['glued', 'several', 'runon', 'sentence', 'typo', 'junk', 'plural', 'possessive', 'spelling'].map(c => `tags:${c}`) },
   { title: 'Accents', ids: ['notwin', 'noaccent'].map(c => `tags:${c}`) },
   { title: 'Tags that say nothing', ids: ['generic', 'numbers', 'filename', 'usedonce'].map(c => `tags:${c}`) },
   { title: 'Gaps', ids: ['missing'].map(c => `tags:${c}`) }
 ]
-const ALL_CATEGORIES: AuditCategory[] = ['glued', 'typo', 'junk', 'runon', 'sentence', 'notwin', 'noaccent', 'spelling', 'generic', 'numbers', 'filename', 'usedonce', 'plural', 'possessive', 'missing']
+const ALL_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'junk', 'runon', 'sentence', 'notwin', 'noaccent', 'spelling', 'generic', 'numbers', 'filename', 'usedonce', 'plural', 'possessive', 'missing']
 const STATUS_LABELS: { key: AuditStatus; label: string }[] = [
   { key: 'open', label: 'Open' }, { key: 'plan', label: 'In plan' }, { key: 'fine', label: 'Marked fine' }
 ]
@@ -143,7 +148,7 @@ function MissingRow({ f, onChange, onShow }: { f: AuditFinding; onChange: (f: Au
       {open && (!photos ? <div style={{ ...styles.muted, marginTop: 8 }}>Loading photos…</div> : <PhotoStrip photos={photos} ticked={ticked} onToggle={toggle} />)}
       </div>
       <div style={styles.actions}>
-        <RowActions status={f.status} onStatus={next => onChange(f, next)}
+        <RowActions status={f.status} onStatus={next => onChange(f, next)} unflagged={f.unflagged}
           planTitle="Add it to your plan until you have added the tag. It leaves the plan by itself after an Update, once no photo needs it."
           lead={f.unflagged ? undefined : <button style={styles.secondaryBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</button>}
           noFix={picking && ticked.size === 0 ? (photos && photos.length === 0 ? 'Couldn\'t load the photos.' : 'Select a photo to add the tag in Flickr\'s organizer') : undefined}
@@ -170,7 +175,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
   const [sort, setSort] = useState<AuditSort>('suggested')
   // How sure a row is only differs from row to row on some checks; on the rest there is nothing to sort by, so those lists keep Suggested order
   const sureSort = CONF_VARIES.includes(category)
-  const sortNow: AuditSort = !sureSort && sort === 'unsure' ? 'suggested' : sort
+  const sortNow: AuditSort = (!sureSort && sort === 'unsure') || (category !== 'sentence' && sort === 'longest') ? 'suggested' : sort
   const [search, setSearch] = useState('')
   const typed = useDebouncedValue(search, search ? DEBOUNCE.typing : 0)   // typing waits a moment so every key does not search; clearing the box is at once
   const [reason, setReason] = useState('')   // Odd characters: show only one kind of problem
@@ -188,9 +193,12 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
   const filterRef = useRef<HTMLInputElement | null>(null)
   useFindShortcut(!!toolbarLeft && section === 'lists', filterRef)   // Cmd+F while this list is showing goes to the Filter box
 
+  // Sentence tags' description says the length you set, not the standard 75 (UAT 3.30, Clara); it is read again with each summary, as after Settings closes
+  const [sentenceMin, setSentenceMin] = useState(75)
   const loadSummary = useCallback(async () => {
     const s = await window.flickrAPI.getAuditSummary()
     setSummary(s)
+    void window.flickrAPI.getSettings().then(st => { const n = Number(st.healthSentenceMin); if (Number.isFinite(n) && n >= 20 && n <= 200) setSentenceMin(Math.round(n)) }).catch(() => undefined)
     return s
   }, [])
 
@@ -220,27 +228,38 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
     setCategory(openRequest.category); setStatus('open'); setSection('lists')
   }, [openRequest?.nonce])
 
-  const loadRows = useCallback(async (offset: number): Promise<void> => {
+  // Reading the list again after a change (a new scan, a fix, the Plan box) keeps as many rows as were showing, so Show more doesn't snap back,
+  // and while it reads, the rows' buttons wait ("Updating the list…"), so a click can't land on a row that is about to move (#436)
+  const shown = useRef(0)
+  shown.current = rows.length
+  const [updating, setUpdating] = useState(false)
+  const loadRows = useCallback(async (offset: number, keep = false): Promise<void> => {
     const req = ++requestRef.current
-    if (offset === 0) setLoading(true)
+    const again = offset === 0 && keep && shown.current > 0
+    if (offset === 0 && !again) setLoading(true)
+    if (again) setUpdating(true)
     setFailed(false)
     try {
-      const page = await window.flickrAPI.listAuditFindings({ category, status, search: typed, sort: sortNow, reason: category === 'junk' && reason ? reason : undefined, offset, limit: PAGE })
+      const page = await window.flickrAPI.listAuditFindings({ category, status, search: typed, sort: sortNow, reason: category === 'junk' && reason ? reason : undefined, offset, limit: again ? Math.max(PAGE, shown.current) : PAGE })
       if (req !== requestRef.current) return
       setRows(prev => (offset === 0 ? page.rows : [...prev, ...page.rows]))
       setTotal(page.total)
       setReasons(page.reasons)
-      setLoading(false)
+      setLoading(false); setUpdating(false)
     } catch {
       if (req !== requestRef.current) return
-      setFailed(true); setLoading(false)
+      setFailed(true); setLoading(false); setUpdating(false)
     }
   }, [category, status, sortNow, typed, reason])
   useEffect(() => { setReason('') }, [category, status])
 
 
+  // A new check, filter or sort starts from the top; a new scan of the same list keeps the rows that were showing
+  const lastLoad = useRef(loadRows)
   useEffect(() => {
-    void loadRows(0)
+    const same = lastLoad.current === loadRows
+    lastLoad.current = loadRows
+    void loadRows(0, same)
   }, [loadRows, refreshKey])
 
   // Odd characters on tags that are also typed normally: their photos are counted by reading them, when asked (#338)
@@ -257,7 +276,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
   afterRead.current = s => {
     setOddCount(s)
     if (!s.running) { forgetOverview(); void loadSummary() }
-    if (category === 'junk' && (!s.running || (s.done % 20 === 0 && rows.length <= PAGE))) void loadRows(0)   // rows fill in as their photos are read
+    if (category === 'junk' && (!s.running || (s.done % 20 === 0 && rows.length === 0))) void loadRows(0, true)   // rows stay put while counting runs (#436); an empty list fills in as photos are read
   }
   useEffect(() => window.flickrAPI.onOddCountProgress(s => afterRead.current(s)), [])
   const startCount = (): void => {
@@ -290,6 +309,28 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
     else onViewPhotos([display], 'any')
   }
   const keyOf = (f: AuditFinding): string => `${f.category}|${f.tag}`
+  // Ticking several rows (#487): the tray at the bottom says how many tags and photos, puts them in or out of your plan, or opens all their photos
+  // in Flickr's organizer at once. Ticks clear when the list changes and stay through a new sort. Photos missing a tag has its own photo ticks.
+  const [ticked, setTicked] = useState<Set<string>>(new Set())
+  const lastTick = useRef<string | null>(null)
+  const fineWhy = useFineReasons(`tags:${category}`, rows.map(keyOf), status === 'fine')   // your reason on each Marked fine row (UX review 24)
+  useEffect(() => { setTicked(new Set()) }, [category, status, typed, reason])
+  useEffect(() => { setTicked(prev => { const here = new Set(rows.map(keyOf)); const next = new Set([...prev].filter(k => here.has(k))); return next.size === prev.size ? prev : next }) }, [rows])   // a row that leaves is no longer ticked
+  const [tickIds, setTickIds] = useState<string[] | null>(null)   // every photo of the ticked rows, once counted
+  useEffect(() => {
+    setTickIds(null)
+    if (ticked.size === 0) return
+    let alive = true
+    const picked = rows.filter(r => ticked.has(keyOf(r)))
+    void Promise.all(picked.map(f => window.flickrAPI.getAuditPhotoIds(f.tag, f.category))).then(lists => { if (alive) setTickIds([...new Set(lists.flat())]) }).catch(() => undefined)
+    return () => { alive = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ticked])
+  const planTicked = async (next: 'plan' | 'open'): Promise<void> => {
+    const picked = rows.filter(r => ticked.has(keyOf(r)))
+    for (const f of picked) await window.flickrAPI.setAuditStatus({ tag: f.tag, category: f.category, status: next, replacement: drafts[keyOf(f)] ?? f.replacement })
+    setTicked(new Set()); forgetOverview(); await loadSummary(); await loadRows(0, true); planChanged('tags')
+  }
   const canEdit = (f: AuditFinding): boolean => f.category !== 'missing' && !(f.odd && f.odd.unread === 0 && f.odd.found === 0)
   const openEdit = (f: AuditFinding, at: number): void => {
     setEditAt(prev => ({ key: keyOf(f), at, n: (prev?.n ?? 0) + 1 }))
@@ -299,18 +340,24 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
   const nextFinding = editCard && editAt ? nextAfter(rows, keyOf, editAt, canEdit) : null
   const change = async (f: AuditFinding, next: 'open' | 'plan' | 'fine'): Promise<void> => {
     const twins = await window.flickrAPI.setAuditStatus({ tag: f.tag, category: f.category, status: next, replacement: drafts[keyOf(f)] ?? f.replacement })
-    if (next === 'fine') askFineReason({ checkId: `tags:${f.category}`, key: `${f.category}|${f.tag}`, label: [f.display, ...twins.map(t => t.display)].join(' and ') })
+    if (next === 'fine') askFineReason({ checkId: `tags:${f.category}`, key: `${f.category}|${f.tag}`, label: [f.display, ...twins.map(t => t.display)].join(' and '),
+      ...(f.category === 'typo' && f.replacement ? { pair: [f.display, f.replacement] as [string, string] } : {}), later: () => void change(f, 'plan'),
+      undo: () => void (async () => { await window.flickrAPI.setAuditStatus({ tag: f.tag, category: f.category, status: f.status === 'plan' ? 'plan' : 'open', replacement: drafts[keyOf(f)] ?? f.replacement }); forgetOverview(); await loadSummary(); await loadRows(0, true); planChanged('tags') })() })
     forgetOverview()
     setRows(prev => prev.filter(r => keyOf(r) !== keyOf(f)))   // it moves to another status list
     setTotal(t => Math.max(0, t - 1))
     await loadSummary()
     planChanged('tags')
-    if (twins.length) void loadRows(0)   // its accent twin moved with it
+    if (twins.length) void loadRows(0, true)   // its accent twin moved with it
   }
 
   const row = summary?.rows.find(r => r.category === category)
   // The Plan box took a tag off the plan: the lists and counts are read again
-  usePlanChanged(['box'], () => { forgetOverview(); void loadSummary(); void loadRows(0) })
+  usePlanChanged(['box'], () => { forgetOverview(); void loadSummary(); void loadRows(0, true) })
+  // The Mac's spell checker answered about tag words in your spelling languages (#406)
+  const reread = useRef<() => void>(() => undefined)
+  reread.current = () => { forgetOverview(); void loadSummary(); void loadRows(0, true) }
+  useEffect(() => window.flickrAPI.onTagSpellingChecked(() => reread.current()), [])
   const info = CATEGORY_INFO[category]
 
   const sectionSwitch = <SectionSwitch section={section} onChange={setSection} />
@@ -374,9 +421,9 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
               </select>
             </label>
           )}<SortBox<AuditSort> value={sortNow} onChange={setSort} options={[
-            ...(sureSort ? [{ value: 'suggested' as const, label: 'Most sure first' }, { value: 'unsure' as const, label: 'Least sure first' }] : [{ value: 'suggested' as const, label: 'Suggested order' }]), { value: 'most', label: 'Most photos' }, { value: 'fewest', label: 'Fewest photos' },
-            { value: 'alpha', label: 'A to Z' }, { value: 'alphaDesc', label: 'Z to A' }]} /></span>} tip={logicOf(`tags:${category}`)} count={loading && rows.length === 0 ? '' : listCount(total, 'tag', status)}>
-            {info.blurb}
+            ...(sureSort ? [{ value: 'suggested' as const, label: 'Most sure first' }, { value: 'unsure' as const, label: 'Least sure first' }] : [{ value: 'suggested' as const, label: 'Suggested order' }]), ...(category === 'sentence' ? [{ value: 'longest' as const, label: 'Longest first' }] : []), { value: 'most', label: 'Most photos' }, { value: 'fewest', label: 'Fewest photos' },
+            { value: 'alpha', label: 'A to Z' }, { value: 'alphaDesc', label: 'Z to A' }]} /></span>} tip={logicOf(`tags:${category}`)} count={loading && rows.length === 0 ? '' : `${listCount(total, 'tag', status)}${updating ? ' · Updating…' : ''}`}>
+            {category === 'sentence' ? sentenceBlurb(info.blurb, sentenceMin) : info.blurb}
           </ListHead>
           {countBar}
 
@@ -389,12 +436,16 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                 const key = keyOf(f)
                 if (category === 'missing') return <MissingRow key={key} f={f} onChange={(x, st) => void change(x, st)} onShow={() => showTag(f.display)} />
                 return (
-                  <div key={key} style={styles.card}>
+                  <div key={key} style={{ ...styles.card, ...styles.cardRow, ...(ticked.has(key) ? styles.cardOn : {}) }}>
+                    <input type="checkbox" style={styles.tick} checked={ticked.has(key)} aria-label={`Select ${f.display}`}
+                      onClick={e => { const on = e.currentTarget.checked, shift = e.shiftKey, last = lastTick.current; setTicked(prev => tickRows(prev, rows.map(keyOf), key, on, shift, last)); lastTick.current = key }} onChange={() => undefined} />
+                    <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={faded(f.status)}>
                     <div style={styles.l1}>
                       <span style={styles.tagName}>{category === 'glued' ? <GluedName text={f.display} /> : f.display}</span>
                       {!f.unflagged && CONF_VARIES.includes(category) && <span title={confHint(category, f.confidence)} style={{ ...styles.pill, ...(f.confidence === 'high' ? styles.confVery : f.confidence === 'low' ? styles.pillLow : styles.confPossible) }}>{confLabel(category, f.confidence)}</span>}
                       {category === 'junk' && <span style={styles.reasonLabel}>{f.evidence}</span>}
+                      {category === 'sentence' && <span style={styles.reasonLabel} title="Counted the way Flickr stores a tag: spaces and punctuation don’t count. You can change the length in Settings › Health Check › Tune checks.">{f.tag.length.toLocaleString()} letters and digits</span>}
                       <span style={f.odd ? styles.countLong : styles.count}>{f.odd ? oddCountLabel(f.odd) : `${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</span>
                     </div>
                     <div style={styles.l2}>
@@ -409,18 +460,25 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                       {category === 'plural' && <span style={styles.muted}>{f.evidence}</span>}
                     </div>
                     {f.unflagged && <NotFlagged />}
+                    {status === 'fine' && reasonLine(fineWhy[key]) && <div style={styles.ev}>{reasonLine(fineWhy[key])}</div>}
                     {SHOWS_EVIDENCE.includes(category) && !f.unflagged && <div style={styles.ev}>{f.evidence}{f.spellings.length > 1 && category === 'spelling' ? ` · ${f.spellings.join(' · ')}` : ''}</div>}
                     </div>
-                    <div style={styles.actions}>
-                      <RowActions status={f.status} onStatus={next => void change(f, next)}
-                        edit={f.odd && f.odd.unread === 0 && f.odd.found === 0 ? null : <button style={styles.primaryBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => openEdit(f, rows.indexOf(f))}>Edit tag…</button>}
+                    <div style={{ ...styles.actions, ...(updating ? styles.dim : {}) }} title={updating ? 'Updating the list…' : undefined}>
+                      <div style={updating ? styles.waiting : styles.asIs}>
+                      <RowActions status={f.status} onStatus={next => void change(f, next)} unflagged={f.unflagged}
+                        edit={f.odd && f.odd.unread === 0 && f.odd.found === 0 ? null : <button style={doThisBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => openEdit(f, rows.indexOf(f))}>Edit tag…</button>}
                         menu={<TagMenu where="health" tag={f.display} flickrUrl={f.flickrUrl} onShow={() => { if (counted(f.odd)) showTyped(f.tag, f.odd); else onViewPhotos([f.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(f.tag, f.category)} />} />
+                      </div>
+                    </div>
                     </div>
                   </div>
                 )
               })}
             {failed && rows.length > 0 && <LoadFailed what="more" onRetry={() => void loadRows(rows.length)} />}
             {rows.length < total && <button style={styles.moreBtn} onClick={() => void loadRows(rows.length)}>Show more ({(total - rows.length).toLocaleString()} left)</button>}
+            {category !== 'missing' && <SelectBar unit="tag" count={ticked.size} photos={tickIds?.length ?? null} shown={rows.length} ids={() => tickIds ?? []}
+              plan={status === 'open' ? { label: 'Add to plan', run: () => void planTicked('plan') } : status === 'plan' ? { label: 'Remove from plan', run: () => void planTicked('open') } : undefined}
+              onClear={() => setTicked(new Set())} onSelectAll={() => setTicked(new Set(rows.map(keyOf)))} />}
             <BackToTop />
           </div>
         </div>
@@ -443,6 +501,9 @@ const styles: Record<string, React.CSSProperties> = {
   statusChipOn: { ...selectedOn },
   list: { flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 4 },
   card: { background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderRadius: 8, padding: '8px 12px', marginBottom: 8 },
+  cardRow: { display: 'flex', alignItems: 'flex-start', gap: 8 },
+  cardOn: { background: 'var(--ff-tint)' },   // a ticked row has the soft pink selected look (#487)
+  tick: { marginTop: 4, flex: 'none' },
   l1: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   tagName: { fontSize: 14, fontWeight: 700, color: 'var(--ff-text)', overflowWrap: 'anywhere' },
   glue: { display: 'inline-block', width: 2, height: 15, background: 'var(--ff-error)', verticalAlign: -3, margin: '0 0px' },
@@ -461,6 +522,9 @@ const styles: Record<string, React.CSSProperties> = {
   ev: { fontSize: 12, color: 'var(--ff-text-secondary)', marginTop: 6, overflowWrap: 'anywhere' },
   actions: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' },
   primaryBtn: { ...primaryBtn },
+  waiting: { display: 'contents', pointerEvents: 'none' },   // the row's buttons while the list is read again (#436); the hover note stays on the row
+  dim: { opacity: 0.5 },
+  asIs: { display: 'contents' },
   secondaryBtn: { ...quietBtn },
   viewBtn: { ...linkBtn, whiteSpace: 'nowrap', marginLeft: 'auto' },
   moreBtn: { width: '100%', padding: 8, background: 'none', border: '1px dashed var(--ff-line-strong)', borderRadius: 8, color: 'var(--ff-text-secondary)', fontSize: 13, cursor: 'pointer', marginBottom: 12 },

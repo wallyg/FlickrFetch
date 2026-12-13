@@ -39,6 +39,6 @@ export function editingStatus(available: boolean = EDITING_AVAILABLE): EditingSt
 export function requireEditing(available: boolean = EDITING_AVAILABLE): FlickrTokenData {
   if (!available) throw new Error("Editing isn't available yet.")
   const token = editSignIn()
-  if (!token || !canEdit(token, available)) throw new Error('Editing is off. Turn it on in Settings first.')
+  if (!token || !canEdit(token, available)) throw new Error('Editing is off. Turn it on in Settings › General › Flickr access first.')
   return token
 }

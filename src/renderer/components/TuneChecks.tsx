@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import SpellingLanguages from './SpellingLanguages'
 import Icon from '../ui/Icon'
 import type { FineReasonSummaryRow } from '../../shared/types'
 import { CLEANUP_RULES, DEFAULT_GENERIC_WORDS, logicOf } from '../../shared/cleanupRules'
@@ -45,7 +46,7 @@ const remembered: { open: Record<string, boolean>; scroll: number } = { open: {}
 export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props): React.JSX.Element {
   // How many items each check finds today, to help decide
   const [counts, setCounts] = useState<Record<string, number>>({})
-  const [limitText, setLimitText] = useState<string>('65')   // what is typed in the box; it is checked and saved when you click away or press Enter
+  const [numbers, setNumbers] = useState<Record<string, string>>({ healthTagLimit: '65', healthSentenceMin: '75' })   // what is typed in each number box; checked and saved when you click away or press Enter
   const [fine, setFine] = useState<FineReasonSummaryRow[]>([])   // why you marked things fine, by check
   const [fineSaved, setFineSaved] = useState<string | null>(null)
   const [corrections, setCorrections] = useState(0)   // fixes kept for calibrating the checks: tags (#322), photos and albums (#344)
@@ -58,16 +59,16 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
   useEffect(() => { void window.flickrAPI.getFineSummary().then(setFine).catch(() => { /* only a hint */ }) }, [])
   useEffect(() => { void window.flickrAPI.getCorrectionCount().then(setCorrections).catch(() => { /* only a hint */ }) }, [])
   const [words, setWords] = useState<string>(DEFAULT_GENERIC_WORDS.join('\n'))
-  useEffect(() => { void window.flickrAPI.getSettings().then(s => { setLimitText(String(s.healthTagLimit ?? 65)); setWords((s.auditGenericWords ?? DEFAULT_GENERIC_WORDS).join('\n')) }) }, [])
+  useEffect(() => { void window.flickrAPI.getSettings().then(s => { setNumbers({ healthTagLimit: String(s.healthTagLimit ?? 65), healthSentenceMin: String(s.healthSentenceMin ?? 75) }); setWords((s.auditGenericWords ?? DEFAULT_GENERIC_WORDS).join('\n')) }) }, [])
   // The list of generic words: saved when you click away, one word per line
   const saveWords = (text: string): void => {
     const list = text.split('\n').map(w => w.trim()).filter(Boolean)
     void window.flickrAPI.setSettings({ auditGenericWords: list })
   }
   // A number a check lets you change: kept within its range and saved once typing is done; the counts and lists follow when Settings is closed
-  const commitNumber = (key: 'healthTagLimit', min: number, max: number, def: number, v: string): void => {
+  const commitNumber = (key: 'healthTagLimit' | 'healthSentenceMin', min: number, max: number, def: number, v: string): void => {
     const n = Math.min(max, Math.max(min, Math.round(Number(v)) || def))
-    setLimitText(String(n))
+    setNumbers(o => ({ ...o, [key]: String(n) }))
     void window.flickrAPI.setSettings({ [key]: n })
   }
   useEffect(() => {
@@ -115,7 +116,7 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
                 <button style={styles.ruleToggle} aria-expanded={isOpen} onClick={() => setOpen(o => ({ ...o, [r.id]: !isOpen }))}>
                   <span aria-hidden="true" style={styles.chev}><Icon name={isOpen ? 'chevronDown' : 'chevronRight'} /></span>
                   <span style={{ fontWeight: 700 }}>{r.name}</span>
-                  {counts[r.id] !== undefined && <span style={styles.count}> · {counts[r.id].toLocaleString()} {unitOf(r.id)}</span>}
+                  {counts[r.id] !== undefined && <span style={styles.count}> · {counts[r.id].toLocaleString()} {counts[r.id] === 1 ? unitOf(r.id).slice(0, -1) : unitOf(r.id)}</span>}
                   {now !== r.defaultState && <span style={styles.changed}>changed</span>}
                 </button>
                 <div style={segGroup} role="radiogroup" aria-label={`${r.name}: how it is treated`}>
@@ -132,16 +133,17 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
                   {r.number && (
                     <label style={styles.numberRow}>
                       {r.number.label}
-                      <input type="number" style={styles.numberInput} min={r.number.min} max={r.number.max} value={limitText}
-                        onChange={e => setLimitText(e.target.value)}
+                      <input type="number" style={styles.numberInput} min={r.number.min} max={r.number.max} value={numbers[r.number.key] ?? ''}
+                        onChange={e => { const v = e.target.value, k = r.number!.key; setNumbers(o => ({ ...o, [k]: v })) }}
                         onBlur={e => commitNumber(r.number!.key, r.number!.min, r.number!.max, r.number!.def, e.target.value)}
                         onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} />
-                      <span style={styles.small}>({r.number.min} to {r.number.max}; Flickr allows 75)</span>
+                      <span style={styles.small}>({r.number.min} to {r.number.max}; {r.number.note})</span>
                     </label>
                   )}
                   {mine.length > 0 && <div style={styles.small}>Your reasons for marking fine: {mine.map(x => `${x.reason} (${x.count})`).join(', ')}</div>}
                   {r.id === 'albums:misfit' && <AlbumFitSettings />}
                   {r.id === 'tags:missing' && <MissingTagSettings />}
+                  {(r.id === 'photos:titleSpelling' || r.id === 'tags:typo' || r.id === 'tags:runon') && <SpellingLanguages />}
                   {r.id === 'photos:location' && <LocationScope />}
                   {r.id === 'photos:location' && <LocationHintSettings />}
                   {r.id === 'photos:duplicates' && <DuplicateSettings />}

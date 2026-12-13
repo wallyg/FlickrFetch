@@ -72,8 +72,10 @@ export interface AppSettings {
   autoUpdateWhen?: 'open' | 'daily' | 'off'   // quietly Update the library list: every time the app opens, once a day (default), or never
   autoUpdate?: boolean         // earlier form of the same setting (false = off); autoUpdateWhen wins when both exist
   auditGenericWords?: string[] // the words the 'generic tags' check flags (a trailing * matches anything that starts that way); default list in cleanupRules.ts
+  spellLanguages?: string[]    // the Mac spell checker's languages the spelling checks ask (Misspelled title, Possible typos, Tags run together); English is always in. Default: SPELL_DEFAULT (3.30, #406)
   devPretendFree?: boolean     // development builds only: show the free-account size notes (#126) although the account is Pro
   healthTagLimit?: number      // the 'too many tags' check flags photos with at least this many tags (2 to 75, default 65)
+  healthSentenceMin?: number   // Sentence tags flags tags with at least this many letters and digits (20 to 200, default 75; #403)
   healthScope?: Partial<{ videos: boolean; locVideos: 'same' | 'include' | 'leave'; locPrivacy: 'all' | 'public' | 'notPublic' }>   // which photos the Photos checks look at (Tune checks, #246); see shared/healthScope.ts
   duplicates?: Partial<DuplicateSettings>   // the number behind the Possible duplicates check (Tune checks)
   locationHints?: Partial<LocationHintSettings>   // the numbers behind the location and title hints in the Photos checks (Tune checks)
@@ -392,7 +394,7 @@ export interface TagLetterGroup {
 }
 
 // ── Tag audit (read-only report of likely tag problems) ──────────────────────
-export type AuditCategory = 'glued' | 'typo' | 'notwin' | 'noaccent' | 'junk' | 'runon' | 'sentence' | 'spelling' | 'usedonce' | 'generic' | 'numbers' | 'filename' | 'missing' | 'plural' | 'possessive'   // missing: a tag that photos probably lack (the row is the tag to add; its photos are the ones missing it)
+export type AuditCategory = 'glued' | 'typo' | 'notwin' | 'noaccent' | 'junk' | 'runon' | 'sentence' | 'spelling' | 'usedonce' | 'generic' | 'numbers' | 'filename' | 'missing' | 'plural' | 'possessive' | 'several'   // several: several of your tags typed as one tag (#496). missing: a tag that photos probably lack (the row is the tag to add; its photos are the ones missing it)
 export type AuditStatus = 'open' | 'plan' | 'fine'   // there is no 'fixed': a plan item whose problem is gone drops off the plan (#220)
 export type AuditConfidence = 'high' | 'medium' | 'low'
 
@@ -410,6 +412,9 @@ export interface AuditFinding {
   clues?: AuditClue[]     // Photos missing a tag: how many of the photos each clue points to
   odd?: AuditOdd          // Odd characters, where the tag is also typed normally
   unflagged?: boolean     // in your plan, though the check no longer flags it
+  word?: string           // Possible typos and Tags run together: the word put to the Mac's spell checker in your spelling languages (#406)
+  twin?: string           // Possible typos: the clean name of the tag it looks like a slip for
+  fromTitles?: string     // Possible typos: the word is flagged in your titles too (its key); marking the tag fine accepts it there (#483)
 }
 // Flickr counts a tag typed oddly ("MoMA:") and normally ("MoMA") as one, so the odd photos are counted by reading each one (#338). `found` photos are
 // known to carry an odd spelling and `unread` are still to be read; once none are, the row's count is `found`, else it is the whole tag's (`tagCount`).
@@ -422,7 +427,7 @@ export interface AuditClue { key: 'habit' | 'album' | 'titlePlace' | 'near' | 't
 export interface AuditSummaryRow { category: AuditCategory; open: number; plan: number; fine: number }
 export interface AuditSummary { computedAt: number; hasIndex: boolean; rows: AuditSummaryRow[] }
 
-export type AuditSort = 'suggested' | 'unsure' | 'most' | 'fewest' | 'alpha' | 'alphaDesc'   // suggested = strongest suspicion first (today's order); unsure = the same turned over: the least sure first
+export type AuditSort = 'suggested' | 'unsure' | 'most' | 'fewest' | 'alpha' | 'alphaDesc' | 'longest'   // longest: Sentence tags, most letters and digits first (#403)   // suggested = strongest suspicion first (today's order); unsure = the same turned over: the least sure first
 
 export interface AuditListQuery {
   category: AuditCategory

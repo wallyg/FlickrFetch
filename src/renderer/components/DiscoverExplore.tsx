@@ -350,7 +350,7 @@ interface SelectBarProps {
 export function DiscoverSelectBar({ count, onDownload, onCancel, onClearSelection, downloading }: SelectBarProps): React.JSX.Element {
   return (
     <div style={sb.bar}>
-      <span style={sb.label}>{count} photos selected</span>
+      <span style={sb.label}>{count} photo{count === 1 ? '' : 's'} selected</span>
       {count > 0 && (
         <button style={sb.clearBtn} onClick={onClearSelection}>Clear selection</button>
       )}

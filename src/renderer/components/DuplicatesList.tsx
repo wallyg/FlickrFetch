@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
-import SelectBar from './SelectBar'
+import SelectBar, { tickRows } from './SelectBar'
 import { EmptyList, ALL_CLEAR_LINE } from './RuleRail'
 import RowActions from './RowActions'
 import NotFlagged from './NotFlagged'
@@ -99,14 +99,15 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
       onChanged()
       return
     }
-    if (next === 'fine') askFineReason({ checkId: 'photos:duplicates', key: g.photos[0].photoId, label: g.photos[0].title || takenText(g.taken) })
+    if (next === 'fine') askFineReason({ checkId: 'photos:duplicates', key: g.photos[0].photoId, label: g.photos[0].title || takenText(g.taken),
+      undo: () => void (async () => { await Promise.all(g.photos.map(p => window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition: 'duplicates', status: p.status ?? 'open' }))); setAttempt(n => n + 1); onChanged() })() })
     forgetOverview()
     setGroups(prev => prev.filter(x => x !== g))
     setSelected(prev => { const n = new Set(prev); g.photos.forEach(p => n.delete(p.photoId)); return n })
     setTotal(t => Math.max(0, t - 1))
     onChanged()
   }
-  const toggle = (id: string, on: boolean): void => setSelected(prev => { const n = new Set(prev); if (on) n.add(id); else n.delete(id); return n })
+  const lastTick = useRef<string | null>(null)   // Shift-click ticks every photo from the last one ticked (#487)
   const shown = groups.reduce((n, g) => n + g.photos.length, 0)
 
   if (loading && groups.length === 0) return <div style={styles.muted}>Checking for duplicates…</div>
@@ -117,7 +118,6 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
   return (
     <>
       {peekNode}
-      <SelectBar count={selected.size} shown={shown} ids={() => [...selected]} plan={onTicked} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(groups.flatMap(g => g.photos.map(p => p.photoId))))} />
       <div style={styles.summary}>{total.toLocaleString()} group{total === 1 ? '' : 's'} · {photoTotal.toLocaleString()} photos{notice ? ` · ${notice}` : ''}</div>
       <div style={styles.list}>
         {groups.map(g => {
@@ -131,7 +131,7 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
                 <span style={{ ...styles.muted, ...faded(status) }}>{g.photos.length} photo{g.photos.length === 1 ? '' : 's'}{g.unflagged ? '' : ` · first to last upload ${gapText(g.gapSeconds)} apart`}</span>
                 {verdict && <span style={{ ...styles.badge, ...faded(status) }} title={SIZE_NOTE[verdict]}>{SIZE_LABEL[verdict]}</span>}
                 <span style={styles.gact}>
-                  <RowActions status={status} onStatus={next => void mark(g, next)} fineLabel="Not duplicates"
+                  <RowActions status={status} onStatus={next => void mark(g, next)} fineLabel="Not duplicates" unflagged={g.unflagged}
                     fix={{ line: "In Flickr's organizer", button: `Open in Flickr's organizer (${g.photos.length})`, key: g.taken, ids: async () => g.photos.map(p => p.photoId) }}
                     places={[{ line: 'In FlickrFetch', button: 'Open in FlickrFetch', inApp: true, go: () => showList(g.photos.map(p => p.photoId), 0, `Possible duplicates, taken ${takenText(g.taken)}`, () => window.flickrAPI.openExternal(first.flickrUrl)) }]} />
                 </span>
@@ -141,7 +141,8 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
                 {g.photos.map((p: DuplicatePhoto, i) => (
                   <div key={p.photoId} style={{ ...styles.tile, ...(selected.has(p.photoId) ? styles.tileOn : {}) }}>
                     <div style={styles.top}>
-                      <input type="checkbox" style={styles.tick} checked={selected.has(p.photoId)} aria-label="Select this photo" onChange={e => toggle(p.photoId, e.target.checked)} />
+                      <input type="checkbox" style={styles.tick} checked={selected.has(p.photoId)} aria-label={`Select ${p.title || 'this photo'}`}
+                        onClick={e => { const on = e.currentTarget.checked, shift = e.shiftKey, last = lastTick.current; setSelected(prev => tickRows(prev, groups.flatMap(x => x.photos.map(y => y.photoId)), p.photoId, on, shift, last)); lastTick.current = p.photoId }} onChange={() => undefined} />
                       {p.thumbUrl
                         ? <img src={wholeThumb(p.thumbUrl)} alt="" loading="lazy" style={styles.thumb} onError={e => { if (e.currentTarget.src !== p.thumbUrl) e.currentTarget.src = p.thumbUrl }} />
                         : <div style={styles.thumb} />}
@@ -163,6 +164,7 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
           )
         })}
         {groups.length < total && <button style={styles.more} onClick={() => void load(groups.length, () => false)}>Show more ({(total - groups.length).toLocaleString()} left)</button>}
+        <SelectBar count={selected.size} shown={shown} ids={() => [...selected]} plan={onTicked} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(groups.flatMap(g => g.photos.map(p => p.photoId))))} />
       </div>
     </>
   )

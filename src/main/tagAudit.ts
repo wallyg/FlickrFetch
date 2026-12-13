@@ -6,7 +6,7 @@ import type Database from 'better-sqlite3'
 import { getDb, onDatabaseChange } from './database'
 import { ownerNsid } from './owner'
 import { tagPageUrl, tagSearchUrl } from '../shared/tagLink'
-import enableWords from './data/enable1.txt?raw'
+import { realWords } from './wordList'
 import { csvCell, saveCsvFile } from './csv'
 import { cleanTag, flickrForm, foldLatinAccents, hasKeptSymbol, GLUE_BOUNDARY_SOURCE, CASE_ONLY_KIND } from '../shared/tags'
 import { planLine, NOT_FLAGGED } from '../shared/planLine'
@@ -23,6 +23,9 @@ import { ruleById, ruleState, DEFAULT_GENERIC_WORDS } from '../shared/cleanupRul
 import { detectMissingTags, missingSettings } from './missingTags'
 import { detectPlurals } from './pluralTags'
 import { detectPossessives } from './possessiveTags'
+import { askSpelling, availableSpellLanguages, spellKey, spellLanguages, type SpellVerdict } from './spellChecker'
+import { acceptTitleWord, titleTypoWords } from './titleSpelling'
+import { respelled, titleWords, wordKey } from '../shared/titleSpelling'
 import { clearFineReason } from './fineReasons'
 import { isCameraTag } from '../shared/cameraNames'
 import type {
@@ -38,29 +41,18 @@ interface TagRecord { id: number; name: string; display: string; count: number; 
 type Finding = Omit<AuditFinding, 'flickrUrl'>      // what the detection and the cache hold
 type Draft = Omit<Finding, 'status'>
 
-// A tag this long (letters and digits only, once cleaned) is pasted text, not a tag: 60 or more is flagged, 100 or more is very likely
+// A tag this long (letters and digits only, once cleaned) is pasted text, not a tag: the standard length is flagged, 25 more is very likely.
+// The length is a setting in Tune checks (#403); Very likely moves with it.
 export const SENTENCE_MIN = 75
 export const SENTENCE_STRONG = 100
+const SENTENCE_STEP = SENTENCE_STRONG - SENTENCE_MIN
+export const sentenceMinSetting = (): number => { const n = Number(loadSettings().healthSentenceMin); return Number.isFinite(n) && n >= 20 && n <= 200 ? Math.round(n) : SENTENCE_MIN }
 // Most of the longer words start with a capital: the shape of a long name (a museum, a building) more than of a pasted sentence
 export function looksLikeName(display: string): boolean {
   const long = (display.match(/\p{L}+/gu) ?? []).filter(w => w.length > 3)
   return long.length >= 3 && long.filter(w => w[0] !== w[0].toLowerCase()).length / long.length >= 0.6
 }
-export const AUDIT_CATEGORIES: AuditCategory[] = ['glued', 'typo', 'notwin', 'noaccent', 'junk', 'runon', 'sentence', 'spelling', 'usedonce', 'generic', 'numbers', 'filename', 'missing', 'plural', 'possessive']
-
-// ── Word list (to tell real words from slips) ────────────────────────────────
-// The bundled public-domain list, plus the Mac's own list when it exists on this computer.
-let wordSet: Set<string> | null = null
-function realWords(): Set<string> {
-  if (wordSet) return wordSet
-  const set = new Set<string>()
-  for (const w of enableWords.split('\n')) if (w) set.add(w.trim().toLowerCase())
-  try {
-    for (const w of readFileSync('/usr/share/dict/words', 'utf-8').split('\n')) if (w) set.add(w.trim().toLowerCase())
-  } catch { /* not a Mac, or the file is gone: the bundled list is enough */ }
-  wordSet = set
-  return set
-}
+export const AUDIT_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'notwin', 'noaccent', 'junk', 'runon', 'sentence', 'spelling', 'usedonce', 'generic', 'numbers', 'filename', 'missing', 'plural', 'possessive']
 
 // ── Detection ────────────────────────────────────────────────────────────────
 
@@ -131,8 +123,10 @@ function tidyJunk(raw: string): string {
 }
 
 const GLUE_PIECE_MIN_PHOTOS = 20   // names stuck together: each piece must be a tag used on at least this many photos
+const GLUE_WORD_MIN = 6           // and the stuck word at least this long: 8 until 3.30, when a trial on the owner's library found ParkNYC with nothing else new (#454)
 
-export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAULT_GENERIC_WORDS, answeredRunons: ReadonlySet<string> = new Set()): Draft[] {
+export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAULT_GENERIC_WORDS, answeredRunons: ReadonlySet<string> = new Set(), sentenceMin: number = SENTENCE_MIN): Draft[] {
+  const sentenceStrong = sentenceMin + SENTENCE_STEP
   const out: Draft[] = []
   const add = (t: TagRecord, category: AuditCategory, replacement: string, evidence: string, confidence: AuditConfidence, display?: string): void => {
     out.push({ category, tag: t.name, display: display ?? t.display, count: t.count, confidence, replacement, evidence, spellings: t.raws.slice(0, 6) })
@@ -169,7 +163,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
       let hitPieces: string[] = []
       for (const word of raw.split(/\s+/).filter(Boolean)) {
         // garbled characters ("GeneviÃ¨ve") look like a capital after a letter but belong in Odd characters
-        const pieces = word.length >= 8 && (tokenFreq.get(word) ?? 0) <= 2 && !isGarbled(word) ? gluePieces(word) : null
+        const pieces = word.length >= GLUE_WORD_MIN && (tokenFreq.get(word) ?? 0) <= 2 && !isGarbled(word) ? gluePieces(word) : null
         if (!pieces) { current = current ? `${current} ${word}` : word; continue }
         if (!hit) { hit = word; hitPieces = pieces }
         current = current ? `${current} ${pieces[0]}` : pieces[0]
@@ -216,6 +210,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
     if (seg && seg.length >= 2 && seg.every(x => x.length >= 2)) {
       add(t, 'runon', seg.map(x => byName.get(x)?.display ?? x).join(', '), `${seg.length} popular tags run together`,
         seg.length >= 3 || t.name.length >= 16 ? 'high' : 'medium')
+      out[out.length - 1].word = t.name   // a real word in one of your spelling languages is not tags run together (#406)
     }
   }
 
@@ -236,7 +231,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
     for (const p of cands.values()) {
       if (p.name === s || !dl1(s, p.name)) continue
       if (p.name === s + 's' || p.name === s + 'es' || s === p.name + 's' || s === p.name + 'es') continue
-      if (foldLatinAccents(s) === foldLatinAccents(p.name)) continue
+      if (foldLatinAccents(s).toLowerCase() === foldLatinAccents(p.name).toLowerCase()) continue   // only accents differ, also on a capital (Flickr keeps É in "Écolemilitaire"): not a typo (#340)
       const theirs = wordsOfTag(p)
       if (theirs.length !== mine.length) continue
       const diff = mine.map((w, i) => [w, theirs[i]]).filter(([a, b]) => a !== b)
@@ -250,9 +245,11 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
     }
     const found = usual ?? wider
     if (found) {
-      const why = `"${found.bad}" is used in only ${found.use.bad} tag(s) in your library`
+      const why = `${found.bad} is in only ${found.use.bad} of your tags`
       add(t, 'typo', found.tag.display, usual ? why : `${why}; less certain, because ${typoDoubt(found.use)}`,
         !usual ? 'low' : t.count === 1 && found.tag.count >= 30 ? 'high' : 'medium')
+      out[out.length - 1].word = found.bad   // asked about in your spelling languages (#406)
+      out[out.length - 1].twin = found.tag.name
     }
   }
 
@@ -326,9 +323,9 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
     if (isMachine(t)) continue
     if (t.count === 1) add(t, 'usedonce', '', 'on a single photo', 'low')
     if (exactGeneric.has(t.name) || startsGeneric.some(g => t.name.startsWith(g))) add(t, 'generic', '', 'a word that says nothing about the photo', 'medium')
-    if (t.name.length >= SENTENCE_MIN) {
-      const name = t.name.length < SENTENCE_STRONG && looksLikeName(t.display)   // very long ones are pasted text however they are written
-      add(t, 'sentence', '', `${t.name.length} characters: ${name ? 'mostly capitalized, so it may be a long name' : 'a sentence or paragraph, not a tag'}`, name ? 'low' : t.name.length >= SENTENCE_STRONG ? 'high' : 'medium')
+    if (t.name.length >= sentenceMin) {
+      const name = t.name.length < sentenceStrong && looksLikeName(t.display)   // very long ones are pasted text however they are written
+      add(t, 'sentence', '', name ? 'Mostly capitalized, so it may be a name or a list of names' : 'Reads like a sentence', name ? 'low' : t.name.length >= sentenceStrong ? 'high' : 'medium')
     }
     if (/^\d+$/.test(t.name) && !/^(?:19|20)\d\d$/.test(t.name)) add(t, 'numbers', '', 'digits only, not a year', 'medium')
     if (isCameraTag(t.name) || rawsOf(t).some(isCameraTag)) add(t, 'filename', '', 'looks like a camera file name', 'high')
@@ -370,11 +367,13 @@ function auditDb(): Database.Database {
 
 // "This one is fine" covers the accent twin of the tag too (Kanto and Kantō), on the same check: marking one answers for both, whenever the twin
 // turns up. Nothing extra is saved for the twin, so undoing the mark brings both back. A suggestion of a tag to add is about that spelling only.
-const twinKey = (category: string, tag: string): string => `${category}|${foldLatinAccents(tag)}`
+const twinKey = (category: string, tag: string): string => `${category}|${foldLatinAccents(tag).toLowerCase()}`   // also a capital accent Flickr keeps (Écolemilitaire, #403)
 const sharesFine = (category: AuditCategory): boolean => category !== 'missing'
+// Singular and plural (#195): a fine mark is for the pair, so if the counts flip and the other form is flagged, it is covered too
+export const pairKey = (tag: string, replacement: string): string => [tag, cleanTag(replacement)].sort().join('|')
 
 // Checks whose answer depends on a rule or a list you can edit (or on other tags), so a plan item for one drops off the plan only when the tag itself is gone
-export const RULE_DEPENDENT: ReadonlySet<AuditCategory> = new Set<AuditCategory>(['glued', 'runon', 'plural', 'possessive', 'generic', 'sentence'])
+export const RULE_DEPENDENT: ReadonlySet<AuditCategory> = new Set<AuditCategory>(['glued', 'runon', 'plural', 'possessive', 'generic', 'sentence', 'several'])
 
 let cache: { builtFor: number; words: string; computedAt: number; findings: Finding[]; ids: Map<string, number>; raws: Map<string, string[]>; missingIds: Map<string, string[]>; missingSuggestions: number } | null = null
 
@@ -401,31 +400,185 @@ let baseCache: { stamp: number; words: string; drafts: Draft[]; records: TagReco
 let missingCache: { stamp: number; key: string; result: ReturnType<typeof detectMissingTags> } | null = null
 onDatabaseChange(() => { cache = null; baseCache = null; missingCache = null })   // another account's data is never answered from these
 
+// A tag with a word Misspelled title has flagged in your titles (and you haven't accepted) is a Possible typo too, with the same fix (#483): the title
+// check compares words, so it finds a slip the tag check, which compares whole tags, can miss ("Cemeterio São Paulo"). Marking it fine accepts the word in titles too.
+export function titleTypoTags(records: { name: string; display: string; count: number; raws: string[] }[], drafts: { category: AuditCategory; tag: string }[], words: { key: string; word: string; suggestion: string; photos: number; used: number; inTags?: { word: string; photos: number }[]; fromTags?: { photos: number; titleWord: string; titleUsed: number } }[]): Draft[] {
+  if (words.length === 0) return []
+  const byKey = new Map(words.map(w => [w.key, w]))
+  const already = new Set(drafts.filter(d => d.category === 'typo').map(d => d.tag))
+  const out: Draft[] = []
+  for (const r of records) {
+    if (already.has(r.name) || r.name.includes(':')) continue
+    const hit = titleWords(r.display).map(wordKey).map(k => byKey.get(k)).find(Boolean)
+    if (!hit) continue
+    const n = (x: number): string => x.toLocaleString('en-US')
+    const ph = (x: number): string => `${n(x)} photo${x === 1 ? '' : 's'}`
+    out.push({ category: 'typo', tag: r.name, display: r.display, count: r.count, confidence: 'medium', replacement: respelled(r.display, new Map([[hit.key, hit.suggestion]])),
+      evidence: `${hit.word} is flagged in your titles too: it is in the titles of ${ph(hit.photos)}, and ${hit.fromTags ? `your tags use ${hit.suggestion} on ${ph(hit.fromTags.photos)} (${hit.fromTags.titleWord} is in ${n(hit.fromTags.titleUsed)} titles)` : `${hit.suggestion} in ${n(hit.used)}`}${hit.inTags?.length ? `. Your tags also use ${hit.inTags.map(t => `${t.word} (${ph(t.photos)})`).join(' and ')}` : ''}`, spellings: (r.raws.length ? r.raws : [r.display]).slice(0, 6), fromTitles: hit.key })
+  }
+  return out
+}
+
+// Several tags in one (#496): one tag holding a list of your own tags, typed or pasted without being split ("streetart graffiti brooklyn"), or two of
+// your tags joined by a comma ("Ecole Militaire,École Militaire"). A list is told from a long name by its words being tags you use on their own and
+// usually together on the same photos, by having no joining words (of, the, &) and no two neighboring words that are already one of your tags (park
+// avenue, dog run), and by being mostly lowercase or repeating a word. A comma counts only between two spellings of one tag, or between tags you use
+// together on their own (not "John F. Kennedy, Jr."). Tried on the owner's library: 3 joined by commas, about 20 lists. The fix splits it into those tags.
+const SEVERAL_MAX_PHOTOS = 3, SEVERAL_COMMA_MAX = 12, SEVERAL_WORD_PHOTOS = 10, SEVERAL_TOGETHER = 5, SEVERAL_SHARE = 0.6
+const JOINING_WORDS = new Set(['of', 'the', 'at', 'and', '&', 'de', 'la', 'le', 'des', 'du', 'in', 'on', 'a', 'an', 'for', 'to', 'y', 'e', 'di', 'da', 'van', 'von', 'el'])
+export function detectSeveral(db: Database.Database, records: TagRecord[]): Draft[] {
+  const byName = new Map(records.map(r => [r.name, r]))
+  const count = (name: string): number => byName.get(name)?.count ?? 0
+  const read = db.prepare('SELECT photo_id FROM tag_photo WHERE tag_id = ?')
+  const photos = new Map<number, Set<string>>()
+  const photosOf = (id: number): Set<string> => { let p = photos.get(id); if (!p) { p = new Set((read.all(id) as { photo_id: string }[]).map(r => r.photo_id)); photos.set(id, p) } return p }
+  const together = (a: TagRecord, b: TagRecord): boolean => {
+    const [small, big] = [photosOf(a.id), photosOf(b.id)].sort((x, y) => x.size - y.size)
+    let n = 0
+    for (const p of small) if (big.has(p) && ++n >= SEVERAL_TOGETHER) return true
+    return false
+  }
+  const shareTogether = (tags: TagRecord[]): number => {
+    let pairs = 0, with_ = 0
+    for (let i = 0; i < tags.length; i++) for (let j = i + 1; j < tags.length; j++) { pairs++; if (together(tags[i], tags[j])) with_++ }
+    return pairs ? with_ / pairs : 0
+  }
+  const out: Draft[] = []
+  for (const r of records) {
+    if (isMachine(r) || r.count > SEVERAL_COMMA_MAX) continue
+    // Joined by commas: two spellings of one tag, or tags you use together on their own
+    const withComma = rawsOf(r).find(x => x.includes(','))
+    if (withComma) {
+      const parts = withComma.split(',').map(p => p.trim()).filter(Boolean)
+      const tags = parts.map(p => byName.get(cleanTag(p)))
+      if (parts.length >= 2 && tags.every(t => t && t.name !== r.name)) {
+        const known = tags as TagRecord[]
+        const sameTag = new Set(known.map(t => foldLatinAccents(t.name).toLowerCase())).size === 1
+        if (sameTag || (known.every(t => t.name.length >= 3 && t.count >= SEVERAL_WORD_PHOTOS) && shareTogether(known) === 1)) {
+          out.push({ category: 'several', tag: r.name, display: r.display, count: r.count, confidence: sameTag ? 'high' : 'medium', replacement: parts.join(', '),
+            evidence: sameTag ? `${parts.length} spellings of one tag, joined by a comma` : `${parts.length} of your tags joined by a comma`, spellings: rawsOf(r).slice(0, 6) })
+          continue
+        }
+      }
+    }
+    if (r.count > SEVERAL_MAX_PHOTOS) continue
+    const words = r.display.split(/\s+/).filter(Boolean)
+    if (words.length < 3) continue
+    const cleaned = words.map(cleanTag).filter(Boolean)
+    const distinct = [...new Set(cleaned)]
+    const known = distinct.map(w => byName.get(w)).filter((t): t is TagRecord => !!t && t.count >= SEVERAL_WORD_PHOTOS && t.name.length >= 3)
+    if (known.length < 3 || known.length / distinct.length < SEVERAL_SHARE) continue
+    const meaningful = cleaned.filter(w => !JOINING_WORDS.has(w))
+    const repeated = new Set(meaningful).size < meaningful.length
+    if (!repeated) {
+      const lower = words.filter(w => /^\p{Ll}/u.test(w)).length >= words.length / 2
+      if (!lower || looksLikeName(r.display)) continue
+      if (words.some(w => JOINING_WORDS.has(w.toLowerCase()))) continue                        // "model of the statue": a name
+      if (cleaned.some((w, i) => i > 0 && count(cleaned[i - 1] + w) >= 2)) continue            // "park avenue …": already one of your tags
+    }
+    if (shareTogether(known) < SEVERAL_SHARE) continue
+    const seen = new Set<string>()
+    const split = words.filter(w => { const k = cleanTag(w); if (!k || seen.has(k)) return false; seen.add(k); return true }).map(w => byName.get(cleanTag(w))?.display ?? w)
+    out.push({ category: 'several', tag: r.name, display: r.display, count: r.count, confidence: repeated || known.length === seen.size ? 'high' : 'medium', replacement: split.join(', '),
+      evidence: `${known.length} of its words are tags you use on their own, usually together${repeated ? ', and a word is repeated' : ''}`, spellings: rawsOf(r).slice(0, 6) })
+  }
+  return out
+}
+
+// A rare tag on photos that all carry the tag it looks like a slip for (Yebisu, on a photo also tagged Ebisu) was typed on purpose, as a second spelling:
+// changing it would only take it off. Possible typos leaves it out (3.30 testing).
+export function dropBothTagged<D extends { category: AuditCategory; tag: string; twin?: string }>(db: Database.Database, drafts: D[], records: { id: number; name: string }[]): D[] {
+  const idOf = new Map(records.map(r => [r.name, r.id]))
+  const lacking = db.prepare('SELECT COUNT(*) AS n FROM tag_photo a WHERE a.tag_id = ? AND NOT EXISTS (SELECT 1 FROM tag_photo b WHERE b.photo_id = a.photo_id AND b.tag_id = ?)')
+  return drafts.filter(d => {
+    if (d.category !== 'typo' || !d.twin) return true
+    const rare = idOf.get(d.tag), twin = idOf.get(d.twin)
+    if (rare === undefined || twin === undefined) return true
+    return (lacking.get(rare, twin) as { n: number }).n > 0
+  })
+}
+
+// ── Spelling languages (#406) ────────────────────────────────────────────────
+// Possible typos and Tags run together ask the Mac's spell checker about their odd word, in the languages you chose in Tune checks (the same ones
+// Misspelled title uses). A typo whose word the Mac knows stays listed, as Less certain, with why: a word in Italian, or a name. A run-together tag
+// that is a real word in one of your languages is not listed. The answers are kept for that set of languages; new words are asked in the background,
+// and the lists are read again when the answers come.
+let spellAnswered = 0
+let spellAsking: Promise<void> | null = null
+let spellFailedAt = 0
+let spellWindow: (() => BrowserWindow | null) | null = null
+const SPELL_RETRY_MS = 5 * 60_000
+
+/** A language code as English words: "it" is Italian, "pt_BR" is Brazilian Portuguese. */
+export function languageName(code: string): string {
+  try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code.replace('_', '-')) ?? code } catch { return code }
+}
+
+/** The spell checker's answers already given for the findings' words; the rest are asked in the background. */
+function spellingVerdicts(db: Database.Database, drafts: { word?: string; category: AuditCategory }[]): Map<string, SpellVerdict> {
+  const known = new Map<string, SpellVerdict>()
+  const words = [...new Set(drafts.filter(d => d.word && (d.category === 'typo' || d.category === 'runon')).map(d => d.word as string))]
+  if (words.length === 0) return known
+  db.exec('CREATE TABLE IF NOT EXISTS tag_spell_word (word TEXT NOT NULL, langs TEXT NOT NULL, lang TEXT, name INTEGER NOT NULL, PRIMARY KEY (word, langs))')
+  const langs = spellKey()
+  const get = db.prepare('SELECT lang, name FROM tag_spell_word WHERE word = ? AND langs = ?')
+  const pending: string[] = []
+  for (const w of words) {
+    const r = get.get(w, langs) as { lang: string | null; name: number } | undefined
+    if (r) known.set(w, { lang: r.lang, name: !!r.name }); else pending.push(w)
+  }
+  if (pending.length && !spellAsking && Date.now() - spellFailedAt > SPELL_RETRY_MS) {
+    spellAsking = askSpelling(pending).then(answers => {
+      const keep = db.prepare('INSERT OR REPLACE INTO tag_spell_word (word, langs, lang, name) VALUES (?, ?, ?, ?)')
+      db.transaction(() => { for (const [w, v] of answers) keep.run(w, langs, v.lang, v.name ? 1 : 0) })()
+      spellAnswered++
+      spellWindow?.()?.webContents.send('audit:spelling')
+    }).catch(err => { spellFailedAt = Date.now(); console.error('Failed to check tag spelling:', err) }).finally(() => { spellAsking = null })
+  }
+  return known
+}
+
+/** The findings with the spell checker's answers applied: a known typo word is Less certain and says why; a known run-together word is left out. */
+export function withSpelling<F extends { category: AuditCategory; word?: string; confidence: AuditConfidence; evidence: string }>(findings: F[], known: ReadonlyMap<string, SpellVerdict>): F[] {
+  return findings.flatMap(f => {
+    const v = f.word ? known.get(f.word) : undefined
+    if (!v || !v.lang) return [f]
+    if (f.category === 'runon') return v.name ? [f] : []
+    if (f.category !== 'typo') return [f]
+    const why = v.name ? `${f.word} looks like a name` : `${f.word} is a word in ${languageName(v.lang)}`
+    return [{ ...f, confidence: 'low' as AuditConfidence, evidence: f.evidence.includes('less certain, because') ? `${f.evidence}, and ${why}` : `${f.evidence}; less certain, because ${why}` }]
+  })
+}
+
 function currentFindings(db: Database.Database): Finding[] | null {
   const stamp = indexStamp(db)
   if (stamp === null) return null
   const genericWords = loadSettings().auditGenericWords ?? DEFAULT_GENERIC_WORDS
   const albumsStamp = (db.prepare("SELECT value FROM tag_index_meta WHERE key = 'albums_scanned_at'").get() as { value: string } | undefined)?.value ?? ''
-  const wordsKey = genericWords.join('\n')
+  const sentenceMin = sentenceMinSetting()
+  const wordsKey = `${genericWords.join('\n')}|${sentenceMin}`
   // The missing-tag numbers, the album numbers they share (nearby photos, titles) and the album scan all change the missing-tag answer
   const missingKey = `${missingSettings().key}|${albumsStamp}|${JSON.stringify(loadSettings().albumFit ?? {})}`
-  const fullKey = `${wordsKey}|${missingKey}`
+  const fromTitles = titleTypoWords(db)
+  const fullKey = `${wordsKey}|${missingKey}|${spellKey()}|${spellAnswered}|${fromTitles.map(w => w.key).join(',')}`
   if (cache && cache.builtFor === stamp && cache.words === fullKey) return cache.findings
   const states = new Map<string, StateRow>()
   for (const s of db.prepare('SELECT * FROM tag_audit_state').all() as StateRow[]) states.set(`${s.tag_name}|${s.category}`, s)
   if (!baseCache || baseCache.stamp !== stamp || baseCache.words !== wordsKey) {
     const records = loadTagRecords(db)
     const answeredRunons = new Set([...states.values()].filter(s => s.category === 'runon').map(s => s.tag_name))
-    baseCache = { stamp, words: wordsKey, records, drafts: [...detectFindings(records, genericWords, answeredRunons), ...detectPlurals(db), ...detectPossessives(db)] }
+    baseCache = { stamp, words: wordsKey, records, drafts: [...dropBothTagged(db, detectFindings(records, genericWords, answeredRunons, sentenceMin), records), ...detectSeveral(db, records), ...detectPlurals(db), ...detectPossessives(db)] }
   }
   if (!missingCache || missingCache.stamp !== stamp || missingCache.key !== missingKey) missingCache = { stamp, key: missingKey, result: detectMissingTags(db) }
   const { records, drafts } = baseCache
   const missing = missingCache.result
   const fineTwins = new Set([...states.values()].filter(s => s.status === 'fine' && sharesFine(s.category)).map(s => twinKey(s.category, s.tag_name)))
-  const findings: Finding[] = [...drafts, ...missing.drafts].map(d => {
+  const finePairs = new Set([...states.values()].filter(s => s.status === 'fine' && s.category === 'plural').map(s => pairKey(s.tag_name, s.replacement ?? '')))
+  const pairFine = (d: { category: AuditCategory; tag: string; replacement: string }): boolean => d.category === 'plural' && finePairs.has(pairKey(d.tag, d.replacement))
+  const findings: Finding[] = withSpelling([...drafts, ...titleTypoTags(records, drafts, fromTitles), ...missing.drafts].map(d => {
     const s = states.get(`${d.tag}|${d.category}`)
-    return { ...d, status: (s ? s.status : fineTwins.has(twinKey(d.category, d.tag)) ? 'fine' : 'open') as AuditStatus, replacement: s?.replacement || d.replacement }
-  })
+    return { ...d, status: (s ? s.status : fineTwins.has(twinKey(d.category, d.tag)) || pairFine(d) ? 'fine' : 'open') as AuditStatus, replacement: s?.replacement || d.replacement }
+  }), spellingVerdicts(db, drafts))
   // A plan item whose problem no longer shows up is done, so it drops off the plan (nothing is counted as fixed)
   const live = new Set(findings.map(f => `${f.tag}|${f.category}`))
   const drop = db.prepare('DELETE FROM tag_audit_state WHERE tag_name = ? AND category = ?')
@@ -627,10 +780,12 @@ export function auditSummary(): AuditSummary {
 // Every finding in one list (a type and status, plus any filter text)
 /** Puts a list in the chosen order. Suggested keeps the order the detection gave (strongest suspicion first); the others reorder the whole list,
  *  so paging and the export follow it too. Ties fall back to A to Z. Least sure first turns the suggested order over by how sure each row is. */
-export function sortFindings<T extends { display: string; count: number; confidence: AuditConfidence }>(rows: T[], sort?: AuditSort): T[] {
+const lettersOf = (f: { display: string; tag?: string }): number => (f.tag ?? f.display.replace(/[^\p{L}\p{N}]/gu, '')).length
+export function sortFindings<T extends { display: string; count: number; confidence: AuditConfidence; tag?: string }>(rows: T[], sort?: AuditSort): T[] {
   if (sort === 'unsure') return [...rows].sort((a, b) => order[b.confidence] - order[a.confidence])   // stable: each group stays in the suggested order
   if (!sort || sort === 'suggested') return rows
   const byName = (a: T, b: T): number => a.display.localeCompare(b.display, undefined, { sensitivity: 'base' })
+  if (sort === 'longest') return [...rows].sort((a, b) => lettersOf(b) - lettersOf(a) || byName(a, b))   // Sentence tags (#403)
   return [...rows].sort(sort === 'most' ? (a, b) => b.count - a.count || byName(a, b)
     : sort === 'fewest' ? (a, b) => a.count - b.count || byName(a, b)
     : sort === 'alphaDesc' ? (a, b) => byName(b, a) : byName)
@@ -649,12 +804,13 @@ function matchingRows(q: AuditExportQuery): Finding[] {
 }
 
 // Every check can be On, Optional or Off (Tune checks), including the cosmetic spelling check, which is Optional by default
-const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'junk', 'runon', 'sentence', 'spelling', 'plural', 'possessive', 'missing', 'generic', 'numbers', 'filename', 'usedonce']
+const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'several', 'junk', 'runon', 'sentence', 'spelling', 'plural', 'possessive', 'missing', 'generic', 'numbers', 'filename', 'usedonce']
 
 // The numbers behind the dashboard: how many tags and photos are affected, and how the work is going
 export function auditOverview(): AuditOverview {
   const db = auditDb()
-  const findings = shownFindings(db)?.filter(f => !f.unflagged)
+  const listed = shownFindings(db)
+  const findings = listed?.filter(f => !f.unflagged)
   const empty: AuditOverview = { hasIndex: false, totalTags: 0, totalPhotos: 0, flaggedTags: 0, flaggedPhotos: 0, optionalTags: 0, optionalPhotos: 0, plan: 0, fine: 0, byType: [] }
   if (!findings) return empty
   const totalTags = (db.prepare('SELECT COUNT(*) AS n FROM tag_names WHERE photo_count > 0').get() as { n: number }).n
@@ -694,16 +850,17 @@ export function auditOverview(): AuditOverview {
   const shown = DASHBOARD_CATEGORIES.filter(c => stateOf(c) !== 'off')
   const live = findings.filter(f => shown.includes(f.category) && (f.status === 'open' || f.status === 'plan'))
   const liveOn = live.filter(f => stateOf(f.category) === 'on')
-  const states = db.prepare('SELECT category, status, COUNT(*) AS n FROM tag_audit_state GROUP BY category, status').all() as { category: AuditCategory; status: string; n: number }[]
-  const stateCount = (category: AuditCategory, status: string): number => states.find(s => s.category === category && s.status === status)?.n ?? 0
+  // In plan and Marked fine count what those lists show (#341), not every mark ever saved: a mark on a tag the check no longer finds is left out of
+  // Marked fine, and kept in In plan only as a "No longer flagged" row there
+  const listCount = (category: AuditCategory, status: 'plan' | 'fine'): number => (listed ?? []).filter(f => f.category === category && f.status === status).length
   const byType = shown.map(category => {
     const mine = live.filter(f => f.category === category)
     return {
       category,
       state: stateOf(category) as 'optional' | 'on',
       open: mine.filter(f => f.status === 'open').length,
-      plan: stateCount(category, 'plan'),
-      fine: stateCount(category, 'fine'),
+      plan: listCount(category, 'plan'),
+      fine: listCount(category, 'fine'),
       photos: category === 'missing' ? photosMissing([...new Set(mine.map(f => f.tag))]) : photosFor(mine)
     }
   })
@@ -765,8 +922,10 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
   const covered: { tag: string; display: string }[] = []
   const move = (f: Finding, status: AuditStatus): void => { if (f.status === status) return; f.status = status; covered.push({ tag: f.tag, display: f.display }) }
   const forget = db.prepare('DELETE FROM tag_audit_state WHERE tag_name = ? AND category = ?')
-  const fineRows = (): string[] => (db.prepare("SELECT tag_name FROM tag_audit_state WHERE category = ? AND status = 'fine'").all(req.category) as { tag_name: string }[])
-    .map(r => r.tag_name).filter(name => sharesFine(req.category) && twinKey(req.category, name) === twinKey(req.category, req.tag))
+  // The marks that cover this row: its accent twins', and for Singular and plural the other form's (#195)
+  const fineRows = (): string[] => (db.prepare("SELECT tag_name, replacement FROM tag_audit_state WHERE category = ? AND status = 'fine'").all(req.category) as { tag_name: string; replacement: string | null }[])
+    .filter(r => (sharesFine(req.category) && twinKey(req.category, r.tag_name) === twinKey(req.category, req.tag)) || (req.category === 'plural' && pairKey(r.tag_name, r.replacement ?? '') === pairKey(finding.tag, finding.replacement)))
+    .map(r => r.tag_name)
   if (req.status === 'open') {
     const wasFine = finding.status === 'fine'
     // Undoing "fine" takes back every mark that covers this spelling, so both twins come back
@@ -788,6 +947,7 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
   finding.status = req.status
   finding.replacement = replacement
   if (req.status === 'fine') for (const f of twins) if (f.status === 'open') move(f, 'fine')
+  if (req.status === 'fine' && finding.fromTitles) { try { acceptTitleWord(db, finding.fromTitles) } catch (err) { console.error('Failed to accept the title spelling:', err) } }   // one mark covers both (#483)
   return covered
 }
 
@@ -855,6 +1015,8 @@ export function listCsvRows(q: AuditExportQuery): string[][] {
 // ── IPC wiring ───────────────────────────────────────────────────────────────
 
 export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
+  spellWindow = getWindow
+  ipcMain.handle('spelling:languages', async () => ({ available: await availableSpellLanguages(), chosen: spellLanguages() }))
   onScanFinished(() => { autoOddCount(getWindow) })
   ipcMain.handle('audit:summary', () => auditSummary())
   ipcMain.handle('audit:overview', () => auditOverview())

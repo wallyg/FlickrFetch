@@ -21,3 +21,13 @@ test('as before: spaces first, then more capitals', () => {
   assert.equal(pickDisplay(['NewYork', 'new york']), 'new york')
   assert.equal(pickDisplay(['New york', 'New York']), 'New York')
 })
+
+test('a name styled with two capitals on purpose is not a Caps Lock slip; real slips still are (#397)', async () => {
+  const { styledName, hasCapsSlip } = await import('../src/main/tagIndex')
+  const words = new Set(['jasper', 'harbor', 'wall', 'philip', 'zero', 'mike', 'mart', 'rex', 'robots', 'ist'])
+  for (const w of ['SFist', 'DCist', 'NYer', 'BMike', 'TRex', 'KMart', 'RRobots']) assert.equal(styledName(w, words), true, w)
+  for (const w of ['JAsper', 'HArbor', 'WAll', 'PHilip', 'ZEro', 'HAupt', 'LExington', 'SAntorini']) assert.equal(styledName(w, words), false, w)
+  assert.equal(hasCapsSlip('Pearl HArbor', words), true)
+  assert.equal(hasCapsSlip('Brandan BMike Odums', words), false)
+  assert.equal(hasCapsSlip('SFist', words), false)
+})

@@ -11,7 +11,7 @@ import TagMenu from './TagMenu'
 import { useTagPeek, libraryPhotoIds } from './useTagPeek'
 import BatchEditButton from './BatchEditButton'
 import { tagsAsText, tagCountLine, selectedCountLine, noPhotosLine, COUNTED_ONCE } from '../../shared/tagText'
-import { hasKeptSymbol } from '../../shared/tags'
+import { hasKeptSymbol, sameTag } from '../../shared/tags'
 
 // The Tags tab: browse every tag you have used, narrow by letter or by typing, pick some,
 // and jump to the photos that have them. Everything here reads the local tag index, so it is
@@ -227,6 +227,12 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
   }, [ready])
 
   // ── Selection ──────────────────────────────────────────────────────────────
+  // A finished edit that changed photos lets go of its tags in the tray at once, instead of after the list's update (3.30, UX review). Cancel, closing
+  // before a change and Undo all keep them ticked, and any other tags you gathered stay.
+  const untickEdited = (edited: string[]): void => setSelected(prev => {
+    const next = new Map([...prev].filter(([, display]) => !edited.some(e => sameTag(e, display))))
+    return next.size === prev.size ? prev : next
+  })
   const toggle = (row: TagRow): void => {
     setSelected(prev => {
       const next = new Map(prev)
@@ -457,7 +463,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
         </div>
       )}
       {peekNode}
-      {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} onClose={() => setEditCard(null)} />}
+      {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} onClose={edited => { setEditCard(null); if (edited) untickEdited(edited) }} />}
     </div>
   )
 }

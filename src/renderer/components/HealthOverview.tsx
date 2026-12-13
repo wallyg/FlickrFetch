@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import type { HealthCondition, HealthOverview as Overview } from '../../shared/types'
 import { BarRow, Counts, RingParts, StatusLegend, COLORS, dash, pctLabel } from './DashboardParts'
+import { percent } from '../../shared/dashboardInsights'
 import type { RingPart, StatusRow } from './DashboardParts'
 import { asButton } from '../ui/a11y'
 import { selectedOn, chip as chipBase } from '../ui/kit'
@@ -32,7 +33,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
   if (!data.hasData) return <div style={dash.wrap}><span style={dash.muted}>Build your library list first (the Updated button, top right).</span></div>
 
   const fmt = (n: number): string => n.toLocaleString()
-  const pct = (a: number, b: number): string => (b > 0 ? `${Math.round((a / b) * 100)}%` : '0%')
+  const pct = percent   // the same wording everywhere (UAT 3.30)
   const frac = (n: number): number => (data.photos > 0 ? n / data.photos : 0)
   const mk = (n: number, color: string, short: string, legend: string): RingPart =>
     ({ n, color, short, fraction: frac(n), title: `${fmt(n)} photos (${pct(n, data.photos)} of your library): ${legend.toLowerCase()}` })

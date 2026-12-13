@@ -276,9 +276,10 @@ test('the close mark is always at the right edge of the card, with or without a 
 // The five findings of the 3.23 code review
 const read = (f: string): string => readFileSync(join(process.cwd(), f), 'utf8')
 
-test('review 1: Hungarian is among the languages the spell checker is asked in, and the rule text says so', () => {
-  assert.match(read('src/main/spellChecker.ts'), /\['en', 'fr', 'es', 'it', 'de', 'nl', 'pt_BR', 'pt_PT', 'hu'\]/)
-  assert.match(read('src/shared/cleanupRules.ts'), /Dutch, Portuguese or Hungarian/)
+test('review 1: Hungarian is among the languages the spell checker is asked in unless you choose others, and the rule text points to the setting (#406)', () => {
+  assert.match(read('src/main/spellChecker.ts'), /SPELL_DEFAULT = \['en', 'fr', 'es', 'it', 'de', 'nl', 'pt_BR', 'pt_PT', 'hu'\]/)
+  assert.match(read('src/shared/cleanupRules.ts'), /doesn\\'t know it in any of your spelling languages \(Settings › Health Check › Tune checks › Spelling languages\)/)
+  assert.match(read('src/renderer/components/SpellingLanguages.tsx'), /Dutch, Portuguese and Hungarian/)
 })
 
 test('review 2: a run of saves reads the list, the counts and the plan once, after a pause, and a closed Plan box does not reload at all', () => {
