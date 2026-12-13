@@ -24,7 +24,7 @@ import { detectMissingTags, missingSettings } from './missingTags'
 import { detectPlurals } from './pluralTags'
 import { detectPossessives } from './possessiveTags'
 import { askSpelling, availableSpellLanguages, spellKey, spellLanguages, type SpellVerdict } from './spellChecker'
-import { acceptTitleWord, titleTypoWords } from './titleSpelling'
+import { acceptTitleWord, titleTypoWords, unacceptTitleWord } from './titleSpelling'
 import { respelled, titleWords, wordKey } from '../shared/titleSpelling'
 import { clearFineReason } from './fineReasons'
 import { isCameraTag } from '../shared/cameraNames'
@@ -902,6 +902,7 @@ function allRows(q: AuditExportQuery): AuditFinding[] {
 // A missing-tag finding also disappears when the numbers behind the check change, so a parked one remembers the numbers it was parked under
 const missingNumbers = (): string => `${missingSettings().key}|${JSON.stringify(loadSettings().albumFit ?? {})}`
 const parkedKey = (tag: string): string => `missing_plan:${tag}`
+const titleOkKey = (tag: string): string => `title_ok_from:${tag}`
 function plannedUnderOtherNumbers(db: Database.Database, tag: string): boolean {
   const parked = (db.prepare('SELECT value FROM tag_index_meta WHERE key = ?').get(parkedKey(tag)) as { value: string } | undefined)?.value
   return parked !== undefined && parked !== missingNumbers()
@@ -910,6 +911,14 @@ function plannedUnderOtherNumbers(db: Database.Database, tag: string): boolean {
 /** Saves a mark on a finding. Returns the other findings the same mark covered (accent twins), so the screen can take them off the list too. */
 export function auditSet(req: AuditSetRequest): { tag: string; display: string }[] {
   const db = auditDb()
+  // Undoing a fine mark that accepted a title word (#483) takes the word back first, so the row is found and comes back
+  if (req.status === 'open' && req.category === 'typo') {
+    const word = (db.prepare('SELECT value FROM tag_index_meta WHERE key = ?').get(titleOkKey(req.tag)) as { value: string } | undefined)?.value
+    if (word !== undefined) {
+      db.prepare('DELETE FROM tag_index_meta WHERE key = ?').run(titleOkKey(req.tag))
+      try { unacceptTitleWord(db, word) } catch (err) { console.error('Failed to take back the title spelling:', err) }
+    }
+  }
   const findings = currentFindings(db) ?? []
   const finding = findings.find(f => f.tag === req.tag && f.category === req.category)
   if (!finding) {
@@ -947,7 +956,9 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
   finding.status = req.status
   finding.replacement = replacement
   if (req.status === 'fine') for (const f of twins) if (f.status === 'open') move(f, 'fine')
-  if (req.status === 'fine' && finding.fromTitles) { try { acceptTitleWord(db, finding.fromTitles) } catch (err) { console.error('Failed to accept the title spelling:', err) } }   // one mark covers both (#483)
+  if (req.status === 'fine' && finding.fromTitles) {   // one mark covers both (#483); the word is remembered so Undo can take it back
+    try { acceptTitleWord(db, finding.fromTitles); db.prepare('INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES (?, ?)').run(titleOkKey(req.tag), finding.fromTitles) } catch (err) { console.error('Failed to accept the title spelling:', err) }
+  }
   return covered
 }
 

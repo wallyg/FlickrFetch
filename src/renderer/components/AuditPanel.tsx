@@ -342,7 +342,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
     const twins = await window.flickrAPI.setAuditStatus({ tag: f.tag, category: f.category, status: next, replacement: drafts[keyOf(f)] ?? f.replacement })
     if (next === 'fine') askFineReason({ checkId: `tags:${f.category}`, key: `${f.category}|${f.tag}`, label: [f.display, ...twins.map(t => t.display)].join(' and '),
       ...(f.category === 'typo' && f.replacement ? { pair: [f.display, f.replacement] as [string, string] } : {}), later: () => void change(f, 'plan'),
-      undo: () => void (async () => { await window.flickrAPI.setAuditStatus({ tag: f.tag, category: f.category, status: f.status === 'plan' ? 'plan' : 'open', replacement: drafts[keyOf(f)] ?? f.replacement }); forgetOverview(); await loadSummary(); await loadRows(0, true); planChanged('tags') })() })
+      undo: () => void (async () => { const back = { tag: f.tag, category: f.category, replacement: drafts[keyOf(f)] ?? f.replacement }; await window.flickrAPI.setAuditStatus({ ...back, status: 'open' }); if (f.status === 'plan') await window.flickrAPI.setAuditStatus({ ...back, status: 'plan' }); forgetOverview(); await loadSummary(); await loadRows(0, true); planChanged('tags') })() })
     forgetOverview()
     setRows(prev => prev.filter(r => keyOf(r) !== keyOf(f)))   // it moves to another status list
     setTotal(t => Math.max(0, t - 1))
@@ -464,7 +464,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                     {SHOWS_EVIDENCE.includes(category) && !f.unflagged && <div style={styles.ev}>{f.evidence}{f.spellings.length > 1 && category === 'spelling' ? ` · ${f.spellings.join(' · ')}` : ''}</div>}
                     </div>
                     <div style={{ ...styles.actions, ...(updating ? styles.dim : {}) }} title={updating ? 'Updating the list…' : undefined}>
-                      <div style={updating ? styles.waiting : styles.asIs}>
+                      <div style={updating ? styles.waiting : styles.asIs} onClickCapture={updating ? e => { e.preventDefault(); e.stopPropagation() } : undefined}>
                       <RowActions status={f.status} onStatus={next => void change(f, next)} unflagged={f.unflagged}
                         edit={f.odd && f.odd.unread === 0 && f.odd.found === 0 ? null : <button style={doThisBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => openEdit(f, rows.indexOf(f))}>Edit tag…</button>}
                         menu={<TagMenu where="health" tag={f.display} flickrUrl={f.flickrUrl} onShow={() => { if (counted(f.odd)) showTyped(f.tag, f.odd); else onViewPhotos([f.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(f.tag, f.category)} />} />
@@ -476,7 +476,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
               })}
             {failed && rows.length > 0 && <LoadFailed what="more" onRetry={() => void loadRows(rows.length)} />}
             {rows.length < total && <button style={styles.moreBtn} onClick={() => void loadRows(rows.length)}>Show more ({(total - rows.length).toLocaleString()} left)</button>}
-            {category !== 'missing' && <SelectBar unit="tag" count={ticked.size} photos={tickIds?.length ?? null} shown={rows.length} ids={() => tickIds ?? []}
+            {category !== 'missing' && <SelectBar unit="tag" count={ticked.size} photos={tickIds?.length ?? null} shown={rows.length} ids={() => tickIds ?? Promise.all(rows.filter(r => ticked.has(keyOf(r))).map(f => window.flickrAPI.getAuditPhotoIds(f.tag, f.category))).then(lists => [...new Set(lists.flat())])}
               plan={status === 'open' ? { label: 'Add to plan', run: () => void planTicked('plan') } : status === 'plan' ? { label: 'Remove from plan', run: () => void planTicked('open') } : undefined}
               onClear={() => setTicked(new Set())} onSelectAll={() => setTicked(new Set(rows.map(keyOf)))} />}
             <BackToTop />
@@ -522,7 +522,7 @@ const styles: Record<string, React.CSSProperties> = {
   ev: { fontSize: 12, color: 'var(--ff-text-secondary)', marginTop: 6, overflowWrap: 'anywhere' },
   actions: { display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, flexWrap: 'wrap' },
   primaryBtn: { ...primaryBtn },
-  waiting: { display: 'contents', pointerEvents: 'none' },   // the row's buttons while the list is read again (#436); the hover note stays on the row
+  waiting: { display: 'contents', pointerEvents: 'none' },   // the row's buttons while the list is read again (#436); the hover note stays on the row. A key press on a focused button is stopped by onClickCapture
   dim: { opacity: 0.5 },
   asIs: { display: 'contents' },
   secondaryBtn: { ...quietBtn },

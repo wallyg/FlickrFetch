@@ -155,7 +155,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition, status: next })
     if (keptRef.current.has(p.photoId)) { const rest = new Map(keptRef.current); rest.delete(p.photoId); keep(rest) }   // it leaves the list like any other
     if (next === 'fine') askFineReason({ checkId: `photos:${condition}`, key: p.photoId, label: p.title || '(no title)', later: () => void mark(p, 'plan'),
-      undo: () => void (async () => { await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition, status: p.status === 'plan' ? 'plan' : 'open' }); forgetOverview(); await Promise.all([loadRows(0), loadSummary()]) })() })
+      undo: () => void (async () => { await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition, status: 'open' }); if (p.status === 'plan') await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition, status: 'plan' }); forgetOverview(); await Promise.all([loadRows(0), loadSummary()]) })() })
     forgetOverview()
     setRows(prev => prev.filter(r => r.photoId !== p.photoId))
     setSelected(prev => { if (!prev.has(p.photoId)) return prev; const next = new Set(prev); next.delete(p.photoId); return next })   // a photo that left the list is no longer ticked

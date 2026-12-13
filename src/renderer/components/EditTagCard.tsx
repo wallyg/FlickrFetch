@@ -172,11 +172,11 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   if (step === 'loading') body = <span style={styles.hint}>Loading…</span>
   else if (step === 'unavailable') {
     body = <span style={styles.hint}>{message || "Editing isn't available in this version."}</span>
-    foot = <button style={primaryBtn} onClick={() => onClose()}>Close</button>
+    foot = <button style={primaryBtn} onClick={close}>Close</button>
   } else if (step === 'setup' && editing && keyStatus) {
     title = 'Turn on editing'
     body = <EditingSetup editing={editing} keyStatus={keyStatus} onChanged={refreshSetup} />
-    foot = <><span style={styles.grow}>One time only</span><button style={quietBtn} onClick={() => onClose()}>Not now</button><button style={{ ...primaryBtn, opacity: editing.on ? 1 : 0.5 }} disabled={!editing.on} onClick={() => { setStep('loading'); load() }}>Continue</button></>
+    foot = <><span style={styles.grow}>One time only</span><button style={quietBtn} onClick={close}>Not now</button><button style={{ ...primaryBtn, opacity: editing.on ? 1 : 0.5 }} disabled={!editing.on} onClick={() => { setStep('loading'); load() }}>Continue</button></>
   } else if (step === 'choose') {
     body = (
       <>
@@ -212,7 +212,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
         {message && <div style={styles.error} role="alert">{message}</div>}
       </>
     )
-    foot = <><button style={quietBtn} onClick={() => onClose()}>Cancel</button><button style={{ ...primaryBtn, opacity: fromAll.length && (deleting || toAll.length) && !busy ? 1 : 0.5 }} disabled={!fromAll.length || (!deleting && !toAll.length) || busy} onClick={() => { setEditedFix(true); toPreview() }}>Preview</button></>
+    foot = <><button style={quietBtn} onClick={close}>Cancel</button><button style={{ ...primaryBtn, opacity: fromAll.length && (deleting || toAll.length) && !busy ? 1 : 0.5 }} disabled={!fromAll.length || (!deleting && !toAll.length) || busy} onClick={() => { setEditedFix(true); toPreview() }}>Preview</button></>
   } else if (step === 'preview' && preview) {
     const notice = scope ? null : longRunNotice(preview.willChange)   // one photo is never a long run
     const tooBig = scope ? null : respellTooBig(preview.respell, preview.photos)   // one photo is never too big

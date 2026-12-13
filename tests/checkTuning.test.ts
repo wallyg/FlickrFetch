@@ -150,9 +150,10 @@ test('a tag with a word Misspelled title flags is a Possible typo too, with the 
   assert.match(out[0].evidence, /^Cemeterio is flagged in your titles too: it is in the titles of 9 photos, and Cementerio in 99\. Your tags also use cemitério \(67 photos\)$/, 'the Portuguese spelling your tags use is named')
   assert.deepEqual(titleTypoTags(records, [], []), [], 'nothing flagged in titles, nothing added')
   const audit = readFileSync('src/main/tagAudit.ts', 'utf8')
-  assert.match(audit, /if \(req\.status === 'fine' && finding\.fromTitles\) \{ try \{ acceptTitleWord\(db, finding\.fromTitles\) \}/)
+  assert.match(audit, /if \(req\.status === 'fine' && finding\.fromTitles\) \{[^\n]*\n    try \{ acceptTitleWord\(db, finding\.fromTitles\); db\.prepare\('INSERT OR REPLACE INTO tag_index_meta \(key, value\) VALUES \(\?, \?\)'\)\.run\(titleOkKey\(req\.tag\), finding\.fromTitles\)/)
+  assert.match(audit, /if \(req\.status === 'open' && req\.category === 'typo'\) \{[\s\S]{0,400}unacceptTitleWord\(db, word\)[\s\S]{0,200}const findings = currentFindings\(db\)/, 'Undo takes the title word back before the row is looked up, so the row comes back (review fix)')
   const titles = readFileSync('src/main/titleSpelling.ts', 'utf8')
-  assert.match(titles, /return \[\.\.\.s\.flagged\.values\(\)\]\.filter\(f => !ok\.has\(f\.key\)\)/, 'a word accepted in titles is not offered to the tag check')
+  assert.match(titles, /const words = \[\.\.\.s\.flagged\.values\(\)\]\.filter\(f => !ok\.has\(f\.key\)\)/, 'a word accepted in titles is not offered to the tag check')
   assert.match(titles, /Your tags also use \$\{rest\.map\(t => `“\$\{t\.word\}” \(\$\{photosOf\(t\.photos\)\}\)`\)\.join\(' and '\)\}\./, 'a title fix names a spelling your tags use (Cemitério)')
 })
 

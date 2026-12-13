@@ -115,7 +115,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const mark = async (item: AlbumItem, next: PlanStatus): Promise<void> => {
     await window.flickrAPI.setAlbumStatus({ id: item.id, condition, status: next })
     if (next === 'fine') askFineReason({ checkId: `albums:${condition}`, key: item.id, label: item.title || '(no title)', later: () => void mark(item, 'plan'),
-      undo: () => void (async () => { await window.flickrAPI.setAlbumStatus({ id: item.id, condition, status: item.status === 'plan' ? 'plan' : 'open' }); await Promise.all([loadRows(0), loadSummary()]) })() })
+      undo: () => void (async () => { await window.flickrAPI.setAlbumStatus({ id: item.id, condition, status: 'open' }); if (item.status === 'plan') await window.flickrAPI.setAlbumStatus({ id: item.id, condition, status: 'plan' }); await Promise.all([loadRows(0), loadSummary()]) })() })
     setRows(prev => prev.filter(r => r.id !== item.id))
     setSelected(prev => { if (!prev.has(item.id)) return prev; const next = new Set(prev); next.delete(item.id); return next })   // a row that left the list is no longer ticked
     setTotal(t => Math.max(0, t - 1))

@@ -65,9 +65,11 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
     if (!open) return
     // a click inside a photo viewer opened from a plan line (a garbled tag's photos) is not a click away: closing the box would close the viewer with it
     const away = (e: MouseEvent): void => { if (planRef.current && !planRef.current.contains(e.target as Node) && !(e.target as Element).closest?.('[data-ff-viewer]')) setOpen(false) }
-    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc)
-    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc) }
+    // Heard first (capture) and marked handled, so the same Esc doesn't also clear the rows selected in the list behind (3.30 review)
+    // A photo viewer or a box opened from a plan line takes its own Esc first
+    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !document.querySelector('[data-ff-viewer], [data-dialog]')) { e.preventDefault(); setOpen(false) } }
+    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc, true)
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc, true) }
   }, [open])
 
   // The Plan box is 600 px wide and hangs from its button. In a narrow window the toolbar wraps and the button sits at the left, so it is placed by where the button is, not pinned to the button's right edge (#326)

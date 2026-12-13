@@ -51,11 +51,10 @@ export function clearFineReason(checkId: string, key: string): void {
 /** The reasons saved for some marked-fine items of one check, by key: what you typed under Other, or the reason you picked (UX review 24). */
 export function fineReasonsFor(checkId: string, keys: string[]): Record<string, string> {
   if (typeof checkId !== 'string' || !Array.isArray(keys) || keys.length === 0) return {}
-  const out: Record<string, string> = {}
-  const get = fineDb().prepare('SELECT reason, note FROM fine_reason WHERE check_id = ? AND item_key = ?')
-  for (const key of keys.slice(0, 500)) {
-    const r = get.get(checkId, String(key)) as { reason: string; note: string | null } | undefined
-    if (r) out[key] = r.reason === 'Other' && r.note ? r.note : r.reason
+  // One read of the check's reasons, kept for the keys asked about, so a long list scrolled far down still shows them (3.30 review)
+  const want = new Set(keys.map(String)), out: Record<string, string> = {}
+  for (const r of fineDb().prepare('SELECT item_key, reason, note FROM fine_reason WHERE check_id = ?').all(checkId) as { item_key: string; reason: string; note: string | null }[]) {
+    if (want.has(r.item_key)) out[r.item_key] = r.reason === 'Other' && r.note ? r.note : r.reason
   }
   return out
 }

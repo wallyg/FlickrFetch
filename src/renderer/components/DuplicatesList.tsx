@@ -100,7 +100,7 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
       return
     }
     if (next === 'fine') askFineReason({ checkId: 'photos:duplicates', key: g.photos[0].photoId, label: g.photos[0].title || takenText(g.taken),
-      undo: () => void (async () => { await Promise.all(g.photos.map(p => window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition: 'duplicates', status: p.status ?? 'open' }))); setAttempt(n => n + 1); onChanged() })() })
+      undo: () => void (async () => { await Promise.all(g.photos.filter(p => p.status !== 'fine').map(async p => { await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition: 'duplicates', status: 'open' }); if (p.status === 'plan') await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition: 'duplicates', status: 'plan' }) })); setAttempt(n => n + 1); onChanged() })() })
     forgetOverview()
     setGroups(prev => prev.filter(x => x !== g))
     setSelected(prev => { const n = new Set(prev); g.photos.forEach(p => n.delete(p.photoId)); return n })

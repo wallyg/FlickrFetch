@@ -186,16 +186,28 @@ export function titleTypoWords(db: Database.Database): { key: string; word: stri
   const s = spellingNow(db)
   if (s.flagged.size === 0) return []
   const ok = acceptedWords(db)
-  return [...s.flagged.values()].filter(f => !ok.has(f.key)).map(f => {
+  // Asked each time a tag list is read, so the answer is kept until the titles, the spell checker's answers or the accepted words change (3.30 review)
+  const memoKey = `${s.stamp}|${s.flagged.size}|${s.pending.length}|${[...ok].sort().join(',')}`
+  if (typoMemo && typoMemo.s === s && typoMemo.key === memoKey) return typoMemo.words
+  const words = [...s.flagged.values()].filter(f => !ok.has(f.key)).map(f => {
     const inTags = tagAlternatives(db, s, f), pick = bestSpelling(inTags, f)
     return { key: f.key, word: f.word, suggestion: pick.suggestion, photos: f.photos, used: f.used, inTags: pick.fromTags ? inTags.filter(t => t.word !== pick.suggestion) : inTags, ...(pick.fromTags ? { fromTags: pick.fromTags } : {}) }
   })
+  typoMemo = { s, key: memoKey, words }
+  return words
 }
+let typoMemo: { s: State; key: string; words: ReturnType<typeof titleTypoWords> } | null = null
 /** Accepts a spelling in every title that has it: a tag with the same word was marked fine (#483). */
 export function acceptTitleWord(db: Database.Database, key: string): void {
   const s = spellingNow(db)
   db.prepare('INSERT OR REPLACE INTO title_spelling_ok (word, at) VALUES (?, ?)').run(key, Date.now())
   syncAccepted(db, s)
+}
+/** Takes back a spelling that a tag's fine mark accepted, for Undo: its titles come back on Misspelled title, without the reasons given on them. */
+export function unacceptTitleWord(db: Database.Database, key: string): void {
+  const s = spellingNow(db)
+  db.prepare('DELETE FROM title_spelling_ok WHERE word = ?').run(key)
+  for (const id of syncAccepted(db, s)) clearFineReason('photos:titleSpelling', id)
 }
 
 const acceptedWords = (db: Database.Database): Set<string> => new Set((db.prepare('SELECT word FROM title_spelling_ok').all() as { word: string }[]).map(r => r.word))
