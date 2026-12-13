@@ -273,7 +273,7 @@ export default function ShareDialog({ years, candidates, ticked, initialSource, 
 
   // The photos to choose from; public ones only when asked. For each count, the photos it opens with (oldest first, spread evenly across the years).
   const mode: ShuffleMode = source
-  // "Random photos from this day" draws from every photo of every year once the years are loaded (they load when the window opens), the page's photos until then
+  // "Any year, at random" draws from every photo of every year once the years are loaded (they load when the window opens), the page's photos until then
   const allPool = useMemo(() => source === 'year' ? (yearPool[year] ?? candidates.filter(p => p.dateTaken.slice(0, 4) === year)) : source === 'ticked' ? ticked
     : source === 'any' && years.every(y => yearPool[y.year]) ? years.flatMap(y => yearPool[y.year]) : candidates,
     [source, year, years, yearPool, candidates, ticked])
@@ -759,6 +759,15 @@ export default function ShareDialog({ years, candidates, ticked, initialSource, 
   }, [pickerOpen])
   // Each photo in the Replace box is named by its title and when it was taken, so 60 photos from one year don't all sound alike
   const photoName = (p: DayPhoto): string => `${p.title.trim() || 'Untitled'}, ${takenLine(p.dateTaken).replace(/^Taken/, 'taken') || p.dateTaken.slice(0, 4)}${p.privacy > 0 ? ', not public' : ''}`
+  // While the Replace box is open, Tab and Shift-Tab go round inside it, so the keyboard can't land on the window's Close button by surprise (3.29 UAT)
+  const keepTabInBox = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (e.key !== 'Tab') return
+    const stops = [...e.currentTarget.querySelectorAll<HTMLElement>('button, select, input, [tabindex="0"]')].filter(el => !(el as HTMLButtonElement).disabled)
+    if (stops.length === 0) return
+    const first = stops[0], last = stops[stops.length - 1], now = document.activeElement
+    if (e.shiftKey && (now === first || now === e.currentTarget)) { e.preventDefault(); last.focus() }
+    else if (!e.shiftKey && now === last) { e.preventDefault(); first.focus() }
+  }
   // Show more moves focus to the first photo it adds, so the keyboard carries on where the list grew
   const showMore = (): void => {
     if (!picker) return
@@ -883,7 +892,7 @@ export default function ShareDialog({ years, candidates, ticked, initialSource, 
                 <span style={styles.label}>Photos from</span>
                 <select style={{ ...selectCompact, flex: 1, minWidth: 0 }} aria-label="Photos from" value={source === 'year' ? `y:${year}` : source} onChange={e => chooseSource(e.target.value)}>
                   <option value="years">One photo from each year</option>
-                  {years.length >= 2 && <option value="any">Random photos from this day</option>}
+                  {years.length >= 2 && <option value="any">Any year, at random</option>}
                   {years.map(y => {
                     const n = yearPhotos(y.year)?.length ?? (publicOnly ? null : y.count)   // the photos that year's collage can use
                     return <option key={y.year} value={`y:${y.year}`} disabled={n === 0 && !(source === 'year' && year === y.year)}>{y.year} only{n === null ? '' : n === 0 ? ` · no ${publicOnly ? 'public ' : ''}photos` : ` · ${photoWord(n)}`}</option>
@@ -1037,7 +1046,7 @@ export default function ShareDialog({ years, candidates, ticked, initialSource, 
               : <canvas ref={canvasRef} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', boxShadow: '0 2px 12px var(--ff-shadow-mid)', cursor: panning ? 'grabbing' : selId ? 'grab' : 'pointer', touchAction: 'none' }}
                   onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onDoubleClick={doubleClick} />}
             {picker && pickerPhoto && (
-              <div ref={popRef} tabIndex={-1} style={styles.pop} role="dialog" aria-label={`Replace the ${pickerPhoto.dateTaken.slice(0, 4)} photo`}>
+              <div ref={popRef} tabIndex={-1} style={styles.pop} role="dialog" aria-label={`Replace the ${pickerPhoto.dateTaken.slice(0, 4)} photo`} onKeyDown={keepTabInBox}>
                 <div style={styles.popHead}>
                   <span style={{ ...styles.popNow, backgroundImage: `url(${pickerPhoto.thumbUrl})` }} aria-hidden="true" />
                   <b style={{ flex: 1 }}>Replace the {pickerPhoto.dateTaken.slice(0, 4)} photo</b>

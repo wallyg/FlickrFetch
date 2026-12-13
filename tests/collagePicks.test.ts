@@ -204,6 +204,8 @@ test('keyboard and screen readers: the Replace box, the step tabs and the size b
   assert.match(code, /aria-label=\{photoName\(p\)\} aria-pressed=\{picker\.candidate\?\.id === p\.id\}/)
   assert.match(code, /if \(e\.key === 'Enter' && picker\.candidate\?\.id === p\.id\) \{ e\.preventDefault\(\); void replaceWith\(picker\.id, p\) \}/, 'Enter on the chosen photo uses it, like a double-click')
   assert.match(code, /onClick=\{showMore\}/)
+  assert.match(code, /role="dialog"[^>]*onKeyDown=\{keepTabInBox\}/, 'Tab goes round inside the Replace box (3.29 UAT: it reached the window Close button)')
+  assert.match(code, /if \(e\.shiftKey && \(now === first \|\| now === e\.currentTarget\)\) \{ e\.preventDefault\(\); last\.focus\(\) \}/)
   // the steps are real tabs: one tab stop, arrows move between them
   assert.match(code, /tabIndex=\{step === i \+ 1 \? 0 : -1\}/)
   assert.match(code, /e\.key === 'ArrowRight' \? \(i \+ 1\) % 3 : e\.key === 'ArrowLeft' \? \(i \+ 2\) % 3 : e\.key === 'Home' \? 0 : e\.key === 'End' \? 2 : -1/)
@@ -251,7 +253,7 @@ test('Any photos from this day gives a busy year more places on average (#308)',
 
 test('the window wires in Any photos, remembers the look, and has the FlickrFetch style (#308, #465, #464)', () => {
   const code = readFileSync('src/renderer/components/ShareDialog.tsx', 'utf8')
-  assert.match(code, /\{years\.length >= 2 && <option value="any">Random photos from this day<\/option>\}/, 'offered when the day has two years or more')
+  assert.match(code, /\{years\.length >= 2 && <option value="any">Any year, at random<\/option>\}/, 'offered when the day has two years or more')
   assert.match(code, /source === 'any' && years\.every\(y => yearPool\[y\.year\]\) \? years\.flatMap\(y => yearPool\[y\.year\]\)/, 'draws from every photo of every year')
   // remember the look
   assert.match(code, /const LOOK_KEY = 'ff-collage-look'/)
