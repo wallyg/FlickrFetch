@@ -437,6 +437,7 @@ export default function ShareDialog({ years, candidates, ticked, initialSource, 
     if (!hover && !picker && !selId) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (document.querySelector('[data-dock-menu]')) return   // an open Copy or Share menu closes on its own Esc, and nothing else does
       e.preventDefault(); e.stopPropagation()
       if (hover) setHover(null)
       else if (picker) setPicker(null)
@@ -646,9 +647,10 @@ export default function ShareDialog({ years, candidates, ticked, initialSource, 
   // While the photo loads, Use this one says Loading… and the box waits; a photo that can't load says so in the box (#467). Closing the box drops the change.
   const pendingReplace = useRef<string | null>(null)
   useEffect(() => { if (!picker) pendingReplace.current = null }, [picker])
+  const picksNow = useRef(picks)   // the photos as they are now, for a Replace that finishes after a Shuffle or + made while its photo loaded
+  picksNow.current = picks
   const replaceWith = async (id: string, cand: DayPhoto): Promise<void> => {
-    const at = picks.findIndex(p => p.id === id)
-    if (at < 0 || pendingReplace.current) return
+    if (!picks.some(p => p.id === id) || pendingReplace.current) return
     if (!cache.current.has(cand.id)) {
       pendingReplace.current = cand.id
       setPicker(pk => pk && { ...pk, candidate: cand, busy: true, error: '' })
@@ -658,7 +660,9 @@ export default function ShareDialog({ years, candidates, ticked, initialSource, 
       if (!img) { setPicker(pk => pk && { ...pk, busy: false, error: 'Couldn’t load that photo. Try another.' }); return }
       cache.current.set(cand.id, img)
     }
-    const list = picks.slice()
+    const list = picksNow.current.slice()
+    const at = list.findIndex(p => p.id === id)
+    if (at < 0) { setPicker(null); return }   // the photo being replaced has gone meanwhile (a Shuffle)
     const dup = list.findIndex(p => p.id === cand.id)   // already further down the list (hidden for now): trade places so no photo appears twice
     if (dup >= 0) list[dup] = list[at]
     list[at] = cand
@@ -788,13 +792,15 @@ export default function ShareDialog({ years, candidates, ticked, initialSource, 
 
   // Asked before the picture or its links leave FlickrFetch. The sentence about links shows only when links go too.
   // Asked once for a set of photos: after Continue anyway, Save, Copy and Share don't ask again until the photos change (#467).
-  const privacyOkFor = useRef<string | null>(null)
+  // A yes to the picture covers its links too; a yes to the links alone (Copy links) doesn't cover the picture, whose question says who will see the photos.
+  const privacyOkFor = useRef<{ photos: string; picture: boolean } | null>(null)
   const confirmPrivacy = async (send: 'picture' | 'pictureLinks' | 'links'): Promise<boolean> => {
     if (nonPublic === 0) return true
     const photoSet = chosen.map(p => p.id).sort().join(',')
-    if (privacyOkFor.current === photoSet) return true
+    const okSoFar = privacyOkFor.current?.photos === photoSet ? privacyOkFor.current : null
+    if (okSoFar && (okSoFar.picture || send === 'links')) return true
     const ok = await askPrivacy(send)
-    if (ok) privacyOkFor.current = photoSet
+    if (ok) privacyOkFor.current = { photos: photoSet, picture: send !== 'links' || !!okSoFar?.picture }
     return ok
   }
   const askPrivacy = (send: 'picture' | 'pictureLinks' | 'links'): Promise<boolean> => {
@@ -996,7 +1002,7 @@ export default function ShareDialog({ years, candidates, ticked, initialSource, 
                           onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = dragId === p.id ? 'none' : 'move'; if (dropOn !== p.id) setDropOn(p.id) }}
                           onDragLeave={() => setDropOn(d => (d === p.id ? null : d))}
                           onDragEnd={() => { setDropOn(null); setDragId(null) }}
-                          onDrop={e => { e.preventDefault(); setDropOn(null); setDragId(null); const from = e.dataTransfer.getData('text/plain'); if (from) { swapPlaces(from, p.id); setSelId(from) } }}>
+                          onDrop={e => { e.preventDefault(); setDropOn(null); setDragId(null); const from = e.dataTransfer.getData('text/plain'); if (chosen.some(c => c.id === from)) { swapPlaces(from, p.id); setSelId(from) } }}>
                           <span style={styles.thumbYear}>{yr}</span>
                           {isKept && <span style={styles.thumbPin} aria-hidden="true">📌</span>}
                         </button>
@@ -1148,7 +1154,7 @@ function DockMenu({ label, icon, items, disabled }: { label: string; icon: strin
         <Icon name={icon} /> {label} <Icon name="chevronDown" />
       </button>
       {open && (
-        <div role="menu" style={styles.dockMenu}>
+        <div role="menu" data-dock-menu style={styles.dockMenu}>
           {items.map(it => (
             <button key={it.key} role="menuitem" style={{ ...styles.dockItem, ...(it.disabled ? { opacity: 0.5, cursor: 'default' } : {}) }} disabled={it.disabled} title={it.title}
               onClick={() => { const box = wrap.current?.getBoundingClientRect(); setOpen(false); if (box) it.onClick(box) }}>{it.label}</button>

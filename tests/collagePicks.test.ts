@@ -186,8 +186,8 @@ test('the Saved or Copied message clears as soon as the picture changes (#467)',
 
 test('the privacy question is asked once for a set of photos, and again when the photos change (#467)', () => {
   const code = readFileSync('src/renderer/components/ShareDialog.tsx', 'utf8')
-  assert.match(code, /const photoSet = chosen\.map\(p => p\.id\)\.sort\(\)\.join\(','\)\s*if \(privacyOkFor\.current === photoSet\) return true/)
-  assert.match(code, /if \(ok\) privacyOkFor\.current = photoSet/, 'only a yes is remembered: after Cancel it asks again')
+  assert.match(code, /const photoSet = chosen\.map\(p => p\.id\)\.sort\(\)\.join\(','\)\s*const okSoFar = privacyOkFor\.current\?\.photos === photoSet/, 'remembered for one set of photos')
+  assert.match(code, /if \(ok\) privacyOkFor\.current = /, 'only a yes is remembered: after Cancel it asks again')
 })
 
 test('keyboard and screen readers: the Replace box, the step tabs and the size buttons (#467)', () => {
@@ -276,4 +276,18 @@ test('the window wires in Any photos, remembers the look, and has the FlickrFetc
   assert.match(code, /frame === 'matched' \? tint : ''/, 'a new tint clears the Saved note, like any change to the picture')
   assert.match(code, /matched: \{ bg: css\(palette\.tint\)/, 'Tinted has its own clear color; Polaroid keeps palette.mat')
   assert.match(code, /polaroid: \{ bg: css\(palette\.mat\)/)
+})
+
+test('code review fixes before the 3.29 release', () => {
+  const code = readFileSync('src/renderer/components/ShareDialog.tsx', 'utf8')
+  // a yes to Copy links alone doesn't skip the picture's question
+  assert.match(code, /if \(okSoFar && \(okSoFar\.picture \|\| send === 'links'\)\) return true/)
+  assert.match(code, /privacyOkFor\.current = \{ photos: photoSet, picture: send !== 'links' \|\| !!okSoFar\?\.picture \}/)
+  // Esc on an open Copy or Share menu only closes the menu
+  assert.match(code, /if \(document\.querySelector\('\[data-dock-menu\]'\)\) return/)
+  assert.match(code, /<div role="menu" data-dock-menu/)
+  // Replace finishes on the photos as they are after its photo loads
+  assert.match(code, /const list = picksNow\.current\.slice\(\)/)
+  // only a small photo from this window can be dropped
+  assert.match(code, /if \(chosen\.some\(c => c\.id === from\)\) \{ swapPlaces\(from, p\.id\); setSelId\(from\) \}/)
 })

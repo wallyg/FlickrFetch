@@ -187,6 +187,7 @@ test('an album close in time but spread over many places is still picked as a da
 test('a photo’s row says its date once: "Taken Jan 27, 2024" on the row, and the reason only says when the album is from', () => {
   assert.equal(dayText('2024-01-27'), 'Jan 27, 2024')
   assert.equal(dayText('2016-12-05 18:42:00'), 'Dec 5, 2016')
+  assert.equal(dayText('2016-00-00'), '2016-00-00', 'an unreadable date is shown as it is, never Invalid Date')
   const code = readFileSync('src/main/albumFit.ts', 'utf8')
   assert.ok(!/Taken \$\{month\(info\.date\)\}\. This album/.test(code), 'the reason no longer starts with the month it was taken')
   assert.equal((code.match(/· Taken \$\{dayText\(info\.date\)\}/g) ?? []).length, 2, 'both kinds of row')

@@ -82,9 +82,11 @@ const km = (aLat: number, aLon: number, bLat: number, bLon: number): number => {
 }
 const days = (a: string, b: string): number => Math.round((Date.parse(b) - Date.parse(a)) / 86400000)
 const addDays = (iso: string, n: number): string => new Date(Date.parse(iso) + n * 86400000).toISOString().slice(0, 10)
-const month = (iso: string): string => new Date(`${iso}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+// A date as words; a date that can't be read (an unknown month, such as 2016-00-00) is shown as it is, never as "Invalid Date"
+const dateWords = (iso: string, opts: Intl.DateTimeFormatOptions): string => { const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`); return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : d.toLocaleDateString('en-US', { ...opts, timeZone: 'UTC' }) }
+const month = (iso: string): string => dateWords(iso, { month: 'short', year: 'numeric' })
 // "Jan 27, 2024": the date on a photo's row, read once there so the reason below it doesn't repeat it
-export const dayText = (iso: string): string => new Date(`${iso.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+export const dayText = (iso: string): string => dateWords(iso, { month: 'short', day: 'numeric', year: 'numeric' })
 const median = (xs: number[]): number => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)] }
 const pct = <T,>(sorted: T[], p: number): T => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]
 const list = (xs: string[]): string => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`)
