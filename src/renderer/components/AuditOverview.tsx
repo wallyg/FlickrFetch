@@ -1,4 +1,5 @@
 import { ruleById } from '../../shared/cleanupRules'
+import { countOf } from '../../shared/counts'
 import React, { useEffect, useState } from 'react'
 import type { AuditCategory, AuditOverview as Overview } from '../../shared/types'
 import { BarRow, Counts, RingParts, StatusLegend, COLORS, dash, pctLabel } from './DashboardParts'
@@ -45,7 +46,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
   const legend: StatusRow[] = [
     { color: COLORS.open, label: 'Issue', tags: issue, photos: issueP, share: pct(issue, data.totalTags), tip: data.plan > 0 ? `${fmt(data.plan)} of these tags are already in your plan` : 'Tags that need attention' },
     { color: COLORS.warn, label: 'Warning', tags: warn, photos: warnP, share: pct(warn, data.totalTags), tip: 'Warnings never lower the score' },
-    { color: COLORS.fine, label: 'No problems', tags: fineN, photos: fineP, share: pct(fineN, data.totalTags), tip: data.fine > 0 ? `Includes ${fmt(data.fine)} tags you marked fine` : 'No problem found' }
+    { color: COLORS.fine, label: 'No problems', tags: fineN, photos: fineP, share: pct(fineN, data.totalTags), tip: data.fine > 0 ? `Includes ${countOf(data.fine, 'tag')} you marked fine` : 'No problem found' }
   ]
   const maxOn = Math.max(1, ...onRows.map(tagsOf))
   const maxOptional = Math.max(1, ...optionalRows.map(tagsOf))
@@ -59,7 +60,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={dash.big}><b style={{ ...dash.bigNum, display: 'inline', marginRight: 6 }}>{fmt(data.totalTags)}</b>tags in your library</div>
             <StatusLegend rows={legend} withTags />
-            <div style={{ ...dash.muted, marginTop: 8 }}>Each photo is counted once, under its worst.{data.fine > 0 ? ` "No problems" includes ${fmt(data.fine)} tags you marked fine.` : ''}</div>
+            <div style={{ ...dash.muted, marginTop: 8 }}>Each photo is counted once, under its worst.{data.fine > 0 ? ` "No problems" includes ${countOf(data.fine, 'tag')} you marked fine.` : ''}</div>
           </div>
         </div>
       </div>

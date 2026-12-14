@@ -648,7 +648,26 @@ function buildWhere(q: TagListQuery): { sql: string; params: (string | number)[]
   return { sql: conds.join(' AND '), params }
 }
 
-const orderBy = (q: TagListQuery): string => (q.sort === 'count' ? 'photo_count DESC, name ASC' : q.sort === 'alphaDesc' ? 'name DESC' : 'name ASC')
+// Recently used (3.31 UAT): each tag's newest upload among its photos, worked out once per scan into a table that lasts while the app runs.
+// Flickr doesn't say when a tag was added, so a tag added today to an old photo doesn't count as recent.
+let recentFor: { db: Database.Database; key: string } | null = null
+function ensureRecent(db: Database.Database): void {
+  // the weighted sum changes when an Edit tag run moves photos from one tag to another, even when the number of tags doesn't (code review, 3.31)
+  const sums = db.prepare('SELECT COUNT(*) AS n, SUM(photo_count * (id % 1000003)) AS w FROM tag_names').get() as { n: number; w: number | null }
+  const key = `${metaNumber(db, 'last_scan_at')}|${sums.n}|${sums.w ?? 0}`
+  if (recentFor && recentFor.db === db && recentFor.key === key) return
+  db.exec('CREATE TEMP TABLE IF NOT EXISTS tag_recent (id INTEGER PRIMARY KEY, at INTEGER)')
+  db.exec('DELETE FROM temp.tag_recent')
+  db.exec('INSERT INTO temp.tag_recent (id, at) SELECT tp.tag_id, MAX(p.date_upload) FROM tag_photo tp JOIN photo_meta p ON p.photo_id = tp.photo_id GROUP BY tp.tag_id')
+  recentFor = { db, key }
+}
+
+const orderBy = (q: TagListQuery): string => {
+  if (q.sort === 'count') return 'photo_count DESC, name ASC'
+  if (q.sort === 'countAsc') return 'photo_count ASC, name ASC'   // Fewest photos first: one-off tags, often slips (3.31 UAT)
+  if (q.sort === 'recent') { ensureRecent(requireDb()); return 'COALESCE((SELECT at FROM temp.tag_recent r WHERE r.id = tag_names.id), 0) DESC, name ASC' }
+  return q.sort === 'alphaDesc' ? 'name DESC' : 'name ASC'
+}
 
 /** Every tag the list's search and letter match, as shown and in the list's order: for Copy all (#359). */
 export function listTagNames(q: TagListQuery): string[] {

@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { countOf } from '../../shared/counts'
 import { fieldCompact, putAsideBtn } from '../ui/kit'
 import type { DuplicateSettings as Settings, DuplicateStats } from '../../shared/types'
 
@@ -32,7 +33,7 @@ export default function DuplicateSettings(): React.JSX.Element {
           onBlur={e => commit(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }} />
       </label>
       <button style={styles.link} onClick={() => { setText(String(DEFAULTS.gapMinutes)); void window.flickrAPI.setSettings({ duplicates: { ...DEFAULTS } }).then(refresh) }}>Reset to the standard number</button>
-      <div style={styles.stats} aria-live="polite">{!stats ? 'Counting…' : <div>{busy ? 'Recounting… ' : ''}{n(stats.groups)} groups, {n(stats.photos)} photos.</div>}</div>
+      <div style={styles.stats} aria-live="polite">{!stats ? 'Counting…' : <div>{busy ? 'Recounting… ' : ''}{countOf(stats.groups, 'group')}, {countOf(stats.photos, 'photo')}.</div>}</div>
     </div>
   )
 }

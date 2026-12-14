@@ -162,7 +162,7 @@ test('Too many tags says how many tags each photo carries, on screen and in the 
 test('opening another album starts it fresh: no ticks, no filters from the last one', () => {
   const page = readFileSync(join(process.cwd(), 'src/renderer/pages/MainPage.tsx'), 'utf8')
   assert.match(page, /useEffect\(\(\) => \{ exitAlbumSelect\(\) \}, \[openAlbumId, exitAlbumSelect\]\)/)
-  assert.match(page, /<AlbumPhotoGrid\n\s+key=\{selectedAlbum\.id\}/)
+  assert.match(page, /<AlbumPhotoGrid\n\s+key=\{`\$\{selectedAlbum\.id\}:\$\{albumFreshOpen\}`\}/)
 })
 
 // J2 in testing: a planned item its check no longer flags is kept, and labeled so

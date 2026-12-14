@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react'
+import { countOf } from '../../shared/counts'
 import { linkBtn, quietBtn, headingScreen } from '../ui/kit'
 import Icon from '../ui/Icon'
 import { plainError } from '../ui/errorDetails'
@@ -341,7 +342,7 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
               <div>
                 <h2 style={s.heading}>{activeGroup.name}</h2>
                 {activeGroup.photoCount != null && (
-                  <p style={s.subheading}>{activeGroup.photoCount.toLocaleString()} photos in pool</p>
+                  <p style={s.subheading}>{countOf(activeGroup.photoCount, 'photo')} in the pool</p>
                 )}
               </div>
             </div>
@@ -392,7 +393,7 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
             <div style={{ padding: '8px 16px', backgroundColor: 'color-mix(in srgb, var(--ff-warning) 10%, transparent)', borderBottom: '1px solid color-mix(in srgb, var(--ff-warning) 25%, transparent)', display: 'flex', alignItems: 'center', gap: '12px', fontSize: '13px' }}>
               <span style={{ color: 'var(--ff-warning-text)', fontSize: '14px', flexShrink: 0 }}><Icon name="warning" /></span>
               <span style={{ flex: 1 }}>
-                This group has {groupDownloadWarning.photoCount.toLocaleString()} photos. Downloading all may take a while to start.
+                This group has {countOf(groupDownloadWarning.photoCount, 'photo')}. Downloading all may take a while to start.
               </span>
               <button
                 style={{ background: 'none', border: '1px solid color-mix(in srgb, var(--ff-warning) 50%, transparent)', borderRadius: '6px', padding: '4px 8px', fontSize: '12px', color: 'var(--ff-warning-text)', cursor: 'pointer', flexShrink: 0 }}
@@ -472,8 +473,8 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
 
                 {/* Sort */}
                 <select style={ss.sortSelect} value={poolSort} onChange={e => setPoolSort(e.target.value)}>
-                  <option value="date-posted-desc">Newest posted</option>
-                  <option value="date-posted-asc">Oldest posted</option>
+                  <option value="date-posted-desc">Date uploaded (newest)</option>
+                  <option value="date-posted-asc">Date uploaded (oldest)</option>
                   <option value="date-taken-desc">Date taken (newest)</option>
                   <option value="date-taken-asc">Date taken (oldest)</option>
                 </select>
@@ -512,7 +513,7 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
                           style={{ ...ss.seg, ...(poolPendingDateField === f ? ss.segActive : {}) }}
                           onClick={() => setPoolPendingDateField(f)}
                         >
-                          {f === 'taken' ? 'Taken' : 'Posted'}
+                          {f === 'taken' ? 'Taken' : 'Uploaded'}
                         </button>
                       ))}
                     </div>
@@ -736,7 +737,7 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
                 <span style={s.groupMeta}>
                   {g.memberCount != null ? `${g.memberCount.toLocaleString()} members` : ''}
                   {g.memberCount != null && g.photoCount != null ? ' · ' : ''}
-                  {g.photoCount != null ? `${g.photoCount.toLocaleString()} photos` : ''}
+                  {g.photoCount != null ? countOf(g.photoCount, 'photo') : ''}
                 </span>
               </div>
               <ChevronRightIcon />

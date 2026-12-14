@@ -137,3 +137,16 @@ test('the safeguards: a tag on nearly every photo, and a very small tag, are lef
   assert.equal(group('Everywhere'), undefined); assert.equal(group('On Every One'), undefined)
   assert.equal(group('Tiny One'), undefined); assert.equal(group('Tiny Two'), undefined)
 })
+
+// #351: the albums sentence added up album sizes, so a photo in several albums counted several times and the share could pass 100%.
+test('the biggest albums count each photo once, and the Photos tile counts photos uploaded in the last year, not videos', () => {
+  const db = getDb()!
+  addAlbum(db, 'al3', 'Overlap', ['a1', 'a2'])   // the same photos as the Trip album
+  const s = computeLibraryStats(db)
+  assert.deepEqual(s.topAlbumsCover, [3, 3, 4])   // Trip (3), then Overlap adds nobody new, then Small adds a4
+  const now = Math.floor(Date.now() / 1000)
+  addPhotos(db, [{ id: 'n1', taken: '2026-01-01 10:00:00', uploaded: now - 86400 }, { id: 'n2', taken: '2026-01-01 10:00:00', uploaded: now - 86400, media: 'video' }])
+  assert.equal(computeLibraryStats(db).addedLast12Months, 1)
+  db.prepare("DELETE FROM photo_meta WHERE photo_id IN ('n1', 'n2')").run()
+  db.prepare("DELETE FROM album_photo WHERE album_id = 'al3'").run(); db.prepare("DELETE FROM album WHERE id = 'al3'").run()
+})

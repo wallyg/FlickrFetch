@@ -1,4 +1,6 @@
 import './dataFolder'   // first on purpose: it chooses the data folder before the sign-in and settings modules look for their files
+import { countOf } from '../shared/counts'
+import { readFollowerPage, readMutual } from './followers'
 import { app, BrowserWindow, ipcMain, shell, dialog, Menu, Notification, clipboard } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { join, basename } from 'path'
@@ -11,7 +13,7 @@ import { EDITING_AVAILABLE } from '../shared/features'
 import { isAppOwner } from './appOwner'
 import { hasEditingKey, ownKeyHint, saveOwnKey, clearOwnKey } from './credentials'
 import { SignInRevokedError } from './signInCheck'
-import { getUserInfo, getPhotos, getPhotoSizes, getPhotoInfo, getPhotoExif, getAlbums, getAlbumPhotos, getPublicAlbumPhotos, getCollectionTree, getDiscoverCollectionTree, resolveVideoUrl, getRecentlyUpdated, findDiscoverUser, getPublicPhotos, getUserPublicAlbums, getContacts, getUserGroups, getGroupPhotos, getInterestingness, requestLog, checkTokenPerms, checkSignIn, onSignInTakenBack, clearTagSearchMemory } from './flickr'
+import { getUserInfo, getPhotos, getPhotoSizes, getPhotoInfo, getPhotoExif, getAlbums, getAlbumPhotos, getPublicAlbumPhotos, getCollectionTree, getDiscoverCollectionTree, resolveVideoUrl, getRecentlyUpdated, findDiscoverUser, getPublicPhotos, getUserPublicAlbums, getContacts, getUserTags, getUserGroups, getGroupPhotos, getInterestingness, requestLog, checkTokenPerms, checkSignIn, onSignInTakenBack, clearTagSearchMemory } from './flickr'
 import { downloadPhoto, downloadToFolder, pickSize, takeSaved } from './downloader'
 import { noteSize, resetSizeTally, smallerSoFar } from './sizeTally'
 import { changedSinceSaved } from './smartFilter'
@@ -52,7 +54,7 @@ import { confirmGone, GONE_REASON, GONE_REMOVED, failureReason } from './failure
 import { estimateDownload, freeSpace, diskNearlyFull } from './downloadEstimate'
 import { noteSpeed, estimateSeconds } from './downloadSpeed'
 import { openDatabase, closeDatabase, writeBatchLog, writePhotoRecord, getPhotoRecord, getPhotoRecordsBatch, getBatchLog, clearBatchLog, searchPhotoRecords, deletePhotoRecord, deletePhotoRecords, clearPhotoRecords, forgetGonePhotos, writeDiscoverRecord, getDiscoverRecordsBatch, searchDiscoverRecords, deleteDiscoverRecord, deleteDiscoverRecords, clearDiscoverRecords, alreadyDownloaded, getDb, onRecordsChanged, savedOriginals } from './database'
-import type { AlreadyDownloaded, DownloadScope, DownloadEstimate, FailedPhoto, VideosApart, FlickrTokenData, KeyStatus, KeyResult, EditingStatus, AppHealth, SignInChecks, AppSettings, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, MetadataSettings, DiscoverUser, DiscoverContact, DiscoverGroup } from '../shared/types'
+import type { AlreadyDownloaded, DownloadScope, DownloadEstimate, FailedPhoto, VideosApart, FlickrTokenData, KeyStatus, KeyResult, EditingStatus, AppHealth, SignInChecks, AppSettings, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, MetadataSettings, DiscoverUser, DiscoverContact, DiscoverGroup, FollowerPage, FollowerSee } from '../shared/types'
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
@@ -197,6 +199,7 @@ async function endAccountSession(): Promise<void> {
   await stopTagScan()
   closeDatabase()
   await webSignOut().catch(() => { /* nothing to forget */ })   // the flickr.com sign-in for originals belongs to this account (#421)
+  await mainWindow?.webContents.session.clearCache().catch(() => { /* nothing kept */ })   // saved thumbnails can include private photos (#534)
 }
 
 // The About box: opened from the Mac menu bar and from the avatar menu in the window
@@ -277,7 +280,11 @@ ipcMain.handle('editing:revoke', (): KeyResult => { clearEditToken(); return { o
 // Signed in to flickr.com, for originals of friends, family and private photos (#421)
 ipcMain.handle('flickrWeb:status', (): Promise<'yes' | 'no' | 'unknown'> => webSignInState())
 ipcMain.handle('flickrWeb:signIn', (): Promise<boolean> => openWebSignIn(mainWindow))
-ipcMain.handle('flickrWeb:signOut', async (): Promise<boolean> => { await webSignOut(); return false })
+ipcMain.handle('flickrWeb:signOut', async (): Promise<boolean> => {
+  await webSignOut()
+  mainWindow?.webContents.send('flickrWeb:signedOut')   // Discover drops the follower lists it read with that sign-in (#534)
+  return false
+})
 
 // Return the current auth state (user info if logged in, null if not)
 // Any signed call that Flickr refuses because the sign-in was taken back signs you out and shows the sign-in page with a note (#316). The token
@@ -864,10 +871,10 @@ async function runAlbumBatch(albumId: string, albumTitle: string, mediaType?: 'p
   if (track) writeBatchLog({ ...vidNote(), createdAt: Date.now(), source: albumTitle, sourceType: 'album', total: preSmartTotal, downloaded: downloadedCount, skippedCollision: skippedCount, failed: failedCount, status: finalStatus, failedPhotos, gonePhotos })
   if (notifyOnComplete && Notification.isSupported()) {
     const body = zipMode
-      ? `Saved ${downloadedCount} photos from "${albumTitle}" as a ZIP archive`
+      ? `Saved ${countOf(downloadedCount, 'photo')} from "${albumTitle}" as a ZIP archive`
       : (skippedCount + skippedSizeUnavailableCount + failedCount) > 0
         ? `Saved ${downloadedCount}, skipped ${skippedCount + skippedSizeUnavailableCount + failedCount} from "${albumTitle}"`
-        : `Saved ${total} photos from "${albumTitle}"`
+        : `Saved ${countOf(total, 'photo')} from "${albumTitle}"`
     new Notification({ title: 'FlickrFetch', body }).show()
   }
   if (openFinderOnComplete && lastFilePath) {
@@ -987,10 +994,10 @@ async function runSelectedBatch(photos: { id: string; title: string; thumbnailUr
   if (track) writeBatchLog({ ...vidNote(), createdAt: Date.now(), source: baseTitle, sourceType: 'selected', total, downloaded: downloadedCount, skippedCollision: skippedCount, failed: failedCount, status: finalStatus, failedPhotos, gonePhotos })
   if (notifyOnComplete && Notification.isSupported()) {
     const body = zipMode
-      ? `Saved ${downloadedCount} photos from "${baseTitle}" as a ZIP archive`
+      ? `Saved ${countOf(downloadedCount, 'photo')} from "${baseTitle}" as a ZIP archive`
       : (skippedCount + skippedSizeUnavailableCount + failedCount) > 0
         ? `Saved ${downloadedCount}, skipped ${skippedCount + skippedSizeUnavailableCount + failedCount} from "${baseTitle}"`
-        : `Saved ${total} photos from "${baseTitle}"`
+        : `Saved ${countOf(total, 'photo')} from "${baseTitle}"`
     new Notification({ title: 'FlickrFetch', body }).show()
   }
   if (openFinderOnComplete && lastFilePath) {
@@ -1081,7 +1088,7 @@ async function runDiscoverSelectedBatch(photos: { id: string; title: string; thu
   if (notifyOnComplete && Notification.isSupported()) {
     const body = (skippedCount + skippedSizeUnavailableCount + failedCount) > 0
       ? `Saved ${downloadedCount}, skipped ${skippedCount + skippedSizeUnavailableCount + failedCount} from "${albumTitle}"`
-      : `Saved ${total} photos from "${albumTitle}"`
+      : `Saved ${countOf(total, 'photo')} from "${albumTitle}"`
     new Notification({ title: 'FlickrFetch', body }).show()
   }
   if (openFinderOnComplete && lastFilePath) shell.showItemInFolder(lastFilePath)
@@ -1197,7 +1204,7 @@ async function runDiscoverPublicBatch(
   if (notifyOnComplete && Notification.isSupported()) {
     const body = (skippedCount + skippedSizeUnavailableCount + failedCount) > 0
       ? `Saved ${downloadedCount}, skipped ${skippedCount + skippedSizeUnavailableCount + failedCount} from "${albumTitle}"`
-      : `Saved ${total} photos from "${albumTitle}"`
+      : `Saved ${countOf(total, 'photo')} from "${albumTitle}"`
     new Notification({ title: 'FlickrFetch', body }).show()
   }
   if (openFinderOnComplete && lastFilePath) shell.showItemInFolder(lastFilePath)
@@ -1380,10 +1387,10 @@ async function runPhotostreamBatch(albumTitle: string, track = true, smartMode?:
   if (track) writeBatchLog({ ...vidNote(), createdAt: Date.now(), source: 'Photostream', sourceType: 'photostream', total: preSmartTotal, downloaded: downloadedCount, skippedCollision: skippedCount, failed: failedCount, status: finalStatus, failedPhotos, gonePhotos })
   if (notifyOnComplete && Notification.isSupported()) {
     const body = zipMode
-      ? `Saved ${downloadedCount} photos from Photostream as a ZIP archive`
+      ? `Saved ${countOf(downloadedCount, 'photo')} from Photostream as a ZIP archive`
       : (skippedCount + skippedSizeUnavailableCount + failedCount) > 0
         ? `Saved ${downloadedCount}, skipped ${skippedCount + skippedSizeUnavailableCount + failedCount} from Photostream`
-        : `Saved ${total} photos from Photostream`
+        : `Saved ${countOf(total, 'photo')} from Photostream`
     new Notification({ title: 'FlickrFetch', body }).show()
   }
   if (openFinderOnComplete && lastFilePath) {
@@ -1426,6 +1433,25 @@ ipcMain.handle('discover:getContacts', async (): Promise<DiscoverContact[]> => {
   const tokenData = loadToken()
   if (!tokenData) throw new Error('Not authenticated')
   return getContacts(tokenData)
+})
+
+// Who follows you (#447): Flickr's own followers page, read with the flickr.com sign-in. Read only; nothing is followed or unfollowed here.
+ipcMain.handle('discover:followers', async (_e, see: FollowerSee, page: number): Promise<FollowerPage> => {
+  const tokenData = loadToken()
+  if (!tokenData) throw new Error('Not authenticated')
+  return readFollowerPage(tokenData.nsid, see === 'mutual' ? 'mutual' : 'one-way', typeof page === 'number' ? page : 1)
+})
+ipcMain.handle('discover:followersMutual', async (): Promise<FollowerPage> => {
+  const tokenData = loadToken()
+  if (!tokenData) throw new Error('Not authenticated')
+  return readMutual(tokenData.nsid)
+})
+
+ipcMain.handle('discover:userTags', async (_e, nsid: string): Promise<{ tag: string; count: number }[]> => {
+  const tokenData = loadToken()
+  if (!tokenData) throw new Error('Not authenticated')
+  if (typeof nsid !== 'string' || !/^[\w-]+@N\d+$/.test(nsid)) return []
+  return getUserTags(nsid, tokenData)
 })
 
 ipcMain.handle('discover:getMyGroups', async (): Promise<DiscoverGroup[]> => {

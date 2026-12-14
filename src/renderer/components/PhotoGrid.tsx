@@ -1,4 +1,5 @@
 import { retitled, useTextNews } from '../ui/textBus'
+import { countOf } from '../../shared/counts'
 import { ALL_TIME } from '../../shared/dashboardInsights'
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import Icon from '../ui/Icon'
@@ -494,10 +495,10 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
             </div>
 
             <select style={styles.sortSelect} value={sort} onChange={e => handleSortChange(e.target.value as SortOrder)}>
-              <option value="date-posted-desc">Newest posted</option>
-              <option value="date-posted-asc">Oldest posted</option>
-              <option value="date-taken-desc">Newest taken</option>
-              <option value="date-taken-asc">Oldest taken</option>
+              <option value="date-posted-desc">Date uploaded (newest)</option>
+              <option value="date-posted-asc">Date uploaded (oldest)</option>
+              <option value="date-taken-desc">Date taken (newest)</option>
+              <option value="date-taken-asc">Date taken (oldest)</option>
               <option value="interestingness-desc">Most interesting (Flickr’s ranking)</option>
             </select>
 
@@ -560,7 +561,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                       style={{ ...styles.seg, ...(dateField === f ? styles.segActive : {}) }}
                       onClick={() => setDateField(f)}
                     >
-                      {f === 'taken' ? 'Taken' : 'Posted'}
+                      {f === 'taken' ? 'Taken' : 'Uploaded'}
                     </button>
                   ))}
                 </div>
@@ -617,10 +618,11 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                   onDismiss={dismissTagQuery}
                 />
               )}
-              {onBackToDates && dateSearchRequest && activeSearch.dateMin === dateSearchRequest.from && activeSearch.dateMax === dateSearchRequest.to && (
+              {/* The way back stays while you stay on the Photostream, even after you change a filter, as on the Map (#351) */}
+              {onBackToDates && dateSearchRequest && (
                 <button style={styles.clearFiltersLink} onClick={onBackToDates}><Icon name="arrowLeft" /> Back to {dateSearchRequest.backLabel ?? 'On This Day'}</button>
               )}
-              {onBackToTags && tagSearchRequest && activeSearch.tagQuery === tagSearchRequest.tags.join(', ') && (
+              {onBackToTags && tagSearchRequest && (
                 <button style={styles.clearFiltersLink} onClick={onBackToTags}><Icon name="arrowLeft" /> Back to {backToTagsLabel ?? 'Tags'}</button>
               )}
               {(activeSearch.dateMin || activeSearch.dateMax) && (
@@ -647,8 +649,8 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
 
           <p style={styles.countLabel}>
             {loading && photos.length > 0 ? 'Updating…' : hasClientFilter
-              ? `${filteredPhotos.length.toLocaleString()} matching · ${photos.length.toLocaleString()} of ${total.toLocaleString()} photos scanned${page < pages ? (loadingMore ? '' : ' · Scroll for more') : ''}`
-              : `${photos.length.toLocaleString()} of ${total.toLocaleString()} photos loaded${page < pages ? ' · Scroll for more' : ''}${sort === 'interestingness-desc' ? ' · Flickr ranks about 4,000 photos at most' : ''}`
+              ? `${filteredPhotos.length.toLocaleString()} matching · ${photos.length.toLocaleString()} of ${countOf(total, 'photo')} scanned${page < pages ? (loadingMore ? '' : ' · Scroll for more') : ''}`
+              : `${photos.length.toLocaleString()} of ${countOf(total, 'photo')} loaded${page < pages ? ' · Scroll for more' : ''}${sort === 'interestingness-desc' ? ' · Flickr ranks about 4,000 photos at most' : ''}`
             }
           </p>
           {hasClientFilter && loadingMore && (
@@ -671,7 +673,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
       {filteredPhotos.length === 0 && photos.length > 0 && !loadingMore && !loading && (
         <EmptyState
           title="No photos match these filters"
-          body={`Nothing in the ${photos.length.toLocaleString()} photos scanned so far. Try removing a filter${autoLoadCapped && page < pages ? ' or scan further.' : '.'}`}
+          body={`Nothing in the ${countOf(photos.length, 'photo')} scanned so far. Try removing a filter${autoLoadCapped && page < pages ? ' or scan further.' : '.'}`}
         >
           {autoLoadCapped && page < pages && (
             <>

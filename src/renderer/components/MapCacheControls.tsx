@@ -38,7 +38,7 @@ export default function MapCacheControls({ limitMb, onLimit, reloadKey }: { limi
         <span style={styles.unit}>MB</span>
       </div>
       <div id="map-cache-help" style={ok ? styles.help : { ...styles.help, color: 'var(--ff-error)' }}>
-        {ok ? `${MAP_CACHE_MIN_MB.toLocaleString()} to ${MAP_CACHE_MAX_MB.toLocaleString()} MB. When full, the oldest map images go first.` : `Enter ${MAP_CACHE_MIN_MB.toLocaleString()} to ${MAP_CACHE_MAX_MB.toLocaleString()}.`}
+        {ok ? `${MAP_CACHE_MIN_MB.toLocaleString()} to ${MAP_CACHE_MAX_MB.toLocaleString()} MB. When full, the oldest map images go first.` : `Enter a size from ${MAP_CACHE_MIN_MB.toLocaleString()} to ${MAP_CACHE_MAX_MB.toLocaleString()} MB.`}
       </div>
       <div style={styles.row}>
         <span style={styles.label}>In use</span>

@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { countOf } from '../shared/counts'
 import { loadSettings } from './settings'
 import { onDatabaseChange } from './database'
 import { normalizeScope, scopeSql } from '../shared/healthScope'
@@ -108,7 +109,7 @@ function locationHint(idx: Index, ts: number): Hint | null {
   if (near.length < MIN_NEIGHBOURS) return null
   const lat = median(near.map(p => p.lat)), lon = median(near.map(p => p.lon))
   if (Math.max(...near.map(p => km(lat, lon, p.lat, p.lon))) > s.meters / 1000) return null   // the photos around it do not agree with each other
-  return { text: `${near.length} photos taken within ${s.minutes} minutes of it were taken here, within ${s.meters} m of each other. Add this location in Flickr's organizer.`, mapUrl: osm(lat, lon), geo: { lat, lon } }
+  return { text: `${countOf(near.length, 'photo')} taken within ${countOf(s.minutes, 'minute')} of it were taken here, within ${s.meters} m of each other. Add this location in Flickr's organizer.`, mapUrl: osm(lat, lon), geo: { lat, lon } }
 }
 
 // #187: how a photo's title could start, when the photos taken beside it all start theirs the same way
@@ -122,7 +123,7 @@ function titleHint(idx: Index, id: string, ts: number): Hint | null {
   let best: { n: number; text: string } | null = null
   for (const v of votes.values()) if (!best || v.n > best.n) best = v
   if (!best || best.n / near.length < TITLE_AGREE) return null
-  return { text: `${best.n} of the ${near.length} photos taken within ${hintSettings().minutes} minutes of it start their title "${best.text}: ". It could start the same way.`, titleStart: best.text }
+  return { text: `${best.n} of the ${countOf(near.length, 'photo')} taken within ${countOf(hintSettings().minutes, 'minute')} of it start their title "${best.text}: ". It could start the same way.`, titleStart: best.text }
 }
 
 // #188: ids of photos whose geotag is far from the city their title names

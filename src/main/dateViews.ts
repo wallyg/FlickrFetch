@@ -115,10 +115,14 @@ function insightsFor(db: Database.Database, month: number, day: number, scope: P
     if (topTags.length === 8) break
   }
   const hours = db.prepare(`SELECT CAST(substr(p.date_taken, 12, 2) AS INTEGER) AS hour, COUNT(*) AS n FROM photo_meta p WHERE ${where} AND length(p.date_taken) >= 13 GROUP BY hour ORDER BY n DESC, hour`).all(md, ...tg.params, ...x.params) as { hour: number; n: number }[]
-  const loc = db.prepare(`SELECT COALESCE(SUM(p.has_location), 0) AS n FROM photo_meta p WHERE ${where}`).get(md, ...tg.params, ...x.params) as { n: number }
+  // Counted the way the Map counts its dots (#305): a location at exactly 0, 0 is a failed lookup and is left off the map, so it is counted apart
+  const loc = db.prepare(`SELECT
+      COALESCE(SUM(p.latitude IS NOT NULL AND p.longitude IS NOT NULL AND NOT (p.latitude = 0 AND p.longitude = 0) AND ABS(p.latitude) <= 90 AND ABS(p.longitude) <= 180), 0) AS n,
+      COALESCE(SUM(p.latitude = 0 AND p.longitude = 0), 0) AS zero
+    FROM photo_meta p WHERE ${where}`).get(md, ...tg.params, ...x.params) as { n: number; zero: number }
   const hourCounts = Array.from({ length: 24 }, () => 0)
   for (const h of hours) if (h.hour >= 0 && h.hour < 24) hourCounts[h.hour] = h.n
-  return { topTags, hourCounts, busiestHours: hours.slice(0, 2).map(h => ({ hour: h.hour, count: h.n })), earliestHour: hours.length ? Math.min(...hours.map(h => h.hour)) : null, latestHour: hours.length ? Math.max(...hours.map(h => h.hour)) : null, withLocation: loc.n }
+  return { topTags, hourCounts, busiestHours: hours.slice(0, 2).map(h => ({ hour: h.hour, count: h.n })), earliestHour: hours.length ? Math.min(...hours.map(h => h.hour)) : null, latestHour: hours.length ? Math.max(...hours.map(h => h.hour)) : null, withLocation: loc.n, atZero: loc.zero }
 }
 
 export function dayView(q: DayQuery): DayView {

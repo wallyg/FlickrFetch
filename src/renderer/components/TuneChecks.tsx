@@ -122,7 +122,7 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
                 <div style={segGroup} role="radiogroup" aria-label={`${r.name}: how it is treated`}>
                   {CHOICES.map(c => (
                     <button key={c.key} role="radio" aria-checked={now === c.key} title={c.hint}
-                      style={{ ...segBtn, minWidth: 66, textAlign: 'center', ...(now === c.key ? SELECTED[c.key] : {}) }} onClick={() => setState(r.id, c.key)}>{c.label}</button>
+                      style={{ ...segBtn, minWidth: 92, textAlign: 'center', ...(now === c.key ? SELECTED[c.key] : {}) }} onClick={() => setState(r.id, c.key)}>{c.label}</button>
                   ))}
                 </div>
               </div>

@@ -306,6 +306,12 @@ export interface DiscoverUser {
   photoCount?: number
 }
 
+// Who follows you (#447), read from Flickr's own followers page with the flickr.com sign-in
+export type FollowerSee = 'mutual' | 'one-way'
+export interface FollowerPerson { nsid: string; username: string; realname: string; avatarUrl: string; added: string }   // added: Flickr's words, like "2 months ago"
+export type FollowerPage =
+  | { ok: true; counts: { all: number; oneWay: number; mutual: number }; people: FollowerPerson[]; page: number; pages: number }
+  | { ok: false; reason: 'signedOut' | 'unreadable' }
 export interface DiscoverContact {
   nsid: string
   username: string
@@ -376,7 +382,7 @@ export interface TagListQuery {
   digits?: boolean             // true = tags that start with a digit
   text?: string                // text typed in the filter box
   operator?: TagTextOperator   // how text matches (default contains)
-  sort?: 'alpha' | 'alphaDesc' | 'count'
+  sort?: 'alpha' | 'alphaDesc' | 'count' | 'countAsc' | 'recent'
   includeMachine?: boolean     // machine tags (contain ':') are hidden unless true
   offset?: number
   limit?: number
@@ -698,7 +704,7 @@ export interface Named { name: string; items: number; id?: string; lat?: number;
 export interface LibraryStats {
   hasData: boolean
   items: number; photos: number; videos: number; albums: number; tags: number; tagUses: number
-  addedLast12Months: number     // by upload date
+  addedLast12Months: number     // photos (not videos), by upload date
   daysWithPhotos: number        // distinct days with a real date taken
   avgTagsPerItem: number; avgItemsPerAlbum: number; medianAlbum: number; smallAlbums: number   // smallAlbums: fewer than 10 items
   visibility: { public: number; friendsFamily: number; onlyOne: number; private: number }   // onlyOne: friends only, or family only
@@ -717,6 +723,7 @@ export interface LibraryStats {
     oldest: string; newest: string
   }
   topTags: Named[]; topAlbums: Named[]                         // at most 25 each
+  topAlbumsCover?: number[]                                   // [k-1]: photos in at least one of the k biggest albums, each counted once
   places: { countries: Named[]; states: Named[]; usItems: number; strayAt: { lat: number; lon: number; items: number } | null }
   leastLocatedYear: { year: string; percent: number } | null
 }
@@ -746,7 +753,20 @@ export interface MapFilter {
   tags?: string[]; tagMode?: 'any' | 'all'   // typed names ("New York" and "newyork" are the same tag)
   albumIds?: string[]
   accuracy?: MapAccuracy
+  monthDay?: number                   // MMDD: taken on this month and day, in any year (On This Day's map, #305)
+  skipYear?: number                   // leave out photos taken in this year (On This Day for today leaves out this year)
 }
+/** How another screen opens the Map (#305, #446): its filters replace the Map's, the map fits the photos (or goes to the mark), and "Back to <from>" stays while you stay. */
+export interface MapArrival {
+  nonce: number
+  from: string                                  // the screen it came from, for "Back to …" and the mark note
+  filter: MapFilter
+  albums?: { id: string; title: string; count?: number }[]   // names for the album chips, and the album's size for the count line
+  mark?: { lat: number; lon: number }           // a place to go to close up and mark (Health Check)
+}
+export interface MapSpot { id: string; lat: number; lon: number }
+/** One album on the Map (#446): how many of its photos have a location, and the ones far from the rest (the 25 farthest; farCount is all of them). */
+export interface MapAlbumFar { total: number; located: number; farKm: number; farCount: number; far: { id: string; km: number; lat: number; lon: number; country: string }[] }
 export interface MapAlbumHit { id: string; title: string; count: number }
 export interface MapViewQuery extends MapFilter { west: number; south: number; east: number; north: number; zoom: number }   // zoom may be fractional (256 px is the whole world at zoom 0)
 // One dot (count 1, with the photo's id) or one numbered circle. cx and cy name the grid cell it stands for, so a click can ask for its photos.
@@ -757,6 +777,7 @@ export interface MapView {
   matching: number        // located photos anywhere that pass the filters
   located: number         // photos with a usable location
   photos: number          // photos in the library list
+  scanned?: boolean       // the library list has read where photos were taken (a Rebuild since 3.5), so 0 located means none have a location
 }
 export interface MapCellQuery extends MapFilter { zoom: number; cx: number; cy: number; offset: number; limit: number }
 export interface MapCellPage { ids: string[]; total: number }   // newest first
@@ -773,7 +794,8 @@ export interface DayInsights {
   hourCounts: number[]         // photos per hour of the day, 24 entries (midnight first)
   earliestHour: number | null
   latestHour: number | null
-  withLocation: number
+  withLocation: number         // counted the way the Map counts: a usable location, not 0, 0
+  atZero?: number              // photos placed at exactly 0, 0: a failed location lookup the Map leaves out (#305)
 }
 export interface DayNeighbour { month: number; day: number; count: number }
 export interface DayView {

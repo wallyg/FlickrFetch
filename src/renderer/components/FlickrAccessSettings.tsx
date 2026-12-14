@@ -167,7 +167,8 @@ function OriginalsSignIn(): React.JSX.Element {
         {state === 'no' && <button style={doThisSmallBtn} disabled={busy} onClick={signIn}>{busy ? 'Signing in…' : 'Sign in to flickr.com…'}</button>}
         {state === 'unknown' && <button style={smallBtn} onClick={check}>Check again</button>}
       </div>
-      {state === 'no' && !note && <div style={styles.help}>Flickr sends the original of a friends, family or private photo only to someone signed in to flickr.com. Without it, those come down at 1024 pixels. You sign in on Flickr's own page; FlickrFetch never sees your password.</div>}
+      {state === 'no' && !note && <div style={styles.help}>Flickr sends the original of a friends, family or private photo only to someone signed in to flickr.com. Without it, those come down at 1024 pixels. Signing in also lets Discover › People show who follows you. You sign in on Flickr's own page; FlickrFetch never sees your password.</div>}
+      {state === 'yes' && !note && <div style={styles.help}>Also used to show who follows you in Discover › People.</div>}
       {state === 'unknown' && <div style={styles.help}>FlickrFetch couldn't reach flickr.com to see whether you're signed in. Check your internet connection.</div>}
       {note && <div style={styles.help} role="status">{note}</div>}
     </div>

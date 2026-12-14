@@ -44,6 +44,7 @@ interface HealthPanelProps {
   openRequest?: { condition: HealthCondition; year?: string; nonce: number } | null   // the front page asking for one list
   needsRebuild?: boolean   // the library list was built before 3.6, so some checks cannot count yet
   onShowOnMap?: (lat: number, lon: number) => void   // opens the app's own Map on a suggested place
+  onTurnOn?: (id: string, state: CleanupRuleState) => void   // switches a check back on, when a link asked for one that is off
 }
 
 // The left column groups the checks by what they are about (Issues first inside each group)
@@ -63,7 +64,7 @@ const INFO = (c: HealthCondition): { name: string; blurb: string } => {
 }
 const CONDITIONS = HEALTH_CONDITIONS
 
-export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, stateOf, openRequest, needsRebuild, onShowOnMap }: HealthPanelProps): React.JSX.Element {
+export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, stateOf, openRequest, needsRebuild, onShowOnMap, onTurnOn }: HealthPanelProps): React.JSX.Element {
   const [summary, setSummary] = useState<HealthSummary | null>(null)
   const [section, setSection] = useState<'overview' | 'lists'>('overview')
   const [condition, setCondition] = useState<HealthCondition>('title')
@@ -118,11 +119,19 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     if (next) setCondition(next)
   }, [condition, stateOf])
 
-  // The front page asks for one list
+  // The front page asks for one list. When that check is switched off, say so and offer to turn it on, rather than quietly showing another list (#351)
+  const [offAsked, setOffAsked] = useState<HealthCondition | null>(null)
   useEffect(() => {
     if (!openRequest) return
-    setCondition(openRequest.condition); setStatus('open'); setYear(openRequest.year ?? ''); setSection('lists')
+    const off = stateOf(`photos:${openRequest.condition}`) === 'off'
+    setOffAsked(off ? openRequest.condition : null)
+    if (!off) setCondition(openRequest.condition)
+    setStatus('open'); setYear(off ? '' : openRequest.year ?? ''); setSection('lists')
   }, [openRequest?.nonce])
+  useEffect(() => {   // turned on: show the list that was asked for
+    if (offAsked && stateOf(`photos:${offAsked}`) !== 'off') { setCondition(offAsked); setOffAsked(null) }
+  }, [offAsked, stateOf])
+  const turnOn = (c: HealthCondition): void => { const d = ruleById(`photos:${c}`)?.defaultState ?? 'optional'; onTurnOn?.(`photos:${c}`, d === 'off' ? 'optional' : d) }
 
   const loadRows = useCallback(async (offset: number): Promise<void> => {
     if (condition === 'duplicates') { setRows([]); setTotal(0); setLoading(false); return }   // groups are read by DuplicatesList
@@ -310,6 +319,12 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
         </div>
 
         <div style={styles.main}>
+          {offAsked && stateOf(`photos:${offAsked}`) === 'off' && (
+            <div role="status" style={{ ...styles.muted, padding: '0 0 12px' }}>
+              The “{INFO(offAsked).name}” check is switched off, so its list isn't shown.{' '}
+              {onTurnOn && <button style={styles.linkBtn} onClick={() => turnOn(offAsked)}>Turn it on</button>}
+            </div>
+          )}
           {year && <div style={styles.statusRow}><button style={styles.statusChip} title="Show every year again" onClick={() => setYear('')}>Taken in {year} <Icon name="close" /></button></div>}
           <ListHead sort={condition === 'title' && reasons ? (
             <span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>

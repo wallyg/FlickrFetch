@@ -27,7 +27,8 @@ You **draft**. The developer and the owner review your drafts, and the developer
 4. **What's New:** check the x.y entry against the work actually shipped. Flag anything missing, anything listed that didn't ship, and any wording that says how rather than what. Rules: American English, plain words, one entry per x.y, and a major version (x.0) gets a one-sentence milestone headline.
 5. **Release notes:** draft them only if the brief asks. Same facts as What's New, written for someone deciding whether to update.
 6. **Release recommendation:** say whether this sprint is a good release point, and why. Weigh whether it's a meaningful milestone, how many sprints since the last release (`gh release list`), and whether it will be shared. The owner decides.
-7. **Board and memory:** list the changes the roadmap board and memory need (cards to move to Done, items to add or retire, memory lines to update). Write them as plain instructions for the developer.
+7. **Next sprint's review story:** check that the next sprint has a review story (an issue labeled `review` with the next version's label) covering the screens it will change. If it has none, or the one it has misses an area the sprint touches, draft one: who (Clara, Paige, Dana or Tess), which screens and files, and why now. Also check that this sprint's own review story was run.
+8. **Board and memory:** list the changes the roadmap board and memory need (cards to move to Done, items to add or retire, memory lines to update). Write them as plain instructions for the developer.
 
 ## House rules
 - **Public repo privacy:** nothing you draft for GitHub may contain family names, the owner's home area, private album names or anything else personal. Use made-up stand-ins (like "Kids: 10-11") when an example is needed.

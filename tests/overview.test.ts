@@ -83,7 +83,7 @@ test('the guessed-dates note has an (i) that explains what a guessed date is and
 
 test('the guessed-dates note says what it is and what it does, with no example date to puzzle over', () => {
   const cards = read('src/renderer/components/DashboardCards.tsx')
-  assert.match(cards, /a guessed or placeholder date<\/b>, so these date charts leave/)
+  assert.match(cards, /no real date taken<\/b> \(it's guessed or filled in\), so these date charts leave/)
   assert.ok(!/such as \$\{/.test(cards))
 })
 
@@ -123,8 +123,9 @@ test('every dashboard shortcut has a way back to Health Check: the Photostream, 
   assert.match(main, /openDateRange\(from, to, opts \?\? \{\}, 'cleanup'\)/)                 // the Photostream: "Back to Health Check"
   assert.match(main, /albumDetailOrigin === 'cleanup' \? 'Health Check' : 'Albums'/)          // an album: its back button says where it goes
   assert.match(main, /else if \(albumDetailOrigin === 'cleanup'\) \{\s*setCleanupVisited\(true\); setView\('cleanup'\)/)
-  assert.match(main, /backTo=\{mapBack \? \{ label: 'Health Check'/)                           // the Map
-  assert.match(main, /if \(view !== 'map'\) setMapBack\(false\)/)                              // and the link goes when you leave the Map
+  assert.match(main, /openMap\(\{ from: 'Health Check', filter: \{\}, mark: \{ lat, lon \} \}, \{ label: 'Health Check', view: 'cleanup' \}\)/)   // the Map (one way in for every screen, #305)
+  assert.match(main, /backTo=\{mapBack \? \{ label: mapBack\.label/)
+  assert.match(main, /if \(view !== 'map'\) setMapBack\(null\)/)                              // and the link goes when you leave the Map
   assert.match(read('src/renderer/components/MapPanel.tsx'), /Back to \{backTo\.label\}/)
 })
 

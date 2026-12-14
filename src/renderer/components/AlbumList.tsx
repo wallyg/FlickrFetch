@@ -4,7 +4,7 @@ import type { FlickrAlbum } from '../../shared/types'
 import { GridIcon, ListIcon, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize } from './PhotoGridShared'
 import BackToTop from '../ui/BackToTop'
 import { useFindShortcut } from '../hooks/useFindShortcut'
-import { smallBtn } from '../ui/kit'
+import { toolbarBtn } from '../ui/kit'
 
 type AlbumSearchOperator = 'contains' | 'starts' | 'ends' | 'exact'
 
@@ -183,7 +183,7 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
           </div>
           {/* Refresh sits at the far right, in the same spot as on Photostream and Collections (#480) */}
           <button
-            style={{ ...smallBtn, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            style={toolbarBtn}
             disabled={refreshing || loadingAll}
             title="Load the album list again from Flickr, to show albums added or changed there since FlickrFetch opened"
             onClick={() => setReloadKey(k => k + 1)}

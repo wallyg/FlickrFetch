@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { IpcRendererEvent } from 'electron'
-import type { SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart } from '../shared/types'
+import type { SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart } from '../shared/types'
 import type { PixelSize } from '../shared/duplicateSizes'
 
 // Expose a safe, limited API surface to the renderer process.
@@ -111,6 +111,11 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   flickrWebStatus: (): Promise<'yes' | 'no' | 'unknown'> => ipcRenderer.invoke('flickrWeb:status'),
   flickrWebSignIn: (): Promise<boolean> => ipcRenderer.invoke('flickrWeb:signIn'),
   flickrWebSignOut: (): Promise<boolean> => ipcRenderer.invoke('flickrWeb:signOut'),
+  onFlickrWebSignedOut: (cb: () => void): (() => void) => {
+    const handler = (): void => cb()
+    ipcRenderer.on('flickrWeb:signedOut', handler)
+    return () => ipcRenderer.removeListener('flickrWeb:signedOut', handler)
+  },
   finishEditingSignIn: (code: string): Promise<KeyResult> => ipcRenderer.invoke('editing:finish', code),
   setSettings: (settings: Partial<AppSettings>): Promise<void> => ipcRenderer.invoke('settings:set', settings),
   resetSettings: (): Promise<AppSettings> => ipcRenderer.invoke('settings:reset'),
@@ -189,6 +194,7 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   getMissingTagStats: (): Promise<MissingTagStats> => ipcRenderer.invoke('audit:missingStats'),
   openBatchEditor: (ids: string[], part: number): Promise<{ parts: number; count: number }> => ipcRenderer.invoke('batch:open', ids, part),
   getAlbumSummary: (): Promise<AlbumSummary> => ipcRenderer.invoke('albums:summary'),
+  getAlbumMediaCounts: (albumId: string): Promise<{ photos: number; videos: number; located: number }> => ipcRenderer.invoke('albums:mediaCounts', albumId),
   listAlbumItems: (query: AlbumListQuery): Promise<AlbumListPage> => ipcRenderer.invoke('albums:list', query),
   getAlbumPhotoIds: (query: AlbumExportQuery): Promise<string[]> => ipcRenderer.invoke('albums:ids', query),
   setAlbumStatus: (req: AlbumSetRequest): Promise<void> => ipcRenderer.invoke('albums:set', req),
@@ -198,6 +204,8 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   getAlbumKinds: (): Promise<AlbumKindRow[]> => ipcRenderer.invoke('albums:kinds'),
   getMapView: (query: MapViewQuery): Promise<MapView> => ipcRenderer.invoke('map:view', query),
   getMapCell: (query: MapCellQuery): Promise<MapCellPage> => ipcRenderer.invoke('map:cell', query),
+  getMapSpots: (filter: MapFilter): Promise<{ spots: MapSpot[]; total: number; box: import('../shared/mapGeo').LonLatBox | null }> => ipcRenderer.invoke('map:spots', filter),
+  getMapAlbumFar: (albumId: string): Promise<MapAlbumFar> => ipcRenderer.invoke('map:albumFar', albumId),
   getMapAlbums: (query: string): Promise<MapAlbumHit[]> => ipcRenderer.invoke('map:albums', query),
   getMapCacheInfo: (): Promise<MapCacheInfo> => ipcRenderer.invoke('map:cacheInfo'),
   clearMapCache: (): Promise<void> => ipcRenderer.invoke('map:cacheClear'),
@@ -336,6 +344,9 @@ contextBridge.exposeInMainWorld('flickrAPI', {
     ipcRenderer.invoke('discover:getPublicPhotos', nsid, page, sort, search),
   discoverGetUserAlbums: (nsid: string, page: number): Promise<AlbumPage> =>
     ipcRenderer.invoke('discover:getUserAlbums', nsid, page),
+  discoverFollowers: (see: FollowerSee, page: number): Promise<FollowerPage> => ipcRenderer.invoke('discover:followers', see, page),
+  discoverFollowersMutual: (): Promise<FollowerPage> => ipcRenderer.invoke('discover:followersMutual'),
+  discoverUserTags: (nsid: string): Promise<{ tag: string; count: number }[]> => ipcRenderer.invoke('discover:userTags', nsid),
   discoverGetContacts: (): Promise<DiscoverContact[]> =>
     ipcRenderer.invoke('discover:getContacts'),
   discoverGetMyGroups: (): Promise<DiscoverGroup[]> =>

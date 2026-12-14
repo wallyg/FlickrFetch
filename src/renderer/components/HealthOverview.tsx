@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { countOf } from '../../shared/counts'
 import type { HealthCondition, HealthOverview as Overview } from '../../shared/types'
 import { BarRow, Counts, RingParts, StatusLegend, COLORS, dash, pctLabel } from './DashboardParts'
 import { percent } from '../../shared/dashboardInsights'
@@ -36,7 +37,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
   const pct = percent   // the same wording everywhere (UAT 3.30)
   const frac = (n: number): number => (data.photos > 0 ? n / data.photos : 0)
   const mk = (n: number, color: string, short: string, legend: string): RingPart =>
-    ({ n, color, short, fraction: frac(n), title: `${fmt(n)} photos (${pct(n, data.photos)} of your library): ${legend.toLowerCase()}` })
+    ({ n, color, short, fraction: frac(n), title: `${countOf(n, 'photo')} (${pct(n, data.photos)} of your library): ${legend.toLowerCase()}` })
   const fineN = Math.max(0, data.photos - data.withGap - data.warnOnly)
   const ringParts: RingPart[] = [
     mk(data.withGap, COLORS.open, 'issue', 'An Issue gap'),
@@ -83,7 +84,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
         {sortedTypes.length === 0 && <span style={dash.muted}>No check is set to Issue (see Tune checks).</span>}
         {sortedTypes.map(t => (
           <BarRow key={t.condition} name={NAMES(t.condition)} max={maxType} squeeze number={<Counts photos={t.open} />} onClick={() => onOpenList(t.condition)}
-            parts={[{ value: t.open, color: COLORS.open, title: `${fmt(t.open)} photos` }]} />
+            parts={[{ value: t.open, color: COLORS.open, title: countOf(t.open, 'photo') }]} />
         ))}
         {sortedTypes.length > 1 && <div style={{ ...dash.muted, marginTop: 8 }}>
           Bar length is photos, on a squeezed scale so small rows stay visible. Compare the numbers, not the bars.
@@ -95,7 +96,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
           <h3 style={dash.cardTitle}>Warnings by type <span style={dash.hint}>(never lowers the score)</span></h3>
           {optionalTypes.map(t => (
             <BarRow key={t.condition} name={NAMES(t.condition)} max={maxOptionalType} squeeze number={<Counts photos={t.open} />} onClick={() => onOpenList(t.condition)}
-              parts={[{ value: t.open, color: COLORS.warn, title: `${fmt(t.open)} photos` }]} />
+              parts={[{ value: t.open, color: COLORS.warn, title: countOf(t.open, 'photo') }]} />
           ))}
         </div>
       )}
@@ -128,7 +129,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
               const parts = e.anyGap + e.warnOnly || 1
               return (
                 <div key={e.year} style={{ ...styles.bar, ...styles.stack, height: `${tall}%` }}
-                  title={`${e.year}: ${Math.round(share(e) * 100)}% have a gap (${fmt(e.anyGap)} with an Issue, ${fmt(e.warnOnly)} with only a Warning, of ${fmt(e.total)} photos)`}>
+                  title={`${e.year}: ${Math.round(share(e) * 100)}% have a gap (${fmt(e.anyGap)} with an Issue, ${fmt(e.warnOnly)} with only a Warning, of ${countOf(e.total, 'photo')})`}>
                   <i style={{ flex: `${(e.warnOnly / parts) * 100} 0 0`, background: COLORS.warn, display: 'block' }} />
                   <i style={{ flex: `${(e.anyGap / parts) * 100} 0 0`, background: COLORS.open, display: 'block' }} />
                 </div>
@@ -153,7 +154,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
           {clusters.map(c => (
             <div key={`${c.condition}|${c.year}`} style={dash.item} {...asButton(() => onOpenList(c.condition, c.year))}>
               <span>{c.year}: {PHRASES(c.condition)}<div style={dash.muted}>{pct(c.count, c.total)} of that year's photos</div></span>
-              <b style={{ whiteSpace: 'nowrap' }}>{fmt(c.count)} photos</b>
+              <b style={{ whiteSpace: 'nowrap' }}>{countOf(c.count, 'photo')}</b>
             </div>
           ))}
           {data.clusters.length > 5 && (

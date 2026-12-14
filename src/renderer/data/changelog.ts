@@ -7,6 +7,21 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.31',
+    date: 'December 2026',
+    highlights: [
+      'On This Day map — open the insights and the Places card shows where the day\'s photos were taken, in every year. Click it, or the "have a location" link above the photos, or Open › On the Map, to see them on the Map. Each year\'s Open menu has On the Map too',
+      'The Map, opened from another screen — it shows exactly what that screen had, fits every photo in view, and keeps "Back to …" at the top while you\'re on the Map. A new date choice, Same day, any year, shows the photos taken on one date in every year, and Zoom to show all appears when some of the photos you picked are out of view',
+      'An album on the Map — Show on the Map, at the top of an album, opens the Map with just that album. Beside it, a Far from the rest list shows photos placed a long way from the rest of the album, which usually means a wrong location or the wrong album. Click one to see where it is',
+      'Who follows you — Discover › People now has count tiles: Following, Follow you back, Don\'t follow you back, and You don\'t follow back. Click one to see those people. The counts come from your followers page on Flickr, so they need you signed in to flickr.com (Settings › Flickr access). Refresh reads the lists again',
+      'Someone else\'s tags — a Tags tab on a person\'s page lists their most-used tags (Flickr shares up to 500), with the same search, sorts and letter buttons as your own Tags. Click a tag to see their photos with it. Their Albums and Collections have a search box, as yours do, and a person\'s page says whether you follow each other',
+      'Two new sorts on Tags — Fewest photos first, which brings tags used only once (often typos) to the top, and Newest uploads first, which puts the tags on the photos you uploaded most recently at the top',
+      'Fixed: Discover showed a friends and family photo of someone you follow as Public. It now shows who can see each photo, as Flickr says',
+      'Clearer words — the date a photo went onto Flickr is "Uploaded" everywhere, as on Flickr. Counts say "1 photo", never "1 photos". The dashboard\'s sentences were rewritten: the biggest albums count each photo once, and the countries sentence and its bars use the same total',
+      'Smaller fixes — Esc on a photo opened from the Timeline\'s camera roll closes just the photo. "Back to Health Check" stays on the Photostream after you change a filter. A dashboard link to a check you switched off says so and offers Turn it on. Titles like IMAG0069 now count as camera-file titles. Signing out also clears the photo copies FlickrFetch saved to show them faster'
+    ]
+  },
+  {
     version: '3.30',
     date: 'December 2026',
     highlights: [

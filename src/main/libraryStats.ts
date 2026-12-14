@@ -29,6 +29,12 @@ const dayStr = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
 let countryLookup: Lookup | null = null
 let stateLookup: Lookup | null = null
 const SHORT_NAMES: Record<string, string> = { 'United States of America': 'United States' }
+/** The country a place is in, in plain words ("United States", "Spain"), or '' at sea or nowhere. */
+export function countryAt(lat: number, lon: number): string {
+  countryLookup ??= makeLookup(countriesTopo as unknown as Topo, 'countries')
+  const c = countryLookup.locate(lon, lat, 1)
+  return c ? SHORT_NAMES[c] ?? c : ''
+}
 
 interface Cache { key: string; stats: LibraryStats }
 let cache: Cache | null = null
@@ -77,6 +83,17 @@ export function topTagsWithGroups(db: Database.Database, items: number): Named[]
   return top.map((t, i) => ({ name: t.name, items: t.n, ...(groupOf.has(root(i)) ? { group: groupOf.get(root(i)) } : {}) }))
 }
 
+/** For the k biggest albums (k = 1 to 25): how many photos in your library are in at least one of them, each counted once (#351). */
+export function albumsCover(db: Database.Database): number[] | undefined {
+  try {
+    if (!db.prepare('SELECT 1 FROM album_photo LIMIT 1').get()) return undefined   // album contents not read yet: the sentence gives a count instead
+  } catch { return undefined }
+  const ids = db.prepare('SELECT id FROM album WHERE photo_count > 0 ORDER BY photo_count DESC, title LIMIT 25').pluck().all() as string[]
+  const inAlbum = db.prepare('SELECT a.photo_id FROM album_photo a JOIN photo_meta p ON p.photo_id = a.photo_id WHERE a.album_id = ?').pluck()
+  const seen = new Set<string>()
+  return ids.map(id => { for (const p of inAlbum.all(id) as string[]) seen.add(p); return seen.size })
+}
+
 export function computeLibraryStats(db: Database.Database): LibraryStats {
   const one = (sql: string, ...params: unknown[]): number => (db.prepare(sql).get(...params) as { n: number | null }).n ?? 0
   const items = one('SELECT COUNT(*) AS n FROM photo_meta')
@@ -115,7 +132,7 @@ export function computeLibraryStats(db: Database.Database): LibraryStats {
   for (const r of db.prepare(`SELECT CAST(substr(p.date_taken, 12, 2) AS INTEGER) AS k, COUNT(*) AS n FROM photo_meta p WHERE ${GOOD} AND ${HAS_TIME} GROUP BY k`).all() as { k: number; n: number }[]) if (r.k >= 0 && r.k <= 23) hours[r.k] = r.n
   const guessedItems = one(`SELECT COUNT(*) AS n FROM photo_meta p WHERE ${GUESSED_DATE_SQL}`)
   const guessedDay = db.prepare(`SELECT substr(p.date_taken, 1, 10) AS k, COUNT(*) AS n FROM photo_meta p WHERE ${GUESSED_DATE_SQL} AND p.date_taken <> '' GROUP BY k ORDER BY n DESC LIMIT 1`).get() as { k: string; n: number } | undefined
-  const addedLast12Months = one("SELECT COUNT(*) AS n FROM photo_meta WHERE date_upload >= CAST(strftime('%s', 'now', '-12 months') AS INTEGER)")
+  const addedLast12Months = one("SELECT COUNT(*) AS n FROM photo_meta WHERE media <> 'video' AND date_upload >= CAST(strftime('%s', 'now', '-12 months') AS INTEGER)")   // the Photos tile: photos only (#351)
 
   // Records
   const days = (db.prepare(`SELECT DISTINCT substr(p.date_taken, 1, 10) AS d FROM photo_meta p WHERE ${GOOD} ORDER BY d`).all() as { d: string }[]).map(r => r.d)
@@ -190,6 +207,7 @@ export function computeLibraryStats(db: Database.Database): LibraryStats {
       oldest: bounds.lo ?? '', newest: bounds.hi ?? ''
     },
     topTags: topTagsWithGroups(db, items),
+    topAlbumsCover: albumsCover(db),
     topAlbums: (db.prepare('SELECT id, title, photo_count AS n FROM album WHERE photo_count > 0 ORDER BY photo_count DESC, title LIMIT 25').all() as { id: string; title: string; n: number }[]).map(r => ({ name: r.title, items: r.n, id: r.id })),
     places: { countries: list(byCountry), states: list(byState), usItems, strayAt: stray && stray.n >= 20 ? { lat: stray.lat, lon: stray.lon, items: stray.n } : null },
     leastLocatedYear: least ? { year: least.year, percent: Math.round(least.percent * 10) / 10 } : null

@@ -437,6 +437,17 @@ function fit(): Fit {
   return cache.fit
 }
 
+/** The kind an album is judged as (yours when you chose one, otherwise the app's guess), for the Map's Far from the rest list (3.31). */
+export function albumKindFor(albumId: string): AlbumKind {
+  try {
+    // Your choice first, then the last analysis even if an Update has made it old: a fresh one runs over the whole library and would hold up
+    // the Map (code review, 3.31). Only with no analysis yet is one worked out
+    const chosen = (albumsDb().prepare('SELECT kind FROM album_kind WHERE album_id = ?').get(albumId) as { kind: AlbumKind } | undefined)?.kind
+    if (chosen) return chosen
+    return (cache?.fit ?? fit()).profiles.get(albumId)?.kind ?? 'anything'
+  } catch { return 'anything' }
+}
+
 const markedKeys = (db: Database.Database, condition: string, status: 'fine' | 'plan'): Set<string> =>
   new Set((db.prepare('SELECT key FROM album_fit_state WHERE condition = ? AND status = ?').all(condition, status) as { key: string }[]).map(r => r.key))
 const fineKeys = (db: Database.Database, condition: string): Set<string> => markedKeys(db, condition, 'fine')

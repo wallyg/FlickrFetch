@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { countOf } from '../../shared/counts'
 import type { AlbumKind, AlbumKindRow } from '../../shared/types'
 import { filterInput, selectCompact } from '../ui/kit'
 import Icon from '../ui/Icon'
@@ -42,7 +43,7 @@ export default function AlbumKindList(): React.JSX.Element {
 
   return (
     <div style={styles.box}>
-      <div style={styles.muted}>The app picks how each album is judged. Change one here and only that album changes. {rows.length.toLocaleString()} albums, {changed.toLocaleString()} chosen by you.</div>
+      <div style={styles.muted}>The app picks how each album is judged. Change one here and only that album changes. {countOf(rows.length, 'album')}, {changed.toLocaleString()} chosen by you.</div>
       <div style={styles.bar}>
         <input style={{ ...filterInput, maxWidth: 260 }} placeholder="Find an album…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Find an album" />
         <label style={styles.check}><input type="checkbox" checked={changedOnly} onChange={e => setChangedOnly(e.target.checked)} /> Only the ones I chose</label>

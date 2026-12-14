@@ -1,4 +1,4 @@
-import { chipLabel, smallBtn } from '../ui/kit'
+import { chipLabel, toolbarBtn } from '../ui/kit'
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import Icon from '../ui/Icon'
 import { useFindShortcut } from '../hooks/useFindShortcut'
@@ -38,7 +38,7 @@ export default function CollectionList({ onCollectionSelect, active = true }: Co
   }, [reloadKey])
   const refreshBtn = (
     <button
-      style={{ ...smallBtn, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+      style={toolbarBtn}
       disabled={refreshing}
       title="Load the collection list again from Flickr, to show collections added or changed there since FlickrFetch opened"
       onClick={() => setReloadKey(k => k + 1)}

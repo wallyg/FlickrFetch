@@ -61,6 +61,31 @@ export async function webFetch(url: string, signal?: AbortSignal): Promise<Respo
   return res
 }
 
+/** Reads one of Flickr's own web pages with the flickr.com sign-in (#447: the page of people who follow you). Only Flickr's pages; null when
+ *  the address is not Flickr's or a redirect left Flickr. `signedOut` is true when Flickr answered with its sign-in page. */
+export async function webPage(url: string, signal?: AbortSignal): Promise<{ text: string; signedOut: boolean } | null> {
+  if (!isFlickrWebUrl(url)) return null
+  const res = await web().fetch(url, { signal: signal ?? AbortSignal.timeout(20000), cache: 'no-store', headers: { Accept: 'text/html' } } as RequestInit)
+  const at = res.url || url
+  if (!isFlickrWebUrl(at)) { await res.body?.cancel(); return null }
+  if (isSignInPage(at)) { await res.body?.cancel(); return { text: '', signedOut: true } }
+  // A page far bigger than Flickr's is not read (Vera's review of 3.31): stop as soon as it passes 5 MB, rather than reading it all first (code review)
+  const LIMIT = 5_000_000
+  if (Number(res.headers.get('content-length') ?? 0) > LIMIT) { await res.body?.cancel(); return { text: '', signedOut: false } }
+  const reader = res.body?.getReader()
+  if (!reader) return { text: '', signedOut: false }
+  const parts: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.byteLength
+    if (size > LIMIT) { await reader.cancel(); return { text: '', signedOut: false } }
+    parts.push(value)
+  }
+  return { text: Buffer.concat(parts).toString('utf8'), signedOut: false }
+}
+
 const REPLY_TIMEOUT_MS = 60000   // no answer for a minute: ask again (the file itself is then watched for stalls by whoever reads it)
 
 /** Flickr kept saying it was busy (too many requests, or unavailable), so the original could not be fetched: try again later. */

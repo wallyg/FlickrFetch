@@ -1,4 +1,5 @@
 import { cleanTag, editNames, sameTag } from './tags'
+import { countOf } from './counts'
 import type { Leftovers, TagEditPreview, TagEditProgress } from './types'
 
 // What an edit does to ONE photo's tags (#311). Flickr treats "New York", "newyork" and "NewYork" as the same tag (see cleanTag), but each
@@ -192,7 +193,7 @@ export const VERY_LONG_RUN_MINUTES = 60
  *  tag, not per spelling. So every photo that has the tag is read. Past this many photos that is too long a run, and the card says so instead of starting it. */
 export const RESPELL_MAX_PHOTOS = 200
 /** A time in plain words: minutes up to an hour and a half, then hours ("about 4 hours"). */
-export const timeWord = (minutes: number): string => minutes < 90 ? `${minutes} minutes` : `${Math.round(minutes / 6) / 10} hours`
+export const timeWord = (minutes: number): string => minutes < 90 ? countOf(minutes, 'minute') : `${Math.round(minutes / 6) / 10} hours`
 /** The notice on the preview for a run that takes a while (over LONG_RUN_MINUTES): the time, and that it can be paused and undone. Null for a short run. */
 export function longRunNotice(photos: number): string | null {
   const minutes = editMinutes(photos)

@@ -35,7 +35,7 @@ test('the count line agrees with the number of tags', () => {
   assert.equal(tagCountLine(2, ' new ', 'startsWith', true), '2 tags start with “new” within the chosen letter')
   assert.equal(tagCountLine(3, 'ing', 'endsWith', false), '3 tags end with “ing”')
   assert.equal(tagCountLine(1, 'loop', 'exact', false), '1 tag exactly matches “loop”')
-  assert.equal(tagCountLine(1200, '', 'contains', false), '1,200 tags in total')
+  assert.equal(tagCountLine(1200, '', 'contains', false), '1,200 different tags in total')
   assert.equal(tagCountLine(12, '', 'contains', true), '12 tags')
 })
 

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
 import BatchEditButton from './BatchEditButton'
-import type { AlbumFitPhoto, DayPhoto, DayView, PrivacyScope } from '../../shared/types'
+import type { AlbumFitPhoto, DayPhoto, DayView, MapFilter, PrivacyScope } from '../../shared/types'
 import { MONTHS, pad2, hourLabel, PhotoTile } from './DateViewParts'
 import ShareDialog from './ShareDialog'
 import PhotoPeek from './PhotoPeek'
@@ -14,7 +14,8 @@ import MoreMenu from '../ui/MoreMenu'
 import { primaryBtn, quietBtn, linkBtn, pillBtn, selectedOn, chip as kitChip, chipCount as chipCountLook } from '../ui/kit'
 import BackToTop from '../ui/BackToTop'
 import { asButton } from '../ui/a11y'
-import { itemsLabel } from '../../shared/counts'
+import { itemsLabel, countOf } from '../../shared/counts'
+import DayMapCard from './DayMapCard'
 import { useTileSize, TILE_MIN, TILE_MAX } from '../hooks/useTileSize'
 import { DownloadIcon } from '../ui/icons'
 import { dayPageUrl } from '../../shared/dayLinks'
@@ -31,11 +32,13 @@ interface Props {
   onOpenRange: (from: string, to: string, opts: RangeOpts) => void
   onDownload: (photos: { id: string; title: string }[], title: string, note: string) => void
   onFullRescan: () => void
+  onShowOnMap?: (filter: MapFilter, albums: { id: string; title: string }[]) => void   // opens the Map on these photos (#305)
 }
+const LEVEL: Record<PrivacyFilter, 0 | 1 | 2 | 3 | 4 | undefined> = { all: undefined, public: 0, friends: 1, family: 2, friendsFamily: 3, private: 4 }
 
 const PREVIEW = 8   // photos shown per year before "Show all"
 
-export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDownload, onFullRescan }: Props): React.JSX.Element {
+export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDownload, onFullRescan, onShowOnMap }: Props): React.JSX.Element {
   const [tileSize, setTileSize] = useTileSize()
   const now = new Date()
   const [month, setMonth] = useState(now.getMonth() + 1)
@@ -46,6 +49,7 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
   const [media, setMedia] = useState<MediaChoice>('all')   // All, Photos or Videos
   const [albums, setAlbums] = useState<PickedAlbum[]>([])   // only photos in any of these albums
   const extra = useMemo(() => dateExtra(media, albums, privacy), [media, albums, privacy])
+
   const [data, setData] = useState<DayView | null>(null)
   const [failed, setFailed] = useState(false)
   const [expanded, setExpanded] = useState<Record<string, DayPhoto[]>>({})
@@ -61,6 +65,16 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
   const viewRef = useRef(0)   // changes whenever the day or a filter does, so a slow "Show all" for the day you left is ignored
   const dateRef = useRef<HTMLInputElement>(null)
   const handledJump = useRef(0)
+  // The insights band measures its own width (Clara, 3.31 UAT): four columns when there is room, two by two in a narrower window, one when small
+  const [bandW, setBandW] = useState(1000)
+  const bandObs = useRef<ResizeObserver | null>(null)
+  const bandRef = useCallback((el: HTMLDivElement | null) => {
+    bandObs.current?.disconnect(); bandObs.current = null
+    if (!el) return
+    setBandW(el.clientWidth)
+    const ro = new ResizeObserver(() => setBandW(el.clientWidth))
+    ro.observe(el); bandObs.current = ro
+  }, [])
   const [pendingYear, setPendingYear] = useState<number | null>(null)
 
   const load = useCallback(async () => {
@@ -136,13 +150,24 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
   const candidates = useMemo(() => (data ? data.years.flatMap(y => expanded[y.year] ?? y.photos).filter(p => p.media !== 'video') : []), [data, expanded])
 
   if (!data) return <div style={styles.pad}>{failed ? <LoadFailed what="your photos" onRetry={() => void load()} /> : <span style={styles.muted}>Loading your photos…</span>}</div>
-  if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>Build your library list first (Tags tab). It also keeps the dates On This Day needs.</span></div>
+  if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>On This Day needs your photos' dates, and FlickrFetch hasn't read them yet. Open Health Check, click Updated at the top, then Rebuild from scratch.</span> <button style={linkBtn} onClick={onFullRescan}>Open Health Check ›</button></div>
 
   const ins = data.insights
   const isToday = month === now.getMonth() + 1 && day === now.getDate()
+  // The same photos on the Map: this month and day in every year, with the day's filters (on today, this year's photos are left out, as here)
+  const mapFilter: MapFilter = {
+    monthDay: month * 100 + day, ...(isToday ? { skipYear: now.getFullYear() } : {}),
+    ...(media !== 'all' ? { media } : {}), ...(LEVEL[privacy] !== undefined ? { privacy: LEVEL[privacy] } : {}),
+    ...(albums.length ? { albumIds: albums.map(a => a.id) } : {}), ...(tag ? { tags: [tag.key], tagMode: 'any' as const } : {})
+  }
+  const showDayOnMap = (): void => onShowOnMap?.(mapFilter, albums.map(a => ({ id: a.id, title: a.title })))
+  const showYearOnMap = (year: string): void => { const d = Number(`${year}${pad2(month)}${pad2(day)}`); const { monthDay: _m, skipYear: _s, ...rest } = mapFilter; onShowOnMap?.({ ...rest, dateField: 'taken', dateFrom: d, dateTo: d }, albums.map(a => ({ id: a.id, title: a.title }))) }
+  const located = ins.withLocation
+  const locatedText = located === 0 ? 'None have a location' : located === data.total ? (located === 1 ? 'This photo has a location' : `All ${located.toLocaleString()} have a location`) : `${located.toLocaleString()} of ${data.total.toLocaleString()} have a location`   // "All 239", not "239 of 239" (Clara, 3.31 UAT)
+  const zeroNote = ins.atZero ? ` ${countOf(ins.atZero, 'more is', 'more are')} placed at 0, 0, a spot in the ocean that almost always means a wrong location.` : ''
   const byCount = [...data.years].sort((a, b) => b.count - a.count)
   const topYear = byCount[0]
-  const TOP_YEARS = 5
+  const TOP_YEARS = 8   // the years have a column of their own, so up to 8 fit (Clara, 3.31 UAT)
   const manyYears = data.years.length > TOP_YEARS
   // The five years with the most photos (still shown newest first), or every year once asked
   const yearRows = manyYears && !allYears ? byCount.slice(0, TOP_YEARS).sort((a, b) => Number(b.year) - Number(a.year)) : data.years
@@ -151,11 +176,10 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
   const hasHours = ins.hourCounts.some(n => n > 0)
   // The one-line version of the insights, shown while they are folded
   const insightsLine = [
-    `${data.years.length} ${data.years.length === 1 ? 'year' : 'years'}`,
-    data.years.length > 1 && topYear ? `most ${topYear.year} (${topYear.count.toLocaleString()})` : null,
-    ins.topTags.length > 0 ? ins.topTags.slice(0, 3).map(t => t.name).join(', ') : null,
-    hasHours ? `busiest around ${hourLabel(peakHour)}` : null,
-    `${ins.withLocation.toLocaleString()} of ${data.total.toLocaleString()} on the map`
+    `${itemsLabel(data.total, data.videos)} from ${countOf(data.years.length, 'year')}`,
+    data.years.length > 1 && topYear ? `most in ${topYear.year} (${topYear.count.toLocaleString()})` : null,
+    ins.topTags.length > 0 ? `top tags: ${ins.topTags.slice(0, 3).map(t => t.name).join(', ')}` : null,
+    hasHours ? `busiest around ${hourLabel(peakHour)}` : null
   ].filter(Boolean).join(' · ')
   const openPicker = (): void => {
     const el = dateRef.current
@@ -202,7 +226,7 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
           <button style={{ ...pillBtn, padding: '4px 12px', fontSize: 13 }} disabled={data.total === 0} onClick={() => void download()}><span style={iconBlue}><DownloadIcon /></span>Download all {data.total.toLocaleString()}</button>
           {!selectMode && <button style={{ ...pillBtn, padding: '4px 12px', fontSize: 13 }} disabled={data.total === 0} onClick={() => setSelectMode(true)} title="Select photos to make a collage or download them"><span style={iconBlue}><Icon name="check" /></span>Select photos</button>}
           <MoreMenu label="Open" items={[
-            { key: 'app', label: 'In FlickrFetch', hint: 'pick a year', disabled: true, onClick: () => undefined, title: 'FlickrFetch can show one year of this day at a time. Use Open on a year below.' },
+            { key: 'map', label: 'On the Map', disabled: located === 0 || !onShowOnMap, onClick: showDayOnMap, title: located === 0 ? 'None of these photos have a location' : `${dateLabel} in every year, on the Map` },
             { key: 'flickr', label: 'On Flickr', hint: 'pick a year', disabled: true, onClick: () => undefined, title: 'Flickr cannot show this day across every year. Use Open on a year below.' }
           ]}>
             <BatchEditButton style={styles.menuBtn} label="In Flickr's organizer" getIds={async () => (await window.flickrAPI.getDatePhotoIds({ kind: 'day', month, day, scope, tag: tag?.key, ...extra })).map(p => p.id)} />
@@ -214,7 +238,7 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
           onClearAll={() => { setMedia('all'); setPrivacy('all'); setAlbums([]); setTag(null) }} />
         </>}
         info={<>
-        {data.hasCatalog && <span style={styles.muted}><Icon name="lock" /> marks photos that are not public. Arrow counts follow the switches.</span>}
+        {data.hasCatalog && <span style={styles.muted}><Icon name="lock" /> marks photos that are not public. The numbers on {isToday ? 'Yesterday and Tomorrow' : 'Previous day and Next day'} count only photos that match your filters.</span>}
         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }} title={`Photo size: ${tileSize}px`}>
           <span style={styles.muted}>Photo size</span>
           <input type="range" min={TILE_MIN} max={TILE_MAX} step={5} value={tileSize} onChange={e => setTileSize(Number(e.target.value))} style={{ width: 110 }} aria-label="Photo size" />
@@ -228,7 +252,7 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
           <span style={{ ...styles.tagChip, ...selectedOn, cursor: 'default' }}>Only photos tagged {tag.label}
             <button style={{ ...linkBtn, marginLeft: 8, color: 'var(--ff-pink-action)' }} onClick={() => setTag(null)} aria-label="Show all photos again"><Icon name="close" /></button>
           </span>
-          <span style={styles.muted}>Counts, years and the boxes below follow this tag.</span>
+          <span style={styles.muted}>The counts, years and insights include only photos with this tag.</span>
         </div>
       )}
 
@@ -250,55 +274,67 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
 
       {data.total === 0 ? (
         <div style={{ ...styles.muted, padding: '24px 4px' }}>
-          No photos were taken on {dateLabel}{scopeNote}. Try ‹ Yesterday or Tomorrow ›, or pick another date.
+          {tag || media !== 'all' || privacy !== 'all' || albums.length > 0
+            ? <>No photos on {dateLabel} match your filters. Change a filter, or <button style={linkBtn} onClick={() => { setMedia('all'); setPrivacy('all'); setAlbums([]); setTag(null) }}>Clear all</button>.</>
+            : <>No photos were taken on {dateLabel} in any year. Try ‹ {isToday ? 'Yesterday' : 'Previous day'} or {isToday ? 'Tomorrow' : 'Next day'} ›, or Jump to date.</>}
         </div>
       ) : (
         <>
           <div style={styles.insightsBar}>
-            {insightsOpen ? <span style={{ ...styles.muted, flex: 1 }}>Insights for {dateLabel}</span> : <span style={styles.insightsLine}>{insightsLine}</span>}
+            {insightsOpen ? <span style={{ ...styles.muted, flex: 1 }}>Insights for {dateLabel}</span> : (
+              <span style={styles.insightsLine}>{insightsLine} · {located > 0 && onShowOnMap
+                ? <button style={{ ...linkBtn, fontSize: 12 }} onClick={showDayOnMap} title="Open these photos on the Map">{locatedText}</button>
+                : locatedText}</span>
+            )}
             <button style={{ ...linkBtn, display: 'inline-flex', alignItems: 'center', gap: 4 }} aria-expanded={insightsOpen} onClick={toggleInsights}>
               {insightsOpen ? 'Hide insights' : 'Show insights'}<span style={{ display: 'inline-flex', transform: insightsOpen ? 'rotate(180deg)' : undefined }}><Icon name="chevronDown" /></span>
             </button>
           </div>
-          {insightsOpen && <div style={styles.insights}>
+          {insightsOpen && <div ref={bandRef} style={{ ...styles.insights, gridTemplateColumns: bandW >= 830 ? BAND_WIDE : bandW >= 440 ? 'repeat(2, minmax(0, 1fr))' : 'minmax(0, 1fr)' }}>
+            {/* Years, tags, time of day and places side by side (owner and Clara, 3.31 UAT). All four show on every day, so the band holds still
+                as you step through days; an empty one says so in a line */}
             <Insight icon={<Icon name="calendar" />} title="Across the years">
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 {yearRows.map(g => (
-                  <div key={g.year} style={styles.yearBar} {...asButton(() => document.getElementById(`otd-year-${g.year}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }))} title={`${g.count.toLocaleString()} photo${g.count === 1 ? '' : 's'} in ${g.year}. Click to jump there.`}>
+                  <div key={g.year} style={styles.yearBar} {...asButton(() => document.getElementById(`otd-year-${g.year}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }))} title={`${countOf(g.count, 'photo')} in ${g.year}. Click to jump there.`}>
                     <span style={{ width: 34, color: 'var(--ff-text)' }}>{g.year}</span>
-                    <span style={{ flex: 1, minWidth: 0 }}><i style={{ display: 'block', height: 9, borderRadius: 6, width: `${Math.max(3, (g.count / (topYear?.count || 1)) * 100)}%`, background: g === topYear ? 'var(--ff-pink)' : '#e6b0cb' }} /></span>
-                    <span style={{ color: 'var(--ff-text-secondary)', minWidth: 58, textAlign: 'right' }}>{g.count.toLocaleString()}{g === topYear && data.years.length > 1 ? ' · most' : ''}</span>
+                    <span style={{ flex: 1, minWidth: 0 }}><i style={{ display: 'block', height: 8, borderRadius: 6, width: `${Math.max(3, (g.count / (topYear?.count || 1)) * 100)}%`, background: g === topYear ? 'var(--ff-pink)' : '#e6b0cb' }} /></span>
+                    <span style={{ color: 'var(--ff-text-secondary)', textAlign: 'right', whiteSpace: 'nowrap' }}>{g.count.toLocaleString()}{g === topYear && data.years.length > 1 ? ' · most' : ''}</span>
                   </div>
                 ))}
               </div>
               {manyYears && (
-                <button style={{ ...linkBtn, marginTop: 6 }} onClick={() => setAllYears(a => !a)}>{allYears ? `Show only the top ${TOP_YEARS} years` : `Show all ${data.years.length} years`}</button>
+                <button style={{ ...linkBtn, marginTop: 6, alignSelf: 'flex-start' }} onClick={() => setAllYears(a => !a)}>{allYears ? `Show only the top ${TOP_YEARS} years` : `Show all ${data.years.length} years`}</button>
               )}
             </Insight>
-            {ins.topTags.length > 0 && (
-              <Insight icon={<Icon name="tag" />} title="Most-used tags">
-                <div style={styles.chips}>{ins.topTags.slice(0, 5).map(t => {
+            <Insight icon={<Icon name="tag" />} title="Most-used tags">
+              {ins.topTags.length === 0 ? <span style={styles.muted}>None of these photos have tags.</span> : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>{ins.topTags.slice(0, 6).map(t => {
                   const on = tag?.key === t.key
                   return (
-                    <button key={t.key} style={{ ...styles.tagChip, ...(on ? selectedOn : {}) }} title={on ? 'Show all photos again' : `Show only photos tagged ${t.name}`} onClick={() => setTag(on ? null : { key: t.key, label: t.name })}>
-                      {t.name}<span style={styles.tagCount}>({t.count.toLocaleString()})</span>
+                    <button key={t.key} aria-pressed={on} style={{ ...styles.tagChip, ...(on ? selectedOn : {}) }} title={on ? 'Show all photos again' : `Show only photos tagged ${t.name}`} onClick={() => setTag(on ? null : { key: t.key, label: t.name })}>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{t.name}</span><span style={styles.tagCount}>{t.count.toLocaleString()}</span>
                     </button>
                   )
                 })}</div>
-              </Insight>
-            )}
-            {hasHours && (
-              <Insight icon={<Icon name="clock" />} title="Time of day">
-                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 46 }}>
-                  {ins.hourCounts.map((n, h) => <i key={h} title={`${hourLabel(h)}: ${n}`} style={{ flex: 1, display: 'block', height: Math.max(2, (n / maxHour) * 46), borderRadius: '2px 2px 0 0', background: h === peakHour ? 'var(--ff-navy)' : '#b8c4dc' }} />)}
+              )}
+            </Insight>
+            <Insight icon={<Icon name="clock" />} title="Time of day">
+              {!hasHours ? <span style={styles.muted}>None of these photos show what time they were taken.</span> : <>
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: 2, height: 40 }}>
+                  {ins.hourCounts.map((n, h) => <i key={h} title={`${hourLabel(h)}: ${countOf(n, 'photo')}`} style={{ flex: 1, display: 'block', height: Math.max(2, (n / maxHour) * 40), borderRadius: '2px 2px 0 0', background: h === peakHour ? 'var(--ff-navy)' : '#b8c4dc' }} />)}
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--ff-text-secondary)', margin: '2px 0 4px' }}><span>12 am</span><span>6 am</span><span>noon</span><span>6 pm</span></div>
-                Busiest around {hourLabel(peakHour)} ({maxHour} photo{maxHour === 1 ? '' : 's'}).
-              </Insight>
-            )}
+                {/* Each label sits under its own hour. Spread edge to edge, "6 pm" stood under 11 pm (3.31 UAT) */}
+                <div style={styles.hourAxis} aria-hidden="true">
+                  {HOUR_MARKS.map(h => <span key={h} style={{ position: 'absolute', left: `${hourCentre(h)}%`, transform: h === 0 ? 'translateX(-4px)' : 'translateX(-50%)', whiteSpace: 'nowrap' }}>{hourLabel(h)}</span>)}
+                </div>
+                <div style={{ marginTop: 6 }}>Busiest around {hourLabel(peakHour)} ({countOf(maxHour, 'photo')}).</div>
+              </>}
+            </Insight>
+            {/* Places: a still picture of where the day's photos were taken, which opens the Map (#305). No map when none have a location */}
             <Insight icon={<Icon name="pin" />} title="Places">
-              <div style={{ fontSize: 24, fontWeight: 700, color: 'var(--ff-navy)', lineHeight: 1 }}>{ins.withLocation.toLocaleString()} <span style={{ fontSize: 12, fontWeight: 400, color: 'var(--ff-text-secondary)' }}>of {data.total.toLocaleString()}</span></div>
-              <div style={{ marginTop: 4 }}>have a map location.</div>
+              {located > 0 && onShowOnMap && <DayMapCard filter={mapFilter} onOpen={showDayOnMap} label={`Map of ${countOf(located, 'photo')} from ${dateLabel}. Opens the Map.`} />}
+              <div style={{ marginTop: located > 0 ? 6 : 0 }}>{located === 0 ? `None of the ${data.total.toLocaleString()} have a location.` : `${locatedText}.`}{zeroNote}</div>
             </Insight>
           </div>}
 
@@ -314,9 +350,10 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
                   <span style={styles.muted}>{ago === 0 ? 'this year' : `${ago} year${ago === 1 ? '' : 's'} ago`} · {itemsLabel(g.count, g.videos)}</span>
                   <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
                     {g.count - g.videos >= 2 && <button style={pillBtn} onClick={() => startShare('year', g.year)} title={`Make a collage from the photos taken on ${dateLabel}, ${g.year}`}><span style={iconBlue}><Icon name="collage" /></span>Collage</button>}
-                    <button style={pillBtn} onClick={() => void download(g.year)} title={`Download the ${g.count.toLocaleString()} photos taken on ${dateLabel}, ${g.year}`}><span style={iconBlue}><DownloadIcon /></span>Download</button>
+                    <button style={pillBtn} onClick={() => void download(g.year)} title={g.count === 1 ? `Download the ${g.videos ? 'video' : 'photo'} taken on ${dateLabel}, ${g.year}` : `Download the ${itemsLabel(g.count, g.videos)} taken on ${dateLabel}, ${g.year}`}><span style={iconBlue}><DownloadIcon /></span>Download</button>
                     <MoreMenu label="Open" items={[
                       { key: 'app', label: 'In FlickrFetch', onClick: () => openYear(g.year), title: openTitle(extra, 'that date') },
+                      ...(onShowOnMap && located > 0 ? [{ key: 'map', label: 'On the Map', onClick: () => showYearOnMap(g.year), title: `${dateLabel}, ${g.year}, on the Map` }] : []),
                       { key: 'flickr', label: 'On Flickr', hint: tag ? 'not with a tag' : undefined, disabled: !nsid || !!tag, onClick: () => window.flickrAPI.openExternal(dayPageUrl(nsid, g.year, month, day)), title: tag ? "Flickr's date pages cannot show one tag" : !nsid ? 'Sign in to Flickr to open this' : `Photos taken on ${dateLabel}, ${g.year}, on your Flickr page` }
                     ]}>
                       <BatchEditButton style={styles.menuBtn} label="In Flickr's organizer" getIds={async () => (await window.flickrAPI.getDatePhotoIds({ kind: 'day', month, day, year: g.year, scope, tag: tag?.key, ...extra })).map(p => p.id)} />
@@ -358,9 +395,15 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
   )
 }
 
+// Clara's widths (3.31 UAT): years, tags, time of day, then the map, which keeps about the size it had
+const BAND_WIDE = 'minmax(180px, 1fr) minmax(160px, 1fr) minmax(200px, 1.2fr) minmax(260px, 1.6fr)'
+const HOUR_MARKS = [0, 6, 12, 18]
+/** Where an hour's bar sits across the chart, in percent: the middle of bar h of 24. */
+export const hourCentre = (h: number): number => ((h + 0.5) / 24) * 100
+
 function Insight({ icon, title, children }: { icon: React.ReactNode; title: string; children: React.ReactNode }): React.JSX.Element {
   return (
-    <div style={{ background: 'var(--ff-warm)', borderRadius: 8, padding: '8px 12px', fontSize: 12, color: 'var(--ff-text)' }}>
+    <div style={{ background: 'var(--ff-warm)', borderRadius: 8, padding: '8px 12px', fontSize: 12, color: 'var(--ff-text)', minWidth: 0, boxSizing: 'border-box', display: 'flex', flexDirection: 'column' }}>
       <b style={{ display: 'block', fontSize: 11, letterSpacing: '0.07em', textTransform: 'uppercase', color: 'var(--ff-text-secondary)', marginBottom: 8 }}>{icon} {title}</b>
       {children}
     </div>
@@ -389,11 +432,12 @@ const styles: Record<string, React.CSSProperties> = {
   row: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '12px 0 8px' },
   insightsBar: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', background: 'var(--ff-warm)', borderRadius: 8, padding: '6px 12px', margin: '4px 0' },
   insightsLine: { flex: 1, minWidth: 200, fontSize: 12, color: 'var(--ff-text-secondary)' },
-  insights: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8, margin: '4px 0' },
+  hourAxis: { position: 'relative', height: 14, fontSize: 11, color: 'var(--ff-text-secondary)', marginTop: 2 },
+  insights: { display: 'grid', gap: 8, margin: '4px 0', alignItems: 'stretch' },   // columns set by the band's width; cards stretch to one height
   yearBar: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' },
   tagCount: { ...chipCountLook, marginLeft: 4, fontSize: 12, whiteSpace: 'nowrap' },
   chips: { display: 'flex', gap: 4, flexWrap: 'wrap' },
-  tagChip: { ...kitChip, padding: '2px 8px', fontSize: 12, textAlign: 'left', maxWidth: '100%' },
+  tagChip: { ...kitChip, padding: '2px 8px', fontSize: 12, textAlign: 'left', width: '100%', display: 'flex', justifyContent: 'space-between', gap: 8, boxSizing: 'border-box' },
   sectionRule: { display: 'flex', alignItems: 'center', gap: 8, margin: '24px 0 2px', fontSize: 11, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--ff-text-secondary)' },
   yearHead: { display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 },
   

@@ -408,9 +408,8 @@ export default function PhotoDetail({
   // Flickr link is built from your own account
   const photoMenu = discoverMode ? undefined : (e: React.MouseEvent): void => { e.preventDefault(); window.flickrAPI.showPhotoMenu(photo.id, photo.media) }
 
-  const privacyBadge = discoverMode
-    ? { label: 'Public', bg: 'var(--ff-success-bg)', color: 'var(--ff-success)' }
-    : getPrivacyBadge(photo)
+  // Someone else's photo too: signed in, you can see their friends and family photos, so the badge reads Flickr's flags (#505)
+  const privacyBadge = getPrivacyBadge(photo)
   const originalSize = sizes.find(s => s.label === 'Original') ?? sizes.filter(s => s.media === 'photo').at(-1)
 
   // Link to the photo's Flickr page (photo.gne redirects to the right page when the owner's name isn't known yet)
@@ -428,7 +427,7 @@ export default function PhotoDetail({
     }
     if (info.tags.length > 0) lines.push(`Tags: ${info.tags.join(', ')}`)
     if (photo.dateTaken) lines.push(`Date taken: ${formatDate(photo.dateTaken)}`)
-    if (photo.datePosted) lines.push(`Date posted: ${formatUnixDate(photo.datePosted)}`)
+    if (photo.datePosted) lines.push(`Date uploaded: ${formatUnixDate(photo.datePosted)}`)
     if (photo.lastUpdate != null && photo.lastUpdate > 0) lines.push(`Date updated: ${formatUnixDateSec(photo.lastUpdate)}`)
     if (info.locationName) lines.push(`Location: ${info.locationName}`)
     if (info.latitude != null && info.longitude != null) lines.push(`Coordinates: ${info.latitude}, ${info.longitude}`)
@@ -598,7 +597,7 @@ export default function PhotoDetail({
               )}
               {photo.datePosted && (
                 <div style={styles.dateRow}>
-                  <span style={styles.dateLabel}>Posted</span>
+                  <span style={styles.dateLabel}>Uploaded</span>
                   <span style={styles.fieldValue}>{formatUnixDate(photo.datePosted)}</span>
                 </div>
               )}
@@ -937,7 +936,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: '11px',
     color: 'var(--ff-text-secondary)',
     fontWeight: '400',
-    width: '42px',
+    width: '64px',   // fits "Uploaded" with room to spare (3.31 UAT: it ran into its date at 42)
     flexShrink: 0,
   },
   metaRow: {

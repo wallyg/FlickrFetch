@@ -1,4 +1,5 @@
 import type { LibraryStats, Named } from './types'
+import { countOf } from './counts'
 
 // The sentences under the dashboard's cards (the "insights") and the sizes of its Top 5 / Top 10 / Top 25 control. All of them are worked out from the
 // numbers, so they stay true when the library changes, and each one says nothing when there is nothing worth saying.
@@ -50,7 +51,7 @@ export function yearInsight(stats: LibraryStats, series: 'taken' | 'uploaded', t
   const parts: string[] = []
   const run = busiestRun(years)
   if (run && run.share >= 0.3) parts.push(`${run.from} to ${run.to} hold ${percent(run.share * 100, 100)} of everything you have taken.`)
-  else { const top = [...years].sort((a, b) => b.count - a.count)[0]; parts.push(`Your busiest year is ${top.year}, with ${fmt(top.count)} items.`) }
+  else { const top = [...years].sort((a, b) => b.count - a.count)[0]; parts.push(`Your busiest year is ${top.year}, with ${countOf(top.count, 'photo')}.`) }
   // The last full year, when it is the biggest in a good while after a real low
   const full = years.find(y => Number(y.year) === thisYear - 1)
   if (full) {
@@ -59,7 +60,7 @@ export function yearInsight(stats: LibraryStats, series: 'taken' | 'uploaded', t
     if (since !== null && thisYear - 1 - since >= 3) {
       const between = years.filter(y => Number(y.year) > since && Number(y.year) < thisYear - 1)
       const low = between.sort((a, b) => a.count - b.count)[0]
-      if (low && low.count < full.count * 0.6) parts.push(`${full.year}, with ${fmt(full.count)} items, is your biggest year since ${since}, after a low of ${fmt(low.count)} in ${low.year}.`)
+      if (low && low.count < full.count * 0.6) parts.push(`${full.year}, with ${countOf(full.count, 'photo')}, is your biggest year since ${since}, after a low of ${fmt(low.count)} in ${low.year}.`)
     }
   }
   return parts.join(' ')
@@ -85,7 +86,7 @@ export function decadeInsight(stats: LibraryStats, series: 'taken' | 'uploaded',
   if (current) {
     const passed = decades.filter(d => d.decade < thisDecade && d.count < current.count).sort((a, b) => b.count - a.count)[0]
     const left = Number(thisDecade.slice(0, 4)) + 9 - thisYear
-    if (passed && left > 0) parts.push(`The ${thisDecade} have already passed the ${passed.decade}, ${fmt(current.count)} items to ${fmt(passed.count)}, with ${left} ${left === 1 ? 'year' : 'years'} still to go.`)
+    if (passed && left > 0) parts.push(`The ${thisDecade} have already passed the ${passed.decade}, ${fmt(current.count)} photos to ${fmt(passed.count)}, with ${left} ${left === 1 ? 'year' : 'years'} still to go.`)
   }
   if (series === 'taken') parts.push(`The ${top.decade} hold ${percent(top.count, total)} of your library.`)
   else parts.push(`The ${top.decade} took in ${percent(top.count, total)} of your uploads.`)
@@ -97,11 +98,14 @@ export function decadeInsight(stats: LibraryStats, series: 'taken' | 'uploaded',
 export function visibilityInsight(stats: LibraryStats): string {
   const v = stats.visibility, n = stats.items
   if (n === 0) return ''
-  const seen = percent(n - v.private, n)
-  const shared = percent(v.friendsFamily + v.onlyOne, n)
-  const priv = v.private === 0 ? 'None are private' : `Only ${fmt(v.private)} ${v.private === 1 ? 'is' : 'are'} private`
-  const tail = v.friendsFamily + v.onlyOne > 0 ? `, and ${shared} are shared with friends or family but not the public` : ''
-  return `${seen} of your items can be seen by someone besides you. ${priv}${tail}.`
+  const sharedN = v.friendsFamily + v.onlyOne
+  // Shares, not a count beside them, so nobody has to do the math (Paige, 3.31)
+  const detail = sharedN > 0 ? `: about ${percent(v.public, n)} are public and about ${percent(sharedN, n)} are for your friends, your family or both.` : '.'   // covers both rows below it, "Friends and family" and "Friends or family only" (3.31 UAT)
+  const seen = n - v.private
+  const priv = v.private === 0 ? ' None are private.' : ` ${seen / n >= 0.995 ? 'Only ' : ''}${fmt(v.private)} (${percent(v.private, n)}) ${v.private === 1 ? 'is' : 'are'} private.`
+  // "Almost all" rather than a 99.9% that reads like it should be 100 (Paige, 3.31 fix pass)
+  const lead = v.private > 0 && seen / n >= 0.995 ? 'Almost all your photos' : `${percent(seen, n)} of your photos`
+  return `${lead} can be seen by someone besides you${detail}${priv}`
 }
 
 export type FilledField = 'title' | 'tags' | 'description' | 'location'
@@ -114,9 +118,9 @@ export function filledInsight(stats: LibraryStats): { text: string; field: Fille
   const fields = (Object.keys(FILLED_NAMES) as FilledField[]).map(f => ({ field: f, have: stats.filled[f] })).sort((a, b) => a.have - b.have)
   const weakest = fields[0]
   const missing = n - weakest.have
-  if (missing === 0) return { text: 'Every item has a title, tags, a description and a location.', field: weakest.field }
+  if (missing === 0) return { text: 'Every photo has a title, tags, a description and a location.', field: weakest.field }
   if (weakest.have / n >= 0.98) return { text: `Nearly everything is filled in. The weakest is ${FILLED_NAMES[weakest.field].toLowerCase()}, at ${percent(weakest.have, n)}.`, field: weakest.field }
-  return { text: `${FILLED_NAMES[weakest.field]} are the gap: ${fmt(missing)} ${missing === 1 ? 'item has' : 'items have'} none.`, field: weakest.field }
+  return { text: `${FILLED_NAMES[weakest.field]} are the gap: ${fmt(missing)} ${missing === 1 ? 'photo has' : 'photos have'} none.`, field: weakest.field }
 }
 
 // ── Where ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -128,16 +132,23 @@ export function placesInsight(stats: LibraryStats, view: 'countries' | 'states')
   const p = stats.places
   if (view === 'countries') {
     if (p.countries.length === 0) return ''
+    // One total for the sentence and the bars: every photo with a location, saying how many of them are in no country (#351)
     const placed = p.countries.reduce((n, c) => n + c.items, 0)
+    const located = Math.max(stats.located, placed)
+    const outside = located - placed
     const top = p.countries[0]
-    const lead = p.countries.length === 1 ? `All of your located items are in ${withThe(top.name)}.` : `${percent(top.items, placed)} of your located items are in ${withThe(top.name)}. ${p.countries.length} countries in all.`
-    return `${lead} The percentages are shares of your ${fmt(stats.located)} located items.`
+    const lead = p.countries.length === 1
+      ? (outside === 0 ? `All of your photos with a location are in ${withThe(top.name)}.` : `${percent(top.items, located)} of your photos with a location are in ${withThe(top.name)}.`)
+      : `Your photos with a location span ${countOf(p.countries.length, 'country', 'countries')}, and ${percent(top.items, located)} are in ${withThe(top.name)}.`
+    if (p.countries.length === 1 && outside === 0) return lead
+    return `${lead} Percentages are out of all ${fmt(located)}${outside > 0 ? `, including ${fmt(outside)} not in any country` : ''}.`
   }
   if (p.states.length === 0) return ''
   const placed = p.states.reduce((n, c) => n + c.items, 0)
   const [a, b] = p.states
-  const lead = b ? `${a.name} and ${b.name} hold ${percent(a.items + b.items, placed)} of your US photos.` : `All of your US items are in ${a.name}.`
-  return `${lead} ${p.states.length} states and districts in all. The percentages are shares of your ${fmt(placed)} US items. Near a state line the count can be off by a block or two.`
+  const dc = p.states.some(st => /district of columbia/i.test(st.name)) ? ' (DC counts as one)' : ''
+  if (!b) return `All of your US photos are in ${a.name}. A photo taken near a state line may be counted in the state next door.`
+  return `Your US photos span ${countOf(p.states.length, 'state')}${dc}, and ${percent(a.items + b.items, placed)} are in ${a.name} and ${b.name}. Percentages are out of all ${fmt(placed)} US photos. A photo taken near a state line may be counted in the state next door.`
 }
 
 /** The footer of "How exact the locations are": one spot where many photos sit in no country, and the year least often located. */
@@ -145,11 +156,11 @@ export function exactInsight(stats: LibraryStats): { text: string; stray: boolea
   const parts: string[] = []
   const s = stats.places.strayAt
   if (s) {
-    const where = s.lat < -60 ? 'in Antarctica' : `at ${Math.abs(s.lat).toFixed(1)}° ${s.lat < 0 ? 'S' : 'N'}, ${Math.abs(s.lon).toFixed(1)}° ${s.lon < 0 ? 'W' : 'E'}, in no country`
-    parts.push(`${fmt(s.items)} items share one spot ${where}, almost certainly a wrong geotag.`)
+    const where = s.lat < -60 ? 'in Antarctica' : `at ${Math.abs(s.lat).toFixed(1)}° ${s.lat < 0 ? 'S' : 'N'}, ${Math.abs(s.lon).toFixed(1)}° ${s.lon < 0 ? 'W' : 'E'}, outside any country`
+    parts.push(`${fmt(s.items)} photos share one spot ${where}. That is almost certainly a wrong location.`)
   }
   const least = stats.leastLocatedYear
-  if (least && least.percent < 90) parts.push(`${least.year} is your least-located year: ${Math.round(least.percent)}% have a location.`)
+  if (least && least.percent < 90) parts.push(`${least.year} has the smallest share of photos with a location: ${Math.round(least.percent)}%.`)
   return parts.length ? { text: parts.join(' '), stray: !!s } : null
 }
 
@@ -184,14 +195,18 @@ export function tagsInsight(stats: LibraryStats, n: number): string {
   const same = sameTagsInsight(tags, n)
   if (same) return same
   const k = Math.min(n, tags.length)
-  return `The most-used tag, ${tags[0].name}, is on ${percent(tags[0].items, stats.items)} of your items. Your top ${countWord(k)} tags make up ${percent(sum(tags, k), stats.tagUses)} of every tag you have used.`
+  return `The most-used tag, ${tags[0].name}, is on ${percent(tags[0].items, stats.items)} of your photos. Your top ${countWord(k)} tags make up ${percent(sum(tags, k), stats.tagUses)} of every tag you have used.`
 }
 
 export function albumsInsight(stats: LibraryStats, n: number): string {
   const albums = stats.topAlbums
   if (albums.length < 2 || stats.items === 0) return ''
   const k = Math.min(n, albums.length)
-  const lead = `The ${countWord(k)} biggest albums hold ${percent(sum(albums, k), stats.items)} of your items.`
+  // Each photo counted once, even when it is in several of these albums: adding up album sizes could pass 100% (#351)
+  const covered = stats.topAlbumsCover?.[k - 1]
+  const lead = covered !== undefined
+    ? `${percent(covered, stats.items)} of your photos are in at least one of your ${countWord(k)} biggest albums.`
+    : `Your ${countWord(k)} biggest albums have ${fmt(sum(albums, k))} photos between them. A photo can be in more than one album.`
   const more = k >= 10 && stats.albums >= 20 ? ` The typical album has ${fmt(stats.medianAlbum)}, and only ${fmt(stats.smallAlbums)} ${stats.smallAlbums === 1 ? 'has' : 'have'} fewer than 10.` : ''
   return lead + more
 }
@@ -232,7 +247,7 @@ export function formatDay(d: string): string {
 /** "2025-04" to "April 2025". */
 export const formatMonth = (m: string): string => `${LONG_MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`
 /** 16 to "4 pm". */
-export const formatHour = (h: number): string => (h === 0 ? '12 am' : h < 12 ? `${h} am` : h === 12 ? '12 pm' : `${h - 12} pm`)
+export const formatHour = (h: number): string => (h === 0 ? '12 am' : h < 12 ? `${h} am` : h === 12 ? 'noon' : `${h - 12} pm`)   // "noon" everywhere (#508)
 /** Two days as a range, saying the year once when it is the same: "Feb 10 to Mar 16, 2013". */
 export function formatRange(from: string, to: string): string {
   if (from === to) return formatDay(from)

@@ -396,10 +396,10 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
 
             <select style={styles.sortSelect} value={sort} onChange={e => setSort(e.target.value as SortOrder)}>
               <option value="album-order">Default album order</option>
-              <option value="newest-posted">Newest posted</option>
-              <option value="oldest-posted">Oldest posted</option>
-              <option value="date-desc">Newest taken</option>
-              <option value="date-asc">Oldest taken</option>
+              <option value="newest-posted">Date uploaded (newest)</option>
+              <option value="oldest-posted">Date uploaded (oldest)</option>
+              <option value="date-desc">Date taken (newest)</option>
+              <option value="date-asc">Date taken (oldest)</option>
             </select>
 
           </div>
@@ -453,7 +453,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
                 <div style={styles.segGroup}>
                   {(['taken', 'posted'] as DateRangeField[]).map(f => (
                     <button key={f} style={{ ...styles.seg, ...(dateField === f ? styles.segActive : {}) }} onClick={() => setDateField(f)}>
-                      {f === 'taken' ? 'Taken' : 'Posted'}
+                      {f === 'taken' ? 'Taken' : 'Uploaded'}
                     </button>
                   ))}
                 </div>

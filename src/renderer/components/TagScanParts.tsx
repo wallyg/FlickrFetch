@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { countOf } from '../../shared/counts'
 import TagEditPill from './TagEditPill'
 import Icon from '../ui/Icon'
 import type { TagIndexStatus, TagScanProgress } from '../../shared/types'
@@ -54,7 +55,7 @@ export function LibraryDataChip({ status, info, onUpdate, onRebuild, compact }: 
   // What the dot means, on hover: green while the list was read in the last 7 days, amber after that
   const days = status.lastScanAt ? Math.floor((Date.now() - status.lastScanAt) / 86400000) : null
   const dotNote = !status.lastScanAt ? 'Your library list has not been read yet. Open this menu to build it.'
-    : old ? `Out of date: your library list was last read ${days} days ago. Open this menu and choose Update now.`
+    : old ? `Out of date: your library list was last read ${countOf(days ?? 0, 'day')} ago. Open this menu and choose Update now.`
     : 'Up to date: read within the last 7 days. This shows only how old the list is; it does not check Flickr.'
   const when = status.lastScanAt ? new Date(status.lastScanAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'never'
   return (
@@ -71,7 +72,7 @@ export function LibraryDataChip({ status, info, onUpdate, onRebuild, compact }: 
       {open && (
         <div style={styles.dataPanel} role="dialog" aria-label="Your library list">
           <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ff-navy)' }}>Your library list</div>
-          <div style={{ ...styles.muted, fontSize: 12, marginTop: 2 }}>{status.tagCount.toLocaleString()} tags · {status.indexedPhotos.toLocaleString()} photos · updated {when}</div>
+          <div style={{ ...styles.muted, fontSize: 12, marginTop: 2 }}>{countOf(status.tagCount, 'tag')} · {countOf(status.indexedPhotos, 'photo')} · updated {when}</div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 12 }}>
             <button style={styles.updateBtn} onClick={() => { setOpen(false); onUpdate() }}><Icon name="refresh" /> Update now</button>
             <span style={{ ...styles.muted, fontSize: 12 }}>Looks for new and edited photos, usually a few seconds. It does not notice deleted photos.</span>
@@ -111,7 +112,7 @@ export function ScanNotices({ status, scanError, onRebuild }: { status: TagIndex
       {(libraryGap < 0 || libraryGap > 10) && gapDismissed !== pair && (
         <div style={{ ...styles.notice, display: 'flex', gap: 12, alignItems: 'flex-start' }} role="status">
           <span style={styles.alertIcon}><Icon name="warning" size={18} /></span>
-          <span style={{ flex: 1, minWidth: 0 }}>Flickr reports {status.flickrTotal?.toLocaleString()} photos but {status.indexedPhotos.toLocaleString()} are in your library list. Photos may have been added or removed. Update picks up new and changed photos, but only a Rebuild drops deleted ones.</span>
+          <span style={{ flex: 1, minWidth: 0 }}>Flickr reports {countOf(status.flickrTotal ?? 0, 'photo')} but {status.indexedPhotos.toLocaleString()} are in your library list. Photos may have been added or removed. Update picks up new and changed photos, but only a Rebuild drops deleted ones.</span>
           <button style={styles.dismiss} onClick={() => dismissGap(pair)} aria-label="Dismiss this notice" title="Dismiss until the numbers change"><Icon name="close" /></button>
         </div>
       )}
@@ -139,7 +140,7 @@ export function ScanLine({ status, scanError, onRefresh, onFullRescan }: {
     <>
       <div style={styles.header}>
         <div style={styles.headline}>
-          <strong>{status.tagCount.toLocaleString()}</strong> tags on <strong>{status.indexedPhotos.toLocaleString()}</strong> photos
+          Tags on your <strong>{status.indexedPhotos.toLocaleString()}</strong> photos   {/* the tag total is given once, above the list, where it matches what is shown (Clara, 3.31 UAT) */}
         </div>
         <div style={{ flex: 1 }} />
         <TagEditPill />

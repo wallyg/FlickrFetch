@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react'
-import { tabMark, linkBtn, quietBtn, primaryBtn, chipLabel, headingScreen } from '../ui/kit'
+import { tabMark, linkBtn, quietBtn, primaryBtn, chipLabel, headingScreen, selectedOn } from '../ui/kit'
 import Icon from '../ui/Icon'
 import { plainError } from '../ui/errorDetails'
 import { allPages } from '../../shared/pages'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedEffect } from '../ui/useDebounce'
-import type { FlickrPhoto, FlickrAlbum, FlickrCollection, DiscoverUser, DiscoverContact, PhotoSearchParams, SearchOperator, DateRangeField, TagMode } from '../../shared/types'
+import type { FlickrPhoto, FlickrAlbum, FlickrCollection, DiscoverUser, DiscoverContact, PhotoSearchParams, SearchOperator, DateRangeField, TagMode, FollowerPerson, TagListQuery, TagTextOperator } from '../../shared/types'
+import { countOf } from '../../shared/counts'
+import { foldAccents } from '../../shared/tags'
 import PhotoDetail from './PhotoDetail'
 import { AttributionNotice, DiscoverTile, DiscoverSelectBar } from './DiscoverExplore'
 import SmartDownloadButton from './SmartDownloadButton'
@@ -14,6 +16,9 @@ import EmptyState from './EmptyState'
 import WaveHeader, { DISCOVER_GUTTER } from './WaveHeader'
 import DateInput from '../ui/DateInput'
 import { TagQueryBox } from '../ui/TagBox'
+import InfoTip from '../ui/InfoTip'
+import { OPERATOR_LABELS, TAG_SORTS, tagMatches } from './tagListShared'
+import { tagsAsText } from '../../shared/tagText'
 
 const ALBUM_COLUMNS: Record<GridSize, string> = {
   small: 'repeat(auto-fill, minmax(130px, 1fr))',
@@ -22,7 +27,29 @@ const ALBUM_COLUMNS: Record<GridSize, string> = {
 }
 
 type PeopleView = 'home' | 'user-photos' | 'user-albums' | 'album-photos' | 'photo-detail'
-type UserTab = 'photos' | 'albums' | 'collections'
+type UserTab = 'photos' | 'albums' | 'collections' | 'tags'
+// The count tiles above the faces (#302, #447): each one chooses what the grid below shows
+type FollowTile = 'following' | 'back' | 'notBack' | 'fans'
+const TILE_HEADINGS: Record<FollowTile, string> = { following: 'People you follow', back: 'Follow you back', notBack: "Don't follow you back", fans: "You don't follow back" }
+// For a search: "4 people you don't follow back match “mar”" (Paige, 3.31 fix pass)
+const TILE_ONE: Record<FollowTile, string> = { following: 'person you follow', back: 'person who follows you back', notBack: "person who doesn't follow you back", fans: "person you don't follow back" }
+const TILE_MANY: Record<FollowTile, string> = { following: 'people you follow', back: 'people who follow you back', notBack: "people who don't follow you back", fans: "people you don't follow back" }
+type NameOp = 'contains' | 'starts' | 'ends' | 'exact'
+/** The same name search as My Flickr's Albums and Collections (#533). */
+const nameMatches = (name: string | undefined, q: string, op: NameOp): boolean => {
+  const w = q.trim().toLowerCase()
+  if (!w) return true
+  const t = (name ?? '').toLowerCase()   // an album or collection can come back with no title
+  return op === 'starts' ? t.startsWith(w) : op === 'ends' ? t.endsWith(w) : op === 'exact' ? t === w : t.includes(w)
+}
+/** The letter a tag files under on the letter strip: a to z (accents folded), # for digits, Other for the rest. */
+const letterOf = (tag: string): string => { const c = foldAccents((tag ?? '').trim().charAt(0)).toLowerCase(); return /[a-z]/.test(c) ? c : /\d/.test(c) ? '#' : 'other' }
+const FANS_STEP = 50   // the newest 50 followers you don't follow, then 50 more with Show more (owner's choice, 13 Dec)
+const agoLabel = (at: number | null, now: number): string => {
+  if (at === null) return ''
+  const min = Math.round((now - at) / 60000)
+  return min < 1 ? 'Updated just now' : min < 60 ? `Updated ${countOf(min, 'minute')} ago` : `Updated ${countOf(Math.round(min / 60), 'hour')} ago`
+}
 
 export default function DiscoverPeople({ isActive, findActive = true }: { isActive: boolean; findActive?: boolean }): React.JSX.Element {
   const findRef = useRef<HTMLInputElement | null>(null)
@@ -37,6 +64,21 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
   const [contacts, setContacts] = useState<DiscoverContact[]>([])
   const [contactsLoading, setContactsLoading] = useState(true)
   const [userTab, setUserTab] = useState<UserTab>('photos')
+  // Someone's tags (#413): their tags with counts, a box to filter the list, and the way back to it from their photos
+  const [userTags, setUserTags] = useState<{ tag: string; count: number }[] | null>(null)
+  const [tagsLoading, setTagsLoading] = useState(false)
+  const [tagsError, setTagsError] = useState<string | null>(null)
+  const [tagsFilter, setTagsFilter] = useState('')
+  const [fromTags, setFromTags] = useState(false)
+  const [tagsSort, setTagsSort] = useState<NonNullable<TagListQuery['sort']>>('count')   // the same sorts and words as My Flickr's Tags, starting with Most photos first (Clara, 3.31 UAT)
+  const [tagsOp, setTagsOp] = useState<TagTextOperator>('contains')
+  const [tagsCopied, setTagsCopied] = useState<string | null>(null)   // the note after Copy all: copied, or couldn't
+  const tagsCopiedTimer = useRef<number | undefined>(undefined)
+  const [tagsLetter, setTagsLetter] = useState<string | null>(null)
+  const [albumsQuery, setAlbumsQuery] = useState('')
+  const [albumsOp, setAlbumsOp] = useState<NameOp>('contains')
+  const [collQuery, setCollQuery] = useState('')
+  const [collOp, setCollOp] = useState<NameOp>('contains')
 
   // Photos state
   const [userPhotos, setUserPhotos] = useState<FlickrPhoto[]>([])
@@ -130,23 +172,64 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
   const pagingRef = useRef(false)   // a "load the next page" from the photo detail is running
 
   const [contactsFailed, setContactsFailed] = useState(false)
-  const [contactsTry, setContactsTry] = useState(0)   // goes up on Try again, so the list is asked for again
+  const [contactsTry, setContactsTry] = useState(0)   // goes up on Try again or Refresh, so the lists are asked for again
+  // Who follows you (#447), from Flickr's followers page: null while counting. Not ok (signed out of flickr.com, or the page changed): the
+  // follower tiles are left out rather than showing 0 or a guess.
+  const [mutual, setMutual] = useState<{ ok: true; ids: Set<string>; oneWay: number; at: number } | { ok: false; reason: 'signedOut' | 'unreadable' } | null>(null)
+  const [fans, setFans] = useState<{ people: FollowerPerson[]; page: number; pages: number; loading: boolean; failed: boolean }>({ people: [], page: 0, pages: 1, loading: false, failed: false })
+  const [fansShown, setFansShown] = useState(FANS_STEP)
+  const followLoad = useRef(0)   // goes up on each load, Refresh and web sign-out: an answer from an older one is thrown away (code review, 3.31)
+  const [tile, setTile] = useState<FollowTile>('following')
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null)
+  const [clock, setClock] = useState(() => Date.now())
+  useEffect(() => { const t = setInterval(() => setClock(Date.now()), 60000); return () => clearInterval(t) }, [])
   useEffect(() => {
     if (!isActive || loadedContactsRef.current) return
     loadedContactsRef.current = true
-    setContactsLoading(true); setContactsFailed(false)
+    const load = ++followLoad.current
+    setContactsLoading(true); setContactsFailed(false); setMutual(null)
+    setFans({ people: [], page: 0, pages: 1, loading: false, failed: false }); setFansShown(FANS_STEP)
     window.flickrAPI.discoverGetContacts()
-      .then(c => { setContacts(c); setContactsLoading(false) })
+      .then(c => { setContacts(c); setContactsLoading(false); setUpdatedAt(Date.now()) })
       .catch(() => { loadedContactsRef.current = false; setContactsLoading(false); setContactsFailed(true) })   // a failed load can be tried again
+    window.flickrAPI.discoverFollowersMutual()   // the counts fill in when they arrive; the faces never wait for them
+      .then(r => { if (load === followLoad.current) setMutual(r.ok ? { ok: true, ids: new Set(r.people.map(p => p.nsid)), oneWay: r.counts.oneWay, at: Date.now() } : { ok: false, reason: r.reason }) })
+      .catch(() => { if (load === followLoad.current) setMutual({ ok: false, reason: 'unreadable' }) })
   }, [isActive, contactsTry])
+  const refreshLists = (): void => { loadedContactsRef.current = false; setContactsTry(n => n + 1) }
+  // Signing out of flickr.com drops the follower lists read with it (#534, from the 3.31 security review)
+  useEffect(() => window.flickrAPI.onFlickrWebSignedOut(() => {
+    followLoad.current++
+    setMutual({ ok: false, reason: 'signedOut' }); setFans({ people: [], page: 0, pages: 1, loading: false, failed: false }); setTile('following')
+  }), [])
+  // The newest followers you don't follow, read only when that tile is chosen, a page of 15 at a time until there are enough to show
+  useEffect(() => {
+    if (tile !== 'fans' || !mutual?.ok || fans.loading || fans.failed) return
+    if (fans.people.length >= fansShown || fans.page >= fans.pages) return
+    setFans(f => ({ ...f, loading: true }))
+    const load = followLoad.current
+    void window.flickrAPI.discoverFollowers('one-way', fans.page + 1).then(r => {
+      if (load !== followLoad.current) return
+      setFans(f => (r.ok ? { people: [...f.people, ...r.people.filter(p => !f.people.some(q => q.nsid === p.nsid))], page: r.page, pages: r.pages, loading: false, failed: false } : { ...f, loading: false, failed: true }))
+    }).catch(() => { if (load === followLoad.current) setFans(f => ({ ...f, loading: false, failed: true })) })
+  }, [tile, mutual, fans, fansShown])
 
-  // Real-time contact filter
+  const followingIds = useMemo(() => new Set(contacts.map(c => c.nsid)), [contacts])
+  const backList = mutual?.ok ? contacts.filter(c => mutual.ids.has(c.nsid)) : []
+  const notBackList = mutual?.ok ? contacts.filter(c => !mutual.ids.has(c.nsid)) : []
+  const counting = contactsLoading || mutual === null   // the tiles still say Counting…, so the line beside them does too (3.31 walk)
+  const fansAsContacts: DiscoverContact[] = fans.people.slice(0, fansShown).map(p => ({ nsid: p.nsid, username: p.username, realname: p.realname, avatarUrl: p.avatarUrl || 'https://www.flickr.com/images/buddyicon.gif' }))
+  const shownTile: FollowTile = mutual?.ok ? tile : 'following'
+  const tileList = shownTile === 'back' ? backList : shownTile === 'notBack' ? notBackList : shownTile === 'fans' ? fansAsContacts : contacts
+  const tileTotal = shownTile === 'fans' && mutual?.ok ? mutual.oneWay : tileList.length
+
+  // The search box filters whichever list is showing
   const filteredContacts = searchQuery.trim()
-    ? contacts.filter(c =>
+    ? tileList.filter(c =>
         c.username.toLowerCase().includes(searchQuery.toLowerCase()) ||
         (c.realname ?? '').toLowerCase().includes(searchQuery.toLowerCase())
       )
-    : contacts
+    : tileList
 
   const handleSearch = useCallback(async (e?: React.FormEvent): Promise<void> => {
     if (e) e.preventDefault()
@@ -172,6 +255,13 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
     setFoundUser(user)
     setView('user-photos')
     setUserTab('photos')
+    setUserTags(null); setTagsError(null); setTagsLoading(false); setTagsFilter(''); setFromTags(false); setTagsLetter(null); setTagsSort('count')
+    setAlbumsQuery(''); setCollQuery('')
+    setAlbumsError(null); setAlbumsLoading(false)   // nothing carries over from the last person's albums (fresh-eyes check of the review fixes, 3.31)
+    // Someone clicked from the list comes without a photo count: ask for it, so the count shows every time (#302)
+    if (user.photoCount == null) {
+      void window.flickrAPI.discoverFindUser(user.nsid).then(full => setFoundUser(cur => (cur && cur.nsid === user.nsid ? { ...cur, photoCount: full.photoCount } : cur))).catch(() => undefined)
+    }
     setUserPhotos([])
     setUserAlbums([])
     setUserCollections([])
@@ -216,7 +306,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       setPhotosPages(result.pages)
     } catch (e) {
       if (reqId !== searchReqRef.current) return
-      setPhotosError(plainError(e, 'Couldn\'t load photos.'))
+      setPhotosError(plainError(e, `Couldn't load ${user.realname || user.username}'s photos. Check your internet connection, then click Try again.`))
     } finally {
       if (reqId === searchReqRef.current) setPhotosLoading(false)
     }
@@ -253,7 +343,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       if (reqId !== searchReqRef.current) return
       // Don't leave the previous (unfiltered) photos on screen looking like the search result
       setUserPhotos([])
-      setPhotosError(plainError(e, 'Couldn\'t load photos.'))
+      setPhotosError(plainError(e, `Couldn't load ${foundUser.realname || foundUser.username}'s photos. Check your internet connection, then click Try again.`))
     } finally {
       if (reqId === searchReqRef.current) setPhotosLoading(false)
     }
@@ -272,35 +362,62 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
     finally { setPhotosLoadingMore(false) }
   }, [foundUser, photosLoadingMore, photosPage, photosPages, sort, activeSearch])
 
+  const foundUserRef = useRef(foundUser); foundUserRef.current = foundUser   // who is on screen now, for answers that arrive late
   const loadAlbums = useCallback(async (): Promise<void> => {
     if (!foundUser || albumsLoading) return
+    const nsid = foundUser.nsid
+    const still = (): boolean => foundUserRef.current?.nsid === nsid   // an answer for someone you have since left is thrown away
     setAlbumsLoading(true)
     setAlbumsError(null)
     try {
       // Every page of albums (Flickr gives 50 at a time), not only the first
-      const albums = await allPages(async page => { const r = await window.flickrAPI.discoverGetUserAlbums(foundUser.nsid, page); return { items: r.albums, pages: r.pages } })
-      setUserAlbums(albums)
+      const albums = await allPages(async page => { const r = await window.flickrAPI.discoverGetUserAlbums(nsid, page); return { items: r.albums, pages: r.pages } })
+      if (still()) setUserAlbums(albums)
     } catch (e) {
-      setAlbumsError(plainError(e, 'Couldn\'t load albums.'))
+      if (still()) setAlbumsError(plainError(e, 'Couldn\'t load the albums. Check your internet connection, then click Try again.'))
     } finally {
-      setAlbumsLoading(false)
+      if (still()) setAlbumsLoading(false)
     }
   }, [foundUser, albumsLoading])
 
+  const loadTags = useCallback(async (): Promise<void> => {
+    if (!foundUser || userTags !== null || tagsLoading) return
+    const nsid = foundUser.nsid
+    setTagsLoading(true); setTagsError(null)
+    try {
+      const tags = await window.flickrAPI.discoverUserTags(nsid)
+      setFoundUser(cur => { if (cur && cur.nsid === nsid) setUserTags(tags); return cur })
+    } catch (e) {
+      setTagsError(plainError(e, "Couldn't load the tags. Check your internet connection, then click Try again."))
+    } finally { setTagsLoading(false) }
+  }, [foundUser, userTags, tagsLoading])
+
   const loadCollections = useCallback(async (): Promise<void> => {
     if (!foundUser || collectionsLoading || collectionsLoaded) return
+    const nsid = foundUser.nsid
+    const still = (): boolean => foundUserRef.current?.nsid === nsid
     setCollectionsLoading(true)
     setCollectionsError(null)
     try {
-      const result = await window.flickrAPI.discoverGetCollectionTree(foundUser.nsid)
+      const result = await window.flickrAPI.discoverGetCollectionTree(nsid)
+      if (!still()) return
       setUserCollections(result)
       setCollectionsLoaded(true)
     } catch (e) {
-      setCollectionsError(plainError(e, 'Couldn\'t load collections.'))
+      if (still()) setCollectionsError(plainError(e, 'Couldn\'t load the collections. Check your internet connection, then click Try again.'))
     } finally {
-      setCollectionsLoading(false)
+      if (still()) setCollectionsLoading(false)
     }
   }, [foundUser, collectionsLoading, collectionsLoaded])
+
+  // Whichever tab is showing loads itself, however you got there. The tab row inside one of their albums switched tabs without loading,
+  // so Collections came up blank (3.31 UAT).
+  useEffect(() => {
+    if (!foundUser) return
+    if (userTab === 'albums' && userAlbums.length === 0 && !albumsError) void loadAlbums()
+    else if (userTab === 'collections' && !collectionsError) void loadCollections()
+    else if (userTab === 'tags' && !tagsError) void loadTags()
+  }, [userTab, foundUser]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const albumReqRef = useRef(0)
   const openAlbum = useCallback(async (album: FlickrAlbum): Promise<void> => {
@@ -337,7 +454,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       setAlbumPhotosPages(albumResult.pages)
     } catch (e) {
       if (req !== albumReqRef.current) return
-      setAlbumPhotosError(plainError(e, 'Couldn\'t load the album.'))
+      setAlbumPhotosError(plainError(e, 'Couldn\'t load the album. Check your internet connection, then click Try again.'))
     } finally {
       if (req === albumReqRef.current) setAlbumPhotosLoading(false)
     }
@@ -563,9 +680,11 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
     const el = userPhotosGridRef.current
     if (!el) return
     const obs = new ResizeObserver(([entry]) => setUserPhotosContainerWidth(Math.round(entry.contentRect.width)))
-    obs.observe(el)
+    obs.observe(el)   // (it reports the size straight away, so the rows draw as soon as the photo area appears)
     return () => obs.disconnect()
-  }, [photosLoading, userPhotosViewMode])
+    // Watched again whenever the photo area appears: photos arriving, the Photos tab chosen again, or the first photo passing the filters.
+    // Without that, the Rows view could stay blank above "Load more" until the window changed size (seen in 3.31 testing).
+  }, [photosLoading, userPhotosViewMode, userTab, filteredPhotos.length > 0])
 
   useLayoutEffect(() => {
     if (albumPhotosLoading) return
@@ -581,7 +700,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
     const obs = new ResizeObserver(([entry]) => setAlbumPhotosContainerWidth(Math.round(entry.contentRect.width)))
     obs.observe(el)
     return () => obs.disconnect()
-  }, [albumPhotosLoading, albumPhotosViewMode])
+  }, [albumPhotosLoading, albumPhotosViewMode, filteredAlbumPhotos.length > 0])   // watched again whenever the photo area appears (see the person's Photos above)
 
   // ── Photo detail view
   if (detailIndex !== null) {
@@ -624,7 +743,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
         <div style={s.stickyHeader}>
           {/* User profile row */}
           <div style={s.headerRow}>
-            <button style={s.backBtn} onClick={() => { setView('home'); setFoundUser(null) }}><ChevronLeftIcon />Back</button>
+            {/* One way back from an album: ‹ Albums below goes back one step (the Back here used to jump to the People list, #510) */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1 }}>
               <img src={foundUser.avatarUrl} alt={foundUser.username} style={s.userAvatar}
                 onError={(e) => { e.currentTarget.src = 'https://www.flickr.com/images/buddyicon.gif' }} />
@@ -635,12 +754,13 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
             </div>
           </div>
           {/* Tab bar */}
-          <div style={s.userTabBar}>
-            <button style={s.userTabBtn} onClick={() => { setView('user-photos'); setUserTab('photos'); setActiveAlbum(null) }}>Photos</button>
-            <button style={{ ...s.userTabBtn, ...(activeDiscoverCollection === null ? s.userTabActive : {}) }}
+          <div style={s.userTabBar} role="tablist" aria-label="What to show">
+            <button role="tab" aria-selected={false} style={s.userTabBtn} onClick={() => { setView('user-photos'); setUserTab('photos'); setActiveAlbum(null) }}>Photos</button>
+            <button role="tab" aria-selected={activeDiscoverCollection === null} style={{ ...s.userTabBtn, ...(activeDiscoverCollection === null ? s.userTabActive : {}) }}
               onClick={() => { setView('user-photos'); setUserTab('albums'); setActiveAlbum(null) }}>Albums</button>
-            <button style={{ ...s.userTabBtn, ...(activeDiscoverCollection !== null ? s.userTabActive : {}) }}
+            <button role="tab" aria-selected={activeDiscoverCollection !== null} style={{ ...s.userTabBtn, ...(activeDiscoverCollection !== null ? s.userTabActive : {}) }}
               onClick={() => { setView('user-photos'); setUserTab('collections'); setActiveAlbum(null) }}>Collections</button>
+            <button role="tab" aria-selected={false} style={s.userTabBtn} onClick={() => { setView('user-photos'); setUserTab('tags'); setActiveAlbum(null) }}>Tags</button>
           </div>
           {/* Album header */}
           <div style={s.headerRow}>
@@ -650,7 +770,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
               </button>
               <div>
                 <h2 style={s.heading}>{activeAlbum.title}</h2>
-                <p style={s.subheading}>{activeAlbum.photoCount.toLocaleString()} photos</p>
+                {activeAlbum.photoCount > 0 && <p style={s.subheading}>{countOf(activeAlbum.photoCount, 'photo')}</p>}
               </div>
             </div>
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
@@ -693,13 +813,13 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
           <div style={s.toolbarArea}>
             <div style={ss.segGroup}>
               {(['all', 'photo', 'video'] as MediaFilter[]).map(f => (
-                <button key={f} style={{ ...ss.seg, ...(albumPhotosMediaFilter === f ? ss.segActive : {}) }} onClick={() => setAlbumPhotosMediaFilter(f)}>
+                <button key={f} style={{ ...ss.seg, ...(albumPhotosMediaFilter === f ? ss.segActive : {}) }} aria-pressed={albumPhotosMediaFilter === f} onClick={() => setAlbumPhotosMediaFilter(f)}>
                   {f === 'all' ? 'All' : f === 'photo' ? 'Photos' : 'Videos'}
                 </button>
               ))}
             </div>
             <div className="ff-search" style={ss.searchGroup}>
-              <select style={ss.operatorSelect} value={albumPhotosSearchOperator} onChange={e => { setAlbumPhotosSearchOperator(e.target.value); setAlbumPhotosSearchInput('') }}>
+              <select style={ss.operatorSelect} aria-label="Search by" value={albumPhotosSearchOperator} onChange={e => { setAlbumPhotosSearchOperator(e.target.value); setAlbumPhotosSearchInput('') }}>
                 <option value="contains">contains</option>
                 <option value="starts">starts with</option>
                 <option value="ends">ends with</option>
@@ -709,9 +829,9 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
               <span style={ss.searchIcon}>
                 <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" strokeWidth="2"/><path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
               </span>
-              <input ref={albumFindRef} style={ss.searchInput} placeholder={albumPhotosSearchOperator === 'photo-id' ? 'Photo ID…' : 'Title…'} value={albumPhotosSearchInput} onChange={e => setAlbumPhotosSearchInput(e.target.value)} />
+              <input ref={albumFindRef} style={ss.searchInput} aria-label="Search titles" placeholder={albumPhotosSearchOperator === 'photo-id' ? 'Photo ID…' : 'Title…'} value={albumPhotosSearchInput} onChange={e => setAlbumPhotosSearchInput(e.target.value)} />
               {albumPhotosSearchInput && (
-                <button style={ss.searchClearBtn} onClick={() => setAlbumPhotosSearchInput('')}><Icon name="close" /></button>
+                <button style={ss.searchClearBtn} aria-label="Clear search" title="Clear search" onClick={() => setAlbumPhotosSearchInput('')}><Icon name="close" /></button>
               )}
             </div>
             <button
@@ -722,17 +842,17 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
             </button>
             <div style={{ flex: 1 }} />
             <div style={ss.segGroupDensity}>
-              <button style={{ ...ss.densityBtn, ...(albumPhotosViewMode === 'list' ? ss.densityBtnActive : {}) }} onClick={() => { setAlbumPhotosViewMode('list'); savePhotoViewMode('list') }}>
+              <button style={{ ...ss.densityBtn, ...(albumPhotosViewMode === 'list' ? ss.densityBtnActive : {}) }} aria-label="List view" title="List view" aria-pressed={albumPhotosViewMode === 'list'} onClick={() => { setAlbumPhotosViewMode('list'); savePhotoViewMode('list') }}>
                 <ListIcon />
               </button>
-              <button style={{ ...ss.densityBtn, ...(albumPhotosViewMode === 'grid' ? ss.densityBtnActive : {}) }} onClick={() => { setAlbumPhotosViewMode('grid'); savePhotoViewMode('grid') }}>
+              <button style={{ ...ss.densityBtn, ...(albumPhotosViewMode === 'grid' ? ss.densityBtnActive : {}) }} aria-label="Grid view" title="Grid view" aria-pressed={albumPhotosViewMode === 'grid'} onClick={() => { setAlbumPhotosViewMode('grid'); savePhotoViewMode('grid') }}>
                 <GridIcon />
               </button>
-              <button style={{ ...ss.densityBtn, ...(albumPhotosViewMode === 'justified' ? ss.densityBtnActive : {}) }} onClick={() => { setAlbumPhotosViewMode('justified'); savePhotoViewMode('justified') }}>
+              <button style={{ ...ss.densityBtn, ...(albumPhotosViewMode === 'justified' ? ss.densityBtnActive : {}) }} aria-label="Rows view" title="Rows view" aria-pressed={albumPhotosViewMode === 'justified'} onClick={() => { setAlbumPhotosViewMode('justified'); savePhotoViewMode('justified') }}>
                 <JustifiedIcon />
               </button>
               {albumPhotosViewMode !== 'list' && (
-                <input type="range" min={80} max={300} value={rowHeight} style={ss.rowHeightSlider}
+                <input type="range" min={80} max={300} value={rowHeight} style={ss.rowHeightSlider} aria-label="Photo size" title="Photo size"
                   onChange={e => { const v = Number(e.target.value); setRowHeight(v); saveRowHeight(v) }} />
               )}
             </div>
@@ -758,8 +878,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                 <span style={ss.drawerLabel}>Date</span>
                 <div style={ss.segGroup}>
                   {(['taken', 'posted'] as DateRangeField[]).map(f => (
-                    <button key={f} style={{ ...ss.seg, ...(albumPhotosDateField === f ? ss.segActive : {}) }} onClick={() => setAlbumPhotosDateField(f)}>
-                      {f === 'taken' ? 'Date taken' : 'Date posted'}
+                    <button key={f} style={{ ...ss.seg, ...(albumPhotosDateField === f ? ss.segActive : {}) }} aria-pressed={albumPhotosDateField === f} onClick={() => setAlbumPhotosDateField(f)}>
+                      {f === 'taken' ? 'Taken' : 'Uploaded'}
                     </button>
                   ))}
                 </div>
@@ -779,6 +899,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
         <AttributionNotice />
         {albumPhotosLoading && <div style={s.loadingState}>Loading album…</div>}
         {albumPhotosError && <div style={s.errorState}>{albumPhotosError}</div>}
+        {!albumPhotosLoading && !albumPhotosError && albumPhotos.length === 0 && <EmptyState title="No photos to show" body="This album has no photos you can see." />}
+        {!albumPhotosLoading && !albumPhotosError && albumPhotos.length > 0 && filteredAlbumPhotos.length === 0 && <EmptyState title="No photos match these filters" body="Try removing a filter." />}
         {filteredAlbumPhotos.length > 0 && (
           <>
             {albumPhotosViewMode === 'list' ? (
@@ -884,8 +1006,15 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                 <span style={s.userName}>{foundUser.realname || foundUser.username}</span>
                 {foundUser.realname && <div style={s.userHandle}>@{foundUser.username}</div>}
                 {foundUser.photoCount != null && (
-                  <div style={s.userHandle}>{foundUser.photoCount.toLocaleString()} public photos</div>
+                  <div style={s.userHandle}>{countOf(foundUser.photoCount, 'photo')}</div>
                 )}
+                {(() => {
+                  // Who follows whom, only when it is known for sure (#302, #447)
+                  const youFollow = followingIds.has(foundUser.nsid)
+                  const followsYou = mutual?.ok ? (youFollow ? mutual.ids.has(foundUser.nsid) : fans.people.some(p => p.nsid === foundUser.nsid) ? true : null) : null
+                  const label = youFollow ? (followsYou === true ? 'You follow each other' : 'You follow them') : followsYou === true ? 'Follows you' : ''
+                  return label ? <div style={s.followLabel}>{label}</div> : null
+                })()}
               </div>
             </div>
             {userTab === 'photos' && (
@@ -895,7 +1024,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                     label="Download all"
                     onDownload={(mode) => {
                       const smartMode = mode === 'all' ? undefined : mode
-                      void window.flickrAPI.startDiscoverUserBatch(foundUser.nsid, foundUser.username, `↓ ${foundUser.realname || foundUser.username}`, true, smartMode)
+                      void window.flickrAPI.startDiscoverUserBatch(foundUser.nsid, foundUser.username, `${foundUser.realname || foundUser.username}'s photos`, true, smartMode)
                     }}
                   />
                 )}
@@ -914,19 +1043,23 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
             )}
           </div>
 
-          <div style={s.userTabBar}>
-            <button
+          <div style={s.userTabBar} role="tablist" aria-label="What to show">
+            <button role="tab" aria-selected={userTab === 'photos'}
               style={{ ...s.userTabBtn, ...(userTab === 'photos' ? s.userTabActive : {}) }}
               onClick={() => setUserTab('photos')}
             >Photos</button>
-            <button
+            <button role="tab" aria-selected={userTab === 'albums'}
               style={{ ...s.userTabBtn, ...(userTab === 'albums' ? s.userTabActive : {}) }}
-              onClick={() => { setUserTab('albums'); void loadAlbums() }}
+              onClick={() => setUserTab('albums')}
             >Albums</button>
-            <button
+            <button role="tab" aria-selected={userTab === 'collections'}
               style={{ ...s.userTabBtn, ...(userTab === 'collections' ? s.userTabActive : {}) }}
-              onClick={() => { setUserTab('collections'); void loadCollections() }}
+              onClick={() => setUserTab('collections')}
             >Collections</button>
+            <button role="tab" aria-selected={userTab === 'tags'}
+              style={{ ...s.userTabBtn, ...(userTab === 'tags' ? s.userTabActive : {}) }}
+              onClick={() => setUserTab('tags')}
+            >Tags</button>
           </div>
 
           {/* Photo toolbar — only in Photos tab */}
@@ -939,6 +1072,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                     <button
                       key={f}
                       style={{ ...ss.seg, ...(mediaFilter === f ? ss.segActive : {}) }}
+                      aria-pressed={mediaFilter === f}
                       onClick={() => setMediaFilter(f)}
                     >
                       {f === 'all' ? 'All' : f === 'photo' ? 'Photos' : 'Videos'}
@@ -998,17 +1132,17 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
 
                 {/* Grid density + list toggle */}
                 <div style={ss.segGroupDensity}>
-                  <button style={{ ...ss.densityBtn, ...(userPhotosViewMode === 'list' ? ss.densityBtnActive : {}) }} onClick={() => { setUserPhotosViewMode('list'); savePhotoViewMode('list') }}>
+                  <button style={{ ...ss.densityBtn, ...(userPhotosViewMode === 'list' ? ss.densityBtnActive : {}) }} aria-label="List view" title="List view" aria-pressed={userPhotosViewMode === 'list'} onClick={() => { setUserPhotosViewMode('list'); savePhotoViewMode('list') }}>
                     <ListIcon />
                   </button>
-                  <button style={{ ...ss.densityBtn, ...(userPhotosViewMode === 'grid' ? ss.densityBtnActive : {}) }} onClick={() => { setUserPhotosViewMode('grid'); savePhotoViewMode('grid') }}>
+                  <button style={{ ...ss.densityBtn, ...(userPhotosViewMode === 'grid' ? ss.densityBtnActive : {}) }} aria-label="Grid view" title="Grid view" aria-pressed={userPhotosViewMode === 'grid'} onClick={() => { setUserPhotosViewMode('grid'); savePhotoViewMode('grid') }}>
                     <GridIcon />
                   </button>
-                  <button style={{ ...ss.densityBtn, ...(userPhotosViewMode === 'justified' ? ss.densityBtnActive : {}) }} onClick={() => { setUserPhotosViewMode('justified'); savePhotoViewMode('justified') }}>
+                  <button style={{ ...ss.densityBtn, ...(userPhotosViewMode === 'justified' ? ss.densityBtnActive : {}) }} aria-label="Rows view" title="Rows view" aria-pressed={userPhotosViewMode === 'justified'} onClick={() => { setUserPhotosViewMode('justified'); savePhotoViewMode('justified') }}>
                     <JustifiedIcon />
                   </button>
                   {userPhotosViewMode !== 'list' && (
-                    <input type="range" min={80} max={300} value={rowHeight} style={ss.rowHeightSlider}
+                    <input type="range" min={80} max={300} value={rowHeight} style={ss.rowHeightSlider} aria-label="Photo size" title="Photo size"
                       onChange={e => { const v = Number(e.target.value); setRowHeight(v); saveRowHeight(v) }} />
                   )}
                 </div>
@@ -1019,8 +1153,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                   value={sort}
                   onChange={e => { void applySearch(e.target.value, undefined) }}
                 >
-                  <option value="date-posted-desc">Newest posted</option>
-                  <option value="date-posted-asc">Oldest posted</option>
+                  <option value="date-posted-desc">Date uploaded (newest)</option>
+                  <option value="date-posted-asc">Date uploaded (oldest)</option>
                   <option value="date-taken-desc">Date taken (newest)</option>
                   <option value="date-taken-asc">Date taken (oldest)</option>
                   <option value="interestingness-desc">Most interesting</option>
@@ -1043,18 +1177,20 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                   {/* Tags row */}
                   <div style={ss.drawerRow}>
                     <span style={ss.drawerLabel}>Tags</span>
-                    <TagQueryBox value={tagInput} onChange={setTagInput} placeholder="paris, travel…" />
+                    <TagQueryBox value={tagInput} onChange={setTagInput} placeholder="paris, travel…" ariaLabel="Tags" />
                     <div style={ss.segGroup}>
                       {(['any', 'all'] as TagMode[]).map(m => (
                         <button
                           key={m}
                           style={{ ...ss.seg, ...(tagMode === m ? ss.segActive : {}) }}
                           onClick={() => setTagMode(m)}
+                          aria-pressed={tagMode === m}
                         >
                           {m === 'any' ? 'Any' : 'All'}
                         </button>
                       ))}
                     </div>
+                    <InfoTip text={"Type tags, separated by commas.\n\nAny: photos with at least one of the tags.\nAll: photos with every tag."} />
                   </div>
 
                   {/* Date row */}
@@ -1066,8 +1202,9 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                           key={f}
                           style={{ ...ss.seg, ...(dateField === f ? ss.segActive : {}) }}
                           onClick={() => setDateField(f)}
+                          aria-pressed={dateField === f}
                         >
-                          {f === 'taken' ? 'Taken' : 'Posted'}
+                          {f === 'taken' ? 'Taken' : 'Uploaded'}
                         </button>
                       ))}
                     </div>
@@ -1084,12 +1221,12 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                         setDateMode(next)
                       }}
                     >
-                      <option value="all">All time</option>
+                      <option value="all">All dates</option>
                       <option value="last7">Last 7 days</option>
                       <option value="last30">Last 30 days</option>
                       <option value="thisYear">This year</option>
                       <option value="lastYear">Last year</option>
-                      <option value="between">Custom range</option>
+                      <option value="between">Between two dates…</option>
                     </select>
                     {dateMode === 'between' && (
                       <>
@@ -1109,7 +1246,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                   {/* Drawer actions row */}
                   {(activeFilterCount > 0 || tagInput.trim() !== '') && (
                     <div style={{ ...ss.drawerRow, justifyContent: 'flex-end', gap: '12px' }}>
-                      <button style={ss.clearFiltersLink} onClick={handleClearFilters}>Clear filters</button>
+                      <button style={ss.clearFiltersLink} onClick={handleClearFilters}>Clear all</button>
                     </div>
                   )}
                 </div>
@@ -1130,11 +1267,14 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                       }}
                     />
                   )}
+                  {activeSearch.tagQuery && fromTags && (
+                    <button style={ss.clearFiltersLink} onClick={() => setUserTab('tags')}>‹ Tags</button>
+                  )}
                   {activeSearch.tagQuery && (
                     <Chip
-                      label={`tags: ${activeSearch.tagQuery}`}
+                      label={`Tags (${activeSearch.tagMode ?? 'any'}): ${activeSearch.tagQuery}`}
                       onDismiss={() => {
-                        setTagInput('')
+                        setTagInput(''); setFromTags(false)
                         const newSearch = { ...activeSearch }
                         delete newSearch.tagQuery
                         delete newSearch.tagMode
@@ -1179,12 +1319,12 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
         {userTab === 'photos' && (
           <div style={photosLoading && userPhotos.length > 0 ? { opacity: 0.45, pointerEvents: 'none', transition: 'opacity 0.15s' } : { transition: 'opacity 0.15s' }}>
             {photosLoading && userPhotos.length === 0 && <div style={s.loadingState}>Loading photos…</div>}
-            {photosError && <div style={s.errorState}>{photosError}</div>}
+            {photosError && <div style={s.errorState}>{photosError} <button style={{ ...linkBtn, fontSize: 'inherit' }} onClick={() => void applySearch()}>Try again</button></div>}
             {!photosLoading && !photosError && filteredPhotos.length === 0 && userPhotos.length === 0 && (
               <EmptyState title="No public photos" body="This person hasn't shared any photos publicly." />
             )}
             {!photosLoading && !photosError && filteredPhotos.length === 0 && userPhotos.length > 0 && (
-              <EmptyState title="No photos match these filters" body="Try removing a filter, or load more photos." />
+              <EmptyState title="No photos match these filters" body="Try removing a filter." />
             )}
             {filteredPhotos.length > 0 && (
               <>
@@ -1274,8 +1414,10 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
 
         {userTab === 'albums' && (
           <>
-            {/* Albums toolbar — grid/list density */}
+            {/* Albums toolbar: the same name search and count as My Flickr's Albums (#533), then grid/list density */}
             <div style={s.toolbarArea}>
+              <NameSearch value={albumsQuery} onChange={setAlbumsQuery} op={albumsOp} onOp={setAlbumsOp} placeholder="Search albums…" label="Search albums" />
+              <span style={s.listCount}>{albumsQuery.trim() ? `${userAlbums.filter(a => nameMatches(a.title, albumsQuery, albumsOp)).length.toLocaleString()} of ${countOf(userAlbums.length, 'album')}` : countOf(userAlbums.length, 'album')}</span>
               <div style={{ flex: 1 }} />
               <div style={ss.segGroupDensity}>
                 <button
@@ -1299,14 +1441,17 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
             </div>
 
             {albumsLoading && <div style={s.loadingState}>Loading albums…</div>}
-            {albumsError && <div style={s.errorState}>{albumsError}</div>}
+            {albumsError && <div style={s.errorState}>{albumsError} <button style={{ ...linkBtn, fontSize: 'inherit' }} onClick={() => void loadAlbums()}>Try again</button></div>}
+            {!albumsLoading && !albumsError && userAlbums.length > 0 && albumsQuery.trim() && !userAlbums.some(a => nameMatches(a.title, albumsQuery, albumsOp)) && (
+              <div style={s.emptyState}>No albums match "{albumsQuery}".</div>
+            )}
             {!albumsLoading && !albumsError && userAlbums.length === 0 && (
               <EmptyState title="No public albums" body="This person hasn't shared any albums publicly." />
             )}
             {userAlbums.length > 0 && (
               albumsViewMode === 'list' ? (
                 <div style={s.albumListContainer}>
-                  {userAlbums.map(album => (
+                  {userAlbums.filter(a => nameMatches(a.title, albumsQuery, albumsOp)).map(album => (
                     <button key={album.id} style={s.albumListRow} onClick={() => openAlbum(album)}>
                       <div style={s.albumListThumb}>
                         {album.coverPhotoUrl
@@ -1316,7 +1461,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                       </div>
                       <div style={s.albumListInfo}>
                         <span style={s.albumTitle}>{album.title}</span>
-                        <span style={s.albumMeta}>{album.photoCount.toLocaleString()} photos</span>
+                        <span style={s.albumMeta}>{countOf(album.photoCount, 'photo')}</span>
                       </div>
                       <span style={s.albumListChevron}>›</span>
                     </button>
@@ -1324,7 +1469,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                 </div>
               ) : (
                 <div style={{ ...s.albumGrid, gridTemplateColumns: ALBUM_COLUMNS[albumsViewMode as GridSize] }}>
-                  {userAlbums.map(album => (
+                  {userAlbums.filter(a => nameMatches(a.title, albumsQuery, albumsOp)).map(album => (
                     <div key={album.id} style={s.albumCard} onClick={() => openAlbum(album)}>
                       <div style={s.albumCover}>
                         {album.coverPhotoUrl
@@ -1334,7 +1479,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                       </div>
                       <div style={s.albumInfo}>
                         <span style={s.albumTitle}>{album.title}</span>
-                        <span style={s.albumMeta}>{album.photoCount.toLocaleString()} photos</span>
+                        <span style={s.albumMeta}>{countOf(album.photoCount, 'photo')}</span>
                       </div>
                     </div>
                   ))}
@@ -1342,6 +1487,77 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
               )
             )}
           </>
+        )}
+
+        {userTab === 'tags' && (
+          // Someone's tags (#413), laid out like My Flickr's Tags (Clara, 3.31 UAT): the same search, sorts, letter buttons with counts and count line,
+          // in one column of rows. A row ends in › because a click opens their photos with that tag (on My Flickr a click ticks the row).
+          <div style={s.tagsTab}>
+            <div style={s.tagsControls}>
+              <div className="ff-search" style={s.tagsSearch}>
+                <select style={ss.sortSelect} aria-label="How to match" value={tagsOp} onChange={e => setTagsOp(e.target.value as TagTextOperator)}>
+                  {(Object.keys(OPERATOR_LABELS) as TagTextOperator[]).map(op => <option key={op} value={op}>{OPERATOR_LABELS[op]}</option>)}
+                </select>
+                <input style={{ ...ss.searchInput, ...s.tagsFilter }} placeholder="Find tags (spaces don't matter)" aria-label="Find tags" value={tagsFilter}
+                  onChange={e => setTagsFilter(e.target.value)} onKeyDown={e => { if (e.key === 'Escape') { setTagsFilter(''); e.currentTarget.blur() } }} />
+                {tagsFilter && <button style={s.clearX} onClick={() => setTagsFilter('')} aria-label="Clear the search"><Icon name="close" /></button>}
+              </div>
+              <select style={ss.sortSelect} value={tagsSort} onChange={e => setTagsSort(e.target.value as NonNullable<TagListQuery['sort']>)} aria-label="Sort">
+                {TAG_SORTS.filter(o => o.value !== 'recent').map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </div>
+            {userTags && userTags.length > 0 && (() => {
+              const counts = new Map<string, number>()
+              for (const t of userTags) { const l = letterOf(t.tag); counts.set(l, (counts.get(l) ?? 0) + 1) }
+              const letters = ['#', ...'abcdefghijklmnopqrstuvwxyz'.split(''), 'other'].filter(l => counts.has(l))
+              return (
+                <div style={s.letterStrip} role="group" aria-label="Show tags starting with a letter">
+                  <button style={{ ...s.letterBtn, ...(tagsLetter === null ? selectedOn : {}) }} aria-pressed={tagsLetter === null} onClick={() => setTagsLetter(null)}>All</button>
+                  {letters.map(l => (
+                    <button key={l} style={{ ...s.letterBtn, ...(tagsLetter === l ? selectedOn : {}) }} aria-pressed={tagsLetter === l} onClick={() => setTagsLetter(l)}>
+                      {l === 'other' ? 'Other' : l.toUpperCase()}<span style={s.letterCount}>{(counts.get(l) ?? 0).toLocaleString()}</span>
+                    </button>
+                  ))}
+                </div>
+              )
+            })()}
+            {tagsLoading && <div style={s.loadingState}>Loading the tags…</div>}
+            {tagsError && <div style={s.errorState}>{tagsError} <button style={{ ...linkBtn, fontSize: 'inherit' }} onClick={() => { setTagsError(null); setUserTags(null); void loadTags() }}>Try again</button></div>}
+            {userTags && userTags.length === 0 && <EmptyState title="No tags" body="This person hasn't tagged any photos you can see." />}
+            {userTags && userTags.length > 0 && (() => {
+              const picked = userTags.filter(t => tagMatches(t.tag, tagsFilter, tagsOp) && (tagsLetter === null || letterOf(t.tag) === tagsLetter))
+              const byName = (a: { tag: string }, b: { tag: string }): number => foldAccents(a.tag).localeCompare(foldAccents(b.tag))
+              const shown = tagsSort === 'alpha' ? [...picked].sort(byName) : tagsSort === 'alphaDesc' ? [...picked].sort((a, b) => byName(b, a))
+                : tagsSort === 'countAsc' ? [...picked].sort((a, b) => a.count - b.count || byName(a, b)) : picked
+              // Flickr gives at most a person's 500 most-used tags, so the count line says so, where people will see it
+              const whole = userTags.length >= 500 ? 'their 500 most-used tags' : `their ${countOf(userTags.length, 'tag')}`
+              const filtered = tagsFilter.trim() !== '' || tagsLetter !== null
+              return <>
+                <div style={s.tagsCountLine}>
+                  <span>{filtered ? `${shown.length.toLocaleString()} of ${whole}` : whole.replace(/^t/, 'T')}</span>
+                  {shown.length > 0 && (
+                    <button style={{ ...linkBtn, fontSize: 'inherit' }} title={"Copies the names of these tags, separated by commas.\nNothing needs to be selected."}
+                      onClick={() => void navigator.clipboard.writeText(tagsAsText(shown.map(t => t.tag))).then(() => 'Copied.', () => 'Couldn’t copy. Try again.').then(note => { setTagsCopied(note); window.clearTimeout(tagsCopiedTimer.current); tagsCopiedTimer.current = window.setTimeout(() => setTagsCopied(null), 2500) })}>   {/* the same text My Flickr's Copy all gives (code review, 3.31) */}
+                      {shown.length === 1 ? 'Copy this tag' : `Copy all ${shown.length.toLocaleString()}`}
+                    </button>
+                  )}
+                  {tagsCopied && <span role="status">{tagsCopied}</span>}
+                </div>
+                {shown.length === 0 ? <div style={s.emptyState}>{tagsFilter.trim() ? `No tags match "${tagsFilter}".` : 'No tags start with that letter.'}</div> : (
+                  <div style={s.tagsList}>
+                    {shown.map(t => (
+                      <button key={t.tag} style={s.tagRow} title={`Show ${foundUser.realname || foundUser.username}'s photos tagged ${t.tag}`}
+                        onClick={() => { setTagInput(t.tag); setTagMode('any'); setFromTags(true); setUserTab('photos'); void applySearch(undefined, { ...activeSearch, tagQuery: t.tag, tagMode: 'any' }) }}>
+                        <span style={{ fontWeight: 700, minWidth: 0, overflowWrap: 'anywhere', flex: 1 }}>{t.tag}</span>
+                        <span style={s.tagCount}>{countOf(t.count, 'photo')}</span>
+                        <span aria-hidden="true" style={s.tagGo}>›</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            })()}
+          </div>
         )}
 
         {userTab === 'collections' && (
@@ -1363,13 +1579,22 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
               </div>
             )}
             {collectionsLoading && <div style={s.loadingState}>Loading collections…</div>}
-            {collectionsError && <div style={s.errorState}>{collectionsError}</div>}
+            {collectionsError && <div style={s.errorState}>{collectionsError} <button style={{ ...linkBtn, fontSize: 'inherit' }} onClick={() => { setCollectionsError(null); void loadCollections() }}>Try again</button></div>}   {/* the tab no longer reloads on a second click (code review, 3.31) */}
             {!collectionsLoading && !collectionsError && collectionsLoaded && userCollections.length === 0 && activeDiscoverCollection === null && (
               <EmptyState title="No public collections" body="This person hasn't shared any collections publicly." />
             )}
             {activeDiscoverCollection === null && userCollections.length > 0 && (
+              <div style={s.toolbarArea}>
+                <NameSearch value={collQuery} onChange={setCollQuery} op={collOp} onOp={setCollOp} placeholder="Search collections…" label="Search collections" />
+                <span style={s.listCount}>{collQuery.trim() ? `${userCollections.filter(c => nameMatches(c.title, collQuery, collOp)).length.toLocaleString()} of ${countOf(userCollections.length, 'collection')}` : countOf(userCollections.length, 'collection')}</span>
+              </div>
+            )}
+            {activeDiscoverCollection === null && userCollections.length > 0 && collQuery.trim() && !userCollections.some(c => nameMatches(c.title, collQuery, collOp)) && (
+              <div style={s.emptyState}>No collections match "{collQuery}".</div>
+            )}
+            {activeDiscoverCollection === null && userCollections.length > 0 && (
               <div style={s.collectionGrid}>
-                {userCollections.map(col => (
+                {userCollections.filter(c => nameMatches(c.title, collQuery, collOp)).map(col => (
                   <DiscoverCollCard key={col.id} col={col} onClick={() => setActiveDiscoverCollection(col)} />
                 ))}
               </div>
@@ -1480,7 +1705,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
           ref={findRef}
           style={s.searchInput}
           type="text"
-          placeholder="Filter contacts or search Flickr by username…"
+          placeholder="Search people you follow, or find anyone on Flickr by username…"
+          aria-label="Search people you follow, or find anyone on Flickr by username"
           value={searchQuery}
           onChange={e => { setSearchQuery(e.target.value); setSearchError(null) }}
           disabled={searching}
@@ -1493,19 +1719,46 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
 
       {searchError && <div style={s.searchError}>{searchError}</div>}
 
+      {/* The count tiles (#302, #447): each one chooses what the grid below shows. The follower tiles show only when Flickr's followers page could be read */}
+      <div style={s.tilesRow}>
+        <div style={s.tiles} role="group" aria-label="Choose which people to show">
+          {([
+            { key: 'following' as const, label: 'Following', n: contactsLoading ? null : contacts.length, show: true },
+            { key: 'back' as const, label: 'Follow you back', n: mutual?.ok && !contactsLoading ? backList.length : null, show: mutual?.ok !== false },
+            { key: 'notBack' as const, label: "Don't follow you back", n: mutual?.ok && !contactsLoading ? notBackList.length : null, show: mutual?.ok !== false },
+            { key: 'fans' as const, label: "You don't follow back", n: mutual?.ok ? mutual.oneWay : null, show: mutual?.ok !== false }
+          ]).filter(t => t.show).map(t => (
+            <button key={t.key} style={{ ...s.tile, ...(shownTile === t.key ? selectedOn : {}) }} aria-pressed={shownTile === t.key} disabled={t.n === null} onClick={() => { setTile(t.key); setFansShown(FANS_STEP) }}>
+              <span style={s.tileValue}>{t.n === null ? 'Counting…' : t.n.toLocaleString()}</span>
+              <span style={s.tileLabel}>{t.label}</span>
+            </button>
+          ))}
+        </div>
+        <span style={s.updated}>{counting ? 'Counting…' : <>{agoLabel(updatedAt, clock)}{updatedAt !== null && ' · '}<button style={{ ...linkBtn, fontSize: 12 }} onClick={refreshLists} disabled={contactsLoading}>Refresh</button></>}</span>
+      </div>
+      {mutual?.ok === false && (
+        <div style={s.followNote}>{mutual.reason === 'signedOut'
+          ? 'To see who follows you, sign in to flickr.com in Settings › Flickr access.'
+          : "Couldn't read who follows you from Flickr, so those counts are left out. Click Refresh to try again."}</div>
+      )}
+
       <div style={s.contactsSection}>
         <div style={s.contactsLabel}>
-          {searchQuery.trim() ? `Contacts matching "${searchQuery}"` : 'Following'}
+          {searchQuery.trim() ? `${countOf(filteredContacts.length, TILE_ONE[shownTile], TILE_MANY[shownTile])} ${filteredContacts.length === 1 ? 'matches' : 'match'} “${searchQuery.trim()}”` : `${TILE_HEADINGS[shownTile]} · ${tileTotal.toLocaleString()}`}
         </div>
-        {contactsLoading && <div style={s.loadingState}>Loading contacts…</div>}
-        {!contactsLoading && contactsFailed && (
-          <div style={s.emptyState}>Couldn't load your contacts. <button style={{ background: 'none', border: 'none', color: 'var(--ff-blue)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline', padding: 0 }} onClick={() => setContactsTry(n => n + 1)}>Try again</button></div>
+        {/* The long follower list loads 50 at a time, so a search covers only those loaded; say so instead of seeming to search everyone (3.31 walk) */}
+        {searchQuery.trim() && shownTile === 'fans' && fansAsContacts.length < tileTotal && (
+          <div style={s.followNote}>Only the first {fansAsContacts.length.toLocaleString()} of {countOf(tileTotal, 'person', 'people')} were searched. To search more of them, clear the search and click Show more, then search again.</div>
         )}
-        {!contactsLoading && !contactsFailed && filteredContacts.length === 0 && contacts.length === 0 && (
+        {contactsLoading && <div style={s.loadingState}>Loading the people you follow…</div>}
+        {!contactsLoading && contactsFailed && (
+          <div style={s.emptyState}>Couldn't load the people you follow. Check your internet connection, then click <button style={{ background: 'none', border: 'none', color: 'var(--ff-blue)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline', padding: 0 }} onClick={() => setContactsTry(n => n + 1)}>Try again</button>.</div>
+        )}
+        {!contactsLoading && !contactsFailed && shownTile === 'following' && contacts.length === 0 && (
           <EmptyState title="You're not following anyone yet" body="People you follow on Flickr will show up here. You can also find someone by username above." />
         )}
-        {!contactsLoading && filteredContacts.length === 0 && contacts.length > 0 && searchQuery.trim() && (
-          <div style={s.emptyState}>No contacts match "{searchQuery}". Press Find to search all of Flickr.</div>
+        {!contactsLoading && filteredContacts.length === 0 && tileList.length > 0 && searchQuery.trim() && (
+          <div style={s.emptyState}>{shownTile === 'following' ? `No one you follow matches "${searchQuery}". Click Find on Flickr to search everyone.` : `No one here matches "${searchQuery}".`}</div>
         )}
         {filteredContacts.length > 0 && (
           <div style={s.contactsGrid}>
@@ -1514,15 +1767,42 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
             ))}
           </div>
         )}
+        {shownTile === 'fans' && fans.loading && <div style={s.followNote}>Loading…</div>}
+        {shownTile === 'fans' && fans.failed && <div style={s.followNote}>Couldn't read more of your followers from Flickr. <button style={{ ...linkBtn, fontSize: 12 }} onClick={() => setFans(f => ({ ...f, failed: false }))}>Try again</button></div>}
+        {shownTile === 'fans' && !fans.loading && !fans.failed && mutual?.ok && fansShown < mutual.oneWay && fans.people.length >= fansShown && !searchQuery.trim() && (
+          <button style={{ ...quietBtn, alignSelf: 'center' }} onClick={() => setFansShown(n => n + FANS_STEP)}>Show more</button>
+        )}
+        {(shownTile === 'back' || shownTile === 'notBack' || shownTile === 'fans') && mutual?.ok && (
+          <div style={s.followNote}>{shownTile === 'fans' ? 'Newest first. ' : ''}From your followers page on Flickr. To follow or unfollow someone, open their page on Flickr.</div>
+        )}
       </div>
+    </div>
+  )
+}
+
+/** The search box of My Flickr's Albums and Collections: how to match, the text, and a clear button (#533). */
+function NameSearch({ value, onChange, op, onOp, placeholder, label }: { value: string; onChange: (v: string) => void; op: NameOp; onOp: (o: NameOp) => void; placeholder: string; label: string }): React.JSX.Element {
+  return (
+    <div className="ff-search" style={ss.searchGroup}>
+      <select style={ss.operatorSelect} value={op} onChange={e => onOp(e.target.value as NameOp)} aria-label="Search by">
+        <option value="contains">Name contains</option>
+        <option value="starts">Starts with</option>
+        <option value="ends">Ends with</option>
+        <option value="exact">Exact match</option>
+      </select>
+      <input style={ss.searchInput} placeholder={placeholder} aria-label={label} value={value} onChange={e => onChange(e.target.value)} />
+      {value && <button style={ss.searchClearBtn} aria-label="Clear search" title="Clear search" onClick={() => onChange('')}><Icon name="close" /></button>}
     </div>
   )
 }
 
 function ContactCard({ contact, onClick }: { contact: DiscoverContact; onClick: () => void }): React.JSX.Element {
   const [hovered, setHovered] = useState(false)
+  // A real button, so Tab reaches it and screen readers say what it opens (#302)
   return (
-    <div
+    <button
+      type="button"
+      aria-label={`Open ${contact.realname || contact.username}`}
       style={{ ...s.contactCard, ...(hovered ? s.contactCardHover : {}) }}
       onClick={onClick}
       onMouseEnter={() => setHovered(true)}
@@ -1536,7 +1816,7 @@ function ContactCard({ contact, onClick }: { contact: DiscoverContact; onClick: 
       />
       <span style={s.contactName}>{contact.realname || contact.username}</span>
       {contact.realname && <span style={s.contactHandle}>@{contact.username}</span>}
-    </div>
+    </button>
   )
 }
 
@@ -1600,6 +1880,28 @@ const s: Record<string, React.CSSProperties> = {
   searchBtn: { ...primaryBtn, height: '36px', padding: '0 16px', borderRadius: '8px', fontSize: '14px', flexShrink: 0 },
   searchError: { color: 'var(--ff-error)', fontSize: '13px' },
   contactsSection: { display: 'flex', flexDirection: 'column', gap: '12px' },
+  followLabel: { fontSize: '12px', color: 'var(--ff-navy)', fontWeight: 700 },
+  tagsTab: { display: 'flex', flexDirection: 'column', gap: '8px', padding: '8px 0' },
+  tagsControls: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' },
+  letterStrip: { display: 'flex', gap: '4px', flexWrap: 'wrap' },
+  letterBtn: { ...chipLabel, minWidth: '28px', padding: '2px 8px', fontSize: '12px', cursor: 'pointer', border: 'none', background: 'var(--ff-grey-100)', borderRadius: '6px' },
+  listCount: { fontSize: '13px', color: 'var(--ff-text-secondary)' },
+  tagsFilter: { flex: 1, minWidth: 0, border: '1px solid var(--ff-border)', borderRadius: '8px', padding: '6px 12px' },
+  tagsSearch: { display: 'flex', gap: '8px', alignItems: 'center', flex: '1 1 360px', maxWidth: '640px', position: 'relative' },
+  clearX: { border: 'none', background: 'none', cursor: 'pointer', color: 'var(--ff-text-secondary)', padding: '4px' },
+  letterCount: { marginLeft: '4px', color: 'var(--ff-text-secondary)', fontVariantNumeric: 'tabular-nums' },
+  tagsCountLine: { display: 'flex', gap: '12px', alignItems: 'baseline', fontSize: '13px', color: 'var(--ff-text-secondary)' },
+  tagGo: { flex: 'none', color: 'var(--ff-text-secondary)' },
+  tagsList: { display: 'flex', flexDirection: 'column', gap: '4px' },   // one column of rows, like My Flickr's Tags: tiles zigzagged when sorted
+  tagRow: { ...quietBtn, display: 'flex', alignItems: 'baseline', gap: '12px', padding: '6px 12px', fontSize: '13px', textAlign: 'left' },
+  tagCount: { flex: 'none', color: 'var(--ff-text-secondary)', fontVariantNumeric: 'tabular-nums' },   // never squeezed by a long tag, which wraps instead
+  tilesRow: { display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', margin: '0 0 12px' },
+  tiles: { display: 'flex', gap: '8px', flexWrap: 'wrap' },
+  tile: { ...quietBtn, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '2px', minWidth: '120px', padding: '8px 12px', textAlign: 'left' },
+  tileValue: { fontSize: '18px', fontWeight: 700, color: 'var(--ff-navy)', lineHeight: 1.1 },
+  tileLabel: { fontSize: '12px', color: 'var(--ff-text-secondary)' },
+  updated: { fontSize: '12px', color: 'var(--ff-text-secondary)' },
+  followNote: { fontSize: '12px', color: 'var(--ff-text-secondary)', margin: '0 0 8px' },
   contactsLabel: { fontSize: '11px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--ff-text-secondary)' },
   contactsGrid: {
     display: 'grid',
@@ -1609,7 +1911,7 @@ const s: Record<string, React.CSSProperties> = {
   contactCard: {
     display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '6px',
     padding: '12px 8px', borderRadius: '8px', cursor: 'pointer',
-    border: '1px solid transparent',
+    border: '1px solid transparent', background: 'transparent', font: 'inherit', color: 'inherit',
   },
   contactCardHover: { background: 'var(--ff-cream)', border: '1px solid var(--ff-border)' },
   contactAvatar: { width: '52px', height: '52px', borderRadius: '50%', objectFit: 'cover' },

@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
+import { countOf } from '../../shared/counts'
 import ErrorBoundary from '../ui/ErrorBoundary'
 import Dialog from '../ui/Dialog'
 import ScreenTop from '../ui/ScreenTop'
 import MoreMenu from '../ui/MoreMenu'
-import { tabMark, linkBtn, primaryBtn, quietBtn, smallBtn, headingCard, headingDialog } from '../ui/kit'
+import { tabMark, linkBtn, primaryBtn, quietBtn, smallBtn, toolbarBtn, headingCard, headingDialog } from '../ui/kit'
 import Icon from '../ui/Icon'
 import { useRememberScroll } from '../hooks/useRememberScroll'
 import MapPanel from '../components/MapPanel'
@@ -11,7 +12,7 @@ import type { RangeOpts } from '../components/DateFilterBar'
 import type { PrivacyFilter } from '../components/PhotoGridShared'
 import BatchEditButton from '../components/BatchEditButton'
 import { collectionAlbums } from '../../shared/collections'
-import type { FlickrUser, FlickrPhoto, FlickrAlbum, FlickrCollection, FlickrSet, BatchProgress, TagMode } from '../../shared/types'
+import type { FlickrUser, FlickrPhoto, FlickrAlbum, FlickrCollection, FlickrSet, BatchProgress, TagMode, MapArrival } from '../../shared/types'
 import PhotoGrid from '../components/PhotoGrid'
 import PhotoDetail from '../components/PhotoDetail'
 import { retitled, useTextNews } from '../ui/textBus'
@@ -99,11 +100,13 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [onThisDayVisited, setOnThisDayVisited] = useState(false)
   const [timelineVisited, setTimelineVisited] = useState(false)
   const [mapVisited, setMapVisited] = useState(false)
-  const [mapTarget, setMapTarget] = useState<{ lat: number; lon: number; nonce: number } | null>(null)   // Health Check's "Show on the map"
-  // Only Health Check opens the Map on a place, so the Map offers a way back there until you leave it
-  const [mapBack, setMapBack] = useState(false)
-  const showOnMap = (lat: number, lon: number): void => { setMapTarget({ lat, lon, nonce: Date.now() }); setMapVisited(true); setMapBack(true); setView('map') }
-  useEffect(() => { if (view !== 'map') setMapBack(false) }, [view])
+  // Every screen that opens the Map does it one way (#305): its filters replace the Map's, the map fits the photos (or goes to the mark),
+  // and "Back to …" stays while you stay on the Map. Leaving the Map any other way drops the way back.
+  const [mapArrival, setMapArrival] = useState<MapArrival | null>(null)
+  const [mapBack, setMapBack] = useState<{ label: string; view: MainView } | null>(null)
+  const openMap = (a: Omit<MapArrival, 'nonce'>, back: { label: string; view: MainView }): void => { setMapArrival({ ...a, nonce: Date.now() }); setMapVisited(true); setMapBack(back); setView('map') }
+  const showOnMap = (lat: number, lon: number): void => openMap({ from: 'Health Check', filter: {}, mark: { lat, lon } }, { label: 'Health Check', view: 'cleanup' })
+  useEffect(() => { if (view !== 'map') setMapBack(null) }, [view])
   // A finished download that came down smaller than the Original: open Health Check > Backup > Saved smaller than the original (#126)
   const [backupRequest, setBackupRequest] = useState<{ list: 'smaller' | 'videos'; nonce: number } | null>(null)
   const showSmaller = (): void => { setBackupRequest({ list: 'smaller', nonce: Date.now() }); setCleanupVisited(true); setView('cleanup') }
@@ -154,6 +157,30 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   // Album select state — independent from photostream so tab-switching preserves each
   const [albumSelectMode, setAlbumSelectMode] = useState(false)
   const [albumSelectedIds, setAlbumSelectedIds] = useState<Set<string>>(new Set())
+  // Opening an album from Health Check starts it fresh, even when it is the album already open: no ticks or filters left from before (#351)
+  // How many of the open album's photos have a location, from the library list: Show on the Map is off when none do (Clara, 3.31 UAT).
+  // null while unknown (the album isn't in the library list yet), and then the button stays on
+  const [albumLocated, setAlbumLocated] = useState<number | null>(null)
+  const [albumFreshOpen, setAlbumFreshOpen] = useState(0)
+  // In a narrow window the album header's buttons turn to icons first, as Health Check's toolbar does; wrapping is the last resort (3.31 UAT)
+  const [albumHeaderW, setAlbumHeaderW] = useState(10000)
+  const albumHeaderObs = useRef<ResizeObserver | null>(null)
+  const albumHeaderRef = useCallback((el: HTMLDivElement | null) => {
+    albumHeaderObs.current?.disconnect(); albumHeaderObs.current = null
+    if (!el) return
+    setAlbumHeaderW(el.clientWidth)
+    const ro = new ResizeObserver(() => setAlbumHeaderW(el.clientWidth))
+    ro.observe(el); albumHeaderObs.current = ro
+  }, [])
+  const albumIconsOnly = albumHeaderW < 1000
+  const shownAlbumId = selectedAlbum?.id ?? null
+  useEffect(() => {
+    setAlbumLocated(null)
+    if (!shownAlbumId) return
+    let live = true
+    void window.flickrAPI.getAlbumMediaCounts(shownAlbumId).then(c => { if (live && c.photos + c.videos > 0) setAlbumLocated(c.located) }).catch(() => undefined)
+    return () => { live = false }
+  }, [shownAlbumId])
   const [albumLastClickedId, setAlbumLastClickedId] = useState<string | null>(null)
   // Photostream select state
   const [photostreamSelectMode, setPhotostreamSelectMode] = useState(false)
@@ -375,6 +402,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const openDateRange = (from: string, to: string, opts: RangeOpts, from_view: 'onthisday' | 'timeline' | 'cleanup'): void => {
     exitPhotostreamSelect()
     setDateBackView(from_view)
+    setTagSearchRequest(null)   // one way back at a time
     setDateSearchRequest({ from, to, privacy: opts.privacy, media: opts.media, tag: opts.tag, backLabel: from_view === 'onthisday' ? 'On This Day' : from_view === 'cleanup' ? 'Health Check' : 'Timeline', nonce: Date.now() })
     setView('photostream')
   }
@@ -503,6 +531,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   // searches the whole photostream. Commas would split one tag into two in Flickr's search.
   const showPhotostreamTag = useCallback((tag: string): void => {
     exitPhotostreamSelect()
+    setDateSearchRequest(null)
     setTagSearchRequest({ tags: [tag.replace(/,/g, ' ').trim()], mode: 'any', nonce: Date.now() })
     setPhotoDetailIndex(null)
     setView('photostream')
@@ -652,7 +681,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         <div style={styles.tabGroup}>
           <button
             style={{ ...tabStyle, ...(view === 'photostream' ? styles.tabActive : {}) }}
-            onClick={() => setView('photostream')}
+            onClick={() => { if (view !== 'photostream') { setDateSearchRequest(null); setTagSearchRequest(null) } setView('photostream') }}   // a visit of its own: no Back link from an earlier trip (#351)
           >
             Photostream
           </button>
@@ -744,7 +773,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
             )}
               {/* Refresh is a visible button now, not hidden in ⋯ (#470); ⋯ shows only when it has something in it */}
               <button
-                style={{ ...smallBtn, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                style={toolbarBtn}
                 title="Load your photostream again from Flickr, to show photos added or changed there since it last loaded"
                 onClick={() => { exitPhotostreamSelect(); setLoadedPhotostreamPhotos([]); setPhotostreamRefreshKey(k => k + 1) }}
               >
@@ -761,18 +790,17 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       )}
 
       {appMode === 'you' && view === 'album-detail' && selectedAlbum && (
-        <div style={styles.albumHeader}>
+        <div ref={albumHeaderRef} style={styles.albumHeader}>
           <button style={styles.backButton} onClick={handleBackFromAlbumDetail}>
             <Icon name="arrowLeft" /> {albumDetailOrigin === 'collections' ? (currentCollection?.title ?? 'Collection') : albumDetailOrigin === 'cleanup' ? 'Health Check' : 'Albums'}
           </button>
-          <span style={styles.albumTitle}>{selectedAlbum.title}</span>
-          {!albumSelectMode && selectedAlbum.photoCount > 0 && (
+          <span style={styles.albumTitle} title={selectedAlbum.title}>{selectedAlbum.title}</span>
+          {!albumSelectMode && selectedAlbum.photoCount + selectedAlbum.videoCount > 0 && (
             <span style={styles.albumCount}>
-              {selectedAlbum.photoCount.toLocaleString()} photo{selectedAlbum.photoCount !== 1 ? 's' : ''}
-              {selectedAlbum.videoCount > 0 ? ` · ${selectedAlbum.videoCount.toLocaleString()} video${selectedAlbum.videoCount !== 1 ? 's' : ''}` : ''}
+              {[selectedAlbum.photoCount > 0 ? countOf(selectedAlbum.photoCount, 'photo') : '', selectedAlbum.videoCount > 0 ? countOf(selectedAlbum.videoCount, 'video') : ''].filter(Boolean).join(' · ')}
             </span>
           )}
-          <div style={{ flex: 1 }} />
+          <div style={styles.albumActions}>   {/* the buttons wrap as one group: Download album leads the second line in a narrow window (Clara, 3.31 UAT) */}
           {!albumSelectMode ? (
             <>
               {albumExtraFilters ? (
@@ -823,11 +851,21 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                   }}
                 />
               )}
-              <button style={styles.selectButton} onClick={() => setAlbumSelectMode(true)}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+              <button style={styles.selectButton} onClick={() => setAlbumSelectMode(true)} aria-label="Select photos" title={albumIconsOnly ? 'Select photos' : undefined}>
+                <svg width={albumIconsOnly ? 20 : 16} height={albumIconsOnly ? 20 : 16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
                   <rect x="2" y="3" width="7" height="7" rx="1"/><rect x="13" y="3" width="7" height="7" rx="1"/><rect x="2" y="14" width="7" height="7" rx="1"/><path d="M14 17l2 2 4-4"/>
                 </svg>
-                Select photos
+                {albumIconsOnly ? '' : 'Select photos'}
+              </button>
+              {/* The album on the Map screen, with its photos far from the rest listed beside it (#446). Its own button since 3.31 UAT: in ⋯ it was hard to find. After Select photos, which pairs with Download album (owner and Clara) */}
+              <button
+                style={{ ...styles.selectButton, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                title={albumLocated === 0 ? "None of this album's photos have a location, so there's nothing to show on the Map" : 'Open the Map with only this album, zoomed to show all its photos'}
+                disabled={albumLocated === 0}
+                aria-label="Show on the Map"
+                onClick={() => openMap({ from: selectedAlbum.title || 'the album', filter: { albumIds: [selectedAlbum.id] }, albums: [{ id: selectedAlbum.id, title: selectedAlbum.title, count: selectedAlbum.photoCount + selectedAlbum.videoCount }] }, { label: selectedAlbum.title || 'the album', view: 'album-detail' })}
+              >
+                <Icon name="pin" size={albumIconsOnly ? 20 : undefined} />{albumIconsOnly ? '' : ' Show on the Map'}
               </button>
               <div style={{ position: 'relative' }}>
                 <button style={styles.overflowBtn} onClick={() => setShowAlbumOverflow(o => !o)} title="More actions">⋯</button>
@@ -866,12 +904,13 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               <button style={styles.doneButton} onClick={exitAlbumSelect}>Cancel</button>
             </>
           )}
+          </div>
         </div>
       )}
 
       {appMode === 'you' && view === 'photostream' && photostreamSelectMode && (
         <div style={styles.photostreamToolbar}>
-          <span style={styles.selectedCount}>{photostreamSelectedIds.size} photos selected</span>
+          <span style={styles.selectedCount}>{countOf(photostreamSelectedIds.size, 'photo')} selected</span>
           <button style={styles.selectButton} onClick={selectAllPhotostream}>Select all</button>
           {photostreamSelectedIds.size > 0 && (
             <button style={styles.selectButton} onClick={() => setPhotostreamSelectedIds(new Set())}>Clear selection</button>
@@ -944,6 +983,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               onOpenRange={(from, to, opts) => openDateRange(from, to, opts, 'onthisday')}
               onDownload={startDateDownload}
               onFullRescan={() => { setCleanupVisited(true); setView('cleanup') }}
+              onShowOnMap={(filter, albums) => openMap({ from: 'On This Day', filter, albums }, { label: 'On This Day', view: 'onthisday' })}
             />
           </div>
         )}
@@ -966,6 +1006,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               onViewPhotos={(tags, mode) => {
                 exitPhotostreamSelect()
                 setTagBackView('tags')
+                setDateSearchRequest(null)
                 setTagSearchRequest({ tags: tags.map(t => t.replace(/,/g, ' ').trim()), mode, nonce: Date.now() })
                 setView('photostream')
               }}
@@ -979,8 +1020,11 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               active={view === 'map'}
               refreshKey={dataKey}
               settingsKey={settingsKey}
-              target={mapTarget}
-              backTo={mapBack ? { label: 'Health Check', onClick: () => { setCleanupVisited(true); setView('cleanup') } } : null}
+              arrival={mapArrival}
+              backTo={mapBack ? { label: mapBack.label, onClick: () => {
+                if (mapBack.view === 'cleanup') setCleanupVisited(true); else if (mapBack.view === 'onthisday') setOnThisDayVisited(true)
+                setView(mapBack.view)
+              } } : null}
               onDownload={startDateDownload}
               onFullRescan={() => { setCleanupVisited(true); setView('cleanup') }}
             />
@@ -993,13 +1037,16 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               onOpenSettings={() => openSettings('health')}
               onShowOnMap={showOnMap}
               onOpenRange={(from, to, opts) => openDateRange(from, to, opts ?? {}, 'cleanup')}
-              onOpenAlbum={(id, title, items) => { exitPhotostreamSelect(); setLoadedAlbumPhotos([]); setSelectedAlbum({ id, title, description: '', photoCount: items, videoCount: 0, coverPhotoUrl: '' }); setAlbumDetailOrigin('cleanup'); setAlbumsVisited(true); setView('album-detail') }}
+              onOpenAlbum={(id, title, items) => { exitPhotostreamSelect(); exitAlbumSelect(); setAlbumFreshOpen(n => n + 1); setLoadedAlbumPhotos([]); setSelectedAlbum({ id, title, description: '', photoCount: items, videoCount: 0, coverPhotoUrl: '' }); setAlbumDetailOrigin('cleanup'); setAlbumsVisited(true); setView('album-detail')
+                // Health Check knows only the total; count the videos apart so the header doesn't call them photos (3.31 walk)
+                void window.flickrAPI.getAlbumMediaCounts(id).then(c => { if (c.photos + c.videos > 0) setSelectedAlbum(a => (a && a.id === id ? { ...a, photoCount: c.photos, videoCount: c.videos } : a)) }).catch(() => undefined) }}
               onGoTab={v => { if (v === 'albums') { setAlbumsVisited(true); setSelectedAlbum(null); setView('albums') } else { setTagsVisited(true); setView('tags') } }}
               backupRequest={backupRequest}
               onDownload={startDateDownload}
               onViewPhotos={(tags, mode) => {
                 exitPhotostreamSelect()
                 setTagBackView('cleanup')
+                setDateSearchRequest(null)
                 setTagSearchRequest({ tags: tags.map(t => t.replace(/,/g, ' ').trim()), mode, nonce: Date.now() })
                 setView('photostream')
               }}
@@ -1028,7 +1075,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         {selectedAlbum && (
           <div style={view === 'album-detail' ? styles.tabPane : styles.tabPaneHidden}>
             <AlbumPhotoGrid
-              key={selectedAlbum.id}
+              key={`${selectedAlbum.id}:${albumFreshOpen}`}
               albumId={selectedAlbum.id}
               findActive={appMode === 'you' && view === 'album-detail'}
               onPhotoSelect={handleAlbumPhotoSelect}
@@ -1348,15 +1395,19 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
     gap: '12px',
+    flexWrap: 'wrap',   // in a narrow window the buttons move to a second line instead of squeezing the title and running off the edge (3.31 UAT)
+    rowGap: '8px',
     padding: '8px 24px',
     backgroundColor: 'var(--ff-surface)',
     borderBottom: '1px solid var(--ff-border)'
   },
   backButton: { ...linkBtn, fontSize: '13px', flexShrink: 0 },
-  albumTitle: { ...headingCard },
+  albumTitle: { ...headingCard, minWidth: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },   // one line, cut with … (full name on hover)
+  albumActions: { display: 'flex', alignItems: 'center', gap: '12px', marginLeft: 'auto', flexShrink: 0 },
   albumCount: {
     fontSize: '13px',
-    color: 'var(--ff-text-secondary)'
+    color: 'var(--ff-text-secondary)',
+    whiteSpace: 'nowrap'
   },
   downloadAllBtn: { ...primaryBtn, flexShrink: 0 },
   headerActions: {
@@ -1425,7 +1476,7 @@ const styles: Record<string, React.CSSProperties> = {
     justifyContent: 'center',
     flexShrink: 0
   },
-  selectButton: { ...quietBtn, flexShrink: 0, display: 'flex', alignItems: 'center', gap: '6px' },
+  selectButton: { ...quietBtn, flexShrink: 0, display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' },
   menuLine: { background: 'none', border: 'none', padding: '6px 4px', fontSize: 13, color: 'var(--ff-text)', cursor: 'pointer', textAlign: 'left', width: '100%', whiteSpace: 'nowrap' },
   doneButton: {
     background: 'none',

@@ -32,7 +32,7 @@ export default function SmartDownloadButton({ label, onDownload, disabled, quiet
   return (
     <div ref={ref} style={styles.wrapper}>
       <button
-        style={{ ...(quiet ? styles.mainQuiet : styles.mainBtn), ...(disabled ? styles.disabled : {}) }}
+        style={{ ...(quiet ? styles.mainQuiet : styles.mainBtn), whiteSpace: 'nowrap', ...(disabled ? styles.disabled : {}) }}
         disabled={disabled}
         onClick={() => choose('all')}
       >

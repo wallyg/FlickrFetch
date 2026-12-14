@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { countOf as countWith } from '../../shared/counts'
 import { createPortal } from 'react-dom'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import { ruleById, logicOf } from '../../shared/cleanupRules'
@@ -185,8 +186,8 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           {!summary ? <div style={dash.card}><div style={dash.muted}>Counting…</div></div> : (
             <>
               {[
-                { title: 'Your albums', whole: `${summary.albums.toLocaleString()} albums`, g: summary.groups.albums, checks: ALBUM_GROUP_ALBUMS, unit: 'albums' },
-                { title: 'Photos and their albums', whole: `${summary.photos.toLocaleString()} photos`, g: summary.groups.photos, checks: ALBUM_GROUP_PHOTOS, unit: 'photos' }
+                { title: 'Your albums', whole: countWith(summary.albums, 'album'), g: summary.groups.albums, checks: ALBUM_GROUP_ALBUMS, unit: 'albums' },
+                { title: 'Photos and their albums', whole: countWith(summary.photos, 'photo'), g: summary.groups.photos, checks: ALBUM_GROUP_PHOTOS, unit: 'photos' }
               ].map((grp, gi) => {
                 const fineCount = Math.max(0, grp.g.total - grp.g.issue - grp.g.warning)
                 const share = (n: number): number => (grp.g.total > 0 ? n / grp.g.total : 0)

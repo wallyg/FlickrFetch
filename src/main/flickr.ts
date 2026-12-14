@@ -8,6 +8,8 @@ import { StopEdit, type EditableTag } from './tagEditRun'
 import { tagsParam } from '../shared/tagEdit'
 import { cleanTag, foldAccents } from '../shared/tags'
 import { parseDiscoverQuery } from '../shared/discoverQuery'
+import { privacyFlagsFrom } from '../shared/privacy'
+import { decodeEntities } from '../shared/description'
 import { RequestLog, MAX_SLOW_DOWN_RETRIES, slowDownWaitMs, isSlowDown } from './requestLog'
 import type { SignInCheck, FlickrTokenData, FlickrUser, FlickrPhoto, PhotoPage, PhotoSize, PhotoInfo, FlickrAlbum, AlbumPage, FlickrCollection, FlickrSet, CameraExif, PhotoSearchParams, DiscoverUser, DiscoverContact, DiscoverGroup } from '../shared/types'
 
@@ -490,7 +492,7 @@ export async function getPublicAlbumPhotos(albumId: string, ownerNsid: string, t
     `&api_key=${encodeURIComponent(apiKey())}` +
     `&photoset_id=${encodeURIComponent(albumId)}` +
     `&user_id=${encodeURIComponent(ownerNsid)}` +
-    `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,tags,license')}` +
+    `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,tags,license')}` +
     `&per_page=100` +
     `&page=${page}` +
     `&format=json` +
@@ -518,6 +520,7 @@ export async function getPublicAlbumPhotos(albumId: string, ownerNsid: string, t
     tags: p.tags ? (p.tags as string).split(' ').filter(Boolean) : [],
     lastUpdate: p.lastupdate ? Number(p.lastupdate) : undefined,
     license: p.license,
+    ...privacyFlagsFrom(p),   // who can see it, as Flickr says (#505)
   }))
 
   return { photos, page: Number(data.page), pages: Number(data.pages), total: Number(data.total) }
@@ -913,6 +916,7 @@ function mapPublicPhotos(photos: Record<string, string>[]): FlickrPhoto[] {
     lastUpdate: p.lastupdate ? Number(p.lastupdate) : undefined,
     tags: p.tags ? (p.tags as string).split(' ').filter(Boolean) : [],
     license: p.license,
+    ...privacyFlagsFrom(p),   // who can see it, as Flickr says (#505)
   }))
 }
 
@@ -1003,7 +1007,7 @@ export async function getPublicPhotos(nsid: string, tokenData: FlickrTokenData, 
     let url = `${FLICKR_API_BASE}?method=flickr.photos.search` +
       `&api_key=${encodeURIComponent(apiKey())}` +
       `&user_id=${encodeURIComponent(nsid)}` +
-      `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,license' + (withTags ? ',tags' : ''))}` +
+      `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,license' + (withTags ? ',tags' : ''))}` +
       `&sort=${encodeURIComponent(sort)}` +
       `&per_page=100&page=${pg}&format=json&nojsoncallback=1`
 
@@ -1091,6 +1095,24 @@ export async function getContacts(tokenData: FlickrTokenData): Promise<DiscoverC
   return all
 }
 
+/** Someone's tags with how many of their photos carry each, most used first (#413). Flickr's "popular tags" list, up to `count` of them. */
+export async function getUserTags(nsid: string, tokenData: FlickrTokenData, count = 500): Promise<{ tag: string; count: number }[]> {
+  const url = `${FLICKR_API_BASE}?method=flickr.tags.getListUserPopular` +
+    `&api_key=${encodeURIComponent(apiKey())}` +
+    `&user_id=${encodeURIComponent(nsid)}` +
+    `&count=${Math.max(1, Math.min(1000, Math.floor(count)))}&format=json&nojsoncallback=1`
+  const authHeader = getOAuthHeader(url, 'GET', tokenData)
+  const response = await http.get(url, { headers: { ...authHeader, 'User-Agent': USER_AGENT } })
+  if (response.data.stat !== 'ok') throw new Error(response.data.message ?? 'unknown error')
+  return parseUserTags(response.data)
+}
+
+/** The tags out of Flickr's answer, most used first. */
+export function parseUserTags(data: unknown): { tag: string; count: number }[] {
+  const list = (data as { who?: { tags?: { tag?: { _content?: string; count?: string | number }[] } } })?.who?.tags?.tag ?? []
+  return list.map(t => ({ tag: String(t._content ?? ''), count: Number(t.count) || 0 })).filter(t => t.tag !== '').sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag))
+}
+
 export async function getUserGroups(tokenData: FlickrTokenData): Promise<DiscoverGroup[]> {
   const url = `${FLICKR_API_BASE}?method=flickr.people.getGroups` +
     `&api_key=${encodeURIComponent(apiKey())}` +
@@ -1103,7 +1125,7 @@ export async function getUserGroups(tokenData: FlickrTokenData): Promise<Discove
   return groups.map(g => ({
     id: g.id as string,
     nsid: g.nsid as string,
-    name: g.name as string,
+    name: decodeEntities(String(g.name ?? '')),   // Flickr sends group names with web codes ("&gt;&gt; Visit Paris", "America&#039;s") (3.31 walk)
     memberCount: g.members ? Number(g.members) : undefined,
     photoCount: g.pool_count ? Number(g.pool_count) : undefined,
     iconUrl: buildAvatarUrlFromParts(g.nsid as string, g.iconfarm as number, g.iconserver as string),
@@ -1114,7 +1136,7 @@ export async function getGroupPhotos(groupId: string, tokenData: FlickrTokenData
   const url = `${FLICKR_API_BASE}?method=flickr.groups.pools.getPhotos` +
     `&api_key=${encodeURIComponent(apiKey())}` +
     `&group_id=${encodeURIComponent(groupId)}` +
-    `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ownername,tags,license')}` +
+    `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,ownername,tags,license')}` +
     `&per_page=100&page=${page}&format=json&nojsoncallback=1`
   const authHeader = getOAuthHeader(url, 'GET', tokenData)
   const response = await http.get(url, { headers: { ...authHeader, 'User-Agent': USER_AGENT } })

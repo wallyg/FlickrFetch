@@ -391,7 +391,8 @@ export function getPresetDates(mode: DateMode): { min: string; max: string } {
 
 export function formatDateChip(min: string, max: string, field: import('../../shared/types').DateRangeField): string {
   const fmt = (d: string) => { const [y, m, day] = d.split('-'); return `${m}/${day}/${y.slice(2)}` }
-  const label = field === 'posted' ? 'Posted' : 'Taken'
+  const label = field === 'posted' ? 'Uploaded' : 'Taken'
+  if (min && max && min === max) return `${label} on ${fmt(min)}`   // one day, not "12/12/23 – 12/12/23" (3.31 walk)
   if (min && max) return `${label}: ${fmt(min)} – ${fmt(max)}`
   if (min) return `${label}: after ${fmt(min)}`
   if (max) return `${label}: before ${fmt(max)}`

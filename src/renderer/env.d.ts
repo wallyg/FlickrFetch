@@ -1,4 +1,4 @@
-import type { SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart } from '../shared/types'
+import type { SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart } from '../shared/types'
 
 
 // Tells TypeScript about the window.flickrAPI object injected by the preload script
@@ -48,6 +48,7 @@ declare global {
       getMissingTagStats: () => Promise<MissingTagStats>
       openBatchEditor: (ids: string[], part: number) => Promise<{ parts: number; count: number }>
       getAlbumSummary: () => Promise<AlbumSummary>
+      getAlbumMediaCounts: (albumId: string) => Promise<{ photos: number; videos: number; located: number }>
       listAlbumItems: (query: AlbumListQuery) => Promise<AlbumListPage>
       getAlbumPhotoIds: (query: AlbumExportQuery) => Promise<string[]>
       setAlbumStatus: (req: AlbumSetRequest) => Promise<void>
@@ -57,6 +58,8 @@ declare global {
       getAlbumKinds: () => Promise<AlbumKindRow[]>
       getMapView: (query: MapViewQuery) => Promise<MapView>
       getMapCell: (query: MapCellQuery) => Promise<MapCellPage>
+      getMapSpots: (filter: MapFilter) => Promise<{ spots: MapSpot[]; total: number; box: import('../shared/mapGeo').LonLatBox | null }>
+      getMapAlbumFar: (albumId: string) => Promise<MapAlbumFar>
       getMapAlbums: (query: string) => Promise<MapAlbumHit[]>
       getMapCacheInfo: () => Promise<MapCacheInfo>
       clearMapCache: () => Promise<void>
@@ -142,6 +145,7 @@ declare global {
       flickrWebStatus: () => Promise<'yes' | 'no' | 'unknown'>
       flickrWebSignIn: () => Promise<boolean>
       flickrWebSignOut: () => Promise<boolean>
+      onFlickrWebSignedOut: (cb: () => void) => () => void
       finishEditingSignIn: (code: string) => Promise<KeyResult>
       setSettings: (settings: Partial<AppSettings>) => Promise<void>
       resetSettings: () => Promise<AppSettings>
@@ -197,6 +201,9 @@ declare global {
       discoverGetPublicPhotos: (nsid: string, page: number, sort?: string, search?: PhotoSearchParams) => Promise<PhotoPage>
       discoverGetUserAlbums: (nsid: string, page: number) => Promise<AlbumPage>
       discoverGetContacts: () => Promise<DiscoverContact[]>
+      discoverFollowers: (see: FollowerSee, page: number) => Promise<FollowerPage>
+      discoverFollowersMutual: () => Promise<FollowerPage>
+      discoverUserTags: (nsid: string) => Promise<{ tag: string; count: number }[]>
       discoverGetMyGroups: () => Promise<DiscoverGroup[]>
       discoverGetGroupPhotos: (groupId: string, page: number) => Promise<PhotoPage>
       discoverGetAlbumPhotos: (ownerNsid: string, albumId: string, page: number) => Promise<PhotoPage>

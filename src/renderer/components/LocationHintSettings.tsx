@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { countOf } from '../../shared/counts'
 import { fieldCompact, putAsideBtn } from '../ui/kit'
 import type { LocationHintSettings as Settings, LocationHintStats } from '../../shared/types'
 
@@ -48,9 +49,9 @@ export default function LocationHintSettings(): React.JSX.Element {
       <div style={styles.stats} aria-live="polite">
         {!stats ? 'Counting…' : (
           <>
-            <div>{busy ? 'Recounting… ' : ''}A location is suggested for {n(stats.locations)} of {n(stats.noLocation)} photos with no location.</div>
-            <div>A title start is suggested for {n(stats.titles)} photos with no title or a camera-file title.</div>
-            <div>{n(stats.farTitles)} photos are geotagged far from the place their title names.</div>
+            <div>{busy ? 'Recounting… ' : ''}A location is suggested for {n(stats.locations)} of {countOf(stats.noLocation, 'photo')} with no location.</div>
+            <div>A title start is suggested for {countOf(stats.titles, 'photo')} with no title or a camera-file title.</div>
+            <div>{stats.farTitles === 1 ? '1 photo is' : `${n(stats.farTitles)} photos are`} geotagged far from the place their title names.</div>
           </>
         )}
       </div>

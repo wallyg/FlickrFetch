@@ -1,4 +1,5 @@
 import { noteCorrections, noteDonePlan } from './correctionLog'
+import { countOf } from '../shared/counts'
 import { ipcMain, clipboard } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { readFileSync } from 'fs'
@@ -90,7 +91,7 @@ interface TypoMatch { tag: TagRecord; bad: string; use: TypoUse }
 const typoFits = (u: TypoUse, l: TypoLimits): boolean => u.rare <= l.rare && u.popular >= Math.max(l.popular, 8 * u.rare) && u.bad <= l.bad && u.good >= l.good
 const typoDoubt = (u: TypoUse): string =>
   u.rare > TYPO_USUAL.rare ? `it is on ${u.rare} photos`
-    : u.popular < TYPO_USUAL.popular ? `the other spelling is on only ${u.popular} photos`
+    : u.popular < TYPO_USUAL.popular ? `the other spelling is on only ${countOf(u.popular, 'photo')}`
       : u.bad > TYPO_USUAL.bad ? `the odd word is in ${u.bad} of your tags` : `the other word is in only ${u.good} of your tags`
 
 function deletes(s: string): string[] {

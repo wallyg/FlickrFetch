@@ -11,7 +11,7 @@ export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', '
 export const pad2 = (n: number): string => String(n).padStart(2, '0')
 
 export function hourLabel(h: number): string {
-  return `${(h % 12) || 12} ${h < 12 ? 'am' : 'pm'}`
+  return h === 12 ? 'noon' : `${(h % 12) || 12} ${h < 12 ? 'am' : 'pm'}`   // "noon", as the axis says (#508)
 }
 
 // "Not public" covers private, friends only, family only, and friends and family

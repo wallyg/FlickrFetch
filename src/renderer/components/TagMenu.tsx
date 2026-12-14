@@ -76,7 +76,8 @@ export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flic
   return (
     <>
       {menu}
-      {peekNode}
+      {/* The viewer this opens sits inside a Tags row in React's tree, so its clicks would also tick the row: keep them here (#351) */}
+      {peekNode && <span style={{ display: 'contents' }} onClick={e => e.stopPropagation()}>{peekNode}</span>}
     </>
   )
 }

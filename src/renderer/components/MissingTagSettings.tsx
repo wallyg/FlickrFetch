@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import { countOf } from '../../shared/counts'
 import { fieldCompact, putAsideBtn } from '../ui/kit'
 import type { MissingTagSettings as Settings, MissingTagStats } from '../../shared/types'
 
@@ -54,7 +55,7 @@ export default function MissingTagSettings(): React.JSX.Element {
       ))}
       <button style={styles.link} onClick={reset}>Reset to the standard numbers</button>
       <div style={styles.stats} aria-live="polite">
-        {!stats ? 'Counting…' : <div>{busy ? 'Recounting… ' : ''}{n(stats.tags)} tags, {n(stats.photos)} photos, {n(stats.suggestions)} suggestions in all.</div>}
+        {!stats ? 'Counting…' : <div>{busy ? 'Recounting… ' : ''}{countOf(stats.tags, 'tag')}, {countOf(stats.photos, 'photo')}, {countOf(stats.suggestions, 'suggestion')} in all.</div>}
       </div>
     </div>
   )

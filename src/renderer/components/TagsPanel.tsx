@@ -12,6 +12,7 @@ import { useTagPeek, libraryPhotoIds } from './useTagPeek'
 import BatchEditButton from './BatchEditButton'
 import { tagsAsText, tagCountLine, selectedCountLine, noPhotosLine, COUNTED_ONCE } from '../../shared/tagText'
 import { hasKeptSymbol, sameTag } from '../../shared/tags'
+import { OPERATOR_LABELS, TAG_SORTS } from './tagListShared'
 
 // The Tags tab: browse every tag you have used, narrow by letter or by typing, pick some,
 // and jump to the photos that have them. Everything here reads the local tag index, so it is
@@ -30,12 +31,6 @@ const PAGE_SIZE = 200
 const OVERSCAN = 8
 const BIG_LIST = 250   // a letter with more tags than this offers the next letter level
 
-const OPERATOR_LABELS: Record<TagTextOperator, string> = {
-  contains: 'Contains',
-  startsWith: 'Starts with',
-  endsWith: 'Ends with',
-  exact: 'Exact match'
-}
 
 // What the letter strip selection means as a list query.
 // levels: [] = all; ['#'] = digits; ['other']; ['s'], ['s','t'], ['s','t','other'], ['s',''] ...
@@ -324,7 +319,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     const isSel = selected.has(row.name)
     rows.push(
       <div key={row.name} style={{ ...styles.row, top, ...(isSel ? styles.rowSelected : {}) }} onClick={() => toggle(row)}>
-        <input type="checkbox" checked={isSel} readOnly style={styles.check} />
+        <input type="checkbox" checked={isSel} readOnly style={styles.check} aria-label={`Select ${row.display}`} />
         <span style={styles.tagName} title={row.display === row.name ? row.name : `${row.display}  (Flickr form: ${row.name})`}>{row.display}</span>
         {row.variants > 1 && (
           <span style={styles.variantChip} title={spellingTip(row)}>{row.variants} spellings</span>
@@ -351,25 +346,24 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
 
       <div style={styles.controls}>
         <div className="ff-search" style={styles.searchGroup}>
-          <select style={styles.select} value={operator} onChange={e => setOperator(e.target.value as TagTextOperator)}>
+          <select style={styles.select} aria-label="How to match" value={operator} onChange={e => setOperator(e.target.value as TagTextOperator)}>
             {(Object.keys(OPERATOR_LABELS) as TagTextOperator[]).map(op => <option key={op} value={op}>{OPERATOR_LABELS[op]}</option>)}
           </select>
           <input
             ref={findRef}
             style={styles.input}
             type="text"
-            placeholder="Find tags… (matches “new york” and “newyork”)"
+            placeholder="Find tags (spaces don't matter)"
+            aria-label="Find tags"
             value={text}
             onChange={e => onTextChange(e.target.value)}
             onKeyDown={e => { if (e.key === 'Escape') { setText(''); e.currentTarget.blur() } }}
           />
-          {text && <button style={styles.clearX} onClick={() => setText('')}><Icon name="close" /></button>}
+          {text && <button style={styles.clearX} onClick={() => setText('')} aria-label="Clear the search"><Icon name="close" /></button>}
         </div>
         <div style={styles.optionGroup}>
-          <select style={styles.select} value={sort} onChange={e => setSort(e.target.value as NonNullable<TagListQuery['sort']>)}>
-            <option value="alpha">A to Z</option>
-            <option value="alphaDesc">Z to A</option>
-            <option value="count">Most photos first</option>
+          <select style={styles.select} aria-label="Sort" value={sort} onChange={e => setSort(e.target.value as NonNullable<TagListQuery['sort']>)}>
+            {TAG_SORTS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
           <label style={styles.checkLabel} title={"Machine tags look like camera:make=canon.\nApps add them."}>
             <input type="checkbox" checked={includeMachine} onChange={e => setIncludeMachine(e.target.checked)} /> Machine tags
@@ -383,7 +377,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
           {strips.map((strip, depth) => (
             <div key={strip.prefix || 'root'} style={styles.stripRow}>
               {depth === 0 && (
-                <button style={{ ...styles.chip, ...(levels.length === 0 ? styles.chipActive : {}) }} onClick={() => setLevels([])}>All</button>
+                <button style={{ ...styles.chip, ...(levels.length === 0 ? styles.chipActive : {}) }} aria-pressed={levels.length === 0} onClick={() => setLevels([])}>All</button>
               )}
               {strip.groups.map(g => {
                 const active = levels[depth] === g.key
@@ -391,6 +385,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
                   <button
                     key={g.key || '_bare'}
                     style={{ ...styles.chip, ...(active ? styles.chipActive : {}) }}
+                    aria-pressed={active}
                     onClick={() => pickLevel(depth, g.key)}
                     title={`${g.count.toLocaleString()} tag${g.count === 1 ? '' : 's'}`}
                   >

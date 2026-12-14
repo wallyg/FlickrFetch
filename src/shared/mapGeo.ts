@@ -132,3 +132,66 @@ export function cacheLimitMb(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return MAP_CACHE_DEFAULT_MB
   return Math.max(MAP_CACHE_MIN_MB, Math.min(MAP_CACHE_MAX_MB, Math.round(value)))
 }
+
+// ── Fitting the map to a set of photos (#305, #446) ──
+
+export interface LonLatBox { west: number; south: number; east: number; north: number }   // east < west when the box crosses the date line
+
+/** The smallest box round some places. Places on both sides of the date line (Fiji, Alaska's islands) get a box across it when that is narrower. */
+export function boundsOf(pts: { lat: number; lon: number }[]): LonLatBox | null {
+  if (pts.length === 0) return null
+  let south = 90, north = -90, w1 = 180, e1 = -180, w2 = 360, e2 = 0
+  for (const p of pts) {
+    south = Math.min(south, p.lat); north = Math.max(north, p.lat)
+    w1 = Math.min(w1, p.lon); e1 = Math.max(e1, p.lon)
+    const shifted = p.lon < 0 ? p.lon + 360 : p.lon
+    w2 = Math.min(w2, shifted); e2 = Math.max(e2, shifted)
+  }
+  if (e2 - w2 < e1 - w1) return { west: wrapLon(w2), east: wrapLon(e2), south, north }
+  return { west: w1, east: e1, south, north }
+}
+
+/** The middle and zoom that show a box in a window of w by h pixels, with some room at the edges, never closer than maxZoom
+ *  (about country level when only the country outlines are drawn, so a single town is not a plain square with a dot). */
+export function fitView(b: LonLatBox, w: number, h: number, maxZoom: number, minZoom = 1, pad = 48): { centre: { lat: number; lon: number }; zoom: number } {
+  const a = worldPixel(b.north, b.west, 0), c = worldPixel(b.south, b.east, 0)
+  const right = c.x < a.x ? c.x + 256 : c.x   // across the date line
+  const dx = Math.max(right - a.x, 1e-6), dy = Math.max(c.y - a.y, 1e-6)
+  const fit = Math.log2(Math.min(Math.max(w - 2 * pad, 50) / dx, Math.max(h - 2 * pad, 50) / dy))
+  const zoom = Math.max(minZoom, Math.min(maxZoom, fit))
+  const mid = placeAt((a.x + right) / 2, (a.y + c.y) / 2, 0)
+  return { centre: { lat: mid.lat, lon: wrapLon(mid.lon) }, zoom }
+}
+
+/** How close fitting may zoom in: about country level with only the outlines, about neighborhood level with the street map. */
+export const fitMaxZoom = (street: boolean): number => (street ? 13 : 5)
+
+/** Dots closer than `cell` pixels at this zoom become one numbered circle: for small still maps (the On This Day card). */
+export function clusterSpots(spots: { lat: number; lon: number }[], zoom: number, cell = 30): { x: number; y: number; n: number }[] {
+  const cells = new Map<string, { x: number; y: number; n: number }>()
+  for (const s of spots) {
+    const p = worldPixel(s.lat, s.lon, zoom)
+    const key = `${Math.floor(p.x / cell)}|${Math.floor(p.y / cell)}`
+    const c = cells.get(key)
+    if (c) { c.x += p.x; c.y += p.y; c.n++ } else cells.set(key, { x: p.x, y: p.y, n: 1 })
+  }
+  // Two groups on either side of a cell line can land on top of each other ("2" drawn over "125", 3.31 walk): merge any closer than a cell,
+  // then draw the biggest last so its number shows
+  const out = [...cells.values()].map(c => ({ x: c.x / c.n, y: c.y / c.n, n: c.n }))
+  for (let merged = true; merged;) {
+    merged = false
+    for (let i = 0; i < out.length && !merged; i++) {
+      for (let j = i + 1; j < out.length; j++) {
+        const a = out[i], b = out[j]
+        if (Math.hypot(a.x - b.x, a.y - b.y) >= cell) continue
+        const n = a.n + b.n
+        out[i] = { x: (a.x * a.n + b.x * b.n) / n, y: (a.y * a.n + b.y * b.n) / n, n }
+        out.splice(j, 1)
+        merged = true
+        break
+      }
+    }
+  }
+  return out.sort((a, b) => a.n - b.n)
+}
+

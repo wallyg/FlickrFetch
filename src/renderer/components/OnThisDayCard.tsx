@@ -70,7 +70,7 @@ export default function OnThisDayCard({ refreshKey, onOpen }: { refreshKey: numb
       </div>
 
       <div ref={wrapRef} style={{ flex: 1, minWidth: 0, position: 'relative' }}>
-        <span style={styles.title}>On this day: {itemsLabel(s.total, s.videos)}</span>
+        <span style={styles.title}>On This Day: {itemsLabel(s.total, s.videos)}</span>
         <button
           ref={cueRef}
           style={{ ...styles.cue, color: peek ? 'var(--ff-blue)' : 'var(--ff-text-secondary)' }}
@@ -83,7 +83,7 @@ export default function OnThisDayCard({ refreshKey, onOpen }: { refreshKey: numb
             <div style={styles.peekHead}>{date}, across the years</div>
             <div style={styles.peekLine}>
               {manyYears ? `${itemsLabel(s.total, s.videos)} from ${s.yearCount} years, ${range}.` : `${itemsLabel(s.total, s.videos)} from ${range}.`}
-              {s.topYear && manyYears ? ` Most active: ${s.topYear.year} (${s.topYear.count.toLocaleString()}).` : ''}
+              {s.topYear && manyYears ? ` Most in ${s.topYear.year} (${s.topYear.count.toLocaleString()}).` : ''}
             </div>
             {manyYears && s.years.length > 0 && (
               <div style={{ marginTop: 8 }}>

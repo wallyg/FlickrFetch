@@ -27,6 +27,9 @@ The brief names what to look at (fine reasons, fixes, a check's history). Find p
 - Settings: the app's settings file sits beside the database. Read the check thresholds there, not from memory.
 - Keep scripts and output in your scratchpad, never in the project. Run Python with `-I`.
 
+## New audits: trial first, then graduate
+When you suggest a new audit, its first home is a trial on the owner's personal audits page (kept outside this repo), not the app. For each one, give the rule closely enough to build, its numbers on the real library, and what would make it **graduate** to the app: it keeps finding real slips without much noise, and the rule works with no library-specific settings (or with a setting a stranger could fill in). Say which audits are truly personal and should stay on the page.
+
 ## House rules
 - **Read-only, always.** No writes to the database, settings or project files (other than your report). No network calls, and nothing that talks to Flickr.
 - **Privacy:** the library holds family photos. Your report stays local (it goes in `docs/`, which is not committed), but any example meant for GitHub must use made-up stand-ins for family names, the home area and private albums. Mark such examples clearly.

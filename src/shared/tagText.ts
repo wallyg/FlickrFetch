@@ -17,7 +17,7 @@ const MATCHES: Record<TagTextOperator, [string, string]> = {
 export function tagCountLine(total: number, text: string, operator: TagTextOperator, letters: boolean): string {
   const count = `${total.toLocaleString('en-US')} tag${total === 1 ? '' : 's'}`
   const typed = text.trim()
-  if (!typed) return letters ? count : `${count} in total`
+  if (!typed) return letters ? count : `${total.toLocaleString('en-US')} different tag${total === 1 ? '' : 's'} in total`   // different: each tag counted once, however many photos have it (Paige, 3.31 fix pass)
   return `${count} ${MATCHES[operator][total === 1 ? 0 : 1]} “${typed}”${letters ? ' within the chosen letter' : ''}`
 }
 

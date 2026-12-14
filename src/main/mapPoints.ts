@@ -2,9 +2,12 @@ import { ipcMain } from 'electron'
 import type Database from 'better-sqlite3'
 import { albumsDb } from './albumDb'
 import { dbGeneration, onDatabaseChange } from './database'
-import { worldPixel, wrapLon } from '../shared/mapGeo'
+import { boundsOf, worldPixel, wrapLon, type LonLatBox } from '../shared/mapGeo'
 import { cleanTag } from '../shared/tags'
-import type { MapAccuracy, MapAlbumHit, MapCellPage, MapCellQuery, MapCluster, MapFilter, MapView, MapViewQuery } from '../shared/types'
+import type { AlbumKind, MapAccuracy, MapAlbumFar, MapAlbumHit, MapCellPage, MapCellQuery, MapCluster, MapFilter, MapSpot, MapView, MapViewQuery } from '../shared/types'
+import { farFromRest } from '../shared/albumFar'
+import { countryAt } from './libraryStats'
+import { albumKindFor } from './albumFit'
 
 // The Photo Map (3.10): every photo with a location, kept in memory as plain numbers and grouped into dots and numbered circles for
 // whatever part of the world is on screen. Nothing here is fetched from Flickr and nothing is written: it reads the local library list.
@@ -62,9 +65,19 @@ export const passes = (p: MapPoint, f: MapFilter, allow?: Set<string>): boolean 
     const d = f.dateField === 'posted' ? p.posted : p.taken
     if (d === 0 || (f.dateFrom !== undefined && d < f.dateFrom) || (f.dateTo !== undefined && d > f.dateTo)) return false
   }
+  if (f.monthDay !== undefined && (p.taken === 0 || p.taken % 10000 !== f.monthDay)) return false
+  if (f.skipYear !== undefined && Math.floor(p.taken / 10000) === f.skipYear) return false
   if (f.accuracy && !accuracyOk(p.acc, f.accuracy)) return false
   if (allow && !allow.has(p.id)) return false
   return true
+}
+
+/** The photos that pass the filters, as plain spots: for fitting the map to them and for the On This Day card. At most `limit`, newest first. */
+export function matchingSpots(points: MapPoint[], f: MapFilter, allow?: Set<string>, limit = 20000): { spots: MapSpot[]; total: number; box: LonLatBox | null } {
+  const hits = points.filter(p => passes(p, f, allow))
+  hits.sort((a, b) => b.taken - a.taken || (a.id < b.id ? 1 : -1))
+  // The box covers every match, not only the spots sent, so Zoom to show all really shows all (code review, 3.31)
+  return { spots: hits.slice(0, limit).map(p => ({ id: p.id, lat: p.lat, lon: p.lon })), total: hits.length, box: boundsOf(hits) }
 }
 
 // The dots and circles for the window: photos are dropped into square cells of CELL_PX pixels at this zoom, and each cell becomes one circle
@@ -134,7 +147,10 @@ export function cleanFilter(f: MapFilter | undefined): MapFilter {
   const g = f ?? {}
   const tags = strings(g.tags, 20, 100), albumIds = strings(g.albumIds, 100, 40)
   const from = date(g.dateFrom), to = date(g.dateTo)
+  const md = typeof g.monthDay === 'number' && Number.isInteger(g.monthDay) && Math.floor(g.monthDay / 100) >= 1 && Math.floor(g.monthDay / 100) <= 12 && g.monthDay % 100 >= 1 && g.monthDay % 100 <= 31 ? g.monthDay : undefined
+  const skip = typeof g.skipYear === 'number' && Number.isInteger(g.skipYear) && g.skipYear >= 1900 && g.skipYear <= 9999 ? g.skipYear : undefined
   return {
+    ...(md !== undefined ? { monthDay: md } : {}), ...(skip !== undefined ? { skipYear: skip } : {}),
     ...(g.media === 'photo' || g.media === 'video' ? { media: g.media } : {}),
     ...(g.privacy !== undefined && [0, 1, 2, 3, 4].includes(g.privacy) ? { privacy: g.privacy } : {}),
     ...(from !== undefined || to !== undefined ? { dateField: g.dateField === 'posted' ? 'posted' as const : 'taken' as const } : {}),
@@ -195,13 +211,45 @@ export function mapView(q: MapViewQuery): MapView {
   const f = cleanFilter(q)
   const zoom = Math.max(0, Math.min(20, num(q.zoom, 2)))
   const r = clusterPoints(points, { ...f, west: num(q.west, -180), south: num(q.south, -85), east: num(q.east, 180), north: num(q.north, 85), zoom }, allowFor(f, stamp))
-  return { clusters: r.clusters, inView: r.inView, matching: r.matching, located: points.length, photos }
+  const scanned = (albumsDb().prepare("SELECT value FROM tag_index_meta WHERE key = 'has_catalog_v2'").get() as { value: string } | undefined)?.value === '1'
+  return { clusters: r.clusters, inView: r.inView, matching: r.matching, located: points.length, photos, scanned }
+}
+
+export function mapSpots(q: MapFilter): { spots: MapSpot[]; total: number; box: LonLatBox | null } {
+  const { points, stamp } = current()
+  const f = cleanFilter(q)
+  return matchingSpots(points, f, allowFor(f, stamp))
 }
 
 export function mapCell(q: MapCellQuery): MapCellPage {
   const { points, stamp } = current()
   const f = cleanFilter(q)
   return cellPhotos(points, { ...f, zoom: Math.max(0, Math.min(20, num(q.zoom, 2))), cx: num(q.cx, 0), cy: num(q.cy, 0), offset: num(q.offset, 0), limit: num(q.limit, 100) }, allowFor(f, stamp))
+}
+
+/** One album's photos far from the rest (#446), from the photos the Map has (so a location at 0, 0 is never counted). */
+export function albumFarFor(db: Database.Database, points: MapPoint[], albumId: string, limit = 25, kind: AlbumKind = 'place'): MapAlbumFar {
+  const ids = new Set(db.prepare('SELECT a.photo_id FROM album_photo a JOIN photo_meta p ON p.photo_id = a.photo_id WHERE a.album_id = ?').pluck().all(albumId) as string[])
+  const located = points.filter(p => ids.has(p.id))
+  const r = farFromRest(located.map(p => ({ id: p.id, lat: p.lat, lon: p.lon })), kind)
+  const at = new Map(located.map(p => [p.id, p]))
+  const far = r.far.slice(0, limit).map(f => { const p = at.get(f.id) as MapPoint; return { id: f.id, km: f.km, lat: p.lat, lon: p.lon, country: countryAt(p.lat, p.lon) } })
+  return { total: ids.size, located: located.length, farKm: r.farKm, farCount: r.far.length, far }
+}
+export function albumFar(albumId: string): MapAlbumFar {
+  const { points } = current()
+  const id = typeof albumId === 'string' ? albumId.slice(0, 40) : ''
+  return albumFarFor(albumsDb(), points, id, 25, albumKindFor(id))
+}
+
+/** An album's photos and videos counted apart, from the library list. Health Check opens an album knowing only its total (3.31 walk: "Videos 2" said 5 photos). */
+export function albumMediaCounts(db: Database.Database, albumId: string): { photos: number; videos: number; located: number } {
+  // located counts the way the Map does: a 0, 0 location is no location
+  const r = db.prepare(`SELECT SUM(CASE WHEN p.media = 'video' THEN 0 ELSE 1 END) AS photos, SUM(CASE WHEN p.media = 'video' THEN 1 ELSE 0 END) AS videos,
+      SUM(CASE WHEN p.latitude IS NOT NULL AND p.longitude IS NOT NULL AND NOT (p.latitude = 0 AND p.longitude = 0) THEN 1 ELSE 0 END) AS located
+    FROM album_photo a JOIN photo_meta p ON p.photo_id = a.photo_id WHERE a.album_id = ?`)
+    .get(typeof albumId === 'string' ? albumId.slice(0, 40) : '') as { photos: number | null; videos: number | null; located: number | null }
+  return { photos: r.photos ?? 0, videos: r.videos ?? 0, located: r.located ?? 0 }
 }
 
 /** Albums whose title contains what was typed (the ones that start with it first), for the album box. */
@@ -216,5 +264,8 @@ export function findAlbums(db: Database.Database, text: string): MapAlbumHit[] {
 export function registerMapIpc(): void {
   ipcMain.handle('map:view', (_event, q: MapViewQuery) => mapView(q ?? ({} as MapViewQuery)))
   ipcMain.handle('map:cell', (_event, q: MapCellQuery) => mapCell(q ?? ({} as MapCellQuery)))
+  ipcMain.handle('map:spots', (_event, q: MapFilter) => mapSpots(q ?? {}))
+  ipcMain.handle('map:albumFar', (_event, albumId: string) => albumFar(albumId))
+  ipcMain.handle('albums:mediaCounts', (_event, albumId: string) => albumMediaCounts(albumsDb(), albumId))
   ipcMain.handle('map:albums', (_event, text: string) => findAlbums(albumsDb(), text))
 }

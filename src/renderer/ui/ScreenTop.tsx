@@ -27,7 +27,7 @@ const styles: Record<string, React.CSSProperties> = {
   top: { display: 'flex', flexDirection: 'column', gap: 8 },
   row1: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
   context: { flex: '1 1 auto', minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  actions: { flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' },
+  actions: { flex: '0 1 auto', maxWidth: '100%', display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto', flexWrap: 'wrap', justifyContent: 'flex-end' },   // wraps in a small window instead of pushing Open past the edge (3.31 walk)
   row2: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
   filters: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 },
   info: { marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12, color: 'var(--ff-text-secondary)' }

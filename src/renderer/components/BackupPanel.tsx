@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { countOf } from '../../shared/counts'
 import Icon from '../ui/Icon'
 import { createPortal } from 'react-dom'
 import type { BackupList, BackupSort, BackupSummary, HealthPhoto, VideoSummary } from '../../shared/types'
@@ -127,7 +128,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
               <>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 24, fontWeight: 700, color: 'var(--ff-text)' }}>{summary.downloaded.toLocaleString()}</span>
-                  <span style={dash.big}>of {summary.library.toLocaleString()} photos and videos downloaded</span>
+                  <span style={dash.big}>of {summary.library === 1 ? '1 photo or video' : `${summary.library.toLocaleString()} photos and videos`} downloaded</span>
                 </div>
                 <div style={styles.track} aria-hidden="true"><div style={{ ...styles.fill, width: `${Math.max(fraction * 100, summary.downloaded > 0 ? 0.6 : 0)}%` }} /></div>
                 <div style={{ ...dash.muted, marginTop: 6 }}>Last download: {last}</div>
@@ -149,7 +150,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
                 <div style={dash.big}>Video originals</div>
                 <span style={dash.bigNum}>{videosRead ? videosLeft.toLocaleString() : '—'}</span>
                 <div style={{ ...dash.muted, marginTop: 4 }}>
-                  {videosRead ? `Still to save, of ${videoSummary.total.toLocaleString()} videos` : 'The regular video download is a lesser copy. Open to see what each video loses'}
+                  {videosRead ? `Still to save, of ${countOf(videoSummary.total, 'video')}` : 'The regular video download is a lesser copy. Open to see what each video loses'}
                 </div>
               </div>
             </div>

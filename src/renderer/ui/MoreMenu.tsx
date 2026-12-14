@@ -77,7 +77,7 @@ export default function MoreMenu({ items = [], children, label = 'More', small =
           </button>
         )}
       {open && (
-        <div ref={menuEl} role="menu" style={place ? { ...styles.menu, ...(place.left === null ? {} : { right: 'auto', left: place.left }), ...(place.up ? { top: 'auto', bottom: 'calc(100% + 4px)' } : {}), minWidth: place.minWidth } : styles.menu}>
+        <div ref={menuEl} role="menu" data-open-menu style={place ? { ...styles.menu, ...(place.left === null ? {} : { right: 'auto', left: place.left }), ...(place.up ? { top: 'auto', bottom: 'calc(100% + 4px)' } : {}), minWidth: place.minWidth } : styles.menu}>
           {items.map(it => (
             <React.Fragment key={it.key}>
               {it.rule && <div role="separator" style={styles.rule} />}

@@ -33,6 +33,8 @@ export const pillBtn: CSSProperties = {
 
 // The same, a size smaller, for a button that sits in a row of text or a narrow bar (the download bar, History, Settings lines)
 export const smallBtn: CSSProperties = { ...quietBtn, padding: '2px 8px', fontSize: 12 }
+// A plain button in a screen's top row beside Download all (Refresh): the same height as its neighbors (3.31 UAT: Refresh was the small size)
+export const toolbarBtn: CSSProperties = { ...quietBtn, padding: '6px 12px', lineHeight: 1, display: 'inline-flex', alignItems: 'center', gap: 6 }
 
 // The action on a row or card: outlined blue (Health Check rows, Backup, Album fit, the On This Day card)
 export const doThisBtn: CSSProperties = { ...quietBtn, border: '1px solid var(--ff-blue)', color: 'var(--ff-blue)', fontWeight: 700 }

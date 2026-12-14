@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { countOf } from '../shared/counts'
 import { loadSettings } from './settings'
 import { foldAccents } from '../shared/tags'
 import { levelFromSettings, loadPhotoInfos, nearbyPhotos, titlePlace, titleRulesOn } from './albumFit'
@@ -151,7 +152,7 @@ export function detectMissingTags(db: Database.Database): MissingResult {
     drafts.push({
       category: 'missing', tag: info.name, display: info.display, count: g.pids.length,
       confidence: g.strong >= g.pids.length / 2 ? 'high' : 'medium',
-      replacement: '', evidence: `On ${n(info.count)} photos. Clues: ${why.join(' · ')}`, spellings: [],
+      replacement: '', evidence: `On ${countOf(info.count, 'photo')}. Clues: ${why.join(' · ')}`, spellings: [],
       clues: ([['habit', g.clues[0]], ['album', g.clues[1]], ['titlePlace', g.clues[2]], ['near', g.clues[3]], ['titleName', g.clues[4]]] as const)
         .filter(([, c]) => c).map(([key, c]) => ({ key, n: c, ...(key === 'habit' ? { top: topName(because.get(t), names) } : {}) }))
     })

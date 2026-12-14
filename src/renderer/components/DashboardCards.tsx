@@ -1,4 +1,5 @@
 import React from 'react'
+import { countOf } from '../../shared/counts'
 import type { HealthCondition, LibraryStats, Named } from '../../shared/types'
 import type { PrivacyFilter } from './PhotoGridShared'
 import { BarRow, COLORS, dash } from './DashboardParts'
@@ -27,7 +28,7 @@ export interface Go {
   list: (condition: HealthCondition) => void                                                                // a Photos check's list, to see or fix those items
 }
 
-export const unitWord = (stats: LibraryStats): string => (stats.videos > 0 ? 'items' : 'photos')
+export const unitWord = (_stats: LibraryStats): string => 'photos'   // "items" is a word nobody uses for their pictures (#507)
 
 function Insight({ children, link }: { children: React.ReactNode; link?: { label: string; onClick: () => void } | null }): React.JSX.Element {
   return (
@@ -56,8 +57,8 @@ const Spacer = (): React.JSX.Element => <div style={{ flex: 1, minHeight: 8 }} /
 export function Totals({ stats, go }: { stats: LibraryStats; go: Go }): React.JSX.Element {
   const years = (d: string): string => d.slice(0, 4)
   const tiles: { label: string; value: string; sub: string; title: string; onClick?: () => void }[] = [
-    { label: 'Photos', value: fmt(stats.photos), sub: `${fmt(stats.addedLast12Months)} in the last 12 months`, title: 'Show your photos', onClick: () => go.range(ALL_FROM, ALL_TO, { media: 'photo' }) },
-    { label: 'Videos', value: fmt(stats.videos), sub: `${percent(stats.videos, stats.items)} of everything`, title: stats.videos > 0 ? 'Show your videos' : '', onClick: stats.videos > 0 ? () => go.range(ALL_FROM, ALL_TO, { media: 'video' }) : undefined },
+    { label: 'Photos', value: fmt(stats.photos), sub: `${fmt(stats.addedLast12Months)} uploaded in the last 12 months`, title: 'Show your photos', onClick: () => go.range(ALL_FROM, ALL_TO, { media: 'photo' }) },
+    { label: 'Videos', value: fmt(stats.videos), sub: stats.videos > 0 ? `${percent(stats.videos, stats.items)} of everything` : '', title: stats.videos > 0 ? 'Show your videos' : '', onClick: stats.videos > 0 ? () => go.range(ALL_FROM, ALL_TO, { media: 'video' }) : undefined },
     { label: 'Albums', value: fmt(stats.albums), sub: `${fmt(stats.avgItemsPerAlbum)} ${unitWord(stats)} on average`, title: 'Open your albums', onClick: () => go.tab('albums') },
     { label: 'Tags', value: fmt(stats.tags), sub: `${stats.avgTagsPerItem} per photo, on average`, title: 'Open your tags', onClick: () => go.tab('tags') },
     { label: 'Days with photos', value: fmt(stats.daysWithPhotos), sub: stats.records.oldest ? `${years(stats.records.oldest)} to ${years(stats.records.newest)}` : '', title: '' }
@@ -229,7 +230,7 @@ export function PartsCards({ stats }: { stats: LibraryStats }): React.JSX.Elemen
       </Card>
       <Card title="By time of day">
         <MiniBars values={stats.hours} labels={hours} title="Photos by time of day" unit={unitWord(stats)} />
-        <div style={styles.miniAxis}><span>12 am</span><span>12 pm</span><span>11 pm</span></div>
+        <div style={styles.miniAxis}><span>12 am</span><span>noon</span><span>11 pm</span></div>
         <div style={dash.muted}>{caps.hour}</div>
       </Card>
     </>
@@ -253,7 +254,7 @@ export function GuessedNote({ stats, go }: { stats: LibraryStats; go: Go }): Rea
     <div style={{ ...styles.insight, ...styles.noteRow }}>
       <InfoTip text={GUESSED_HELP} />
       <span>
-        <b>{fmt(g.items)} {g.items === 1 ? 'item has' : 'items have'} a guessed or placeholder date</b>, so these date charts leave {g.items === 1 ? 'it' : 'them'} out. {g.items === 1 ? 'It is' : 'They are'} still counted everywhere else.{' '}
+        <b>{fmt(g.items)} {g.items === 1 ? 'photo has' : 'photos have'} no real date taken</b> (it's guessed or filled in), so these date charts leave {g.items === 1 ? 'it' : 'them'} out. {g.items === 1 ? 'It is' : 'They are'} still counted everywhere else.{' '}
         <button style={styles.link} onClick={() => go.list('datePlaceholder')}>Open the Unknown or default date check</button>
       </span>
     </div>
@@ -270,12 +271,13 @@ export function PlacesCard({ stats, go, view, n }: { stats: LibraryStats; go: Go
   const max = Math.max(1, ...shown.map(s => s.items))
   return (
     <Card title="Top places" hint={view === 'countries' ? 'countries' : 'US states'}>
-      {shown.length === 0 ? <span style={dash.muted}>{view === 'states' ? 'No photos in the US have a location.' : 'No photos have a location yet.'}</span> : shown.map(p => (
+      {shown.length === 0 ? <span style={dash.muted}>{view === 'states' ? 'None of your photos with a location are in the US.' : 'No photos have a location yet.'}</span> : shown.map(p => (
         <BarRow key={p.name} name={p.name} max={max} squeeze number={<><b>{fmt(p.items)}</b> <span style={dash.muted}>{percent(p.items, total)}</span></>}
           parts={[{ value: p.items, color: 'var(--ff-blue)' }]} title={`${p.name}: ${fmt(p.items)} ${unitWord(stats)}, ${percent(p.items, total)} of ${view === 'countries' ? 'those with a location' : 'those in the US'}${p.lat !== undefined ? '. Click to see it on the Map.' : ''}`} onClick={p.lat !== undefined && p.lon !== undefined ? () => go.map(p.lat as number, p.lon as number) : undefined} />
       ))}
       <Spacer />
-      {note ? <Insight>{note} <span style={dash.muted}>Bars use a squeezed scale, so smaller places show.</span></Insight> : null}
+      {/* The footnote shows whenever there are bars, so the adjusted lengths are always explained (#507) */}
+      {note || shown.length > 0 ? <Insight>{note} <span style={dash.muted}>Bar lengths are adjusted so small places still show. The numbers are exact.</span></Insight> : null}
     </Card>
   )
 }
@@ -346,7 +348,7 @@ export function MoreRecordsCard({ stats, go }: { stats: LibraryStats; go: Go }):
   const u = unitWord(stats)
   const rows: { label: string; value: string; onClick?: () => void }[] = []
   if (r.streak) rows.push({ label: 'Longest streak, taken', value: `${r.streak.days} days in a row, from ${formatDay(r.streak.from)}`, onClick: () => go.range(r.streak!.from, addDays(r.streak!.from, r.streak!.days - 1)) })
-  if (r.quiet) rows.push({ label: 'Longest quiet spell, taken', value: `${fmt(r.quiet.days)} days, ${formatRange(r.quiet.from, r.quiet.to)}` })
+  if (r.quiet) rows.push({ label: 'Longest quiet spell, taken', value: `${countOf(r.quiet.days, 'day')}, ${formatRange(r.quiet.from, r.quiet.to)}` })
   if (r.uploadDay) rows.push({ label: 'Biggest upload day', value: `${formatDay(r.uploadDay.day)} · ${fmt(r.uploadDay.items)} ${u}` })
   if (r.burst) rows.push({ label: 'Fastest burst, taken', value: `${fmt(r.burst.items)} ${u} in an hour, ${formatDay(r.burst.hour.slice(0, 10))}, ${formatHour(Number(r.burst.hour.slice(11, 13)))}`, onClick: () => go.range(r.burst!.hour.slice(0, 10), r.burst!.hour.slice(0, 10)) })
   if (r.oldest) rows.push({ label: 'Oldest, taken', value: formatDay(r.oldest), onClick: () => go.range(r.oldest, r.oldest) })

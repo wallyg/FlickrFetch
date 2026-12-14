@@ -11,10 +11,11 @@ import TimelineNav, { type Step } from './TimelineNav'
 import BackToTop from '../ui/BackToTop'
 import { DownloadIcon } from '../ui/icons'
 import ScreenTop from '../ui/ScreenTop'
+import { viewerOnScreen, menuOnScreen } from '../ui/viewerStack'
 import MoreMenu from '../ui/MoreMenu'
 import { quietBtn, primaryBtn, pillBtn, linkBtn } from '../ui/kit'
 import { asButton } from '../ui/a11y'
-import { itemsLabel } from '../../shared/counts'
+import { itemsLabel, countOf } from '../../shared/counts'
 
 // Timeline: every month you took photos, shaded by how many. Click a month to see it day by day; click a day to
 // see its photos as a camera roll. A back button says where it goes, and arrows step to the next or previous
@@ -94,7 +95,7 @@ export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownl
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || viewerOnScreen() || menuOnScreen()) return   // a photo open from the camera roll closes first (#351); so does an open More menu (3.31 walk)
       if (roll) setRoll(null)
       else if (drill) setDrill(null)
     }
@@ -192,7 +193,7 @@ export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownl
       levels={data.levels} hasCatalog={data.hasCatalog} onOpenHealth={onFullRescan}
       onClearAll={() => { setMedia('all'); setPrivacy('all'); setAlbums([]) }} />
   )
-  const infoNode = <span>{data.total.toLocaleString()} photos{scopeNote} · by date taken</span>
+  const infoNode = <span>{countOf(data.total, 'photo')}{scopeNote} · by date taken</span>
 
   return (
     <div style={styles.wrap}>

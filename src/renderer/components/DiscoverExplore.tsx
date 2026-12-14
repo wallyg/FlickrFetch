@@ -144,7 +144,7 @@ export default function DiscoverExplore({ onDownload }: Props): React.JSX.Elemen
             <p style={s.subheading}>Today's most interesting photos on Flickr</p>
           </div>
           {photos.length > 0 && !selectMode && (
-            <button style={s.selectToggleBtn} onClick={() => setSelectMode(true)}>Select</button>
+            <button style={s.selectToggleBtn} onClick={() => setSelectMode(true)}>Select photos</button>
           )}
         </div>
       </WaveHeader>
