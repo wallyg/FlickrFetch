@@ -149,3 +149,14 @@ test('Vera\'s release pass: a person is saved as text with a web picture address
   assert.equal(listKept(db)[0].avatarUrl, 'https://farm.staticflickr.com/x.jpg')
   assert.match(read('src/main/index.ts'), /stopAllKept\(\)[^\n]*\n  clearEarlyMorning\(\)/)
 })
+
+test('basic code review: a background read is watched until it ends, Esc only reaches the Timeline on screen, and the tray asks only about selected tags', async () => {
+  const k = read('src/renderer/components/KeptTabs.tsx')
+  assert.match(k, /if \(!kept\?\.reading \|\| busy\) return\n\s*const t = setInterval\(\(\) => window\.dispatchEvent\(new Event\(KEPT_CHANGED\)\), 3000\)/)
+  assert.match(read('src/renderer/pages/MainPage.tsx'), /active=\{appMode === 'you' && view === 'timeline'/)
+  assert.equal((read('src/renderer/components/DiscoverPeople.tsx').match(/active=\{findActive && userTab === '(onthisday|timeline)'\}/g) ?? []).length, 2)
+  assert.match(read('src/renderer/components/TagsPanel.tsx'), /window\.flickrAPI\.tagsShownOf\(query, \[\.\.\.selected\.values\(\)\]\)/)
+  const Database = (await import('better-sqlite3')).default
+  assert.ok(Database)
+  assert.match(read('src/main/tagIndex.ts'), /AND COALESCE\(display, name\) IN \(\$\{wanted\.map\(\(\) => '\?'\)\.join\(','\)\}\)/, 'the names are bound values')
+})

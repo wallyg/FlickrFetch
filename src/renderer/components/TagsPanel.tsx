@@ -149,7 +149,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     if (selected.size === 0 || (!text.trim() && levels.length === 0)) { setHiddenTicks(new Set()); return }
     let live = true
     const t = setTimeout(() => {
-      void window.flickrAPI.listTagNames(query).then(names => {
+      void window.flickrAPI.tagsShownOf(query, [...selected.values()]).then(names => {
         if (!live) return
         const shown = new Set(names)
         setHiddenTicks(new Set([...selected.values()].filter(d => !shown.has(d))))

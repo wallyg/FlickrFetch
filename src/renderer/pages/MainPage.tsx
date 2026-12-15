@@ -1063,7 +1063,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         {timelineVisited && (
           <div style={view === 'timeline' ? styles.tabPane : styles.tabPaneHidden}>
             <TimelinePanel
-              active={view === 'timeline' && !showSettings && !showHistory && !aboutVersion && !showAppHealth && !pendingDownload && !showResetConfirm && !showSignOutConfirm}
+              active={appMode === 'you' && view === 'timeline' && !showSettings && !showHistory && !aboutVersion && !showAppHealth && !pendingDownload && !showResetConfirm && !showSignOutConfirm}
               refreshKey={dataKey}
               onOpenRange={(from, to, opts) => openDateRange(from, to, opts, 'timeline')}
               onDownload={startDateDownload}

@@ -1726,12 +1726,12 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
         {/* Their On This Day and Timeline: drawn once opened and kept, hidden on the other tabs, so an open month or day stays put */}
         {keptSeen.nsid === foundUser.nsid && keptSeen.onthisday && (
           <div style={userTab === 'onthisday' ? undefined : { display: 'none' }}>
-            <KeptPane person={foundUser} kept={keptNow} tab="onthisday" active={isActive && userTab === 'onthisday'} jumpTo={otdJump} onOpenDay={() => undefined} onTheirDrill={theirDrill} />
+            <KeptPane person={foundUser} kept={keptNow} tab="onthisday" active={findActive && userTab === 'onthisday'} jumpTo={otdJump} onOpenDay={() => undefined} onTheirDrill={theirDrill} />
           </div>
         )}
         {keptSeen.nsid === foundUser.nsid && keptSeen.timeline && (
           <div style={userTab === 'timeline' ? undefined : { display: 'none' }}>
-            <KeptPane person={foundUser} kept={keptNow} tab="timeline" active={isActive && userTab === 'timeline'} jumpTo={null}
+            <KeptPane person={foundUser} kept={keptNow} tab="timeline" active={findActive && userTab === 'timeline'} jumpTo={null}
               onOpenDay={(month, day, year) => { setOtdJump({ month, day, year, nonce: Date.now() }); setUserTab('onthisday') }} onTheirDrill={theirDrill} />
           </div>
         )}

@@ -63,6 +63,13 @@ export default function KeptPane({ person, kept, tab, active, jumpTo, onOpenDay,
   useEffect(() => window.flickrAPI.onKeptProgress(p => { if (p.owner === person.nsid) setProgress(p) }), [person.nsid])
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(t) }, [])
   useEffect(() => { setProgress(null); setNote(null); setBusy(false) }, [person.nsid])
+  // A read this tab didn't start (the daily one after Update, or one from before you came back) sends no word when it ends: look again
+  // every few seconds until it has (3.32 code review)
+  useEffect(() => {
+    if (!kept?.reading || busy) return
+    const t = setInterval(() => window.dispatchEvent(new Event(KEPT_CHANGED)), 3000)
+    return () => clearInterval(t)
+  }, [kept?.reading, busy])
 
   const finish = useCallback((who: string, r: KeptResult): void => {
     window.dispatchEvent(new Event(KEPT_CHANGED))

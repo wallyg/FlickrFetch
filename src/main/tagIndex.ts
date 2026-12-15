@@ -675,6 +675,14 @@ export function listTagNames(q: TagListQuery): string[] {
   return (requireDb().prepare(`SELECT COALESCE(display, name) AS display FROM tag_names WHERE ${sql} ORDER BY ${orderBy(q)}`).all(...params) as { display: string }[]).map(r => r.display)
 }
 
+/** Which of these tag names (as shown) the query's list holds: the Tags tray flags a selected tag the search hides (3.32 code review: asks about the few selected, not every match). */
+export function tagsShownOf(q: TagListQuery, displays: string[]): string[] {
+  const wanted = displays.filter(d => typeof d === 'string').slice(0, 500)
+  if (wanted.length === 0) return []
+  const { sql, params } = buildWhere(q)
+  return (requireDb().prepare(`SELECT COALESCE(display, name) AS display FROM tag_names WHERE (${sql}) AND COALESCE(display, name) IN (${wanted.map(() => '?').join(',')})`).all(...params, ...wanted) as { display: string }[]).map(r => r.display)
+}
+
 export function listTags(q: TagListQuery): TagListPage {
   const db = requireDb()
   const { sql, params } = buildWhere(q)
@@ -804,6 +812,7 @@ export function registerTagIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('tags:getGroups', (_event, prefix: string, includeMachine: boolean) => listTagGroups(prefix, includeMachine))
   ipcMain.handle('tags:list', (_event, query: TagListQuery) => listTags(query))
   ipcMain.handle('tags:names', (_event, query: TagListQuery) => listTagNames(query))
+  ipcMain.handle('tags:shownOf', (_event, query: TagListQuery, displays: string[]) => tagsShownOf(query, Array.isArray(displays) ? displays : []))
   ipcMain.handle('tags:noPhotos', (_event, names: string[]) => tagsWithNoPhotos(names))
   ipcMain.handle('tags:countPhotos', (_event, names: string[], mode: 'any' | 'all') => countPhotosForTags(names, mode))
 }
