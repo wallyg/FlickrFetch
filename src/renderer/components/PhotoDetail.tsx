@@ -1,20 +1,22 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
-import { primaryBtn, putAsideBtn, smallBtn, doThisSmallBtn, headingCard } from '../ui/kit'
+import { primaryBtn, putAsideBtn, smallBtn, doThisSmallBtn, headingCard, linkBtn } from '../ui/kit'
 import Icon from '../ui/Icon'
 import type { FlickrPhoto, PhotoSize, PhotoInfo, DownloadSize, CameraExif } from '../../shared/types'
 import { descriptionToPlainText } from '../../shared/description'
 import { buildAttribution, canCopyAttribution, LICENSE_MAP } from '../../shared/licenses'
 import DescriptionView from './DescriptionView'
 import MoreMenu from '../ui/MoreMenu'
+import BatchEditButton from './BatchEditButton'
 import TagMenu from './TagMenu'
 import { useTagPeek } from './useTagPeek'
 import { joinViewers, type ViewerSeat } from '../ui/viewerStack'
-import { hasKeptSymbol, listNames } from '../../shared/tags'
+import { hasKeptSymbol, listNames, editNames } from '../../shared/tags'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
 import EditTextCard from './EditTextCard'
 import TextUndoLine from './TextUndoLine'
 import { markOf, textNews, useTextNews } from '../ui/textBus'
 import { changedWhen } from '../../shared/textEdit'
+import { privacyLevelOf, privacyHover, PRIVACY_WORDS, type PrivacyLevel } from '../../shared/privacy'
 
 const PANEL_WIDTH_KEY = 'flickrfetch:detail-panel-width'
 const PANEL_MIN = 240
@@ -109,24 +111,34 @@ function formatDownloadDateTime(ms: number): string {
   return `${date} at ${time}`
 }
 
-function getPrivacyBadge(photo: FlickrPhoto): { label: string; bg: string; color: string } {
-  if (photo.ispublic === 1) return { label: 'Public', bg: 'var(--ff-success-bg)', color: 'var(--ff-success)' }
-  if (photo.ispublic === undefined) return { label: 'Unknown', bg: 'var(--ff-grey-100)', color: 'var(--ff-text-secondary)' }
-  if (photo.isfriend === 1 && photo.isfamily === 1) return { label: 'Friends & Family', bg: '#fff3e0', color: '#e67e22' }
-  if (photo.isfriend === 1) return { label: 'Friends', bg: '#e8f4fd', color: '#2980b9' }
-  if (photo.isfamily === 1) return { label: 'Family', bg: '#f0e8fd', color: '#8e44ad' }
-  return { label: 'Private', bg: 'var(--ff-error-bg)', color: 'var(--ff-error)' }
+// Words in ink colors dark enough to read on their pale backgrounds (4.5 to 1 or more; Clara, 3.32 review), with the shared privacy words
+function getPrivacyBadge(photo: FlickrPhoto): { level: PrivacyLevel | 'unknown'; label: string; bg: string; color: string } {
+  const level: PrivacyLevel | 'unknown' = photo.ispublic === undefined ? 'unknown' : privacyLevelOf(photo)
+  const look: Record<PrivacyLevel | 'unknown', { bg: string; color: string }> = {
+    public: { bg: 'var(--ff-success-bg)', color: 'var(--ff-success-ink)' },
+    unknown: { bg: 'var(--ff-grey-100)', color: 'var(--ff-text-secondary)' },
+    friendsFamily: { bg: '#fff3e0', color: 'var(--ff-warning-text)' },
+    friends: { bg: '#e8f4fd', color: '#1f5f8b' },
+    family: { bg: '#f0e8fd', color: '#6c3483' },
+    private: { bg: 'var(--ff-error-bg)', color: 'var(--ff-error-ink)' },
+  }
+  return { level, label: PRIVACY_WORDS[level], ...look[level] }
 }
 
-function CopyButton({ text }: { text: string }): React.JSX.Element {
+function CopyButton({ text, what }: { text: string; what: string }): React.JSX.Element {   // what: 'title', 'tags'… so each button has its own name (3.32 UAT)
   const [copied, setCopied] = useState(false)
+  const [failed, setFailed] = useState(false)
   const handleCopy = (): void => {
+    // A failed copy says so (#429): with the window out of focus it fails, and you would paste the old clipboard
     navigator.clipboard.writeText(text)
-      .then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500) })
-      .catch(() => {})
+      .then(() => { setFailed(false); setCopied(true); setTimeout(() => setCopied(false), 1500) })
+      .catch(() => { setFailed(true); setTimeout(() => setFailed(false), 4000) })
   }
   return (
-    <button style={styles.copyBtn} onClick={handleCopy} title="Copy to clipboard">
+    <>
+    {/* A failed copy shows on screen for a few seconds, not only on hover (Paige, 3.32) */}
+    {failed && <span role="status" style={styles.copyFailed}>Couldn’t copy. Click anywhere in the FlickrFetch window, then click the copy button again.</span>}
+    <button style={styles.copyBtn} onClick={handleCopy} title={`Copy the ${what}`} aria-label={`Copy the ${what}`}>
       {copied ? (
         <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.18" strokeLinecap="round" strokeLinejoin="round">
           <polyline points="13 4 6 11 3 8" />
@@ -138,6 +150,7 @@ function CopyButton({ text }: { text: string }): React.JSX.Element {
         </svg>
       )}
     </button>
+    </>
   )
 }
 
@@ -186,6 +199,8 @@ interface PhotoDetailProps {
   discoverMode?: boolean
   // When given, each tag is a button that calls this (My Flickr only; Discover shows plain tags)
   onTagClick?: (tag: string) => void
+  // When given, the Taken and Uploaded dates are buttons that show that day's photos (#542): field 'taken' or 'posted', day YYYY-MM-DD
+  onDateClick?: (field: 'taken' | 'posted', day: string) => void
 }
 
 // A tag on one of your own photos: the name still shows the photos with that tag; a small arrow beside it (shown when the tag is pointed at or has focus), or a
@@ -194,19 +209,27 @@ function ViewerTag({ tag, photo, onTagClick, onEdit }: { tag: string; photo: { i
   const [hover, setHover] = useState(false)
   const [signal, setSignal] = useState(0)
   const { show: showInViewer, peekNode } = useTagPeek()
+  // How many of your photos have the tag, from the library list, so the menu says "Edit this tag on all 12 photos…" (3.32 UAT: it never did here)
+  const [count, setCount] = useState<number | undefined>(undefined)
+  useEffect(() => {
+    let live = true
+    setCount(undefined)
+    void window.flickrAPI.countTagPhotos(editNames(tag), 'any').then(n => { if (live && n > 0) setCount(n) }).catch(() => undefined)
+    return () => { live = false }
+  }, [tag])
   // A tag with a symbol Flickr keeps (a garbled "Yaxcabã¡") cannot be found by Flickr's search, so its photos open from the library list instead
   const showTag = (): void => { if (hasKeptSymbol(tag)) showInViewer([listNames(tag)], 'any', `Tag ${tag}`, () => onTagClick(tag)); else onTagClick(tag) }
   return (
     <span style={styles.tagCell} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} onContextMenu={e => { e.preventDefault(); setSignal(n => n + 1) }}>
       <button style={styles.tagButton} title={`Show photos tagged "${tag}"`} onClick={showTag}>{tag}</button>
       {peekNode}
-      <TagMenu where="viewer" tag={tag} photo={photo} faded={!hover} openSignal={signal} onShow={() => onTagClick(tag)} onEdit={onEdit} />
+      <TagMenu where="viewer" tag={tag} photo={photo} count={count} faded={!hover} openSignal={signal} onShow={() => onTagClick(tag)} onEdit={onEdit} />
     </span>
   )
 }
 
 export default function PhotoDetail({
-  photo, index, total, hasMore, canGoPrev, canGoNext, onPrev, onNext, onClose, sourceName, discoverMode = false, onTagClick
+  photo, index, total, hasMore, canGoPrev, canGoNext, onPrev, onNext, onClose, sourceName, discoverMode = false, onTagClick, onDateClick
 }: PhotoDetailProps): React.JSX.Element {
   const [sizes, setSizes] = useState<PhotoSize[]>([])
   const [info, setInfo] = useState<PhotoInfo | null>(null)
@@ -214,6 +237,8 @@ export default function PhotoDetail({
   const [exif, setExif] = useState<CameraExif | null>(null)
   const [previewUrl, setPreviewUrl] = useState(photo.thumbnailUrl)
   const [loadingDetail, setLoadingDetail] = useState(true)
+  const [detailFailed, setDetailFailed] = useState(false)   // the details didn't load: say so, with Try again (Clara, 3.32 review)
+  const [detailTry, setDetailTry] = useState(0)
   const [downloadSize, setDownloadSize] = useState<DownloadSize>('original')
   const [downloadState, setDownloadState] = useState<DownloadState>('idle')
   const [downloadProgress, setDownloadProgress] = useState(0)
@@ -298,6 +323,7 @@ export default function PhotoDetail({
   useEffect(() => {
     let cancelled = false
     setLoadingDetail(true)
+    setDetailFailed(false)
     setSizes([])
     setInfo(null)
     setExif(null)
@@ -327,13 +353,16 @@ export default function PhotoDetail({
           s.find(sz => sz.label === 'Medium 640') ||
           s.filter(sz => sz.media === 'photo')[0]
         if (preview) setPreviewUrl(preview.source)
+        // A video's saved picture can be black, saved before Flickr finished making it (#546): keep the fresh one, so its tile fixes itself
+        const square = s.find(sz => sz.label.toLowerCase() === 'large square') ?? s.find(sz => sz.label === 'Square')   // Flickr's size names
+        if (!discoverMode && photo.media === 'video' && square && square.source !== photo.thumbnailUrl) void window.flickrAPI.freshVideoThumb(photo.id, square.source).catch(() => undefined)
       })
-      .catch(() => {})
+      .catch(() => { if (!cancelled) setDetailFailed(true) })
       .finally(() => {
         if (!cancelled) setLoadingDetail(false)
       })
     return () => { cancelled = true }
-  }, [photo.id, checkScrollFade])
+  }, [photo.id, checkScrollFade, detailTry])
 
   // Subscribe to download progress
   useEffect(() => {
@@ -350,11 +379,30 @@ export default function PhotoDetail({
     if (e.defaultPrevented || (seat.current && !seat.current.isTop())) return
     const tag = (document.activeElement as HTMLElement)?.tagName
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+    // Tab stays inside the viewer, which covers the screen (Clara, 3.32 review)
+    if (e.key === 'Tab' && rootRef.current) {
+      const inside = [...rootRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input, select, textarea, video[controls], [tabindex="0"]')].filter(el => el.getClientRects().length > 0)
+      if (inside.length > 0) {
+        const at = inside.indexOf(document.activeElement as HTMLElement)
+        if (at === -1 || (e.shiftKey && at === 0) || (!e.shiftKey && at === inside.length - 1)) { e.preventDefault(); inside[e.shiftKey ? inside.length - 1 : 0].focus() }
+      }
+      return
+    }
+    // A playing video keeps its own arrow keys (skip ahead and back) while it has focus
+    if (tag === 'VIDEO' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return
     if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Escape') e.preventDefault()
     if (e.key === 'ArrowLeft' && canGoPrev) onPrev()
     if (e.key === 'ArrowRight' && canGoNext) onNext()
     if (e.key === 'Escape') onClose()
   }, [canGoPrev, canGoNext, onPrev, onNext, onClose])
+
+  // Focus moves to the back button when the viewer opens, and back to what had it (the tile) when it closes (Clara, 3.32 review)
+  const backRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null
+    if ((rootRef.current?.getClientRects().length ?? 0) > 0) backRef.current?.focus({ preventScroll: true })
+    return () => { if (before && before !== document.body && document.contains(before)) before.focus({ preventScroll: true }) }
+  }, [])
 
   // Re-check scroll fade after content loads (double RAF ensures DOM is fully painted)
   useEffect(() => {
@@ -409,7 +457,17 @@ export default function PhotoDetail({
   const photoMenu = discoverMode ? undefined : (e: React.MouseEvent): void => { e.preventDefault(); window.flickrAPI.showPhotoMenu(photo.id, photo.media) }
 
   // Someone else's photo too: signed in, you can see their friends and family photos, so the badge reads Flickr's flags (#505)
-  const privacyBadge = getPrivacyBadge(photo)
+  // A photo from a list that doesn't carry its privacy or dates (On This Day, the Timeline, the Map, a photo found by its ID, one brought back
+  // by Back to the photo) takes them from its details once they load, so it no longer shows "Privacy unknown" or only its Taken date (3.32 UAT)
+  const filled: FlickrPhoto = useMemo(() => {
+    if (!info || info.id !== photo.id) return photo
+    const out: FlickrPhoto = { ...photo }
+    if (!out.datePosted && info.datePosted) out.datePosted = String(info.datePosted)
+    if ((out.lastUpdate == null || out.lastUpdate === 0) && info.lastUpdate) out.lastUpdate = info.lastUpdate
+    if (out.ispublic === undefined && info.visibility) { out.ispublic = info.visibility.ispublic; out.isfriend = info.visibility.isfriend; out.isfamily = info.visibility.isfamily }
+    return out
+  }, [photo, info])
+  const privacyBadge = getPrivacyBadge(filled)
   const originalSize = sizes.find(s => s.label === 'Original') ?? sizes.filter(s => s.media === 'photo').at(-1)
 
   // Link to the photo's Flickr page (photo.gne redirects to the right page when the owner's name isn't known yet)
@@ -427,8 +485,8 @@ export default function PhotoDetail({
     }
     if (info.tags.length > 0) lines.push(`Tags: ${info.tags.join(', ')}`)
     if (photo.dateTaken) lines.push(`Date taken: ${formatDate(photo.dateTaken)}`)
-    if (photo.datePosted) lines.push(`Date uploaded: ${formatUnixDate(photo.datePosted)}`)
-    if (photo.lastUpdate != null && photo.lastUpdate > 0) lines.push(`Date updated: ${formatUnixDateSec(photo.lastUpdate)}`)
+    if (filled.datePosted) lines.push(`Date uploaded: ${formatUnixDate(filled.datePosted)}`)
+    if (filled.lastUpdate != null && filled.lastUpdate > 0) lines.push(`Date updated: ${formatUnixDateSec(filled.lastUpdate)}`)
     if (info.locationName) lines.push(`Location: ${info.locationName}`)
     if (info.latitude != null && info.longitude != null) lines.push(`Coordinates: ${info.latitude}, ${info.longitude}`)
     if (exif) {
@@ -481,9 +539,11 @@ export default function PhotoDetail({
   return (
     <div ref={rootRef} style={styles.container}>
       <style>{`@keyframes ff-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } } @keyframes ff-pop { 0% { transform: scale(0.5); opacity: 0 } 65% { transform: scale(1.2) } 100% { transform: scale(1); opacity: 1 } }`}</style>
+      {/* Each move is read out: "Photo 3 of 120, title" */}
+      <span aria-live="polite" style={styles.srOnly}>{`Photo ${(index + 1).toLocaleString()} of ${total.toLocaleString()}${hasMore ? ' or more' : ''}, ${title || 'Untitled'}`}</span>
       {/* Left: dark image panel */}
       <div style={styles.imagePanel}>
-        <button style={styles.backBtnOverlay} onClick={onClose}>
+        <button ref={backRef} style={styles.backBtnOverlay} onClick={onClose} aria-label={`Back to ${sourceName}`}>
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: '4px', flexShrink: 0 }}><path d="M7.5 1.5L3 6l4.5 4.5"/></svg>
           {sourceName}
         </button>
@@ -502,10 +562,11 @@ export default function PhotoDetail({
           <>
             <img key={photo.id} src={previewUrl} alt={title} style={styles.photo} onContextMenu={photoMenu} />
             {photo.media === 'video' && (
-              <div
-                style={{ ...styles.videoPlayOverlay, cursor: videoResolving ? 'wait' : 'pointer', pointerEvents: 'auto' }}
-                onClick={handleVideoPlay}
-                title={videoResolving ? 'Loading…' : 'Play video'}
+              <button
+                style={{ ...styles.videoPlayOverlay, ...styles.plainButton, cursor: videoResolving ? 'wait' : 'pointer', pointerEvents: 'auto' }}
+                onClick={() => void handleVideoPlay()}
+                title={videoResolving ? 'Loading video…' : 'Play video'}
+                aria-label={videoResolving ? 'Loading video…' : 'Play video'}
               >
                 <div style={styles.videoPlayIcon}>
                   {videoResolving ? (
@@ -517,9 +578,9 @@ export default function PhotoDetail({
                   )}
                 </div>
                 {videoError && (
-                  <p style={styles.videoErrorText}>{videoError}</p>
+                  <span role="status" style={{ ...styles.videoErrorText, display: 'block' }}>{videoError}</span>
                 )}
-              </div>
+              </button>
             )}
           </>
         )}
@@ -536,7 +597,7 @@ export default function PhotoDetail({
         )}
 
         <div style={styles.counter}>
-          Photo {index + 1} of {total}{hasMore ? '+' : ''}
+          Photo {(index + 1).toLocaleString('en-US')} of {total.toLocaleString('en-US')}{hasMore ? '+' : ''}
         </div>
       </div>
 
@@ -548,29 +609,40 @@ export default function PhotoDetail({
       </div>
 
       {/* Right: info + download panel */}
-      <div style={{ ...styles.infoPanel, width: `${panelWidth}px` }}>
+      {/* Never more than about 45% of the viewer, so the photo keeps most of a small window (Clara, 3.32 review) */}
+      <div style={{ ...styles.infoPanel, width: `min(${panelWidth}px, 45%)` }}>
         <div ref={scrollAreaRef} style={styles.scrollArea} onScroll={checkScrollFade}>
           <div style={styles.titleRow}>
             <h2 style={{ ...styles.photoTitle, flex: 1 }}>{title || 'Untitled'}</h2>
-            <CopyButton text={title || ''} />
+            <CopyButton what="title" text={title || ''} />
             {!discoverMode && <button style={doThisSmallBtn} title="Edit this photo's title and description on Flickr" onClick={() => setEditText('title')}>Edit</button>}
           </div>
           {!discoverMode && <div style={{ marginBottom: 8 }}><TextUndoLine photoId={photo.id} label={changedAt?.id === photo.id ? `Changed in FlickrFetch ${changedWhen(changedAt.at)}` : 'Saved to Flickr'} /></div>}
 
           <div style={styles.metaRow}>
-            <span style={{ ...styles.badge, backgroundColor: privacyBadge.bg, color: privacyBadge.color }}>
+            <span style={{ ...styles.badge, backgroundColor: privacyBadge.bg, color: privacyBadge.color }} title={privacyHover(privacyBadge.level, discoverMode ? (info?.ownerName || 'The owner') : null)}>
               {privacyBadge.label}
             </span>
           </div>
 
           <div style={styles.actionRow}>
-            <button style={styles.actionBtn} title="Open this photo's page on Flickr" onClick={() => window.flickrAPI.openExternal(photoUrl)}>Open on Flickr <Icon name="external" /></button>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+              <button style={styles.actionBtn} title="Open this photo's page on Flickr" onClick={() => window.flickrAPI.openExternal(photoUrl)}>Open on Flickr <Icon name="external" /></button>
+              {/* Your own photo can also open in Flickr's organizer, for edits the organizer does better (#558) */}
+              {!discoverMode && (
+                <MoreMenu trigger="arrow" ariaLabel="More ways to open this photo on Flickr" items={[
+                  { key: 'page', label: 'Photo page', external: true, title: "Open this photo's page on Flickr", onClick: () => window.flickrAPI.openExternal(photoUrl) }
+                ]}>
+                  <BatchEditButton style={styles.menuBtn} label="Flickr's organizer" getIds={async () => [photo.id]} />
+                </MoreMenu>
+              )}
+            </span>
             {info && (
               <CopyMenu resetKey={photo.id} items={[
                 // Someone else's photo offers the picture only when Flickr gives an Original, which it does only when the owner allows downloads
                 ...(photo.media !== 'video' && (!discoverMode || sizes.some(s => s.label === 'Original')) ? [
-                  { key: 'photo', label: 'Photo (for messages)', title: 'Copy the picture at about 2048 pixels, to paste into Messages, Mail or Notes', copy: () => window.flickrAPI.copyPhotoImage(photo.id, 'messages') },
-                  { key: 'original', label: 'Photo (original)', title: 'Copy the picture at full size. A big photo takes a few seconds', copy: () => window.flickrAPI.copyPhotoImage(photo.id, 'original') }
+                  { key: 'photo', label: 'Photo (for messages)', title: 'Copy the photo at about 2048 pixels wide, to paste into Messages, Mail or Notes.', copy: () => window.flickrAPI.copyPhotoImage(photo.id, 'messages') },
+                  { key: 'original', label: 'Photo (original)', title: 'Copy the photo at full size. A large photo can take a few seconds to copy.', copy: () => window.flickrAPI.copyPhotoImage(photo.id, 'original') }
                 ] : []),
                 { key: 'link', label: 'Flickr link', title: 'Copy the link to this photo on Flickr', getText: () => photoUrl },
                 ...(canCopyAttribution(info.license) ? [{ key: 'attribution', label: 'Attribution', title: 'Copy a credit line for this Creative Commons photo', getText: () => buildAttribution(info.license, title, info.ownerName, photoUrl) }] : []),
@@ -586,28 +658,37 @@ export default function PhotoDetail({
             </div>
           )}
 
-          {(photo.dateTaken || photo.datePosted || photo.lastUpdate) && (
+          {(photo.dateTaken || filled.datePosted || filled.lastUpdate) && (
             <div style={styles.section}>
               <p style={styles.fieldLabel}>Dates</p>
               {photo.dateTaken && (
                 <div style={styles.dateRow}>
                   <span style={styles.dateLabel}>Taken</span>
-                  <span style={styles.fieldValue}>{formatDate(photo.dateTaken)}</span>
+                  {onDateClick && /^\d{4}-\d{2}-\d{2}/.test(photo.dateTaken)
+                    ? <button style={styles.dateButton} title={discoverMode ? `Show ${info?.ownerName || 'their'}${info?.ownerName ? '’s' : ''} photos taken that day` : 'Show your photos taken that day'} onClick={() => onDateClick('taken', photo.dateTaken.slice(0, 10))}>{formatDate(photo.dateTaken)}</button>
+                    : <span style={styles.fieldValue}>{formatDate(photo.dateTaken)}</span>}
                 </div>
               )}
-              {photo.datePosted && (
+              {filled.datePosted && (
                 <div style={styles.dateRow}>
                   <span style={styles.dateLabel}>Uploaded</span>
-                  <span style={styles.fieldValue}>{formatUnixDate(photo.datePosted)}</span>
+                  {onDateClick && Number(filled.datePosted) > 0
+                    ? <button style={styles.dateButton} title={discoverMode ? `Show ${info?.ownerName || 'their'}${info?.ownerName ? '’s' : ''} photos uploaded that day` : 'Show your photos uploaded that day'} onClick={() => { const d = new Date(Number(filled.datePosted) * 1000); onDateClick('posted', `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`) }}>{formatUnixDate(filled.datePosted)}</button>
+                    : <span style={styles.fieldValue}>{formatUnixDate(filled.datePosted)}</span>}
                 </div>
               )}
-              {photo.lastUpdate != null && photo.lastUpdate > 0 && (
+              {filled.lastUpdate != null && filled.lastUpdate > 0 && (
                 <div style={styles.dateRow}>
                   <span style={styles.dateLabel}>Updated</span>
-                  <span style={styles.fieldValue}>{formatUnixDateSec(photo.lastUpdate)}</span>
+                  <span style={styles.fieldValue}>{formatUnixDateSec(filled.lastUpdate)}</span>
                 </div>
               )}
             </div>
+          )}
+
+          {!info && loadingDetail && <p role="status" style={styles.noGeoText}>Loading details…</p>}
+          {!info && !loadingDetail && detailFailed && (
+            <p role="status" style={styles.noGeoText}>Couldn’t load this photo’s details. Check your internet connection, then click <button style={linkBtn} onClick={() => setDetailTry(n => n + 1)}>Try again</button>.</p>
           )}
 
           {info && (
@@ -622,7 +703,7 @@ export default function PhotoDetail({
                     <span style={{ ...styles.fieldValue, fontSize: '11px', color: 'var(--ff-text-secondary)', flex: 1 }}>
                       {info.latitude.toFixed(5)}°, {info.longitude.toFixed(5)}°
                     </span>
-                    <CopyButton text={`${info.latitude}, ${info.longitude}`} />
+                    <CopyButton what="location" text={`${info.latitude}, ${info.longitude}`} />
                   </div>
                 </>
               ) : (
@@ -635,7 +716,7 @@ export default function PhotoDetail({
             <div style={styles.section}>
               <div style={{ display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
                 <p style={{ ...styles.fieldLabel, margin: 0, flex: 1 }}>Description</p>
-                {info.description && <CopyButton text={descriptionToPlainText(info.description)} />}
+                {info.description && <CopyButton what="description" text={descriptionToPlainText(info.description)} />}
                 {!discoverMode && <button style={{ ...doThisSmallBtn, marginLeft: 8 }} aria-label="Edit description" title="Edit this photo's description and title on Flickr" onClick={() => setEditText('description')}>Edit</button>}
               </div>
               {info.description
@@ -649,11 +730,14 @@ export default function PhotoDetail({
             <div style={styles.section}>
               <div style={{ display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
                 <p style={{ ...styles.fieldLabel, margin: 0, flex: 1 }}>Tags</p>
-                {info.tags.length > 0 && <CopyButton text={info.tags.join(', ')} />}
+                {info.tags.length > 0 && <CopyButton what="tags" text={info.tags.join(', ')} />}
               </div>
               {info.tags.length > 0
                 ? <div style={styles.tagWrap}>{info.tags.map(tag => onTagClick
-                    ? <ViewerTag key={tag} tag={tag} photo={{ id: photo.id, tags: info.tags }} onTagClick={onTagClick} onEdit={setEditCard} />
+                    ? (discoverMode
+                      // Someone else's photo (#542): the tag only shows their photos with it; no menu, since Edit, Delete and the organizer are for your own photos
+                      ? <button key={tag} style={styles.tagButton} title={`Show ${info?.ownerName ? `${info.ownerName}’s` : 'their'} photos tagged "${tag}"`} onClick={() => onTagClick(tag)}>{tag}</button>
+                      : <ViewerTag key={tag} tag={tag} photo={{ id: photo.id, tags: info.tags }} onTagClick={onTagClick} onEdit={setEditCard} />)
                     : <span key={tag} style={styles.tag}>{tag}</span>
                   )}</div>
                 : <p style={{ ...styles.fieldValue, margin: 0, color: 'var(--ff-text-secondary)' }}>No tags</p>
@@ -694,7 +778,7 @@ export default function PhotoDetail({
                 <span style={{ ...styles.fieldValue, fontSize: '11px', flex: 1, wordBreak: 'break-all' as const }}>
                   flickr.com/photos/{info.ownerPathAlias}/{info.id}
                 </span>
-                <CopyButton text={`https://www.flickr.com/photos/${info.ownerPathAlias}/${info.id}`} />
+                <CopyButton what="Flickr link" text={`https://www.flickr.com/photos/${info.ownerPathAlias}/${info.id}`} />
               </div>
             </div>
           )}
@@ -704,7 +788,7 @@ export default function PhotoDetail({
               <p style={styles.fieldLabel}>Photo ID</p>
               <div style={styles.fieldRow}>
                 <span style={{ ...styles.fieldValue, flex: 1 }}>{info.id}</span>
-                <CopyButton text={info.id} />
+                <CopyButton what="photo ID" text={info.id} />
               </div>
             </div>
           )}
@@ -1002,6 +1086,9 @@ const styles: Record<string, React.CSSProperties> = {
     userSelect: 'text' as const,
   },
   tagCell: { display: 'inline-flex', alignItems: 'center', gap: '0px' },
+  menuBtn: { background: 'none', border: 'none', padding: '6px 8px', fontSize: 13, color: 'var(--ff-text)', cursor: 'pointer', textAlign: 'left', width: '100%' },
+  dateButton: { ...linkBtn, fontSize: 13, textAlign: 'left', padding: 0 },
+  copyFailed: { fontSize: 12, color: 'var(--ff-error-ink)', marginRight: 6 },   // a date you can click looks like a link (#542)
   tagButton: {
     fontSize: '11px',
     padding: '2px 8px',
@@ -1102,6 +1189,8 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: '50%',
     backgroundColor: 'var(--ff-text-muted)',
   },
+  srOnly: { position: 'absolute', width: 1, height: 1, padding: 0, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap', border: 0 },   // read out, not seen
+  plainButton: { background: 'none', border: 'none', padding: 0, margin: 0, font: 'inherit', color: 'inherit', width: '100%' },
   videoPlayOverlay: {
     position: 'absolute' as const,
     inset: 0,

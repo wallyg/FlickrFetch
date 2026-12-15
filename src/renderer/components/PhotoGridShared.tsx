@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import Icon from '../ui/Icon'
 import { segGroup as kitSegGroup, segBtn as kitSegBtn, selectedOn as kitSelectedOn, fieldCompact, selectBox, linkBtn, quietBtn, smallBtn } from '../ui/kit'
 import type { FlickrPhoto, LicenseFilter, PhotoSearchParams } from '../../shared/types'
-import { privacyLevelOf, type PrivacyLevel } from '../../shared/privacy'
+import { privacyLevelOf, PRIVACY_WORDS, type PrivacyLevel } from '../../shared/privacy'
 import { DownloadDot } from '../ui/DownloadDot'
 import type { DownloadMark } from '../hooks/useDownloadMarks'
 export type { LicenseFilter, PrivacyLevel }
@@ -17,7 +17,7 @@ export type PrivacyFilter = 'all' | 'public' | 'friends' | 'family' | 'friendsFa
 
 // ── Shared constants ──────────────────────────────────────────────────────────
 export const PRIVACY_OPTIONS: PrivacyFilter[] = ['all', 'public', 'friends', 'family', 'friendsFamily', 'private']
-export const PRIVACY_LABELS: Record<PrivacyFilter, string> = { all: 'All', public: 'Public', friends: 'Friends', family: 'Family', friendsFamily: 'Friends & Family', private: 'Private' }
+export const PRIVACY_LABELS: Record<PrivacyFilter, string> = { all: 'All', public: 'Public', friends: 'Friends', family: 'Family', friendsFamily: 'Friends and family', private: 'Private' }
 export const GRID_COLUMNS: Record<GridSize, string> = {
   small:  'repeat(auto-fill, minmax(110px, 1fr))',
   medium: 'repeat(auto-fill, minmax(160px, 1fr))',
@@ -147,12 +147,24 @@ function formatRowDate(raw: string): string {
   return raw.slice(0, 10)
 }
 
+// A photo tile that works from the keyboard, as the Timeline's tiles do (Clara, 3.32 review): Tab reaches it, Enter or Space opens it (or
+// selects it in Select photos, with Shift for a run), its name is the photo's title, and in Select photos it says whether it's selected
+export function tileKeys(activate: (e: { shiftKey: boolean }) => void, title: string, selected?: boolean): {
+  role: 'button'; tabIndex: number; 'aria-label': string; 'aria-pressed'?: boolean; onKeyDown: (e: React.KeyboardEvent) => void
+} {
+  return {
+    role: 'button', tabIndex: 0, 'aria-label': title || 'Untitled',
+    ...(selected === undefined ? {} : { 'aria-pressed': selected }),
+    onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activate({ shiftKey: e.shiftKey }) } }
+  }
+}
+
 interface PhotoListRowProps {
   photo: FlickrPhoto
   isDownloaded: boolean | DownloadMark | undefined   // true = downloaded (Discover, which doesn't record smaller copies)
   isSelected?: boolean
   selectMode?: boolean
-  onClick: (e: React.MouseEvent) => void
+  onClick: (e: { shiftKey: boolean }) => void
   onContextMenu?: () => void
 }
 
@@ -168,6 +180,7 @@ export function PhotoListRow({ photo, isDownloaded, isSelected, selectMode, onCl
       }}
       onClick={onClick}
       onContextMenu={onContextMenu}
+      {...tileKeys(onClick, photo.title, selectMode ? !!isSelected : undefined)}
     >
       {selectMode && (
         <div style={{
@@ -268,8 +281,12 @@ export function GridIcon({ size }: { size?: GridSize }): React.JSX.Element {
   )
 }
 
+// Named for screen readers and with hover words, the same words as the viewer's badge (Paige, 3.32 copy review)
 export function PrivacyIcon({ level }: { level: PrivacyLevel }): React.JSX.Element | null {
   if (level === 'public') return null
+  return <span role="img" aria-label={PRIVACY_WORDS[level]} title={PRIVACY_WORDS[level]} style={{ display: 'inline-flex' }}><PrivacyGlyph level={level} /></span>
+}
+function PrivacyGlyph({ level }: { level: PrivacyLevel }): React.JSX.Element {
   if (level === 'private') return (
     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round">
       <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
@@ -369,7 +386,7 @@ export function Chip({ label, onDismiss }: { label: string; onDismiss: () => voi
   return (
     <span style={chipStyle}>
       {label}
-      <button style={chipDismissStyle} onClick={onDismiss}><Icon name="close" /></button>
+      <button style={chipDismissStyle} onClick={onDismiss} aria-label={`Remove filter ${label}`} title="Remove this filter"><Icon name="close" /></button>
     </span>
   )
 }
@@ -403,6 +420,35 @@ export function formatDateChip(min: string, max: string, field: import('../../sh
 // Each component imports these and spreads them into a local `styles` object
 // alongside its own component-specific keys. Neither component should override
 // a key defined here without a documented reason.
+// The privacy badge on a photo tile, for grids that only know Flickr's three flags (Discover's, #565): the same badge and words as My
+// Flickr's grids. Nothing for a public photo, or when Flickr didn't say
+export function TilePrivacyBadge({ photo }: { photo: FlickrPhoto }): React.JSX.Element | null {
+  if (photo.ispublic === undefined) return null
+  const level = privacyLevelOf(photo)
+  if (level === 'public') return null
+  return <div style={sharedStyles.privacyBadge}><PrivacyIcon level={level} /></div>
+}
+
+// One search bar for album and collection names, the same on My Flickr and in Discover (3.32 UAT): the same words, the same size,
+// and a name for screen readers. inputRef lets Cmd+F jump to it
+export type NameOp = 'contains' | 'starts' | 'ends' | 'exact'
+export function NameSearch({ value, onChange, op, onOp, placeholder, label, inputRef }: {
+  value: string; onChange: (v: string) => void; op: NameOp; onOp: (o: NameOp) => void; placeholder: string; label: string; inputRef?: React.Ref<HTMLInputElement>
+}): React.JSX.Element {
+  return (
+    <div className="ff-search" style={{ ...sharedStyles.searchGroup, flex: '0 1 380px', minWidth: 240 }}>
+      <select style={sharedStyles.operatorSelect} value={op} onChange={e => onOp(e.target.value as NameOp)} aria-label="Search by">
+        <option value="contains">Name contains</option>
+        <option value="starts">Starts with</option>
+        <option value="ends">Ends with</option>
+        <option value="exact">Exact match</option>
+      </select>
+      <input ref={inputRef} type="text" style={{ ...sharedStyles.searchInput, flex: 1, minWidth: 0 }} placeholder={placeholder} aria-label={label} value={value} onChange={e => onChange(e.target.value)} />
+      {value && <button style={sharedStyles.searchClearBtn} aria-label="Clear search" title="Clear search" onClick={() => onChange('')}><Icon name="close" /></button>}
+    </div>
+  )
+}
+
 export const sharedStyles: Record<string, React.CSSProperties> = {
   // Toolbar chrome
   toolbarWrap: { position: 'sticky' as const, top: 0, zIndex: 'var(--ff-z-sticky)', backgroundColor: 'var(--ff-grey-100)', borderBottom: '1px solid var(--ff-border)' },

@@ -166,6 +166,11 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     ? `Another edit is running (${tagsOf(inWay)}, ${inWay.done.toLocaleString('en-US')} of ${photosWord(inWay.total)}). You can start this one when it finishes.`
     : `An earlier edit, of ${tagsOf(inWay)}, is ${inWay.state === 'stopped' ? 'stopped' : 'paused'}. Resume it, finish it or discard it before you start this one.`) : ''
   const wayNote = inWay ? <div style={styles.warn} role="status">{wayLine} <button style={linkBtn} onClick={() => { setPeeking(step); setStep('run') }}>Show it</button></div> : null
+  // When an edit finishes, focus moves to its first line, so the keyboard isn't left behind on a button that has gone.
+  // Declared before the screens below use it: the finished screen read it before it existed and the card crashed (3.32 UAT)
+  const resultRef = useRef<HTMLDivElement | null>(null)
+  const ended = step === 'run' && (progress?.state === 'done' || progress?.state === 'undone')
+  useEffect(() => { if (ended) resultRef.current?.focus() }, [ended])
   let body: React.ReactNode = null
   let foot: React.ReactNode = null
 
@@ -318,10 +323,6 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   const typedHere = (step === 'choose' || step === 'preview') && (!!fromDraft || !!toDraft || from.join('\u0000') !== (initialFrom ?? []).join('\u0000') || to.join('\u0000') !== (initialTo ?? []).join('\u0000'))
   const keep = undoOffered || typedHere
   const escape = (): void => { if (fromDraft || toDraft) { setFromDraft(''); setToDraft(''); return } if (!keep) close() }
-  // When an edit finishes, focus moves to its first line, so the keyboard isn't left behind on a button that has gone
-  const resultRef = useRef<HTMLDivElement | null>(null)
-  const ended = step === 'run' && (progress?.state === 'done' || progress?.state === 'undone')
-  useEffect(() => { if (ended) resultRef.current?.focus() }, [ended])
   return (
     <Dialog label={title} size="medium" onClose={escape} onBackdrop={keep ? () => undefined : close} cardStyle={{ padding: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
       <div style={styles.head}><h2 style={headingDialog}>{title}</h2><CloseButton onClick={close} /></div>

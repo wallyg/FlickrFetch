@@ -12,7 +12,7 @@ import { asButton } from '../ui/a11y'
 const CARD_MAX_ZOOM = 5
 const radius = (count: number): number => (count <= 1 ? 5 : 10 + 4 * Math.log10(count))
 
-export default function DayMapCard({ filter, label, onOpen, height = 150 }: { filter: MapFilter; label: string; onOpen: () => void; height?: number }): React.JSX.Element {
+export default function DayMapCard({ filter, label, onOpen, height = 150 }: { filter: MapFilter; label: string; onOpen?: () => void; height?: number }): React.JSX.Element {   // no onOpen: a picture only (someone else's photos, which the Map doesn't show, #415)
   const wrap = useRef<HTMLDivElement | null>(null)
   const canvas = useRef<HTMLCanvasElement | null>(null)
   const [width, setWidth] = useState(440)
@@ -75,9 +75,9 @@ export default function DayMapCard({ filter, label, onOpen, height = 150 }: { fi
   }, [width, height, outline, spots])
 
   return (
-    <div ref={wrap} style={styles.wrap} {...asButton(onOpen)} aria-label={label} title="Open on the Map">
+    <div ref={wrap} style={onOpen ? styles.wrap : { ...styles.wrap, cursor: 'default' }} {...(onOpen ? asButton(onOpen) : { role: 'img' })} aria-label={label} title={onOpen ? 'Open on the Map' : undefined}>
       <canvas ref={canvas} style={{ width: '100%', height, display: 'block', border: '1px solid var(--ff-border)', borderRadius: 6, boxSizing: 'border-box' }} aria-hidden="true" />
-      <span style={styles.open} aria-hidden="true">Open on the Map ›</span>
+      {onOpen && <span style={styles.open} aria-hidden="true">Open on the Map ›</span>}
     </div>
   )
 }

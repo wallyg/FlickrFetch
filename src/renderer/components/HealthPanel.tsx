@@ -306,8 +306,6 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
         <div style={styles.rail}>
           <RailHead first>Show</RailHead>
           {STATUSES.map(st => <RailRow key={st.key} selected={status === st.key} label={st.label} count={year && st.key === status ? total : row ? row[st.key] : 0} onSelect={() => setStatus(st.key)} />)}
-          <RailHead>Filter</RailHead>
-          <input ref={filterRef} style={filterInput} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />
           <RailHead>This list</RailHead>
           <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save every photo in this list as a spreadsheet" onClick={async () => { setSaved(await window.flickrAPI.saveHealthCsv({ condition, status, search, sort, year: year || undefined, reason: condition === 'title' && reason ? reason : undefined })) }}>Export this list</button>
           <div style={{ marginTop: 6 }}>
@@ -326,7 +324,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             </div>
           )}
           {year && <div style={styles.statusRow}><button style={styles.statusChip} title="Show every year again" onClick={() => setYear('')}>Taken in {year} <Icon name="close" /></button></div>}
-          <ListHead sort={condition === 'title' && reasons ? (
+          <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />} sort={condition === 'title' && reasons ? (
             <span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ff-text-secondary)' }}>Reason
                 <select style={{ border: '1px solid var(--ff-border)', borderRadius: 6, padding: '4px 8px', fontSize: 13, background: 'var(--ff-surface)', color: 'var(--ff-text)' }} value={reason} aria-label="Show only one kind of title problem" onChange={e => setReason(e.target.value as '' | 'none' | 'camera')}>
@@ -343,7 +341,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             ? <SortBox<DuplicateSort> value={dupSort} onChange={setDupSort} options={[{ value: 'gap', label: 'Biggest gap between uploads' }, { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' }]} />
             : <SortBox<HealthSort> value={sort} onChange={setSort} options={[
             { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' },
-            { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)} count={condition === 'duplicates' || (loading && shown.length === 0) ? '' : listCount(total, 'photo', status)}>{INFO(condition).blurb}</ListHead>
+            { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)} count={condition === 'duplicates' || (loading && shown.length === 0) ? '' : listCount(total, 'photo', status)}
+            selectAll={condition === 'duplicates' ? undefined : { ticked: selected.size, shown: shown.length, onAll: () => setSelected(new Set(shown.map(r => r.photoId))), onNone: () => setSelected(new Set()) }}>{INFO(condition).blurb}</ListHead>
 
           {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
           {condition !== 'duplicates' && <div style={styles.list}>

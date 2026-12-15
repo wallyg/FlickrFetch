@@ -39,6 +39,6 @@ test('Discover lists ask for the privacy flags, and the viewer never assumes Pub
   const album = flickr.slice(flickr.indexOf('export async function getPublicAlbumPhotos'), flickr.indexOf('export async function getAlbumPhotos'))
   assert.ok(/ispublic,isfriend,isfamily/.test(album) && /privacyFlagsFrom\(p\)/.test(album), 'someone\'s album reads the flags')
   const search = flickr.slice(flickr.indexOf('export async function getPublicPhotos'))
-  assert.ok(/ispublic,isfriend,isfamily/.test(search.slice(0, 800)), 'someone\'s photos ask for the flags')
+  assert.ok(/ispublic,isfriend,isfamily/.test(search.slice(0, 1600)), 'someone\'s photos ask for the flags')
   assert.ok(!/discoverMode\s*\?\s*\{\s*label: 'Public'/.test(detail), 'no Public badge just because it is Discover')
 })

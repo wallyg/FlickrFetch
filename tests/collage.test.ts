@@ -220,7 +220,7 @@ test('a click opens the photo and Select photos turns ticking on: On This Day, t
   }
   const main = readFileSync('src/renderer/pages/MainPage.tsx', 'utf8')
   const header = main.slice(main.indexOf("context={<span style={{ ...headingDialog }}>Photostream</span>}"))
-  assert.ok(header.indexOf('Select photos') > 0 && header.indexOf('Select photos') < header.indexOf('<SmartDownloadButton'), 'Select photos comes first on the Photostream')
-  assert.match(header.slice(0, header.indexOf('<MoreMenu')), /\.\.\.primaryBtn[^]*Select photos/, 'Select photos is the main (pink) button')
-  assert.match(header, /label="Download all"\s+quiet/, 'Download all is the quiet one')
+  // 3.32 (Clara, owner confirmed): the album's order on every photo screen, Download first and pink, then Select photos
+  assert.ok(header.indexOf('<SmartDownloadButton') > 0 && header.indexOf('<SmartDownloadButton') < header.indexOf('setPhotostreamSelectMode(true)'), 'Download all comes first on the Photostream')
+  assert.ok(!/label="Download all"\s+quiet/.test(header), 'Download all is the main (pink) button')
 })

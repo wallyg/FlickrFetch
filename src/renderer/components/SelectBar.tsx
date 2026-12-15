@@ -4,7 +4,7 @@ import { quietBtn, doThisBtn } from '../ui/kit'
 
 // The tray for ticked rows on every Health Check list (#487): it sits at the bottom of the list, like the Tags list's, so ticking a row never pushes
 // the rows down. It says how many are ticked (and, for tags, how many photos), and offers Add to plan (or Remove from plan), the ticked photos in
-// Flickr's organizer (FlickrFetch changes nothing itself), Select all showing and Clear. Esc clears the ticks when no box is open on top.
+// Flickr's organizer (FlickrFetch changes nothing itself), Select all shown and Clear selection. Esc clears the ticks when no box is open on top.
 
 export type TrayUnit = 'photo' | 'album' | 'tag'
 const plural = (n: number, word: string): string => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
@@ -68,8 +68,8 @@ export default function SelectBar({ count, shown, onSelectAll, onClear, ids, pla
     <div data-select-tray ref={trayRef} style={styles.tray}>
       <b role="status">{trayCount(count, unit, photos)}</b>
       <span style={{ flex: 1 }} />
-      <button style={styles.link} onClick={onClear} title="Esc also clears the selection">Clear</button>
-      {count < shown && <button style={styles.link} onClick={onSelectAll}>Select all {shown.toLocaleString()} showing</button>}
+      <button style={styles.link} onClick={onClear} title="Esc also clears the selection">Clear selection</button>
+      {count < shown && <button style={styles.link} onClick={onSelectAll}>Select all {shown.toLocaleString()} shown</button>}
       {plan && <button style={quietBtn} onClick={plan.run}>{plan.label}</button>}
       {ids && <BatchEditButton inline key={count} style={doThisBtn} label={organizerLabel(photoCount)} getIds={async () => ids()} />}
     </div>

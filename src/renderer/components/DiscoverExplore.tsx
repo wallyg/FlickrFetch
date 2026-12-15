@@ -4,7 +4,7 @@ import Icon from '../ui/Icon'
 import { plainError } from '../ui/errorDetails'
 import type { FlickrPhoto, PhotoPage } from '../../shared/types'
 import PhotoDetail from './PhotoDetail'
-import { GridIcon, ListIcon, JustifiedIcon, sharedStyles as ss, type PhotoViewMode, PhotoListRow, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows } from './PhotoGridShared'
+import { GridIcon, ListIcon, JustifiedIcon, TilePrivacyBadge, sharedStyles as ss, type PhotoViewMode, PhotoListRow, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows } from './PhotoGridShared'
 import EmptyState from './EmptyState'
 import WaveHeader, { DISCOVER_GUTTER } from './WaveHeader'
 
@@ -163,13 +163,13 @@ export default function DiscoverExplore({ onDownload }: Props): React.JSX.Elemen
           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', paddingTop: '6px' }}>
             <div style={{ flex: 1 }} />
             <div style={ss.segGroupDensity}>
-              <button style={{ ...ss.densityBtn, ...(exploreViewMode === 'list' ? ss.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'list'; setExploreViewMode(m); savePhotoViewMode(m) }}>
+              <button style={{ ...ss.densityBtn, ...(exploreViewMode === 'list' ? ss.densityBtnActive : {}) }} aria-label="List" title="List" aria-pressed={exploreViewMode === 'list'} onClick={() => { const m: PhotoViewMode = 'list'; setExploreViewMode(m); savePhotoViewMode(m) }}>
                 <ListIcon />
               </button>
-              <button style={{ ...ss.densityBtn, ...(exploreViewMode === 'grid' ? ss.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'grid'; setExploreViewMode(m); savePhotoViewMode(m) }}>
+              <button style={{ ...ss.densityBtn, ...(exploreViewMode === 'grid' ? ss.densityBtnActive : {}) }} aria-label="Grid" title="Grid" aria-pressed={exploreViewMode === 'grid'} onClick={() => { const m: PhotoViewMode = 'grid'; setExploreViewMode(m); savePhotoViewMode(m) }}>
                 <GridIcon size="medium" />
               </button>
-              <button style={{ ...ss.densityBtn, ...(exploreViewMode === 'justified' ? ss.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'justified'; setExploreViewMode(m); savePhotoViewMode(m) }}>
+              <button style={{ ...ss.densityBtn, ...(exploreViewMode === 'justified' ? ss.densityBtnActive : {}) }} aria-label="Rows" title="Rows" aria-pressed={exploreViewMode === 'justified'} onClick={() => { const m: PhotoViewMode = 'justified'; setExploreViewMode(m); savePhotoViewMode(m) }}>
                 <JustifiedIcon />
               </button>
               {exploreViewMode !== 'list' && (
@@ -250,6 +250,7 @@ export default function DiscoverExplore({ onDownload }: Props): React.JSX.Elemen
                         >
                           <img src={photo.url_m || photo.thumbnailUrl} alt={photo.title}
                             style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} loading="lazy" />
+                          <TilePrivacyBadge photo={photo} />
                           {photo.media === 'video' && (
                             <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
                               <svg width="30" height="30" viewBox="0 0 30 30" fill="none"><circle cx="15" cy="15" r="15" fill="var(--ff-badge-bg)"/><polygon points="12,9 23,15 12,21" fill="white"/></svg>
@@ -327,6 +328,15 @@ export function DiscoverTile({ photo, onClick, selectMode, selected, onSelect }:
         ? <img src={photo.thumbnailUrl} alt={photo.title} style={s.thumb} loading="lazy" />
         : <div style={s.thumbPlaceholder} />
       }
+      {/* The same marks as the Rows view and My Flickr's grids: a play mark on a video, a badge on a photo that isn't public (#565, 3.32 re-check) */}
+      {photo.media === 'video' && (
+        <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
+          <div style={{ width: 28, height: 28, borderRadius: '50%', background: 'var(--ff-badge-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <svg width="10" height="12" viewBox="0 0 10 12" fill="white"><path d="M1 1l8 5-8 5V1z"/></svg>
+          </div>
+        </div>
+      )}
+      <TilePrivacyBadge photo={photo} />
       {selected && <div style={s.checkOverlay}><span style={s.check}><Icon name="check" /></span></div>}
       {!selected && hovered && (
         <div style={s.overlay}>

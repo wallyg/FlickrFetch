@@ -9,7 +9,7 @@ import type { FlickrPhoto, DiscoverGroup, TagMode } from '../../shared/types'
 import PhotoDetail from './PhotoDetail'
 import { AttributionNotice, DiscoverTile, DiscoverSelectBar } from './DiscoverExplore'
 import SmartDownloadButton from './SmartDownloadButton'
-import { GridIcon, ListIcon, JustifiedIcon, ChevronLeftIcon, ChevronRightIcon, sharedStyles as ss, type PhotoViewMode, type MediaFilter, type DownloadFilter, type LicenseFilter, PhotoListRow, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, DOWNLOAD_FILTER_LABEL, LICENSE_FILTER_LABEL, DRAWER_LABEL_WIDTH, Chip, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows } from './PhotoGridShared'
+import { GridIcon, ListIcon, JustifiedIcon, TilePrivacyBadge, ChevronLeftIcon, ChevronRightIcon, sharedStyles as ss, type PhotoViewMode, type MediaFilter, type DownloadFilter, type LicenseFilter, PhotoListRow, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, DOWNLOAD_FILTER_LABEL, LICENSE_FILTER_LABEL, DRAWER_LABEL_WIDTH, Chip, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows } from './PhotoGridShared'
 import EmptyState from './EmptyState'
 import { parseTagInput, hasTags } from '../../shared/tags'
 import WaveHeader, { DISCOVER_GUTTER } from './WaveHeader'
@@ -453,13 +453,13 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
 
                 {/* Density + height */}
                 <div style={ss.segGroupDensity}>
-                  <button style={{ ...ss.densityBtn, ...(poolViewMode === 'list' ? ss.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'list'; setPoolViewMode(m); savePhotoViewMode(m) }}>
+                  <button style={{ ...ss.densityBtn, ...(poolViewMode === 'list' ? ss.densityBtnActive : {}) }} aria-label="List" title="List" aria-pressed={poolViewMode === 'list'} onClick={() => { const m: PhotoViewMode = 'list'; setPoolViewMode(m); savePhotoViewMode(m) }}>
                     <ListIcon />
                   </button>
-                  <button style={{ ...ss.densityBtn, ...(poolViewMode === 'grid' ? ss.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'grid'; setPoolViewMode(m); savePhotoViewMode(m) }}>
+                  <button style={{ ...ss.densityBtn, ...(poolViewMode === 'grid' ? ss.densityBtnActive : {}) }} aria-label="Grid" title="Grid" aria-pressed={poolViewMode === 'grid'} onClick={() => { const m: PhotoViewMode = 'grid'; setPoolViewMode(m); savePhotoViewMode(m) }}>
                     <GridIcon size="medium" />
                   </button>
-                  <button style={{ ...ss.densityBtn, ...(poolViewMode === 'justified' ? ss.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'justified'; setPoolViewMode(m); savePhotoViewMode(m) }}>
+                  <button style={{ ...ss.densityBtn, ...(poolViewMode === 'justified' ? ss.densityBtnActive : {}) }} aria-label="Rows" title="Rows" aria-pressed={poolViewMode === 'justified'} onClick={() => { const m: PhotoViewMode = 'justified'; setPoolViewMode(m); savePhotoViewMode(m) }}>
                     <JustifiedIcon />
                   </button>
                   {poolViewMode !== 'list' && (
@@ -655,6 +655,7 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
                           >
                             <img src={photo.url_m || photo.thumbnailUrl} alt={photo.title}
                               style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} loading="lazy" />
+                            <TilePrivacyBadge photo={photo} />
                             {photo.media === 'video' && (
                               <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
                                 <svg width="30" height="30" viewBox="0 0 30 30" fill="none"><circle cx="15" cy="15" r="15" fill="var(--ff-badge-bg)"/><polygon points="12,9 23,15 12,21" fill="white"/></svg>

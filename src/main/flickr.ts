@@ -301,6 +301,14 @@ export async function getUserInfo(tokenData: FlickrTokenData): Promise<FlickrUse
   }
 }
 
+/** The day before a YYYY-MM-DD date, as YYYY-MM-DD (#324). */
+export function dayBefore(day: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  if (!m) return day
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) - 1))
+  return d.toISOString().slice(0, 10)
+}
+
 export async function getPhotoInfo(photoId: string, tokenData: FlickrTokenData): Promise<PhotoInfo> {
   const url =
     `${FLICKR_API_BASE}` +
@@ -376,6 +384,11 @@ export async function getPhotoInfo(photoId: string, tokenData: FlickrTokenData):
     license: photo.license ?? '0',
     isPrivate,
     isPublic: photo.visibility?.ispublic === 1,
+    ownerNsid: String(photo.owner?.nsid ?? ''),   // whose photo it is: Find by photo ID opens someone else's photo as Discover does (#435)
+    media: photo.media === 'video' ? 'video' : 'photo',
+    ...(Number(photo.dates?.posted) > 0 ? { datePosted: Number(photo.dates.posted) } : {}),
+    ...(Number(photo.dates?.lastupdate) > 0 ? { lastUpdate: Number(photo.dates.lastupdate) } : {}),
+    ...(photo.visibility ? { visibility: { ispublic: Number(photo.visibility.ispublic) || 0, isfriend: Number(photo.visibility.isfriend) || 0, isfamily: Number(photo.visibility.isfamily) || 0 } } : {}),
   }
 }
 
@@ -750,11 +763,57 @@ function trimToRequestedTags<T extends Record<string, string>>(
   return { records: kept, total: Math.max(flickrTotal - dropped, kept.length) }
 }
 
+// Early-morning photos (#324): Flickr's search files some photos (seen on a video taken at 4:43 AM) under the day before the date taken it shows,
+// so a range that starts on that day missed them. The search asks for exactly the range chosen; one more small read of the day before, as
+// Flickr files it, picks up the photos whose date taken, as written, is in the range, and the total counts them. Photos Flickr files inside the
+// range whose date taken is outside it are left out, and the total drops by them too. Kept per search, so later pages agree with the first
+const edgeState = new Map<string, { extras: FlickrPhoto[]; dropped: Map<number, number> }>()   // dropped: per page, so a page read again isn't counted twice
+/** Sign out forgets the early-morning search memory, which can hold the last account's photos (Vera, 3.32 release pass). */
+export function clearEarlyMorning(): void { edgeState.clear() }
+export const EDGE_PER_PAGE = 500
+export function edgeDates(dateMin: string): { min: string; max: string } {
+  const d = dayBefore(dateMin)
+  return { min: d, max: `${d} 23:59:59` }
+}
+export async function withEarlyMorning(
+  key: string, search: PhotoSearchParams | undefined, sort: string, page: number,
+  base: PhotoPage, readEdge: () => Promise<FlickrPhoto[]>
+): Promise<PhotoPage> {
+  if (search?.dateField !== 'taken' || !search.dateMin) return base
+  const min = search.dateMin
+  const max = search.dateMax || '9999-12-31'
+  const inRange = (p: FlickrPhoto): boolean => { const d = p.dateTaken.slice(0, 10); return !d || (d >= min && d <= max) }
+  const k = JSON.stringify([key, search, sort])
+  if (edgeState.size > 100) edgeState.clear()
+  let st = edgeState.get(k)
+  if (page === 1 || !st) {
+    let extras: FlickrPhoto[] = []
+    try { extras = (await readEdge()).filter(p => !!p.dateTaken && inRange(p)) } catch { extras = [] }   // a failed extra read leaves the search as Flickr gave it
+    st = { extras, dropped: new Map() }
+    edgeState.set(k, st)
+  }
+  const kept = base.photos.filter(inRange)
+  st.dropped.set(page, base.photos.length - kept.length)
+  const droppedAll = [...st.dropped.values()].reduce((n, x) => n + x, 0)
+  const ids = new Set(kept.map(p => p.id))
+  const add = st.extras.filter(p => !ids.has(p.id))
+  // They are the earliest photos of the range, so newest-taken-first puts them on the last page; every other order on the first
+  const last = sort === 'date-taken-desc'
+  const here = add.length > 0 && (last ? page >= base.pages : page === 1)
+  const photos = here ? (last ? [...kept, ...add] : [...add, ...kept]) : kept
+  return {
+    photos,
+    page: base.page || page,
+    pages: Math.max(base.pages, photos.length > 0 ? 1 : 0),
+    total: Math.max(base.total - droppedAll + st.extras.length, photos.length)
+  }
+}
+
 export async function getPhotos(tokenData: FlickrTokenData, page: number = 1, sort: string = 'date-posted-desc', search?: PhotoSearchParams): Promise<PhotoPage> {
   // Flickr's plain "my photos" call cannot rank by interestingness; its search call can
   const useSearch = !!(search?.query || search?.tagQuery || search?.dateMin || search?.dateMax) || sort.startsWith('interestingness')
 
-  const buildUrl = (tagQuery: string | undefined, withTags: boolean): string => {
+  const buildUrl = (tagQuery: string | undefined, withTags: boolean, edge = false): string => {
     let url: string
     if (useSearch) {
       url =
@@ -764,8 +823,8 @@ export async function getPhotos(tokenData: FlickrTokenData, page: number = 1, so
         `&user_id=${encodeURIComponent(tokenData.nsid)}` +
         `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,license' + (withTags ? ',tags' : ''))}` +
         `&sort=${encodeURIComponent(sort)}` +
-        `&per_page=100` +
-        `&page=${page}` +
+        `&per_page=${edge ? EDGE_PER_PAGE : 100}` +
+        `&page=${edge ? 1 : page}` +
         `&format=json` +
         `&nojsoncallback=1`
 
@@ -775,7 +834,10 @@ export async function getPhotos(tokenData: FlickrTokenData, page: number = 1, so
       if (tagQuery) {
         url += `&tags=${encodeURIComponent(tagQuery)}&tag_mode=${search?.tagMode ?? 'any'}`
       }
-      if (search?.dateField === 'taken') {
+      if (search?.dateField === 'taken' && edge && search.dateMin) {
+        const e = edgeDates(search.dateMin)   // the day before, for early-morning photos (#324, withEarlyMorning)
+        url += `&min_taken_date=${encodeURIComponent(e.min)}&max_taken_date=${encodeURIComponent(e.max)}`
+      } else if (search?.dateField === 'taken') {
         if (search?.dateMin) url += `&min_taken_date=${encodeURIComponent(search.dateMin)}`
         if (search?.dateMax) url += `&max_taken_date=${encodeURIComponent(search.dateMax + ' 23:59:59')}`
       } else if (search?.dateField === 'posted') {
@@ -812,7 +874,7 @@ export async function getPhotos(tokenData: FlickrTokenData, page: number = 1, so
 
   const data = response.data.photos
   const trimmed = trimToRequestedTags(data.photo as Record<string, string>[], search, sort, page, Number(data.total), folded)
-  let photos: FlickrPhoto[] = trimmed.records.map((p) => ({
+  const toPhoto = (p: Record<string, string>): FlickrPhoto => ({
     id: p.id,
     title: p.title || 'Untitled',
     thumbnailUrl: p.url_q || '',
@@ -827,7 +889,8 @@ export async function getPhotos(tokenData: FlickrTokenData, page: number = 1, so
     isfamily: p.isfamily != null ? Number(p.isfamily) : undefined,
     lastUpdate: p.lastupdate ? Number(p.lastupdate) : undefined,
     license: p.license,
-  }))
+  })
+  let photos: FlickrPhoto[] = trimmed.records.map(toPhoto)
 
   // Client-side title operator filtering (starts/ends/exact send broader server query, then narrow by title)
   if (search?.query && search.operator && search.operator !== 'contains') {
@@ -841,12 +904,14 @@ export async function getPhotos(tokenData: FlickrTokenData, page: number = 1, so
     })
   }
 
-  return {
-    photos,
-    page: Number(data.page),
-    pages: Number(data.pages),
-    total: trimmed.total
-  }
+  const result: PhotoPage = { photos, page: Number(data.page), pages: Number(data.pages), total: trimmed.total }
+  if (search?.query && search.operator && search.operator !== 'contains') return result   // title-filtered pages: left as they are
+  return withEarlyMorning(tokenData.nsid, search, sort, page, result, async () => {
+    const edge = await searchWithTagFallback(tokenData, tokenData.nsid, search?.tagQuery, (t, w) => buildUrl(t, w, true))
+    if (edge.response.data.stat !== 'ok') return []
+    const recs = edge.response.data.photos.photo as Record<string, string>[]
+    return trimToRequestedTags(recs, search, `${sort}#edge`, 1, recs.length, edge.folded).records.map(toPhoto)
+  })
 }
 
 export async function getPhotoExif(photoId: string, tokenData: FlickrTokenData): Promise<CameraExif> {
@@ -1003,17 +1068,23 @@ export async function getDiscoverCollectionTree(nsid: string, tokenData: FlickrT
 }
 
 export async function getPublicPhotos(nsid: string, tokenData: FlickrTokenData, page: number = 1, sort: string = 'date-posted-desc', search?: PhotoSearchParams): Promise<PhotoPage> {
-  const buildUrl = (tagQuery: string | undefined, withTags: boolean, pg: number = page): string => {
-    let url = `${FLICKR_API_BASE}?method=flickr.photos.search` +
+  // Flickr's search stops at about 4,000 results, so a whole photostream, newest first with no filters, is read with people.getPhotos instead,
+  // the call your own Photostream and Rebuild use (#549, from Dana's 3.32 review). Searches and other orders still use search
+  const plainStream = !search?.query && !search?.tagQuery && !search?.dateMin && !search?.dateMax && sort === 'date-posted-desc'
+  const buildUrl = (tagQuery: string | undefined, withTags: boolean, pg: number = page, edge = false): string => {
+    let url = `${FLICKR_API_BASE}?method=${plainStream ? 'flickr.people.getPhotos' : 'flickr.photos.search'}` +
       `&api_key=${encodeURIComponent(apiKey())}` +
       `&user_id=${encodeURIComponent(nsid)}` +
       `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,license' + (withTags ? ',tags' : ''))}` +
       `&sort=${encodeURIComponent(sort)}` +
-      `&per_page=100&page=${pg}&format=json&nojsoncallback=1`
+      `&per_page=${edge ? EDGE_PER_PAGE : 100}&page=${edge ? 1 : pg}&format=json&nojsoncallback=1`
 
     if (search?.query) url += `&text=${encodeURIComponent(search.query)}`
     if (tagQuery) url += `&tags=${encodeURIComponent(tagQuery)}&tag_mode=${search?.tagMode ?? 'any'}`
-    if (search?.dateField === 'taken') {
+    if (search?.dateField === 'taken' && edge && search.dateMin) {
+      const e = edgeDates(search.dateMin)   // the day before, for early-morning photos (#324, withEarlyMorning)
+      url += `&min_taken_date=${encodeURIComponent(e.min)}&max_taken_date=${encodeURIComponent(e.max)}`
+    } else if (search?.dateField === 'taken') {
       if (search?.dateMin) url += `&min_taken_date=${encodeURIComponent(search.dateMin)}`
       if (search?.dateMax) url += `&max_taken_date=${encodeURIComponent(search.dateMax + ' 23:59:59')}`
     } else if (search?.dateField === 'posted') {
@@ -1029,7 +1100,13 @@ export async function getPublicPhotos(nsid: string, tokenData: FlickrTokenData, 
     if (response.data.stat !== 'ok') throw new Error(response.data.message ?? 'unknown error')
     const data = response.data.photos
     const trimmed = trimToRequestedTags(data.photo as Record<string, string>[], search, sort, pg, Number(data.total), folded)
-    return { photos: mapPublicPhotos(trimmed.records), page: Number(data.page), pages: Number(data.pages), total: trimmed.total }
+    const base = { photos: mapPublicPhotos(trimmed.records), page: Number(data.page), pages: Number(data.pages), total: trimmed.total }
+    return withEarlyMorning(nsid, search, sort, pg, base, async () => {
+      const edge = await searchWithTagFallback(tokenData, nsid, search?.tagQuery, (t, w) => buildUrl(t, w, 1, true))
+      if (edge.response.data.stat !== 'ok') return []
+      const recs = edge.response.data.photos.photo as Record<string, string>[]
+      return mapPublicPhotos(trimToRequestedTags(recs, search, `${sort}#edge`, 1, recs.length, edge.folded).records)
+    })
   }
 
   const operatorFiltered = !!(search?.query && search.operator && search.operator !== 'contains')

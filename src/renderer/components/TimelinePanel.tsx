@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import BatchEditButton from './BatchEditButton'
-import type { PrivacyScope, TimelineDays, TimelineMonths } from '../../shared/types'
+import type { KeptPerson, PrivacyScope, TimelineDays, TimelineMonths } from '../../shared/types'
 import { MONTHS, pad2 } from './DateViewParts'
 import CameraRoll from './CameraRoll'
 import LoadFailed from './LoadFailed'
@@ -16,6 +16,8 @@ import MoreMenu from '../ui/MoreMenu'
 import { quietBtn, primaryBtn, pillBtn, linkBtn } from '../ui/kit'
 import { asButton } from '../ui/a11y'
 import { itemsLabel, countOf } from '../../shared/counts'
+import { nameOf } from './KeptTabs'
+import type { TheirDrill } from './PhotoPeek'
 
 // Timeline: every month you took photos, shaded by how many. Click a month to see it day by day; click a day to
 // see its photos as a camera roll. A back button says where it goes, and arrows step to the next or previous
@@ -28,6 +30,8 @@ interface Props {
   onDownload: (photos: { id: string; title: string }[], title: string, note: string) => void
   onOpenDay: (month: number, day: number, year: number) => void
   onFullRescan: () => void
+  owner?: KeptPerson | null   // someone you keep (#415), shown on their page in Discover; null is your own photos
+  onTheirDrill?: (d: TheirDrill) => void   // a tag or date clicked on one of their photos
 }
 
 type Period = { year: number; month: number; day?: number }
@@ -43,12 +47,15 @@ const monthKey = (y: number, m: number): number => y * 12 + (m - 1)
 // The months grid: year label column, gap between squares, side padding of its card (also used to work out a square's width)
 const LABEL_W = 44, GAP = 3, CARD_PAD = 16
 
-export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownload, onOpenDay, onFullRescan }: Props): React.JSX.Element {
+export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownload, onOpenDay, onFullRescan, owner = null, onTheirDrill }: Props): React.JSX.Element {
+  const mine = owner === null   // someone else's photos (#415): no Photostream, organizer or albums, which are yours
   const scope: PrivacyScope = 'all'   // the privacy choice is one of the filters now (six levels, as on the other tabs)
   const [privacy, setPrivacy] = useState<PrivacyFilter>('all')
   const [media, setMedia] = useState<MediaChoice>('all')   // All, Photos or Videos
   const [albums, setAlbums] = useState<PickedAlbum[]>([])   // only photos in any of these albums
-  const extra = useMemo(() => dateExtra(media, albums, privacy), [media, albums, privacy])
+  const extra = useMemo(() => { const x = dateExtra(media, mine ? albums : [], privacy); return owner ? { ...(x ?? {}), owner: owner.nsid } : x }, [media, albums, privacy, owner, mine])
+  const ownerKey = owner?.nsid ?? ''
+  useEffect(() => { setAlbums([]) }, [ownerKey])   // your albums don't apply to someone else's photos
   const [data, setData] = useState<TimelineMonths | null>(null)
   const [drill, setDrill] = useState<{ year: number; month: number } | null>(null)   // a month is open as a day-by-day calendar
   const [days, setDays] = useState<TimelineDays | null>(null)
@@ -56,6 +63,9 @@ export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownl
   const [daysFailed, setDaysFailed] = useState(false)   // the days of the open month could not be read
   const [daysTry, setDaysTry] = useState(0)
   const [roll, setRoll] = useState<Period | null>(null)   // the camera roll is open on a day (or the whole month)
+  const [rollSelecting, setRollSelecting] = useState(false)   // the camera roll is in Select photos: Esc leaves that first
+  const [leaveSelect, setLeaveSelect] = useState(0)
+  const whose = owner ? `${nameOf(owner)}’s` : 'your'
   const [lastOpened, setLastOpened] = useState<{ year: number; month: number } | null>(null)   // outlined when you come back to the grid
   const [hover, setHover] = useState<Hover>(null)
   const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null)   // the months grid, measured so the counts only show when a square can hold them
@@ -96,14 +106,15 @@ export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownl
     if (!active) return
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Escape' || viewerOnScreen() || menuOnScreen()) return   // a photo open from the camera roll closes first (#351); so does an open More menu (3.31 walk)
-      if (roll) setRoll(null)
+      if (roll && rollSelecting) setLeaveSelect(n => n + 1)
+      else if (roll) setRoll(null)
       else if (drill) setDrill(null)
     }
     // Capture phase: it runs before a dialog's own Esc handling. Otherwise a dialog that closes on this same key press
     // makes `active` true again before the event reaches the window, and the Timeline would also step back.
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [active, drill, roll])
+  }, [active, drill, roll, rollSelecting])
 
   const grid = useMemo(() => {
     const map = new Map<string, number>()
@@ -119,13 +130,15 @@ export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownl
     return { map, vmap, max, years: [...years].sort((a, b) => b - a), withPhotos }   // newest year first, so the busy recent years are on screen
   }, [data])
 
-  if (!data) return <div style={styles.pad}>{failed ? <LoadFailed what="your photos" onRetry={() => void load()} /> : <span style={styles.muted}>Loading your photos…</span>}</div>
-  if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>Build your library list first (Tags tab). It also keeps the dates the Timeline needs.</span></div>
+  if (!data) return <div style={styles.pad}>{failed ? <LoadFailed what={`${whose} photos`} onRetry={() => void load()} /> : <span style={styles.muted}>Loading {whose} photos…</span>}</div>
+  // The same words as On This Day: where the Updated button is, and what to choose (Paige, 3.32 copy review)
+  if (!data.hasData && owner) return <div style={styles.pad}><span style={styles.muted}>None of {nameOf(owner)}’s photos say when they were taken, so there’s nothing to show here.</span></div>   // never a reason to rebuild your library (3.32 code review)
+  if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>The Timeline needs the dates your photos were taken, and FlickrFetch hasn’t read them yet. Click Open Health Check. At the top of Health Check, click Updated, then click Rebuild from scratch. Nothing on Flickr changes, and it takes a few minutes.</span> <button style={linkBtn} onClick={onFullRescan}>Open Health Check ›</button></div>
 
   const strength = (n: number, max: number): number => (n === 0 ? 0 : 0.14 + 0.86 * Math.sqrt(n / max))
   const shade = (n: number, max: number = grid.max): string => (n === 0 ? 'var(--ff-warm)' : `rgba(0, 99, 220, ${strength(n, max).toFixed(2)})`)
   const dayMax = Math.max(1, ...(days?.days.map(d => d.count) ?? [1]))   // each month's calendar is shaded against its own busiest day
-  const scopeNote = extraNote(media, albums, privacy)
+  const scopeNote = extraNote(media, mine ? albums : [], privacy)
 
   const rangeOf = (p: Period): { from: string; to: string; label: string } => {
     if (p.day) { const d = `${p.year}-${pad2(p.month)}-${pad2(p.day)}`; return { from: d, to: d, label: `${MONTHS[p.month - 1]} ${p.day}, ${p.year}` } }
@@ -189,7 +202,7 @@ export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownl
 
   // Row 2 of the shared top (#257): the media switch and Filters on the left, the count on the right. Every view of the Timeline uses it.
   const filtersNode = (
-    <DateFilterBar media={media} onMedia={setMedia} privacy={privacy} onPrivacy={setPrivacy} albums={albums} onAlbums={setAlbums}
+    <DateFilterBar media={media} onMedia={setMedia} privacy={privacy} onPrivacy={setPrivacy} albums={mine ? albums : []} onAlbums={setAlbums} hideAlbums={!mine}
       levels={data.levels} hasCatalog={data.hasCatalog} onOpenHealth={onFullRescan}
       onClearAll={() => { setMedia('all'); setPrivacy('all'); setAlbums([]) }} />
   )
@@ -215,10 +228,10 @@ export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownl
             <>
               <button style={{ ...styles.pill, ...styles.primary }} onClick={() => void download(drill)}><DownloadIcon />Download these {monthCount(drill.year, drill.month).toLocaleString()}</button>
               <MoreMenu items={[
-                { key: 'stream', label: 'Open in Photostream', title: openTitle(extra, 'that month'), onClick: () => onOpenRange(rangeOf(drill).from, rangeOf(drill).to, rangeOpts(extra)) },
+                ...(mine ? [{ key: 'stream', label: 'Open in Photostream', title: openTitle(extra, 'that month'), onClick: () => onOpenRange(rangeOf(drill).from, rangeOf(drill).to, rangeOpts(extra)) }] : []),
                 { key: 'roll', label: 'Camera roll', title: "The month's photos in date order, grouped by day", onClick: () => setRoll({ year: drill.year, month: drill.month }) }
               ]}>
-                <BatchEditButton style={styles.menuBtn} getIds={async () => { const r = rangeOf(drill); return (await window.flickrAPI.getDatePhotoIds({ kind: 'range', from: r.from, to: r.to, scope, ...extra })).map(p => p.id) }} />
+                {mine && <BatchEditButton style={styles.menuBtn} getIds={async () => { const r = rangeOf(drill); return (await window.flickrAPI.getDatePhotoIds({ kind: 'range', from: r.from, to: r.to, scope, ...extra })).map(p => p.id) }} />}
               </MoreMenu>
             </>
           ) : undefined}
@@ -235,7 +248,12 @@ export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownl
             title={rangeOf(roll).label}
             scope={scope}
             extra={extra}
-            extraText={extraNote(media, albums, privacy)}
+            mine={mine}
+            whose={whose}
+            leaveSelect={leaveSelect}
+            onSelectingChange={setRollSelecting}
+            onTheirDrill={onTheirDrill}
+            extraText={extraNote(media, mine ? albums : [], privacy)}
             onOpenRange={onOpenRange}
             onDownload={onDownload}
             onSeeOnThisDay={roll.day && !isTodayThisYear(roll) ? () => onOpenDay(roll.month, roll.day as number, roll.year) : null}
@@ -308,6 +326,7 @@ export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownl
                     title={`${n.toLocaleString()} photo${n === 1 ? '' : 's'}, ${MONTHS[drill.month - 1]} ${d}, ${drill.year}`}
                     style={{ height: 46, borderRadius: 6, background: shade(n, dayMax), position: 'relative', padding: '2px 4px', fontSize: 11, color: strength(n, dayMax) > 0.55 ? 'var(--ff-white)' : 'var(--ff-navy)', cursor: n ? 'pointer' : 'default' }}
                     {...(n ? asButton(() => setRoll({ year: drill.year, month: drill.month, day: d })) : {})}
+                    aria-label={n ? `${MONTHS[drill.month - 1]} ${d}, ${drill.year}, ${countOf(n, 'photo')}` : undefined}
                   >
                     {d}
                     {n > 0 && <b style={{ position: 'absolute', right: 6, bottom: 3, fontSize: 13 }}>{n.toLocaleString()}</b>}

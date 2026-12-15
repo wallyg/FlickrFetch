@@ -6,9 +6,11 @@ export function tagMenuLines(where: TagMenuWhere, count: number | undefined, has
   const bare = where === 'health'
   const lines = bare ? ['In FlickrFetch', 'On Flickr', "In Flickr's organizer"] : ['Open in FlickrFetch', 'Open on Flickr', "Open in Flickr's organizer"]
   if (bare || !canEdit) return lines
-  const all = count === undefined ? 'all photos' : `all ${count.toLocaleString('en-US')} photo${count === 1 ? '' : 's'}`
-  lines.push(`Edit on ${all}…`)
-  if (hasPhoto) lines.push('Edit on this photo…', 'Delete from this photo…')
-  lines.push(`Delete from ${all}…`)
+  // Says what is edited and where: "all photos" sounded like the whole library (Paige, 3.32). With one photo, "all" and "this photo" are the same, so only one pair shows
+  const all = count === undefined ? 'every photo that has it' : count === 1 ? 'its 1 photo' : `all ${count.toLocaleString('en-US')} photos`
+  const onlyOne = count === 1 && hasPhoto
+  if (!onlyOne) lines.push(`Edit this tag on ${all}…`)
+  if (hasPhoto) lines.push('Edit this tag on this photo only…', 'Delete this tag from this photo only…')
+  if (!onlyOne) lines.push(`Delete this tag from ${all}…`)
   return lines
 }

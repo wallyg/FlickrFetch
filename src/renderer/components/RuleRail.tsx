@@ -24,7 +24,19 @@ export function RailHead({ children, first }: { children: React.ReactNode; first
 // and Reason / Sort on the right (3.27, "Description and empty-state spacing": the owner's layout D, 9 Dec).
 // The description says what the list is, why it matters and what to do, in two or three lines; Show details opens the full rules right there
 // (#452, 3.27: replaces the (i) hover). It stays open or shut as you move between checks.
-export function ListHead({ children, sort, tip, count }: { children: React.ReactNode; sort: React.ReactNode; tip?: string; count?: string }): React.JSX.Element {
+// A Select all box on the list's count line (#557): before, Select all appeared only in the tray after the first tick. A dash when some rows are ticked
+function SelectAllBox({ ticked, shown, onAll, onNone }: { ticked: number; shown: number; onAll: () => void; onNone: () => void }): React.JSX.Element {
+  const all = ticked > 0 && ticked >= shown
+  return (
+    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, color: 'var(--ff-text-secondary)', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+      <input type="checkbox" checked={all} ref={el => { if (el) el.indeterminate = ticked > 0 && !all }} onChange={() => (all ? onNone() : onAll())} />
+      {all ? 'Clear selection' : 'Select all'}   {/* the words on screen and the screen reader's name are the same (Paige, 3.32) */}
+    </label>
+  )
+}
+
+// filter: the list's filter box, on the count line beside what it changes (moved from the rail, 3.32 UAT: it's used often, and a filter left on now shows)
+export function ListHead({ children, sort, tip, count, selectAll, filter }: { children: React.ReactNode; sort: React.ReactNode; tip?: string; count?: string; selectAll?: { ticked: number; shown: number; onAll: () => void; onNone: () => void }; filter?: React.ReactNode }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   return (
     <div style={{ flexShrink: 0 }}>
@@ -37,8 +49,10 @@ export function ListHead({ children, sort, tip, count }: { children: React.React
           </div>
         )}
       </div>
-      <div data-list-bar style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '12px 0 8px', minHeight: 28 }}>
+      <div data-list-bar style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '12px 0 8px', minHeight: 28, flexWrap: 'wrap' }}>
+        {selectAll && selectAll.shown > 0 && <SelectAllBox {...selectAll} />}
         <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: 'var(--ff-text)' }} aria-live="polite">{count ?? ''}</span>
+        {filter}
         {sort}
       </div>
     </div>

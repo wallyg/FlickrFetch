@@ -93,7 +93,7 @@ test('every screen opens the Map one way: filters replaced, fitted or marked, an
   assert.match(map, /Taken on \$\{dayLabel\}, any year/)
   assert.match(map, /Zoom to show all \{n\(data\.matching\)\}/)
   // On This Day: a still picture that opens the Map, a link in the folded line, and On the Map in the Open menus
-  assert.match(otd, /<DayMapCard filter=\{mapFilter\} onOpen=\{showDayOnMap\}/)
+  assert.match(otd, /<DayMapCard filter=\{mine \? mapFilter : \{ \.\.\.mapFilter, owner: owner\?\.nsid \}\} onOpen=\{mine \? showDayOnMap : undefined\}/)
   assert.match(otd, /key: 'map', label: 'On the Map', disabled: located === 0/)
   assert.match(otd, /title="Open these photos on the Map">\{locatedText\}<\/button>/)
   assert.ok(!/canvas[^>]*onWheel/.test(read('src/renderer/components/DayMapCard.tsx')), 'the card never catches the scroll')

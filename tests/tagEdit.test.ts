@@ -384,7 +384,7 @@ test('an edit that finished while the card was closed is shown when it opens, un
 
 test('signing out pauses a running edit before the database closes', () => {
   const index = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
-  assert.match(index, /await pauseTagEditForSignOut\(\)[\s\S]{0,80}closeDatabase\(\)/)
+  assert.match(index, /await pauseTagEditForSignOut\(\)[\s\S]{0,200}closeDatabase\(\)/)
 })
 
 // ── The buttons under a run (#389, #349) ──

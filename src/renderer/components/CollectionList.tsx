@@ -4,6 +4,7 @@ import Icon from '../ui/Icon'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import type { FlickrCollection } from '../../shared/types'
 import BackToTop from '../ui/BackToTop'
+import { NameSearch } from './PhotoGridShared'
 
 type SearchOperator = 'contains' | 'starts' | 'ends' | 'exact'
 
@@ -74,35 +75,14 @@ export default function CollectionList({ onCollectionSelect, active = true }: Co
   return (
     <div style={styles.wrap}>
       <div style={styles.toolbar}>
-        <div className="ff-search" style={styles.searchGroup}>
-          <select
-            style={styles.operatorSelect}
-            value={searchOperator}
-            onChange={e => setSearchOperator(e.target.value as SearchOperator)}
-          >
-            <option value="contains">Contains</option>
-            <option value="starts">Starts with</option>
-            <option value="ends">Ends with</option>
-            <option value="exact">Exact</option>
-          </select>
-          <input
-            ref={searchRef}
-            style={styles.searchInput}
-            type="text"
-            placeholder="Search collections…"
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-          />
-          {searchQuery && (
-            <button style={styles.clearBtn} onClick={() => setSearchQuery('')}><Icon name="close" /></button>
-          )}
-        </div>
+        <NameSearch value={searchQuery} onChange={setSearchQuery} op={searchOperator} onOp={setSearchOperator} placeholder="Search collections…" label="Search collections" inputRef={searchRef} />
         <span style={styles.countLabel}>
           {searchQuery
             ? `${filteredCollections.length} of ${collections.length} collection${collections.length !== 1 ? 's' : ''}`
             : `${collections.length} collection${collections.length !== 1 ? 's' : ''}`}
         </span>
         {refreshNote && <span role="alert" style={{ ...styles.countLabel, color: 'var(--ff-error-ink)' }}>{refreshNote}</span>}
+        <span style={{ flex: 1 }} />
         {/* Refresh at the far right, in the same spot as on Photostream and Albums (#480) */}
         {refreshBtn}
       </div>

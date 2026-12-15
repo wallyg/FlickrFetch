@@ -12,7 +12,7 @@ import type { RangeOpts } from '../components/DateFilterBar'
 import type { PrivacyFilter } from '../components/PhotoGridShared'
 import BatchEditButton from '../components/BatchEditButton'
 import { collectionAlbums } from '../../shared/collections'
-import type { FlickrUser, FlickrPhoto, FlickrAlbum, FlickrCollection, FlickrSet, BatchProgress, TagMode, MapArrival } from '../../shared/types'
+import type { FlickrUser, FlickrPhoto, FlickrAlbum, FlickrCollection, FlickrSet, BatchProgress, TagMode, MapArrival, AlbumFitPhoto } from '../../shared/types'
 import PhotoGrid from '../components/PhotoGrid'
 import PhotoDetail from '../components/PhotoDetail'
 import { retitled, useTextNews } from '../ui/textBus'
@@ -36,6 +36,7 @@ import HistoryPanel from '../components/HistoryPanel'
 import SmartDownloadButton from '../components/SmartDownloadButton'
 import DiscoverPage from './DiscoverPage'
 import { electronSupport } from '../../shared/electronSupport'
+import PhotoPeek, { DRILL_EVENT, type DrillRequest } from '../components/PhotoPeek'
 
 
 function IconBtn({ label, onClick, children, badge, showLabel }: { label: string; onClick: () => void; children: React.ReactNode; badge?: boolean; showLabel?: boolean }) {
@@ -81,6 +82,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [photoDetailIndex, setPhotoDetailIndex] = useState<number | null>(null)
   const [photoDetailSource, setPhotoDetailSource] = useState<'photostream' | 'album'>('photostream')
   const [photoDetailReturnView, setPhotoDetailReturnView] = useState<MainView>('photostream')
+  const [detailSnapshot, setDetailSnapshot] = useState<{ photos: FlickrPhoto[]; name: string } | null>(null)   // set by Back to the photo (3.32 UAT)
   const [photostreamPageInfo, setPhotostreamPageInfo] = useState<{ page: number; pages: number } | null>(null)
   const [albumPageInfo, setAlbumPageInfo] = useState<{ page: number; pages: number } | null>(null)
   const [photostreamSort, setPhotostreamSort] = useState('date-posted-desc')
@@ -96,7 +98,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [tagsVisited, setTagsVisited] = useState(false)
   const [cleanupVisited, setCleanupVisited] = useState(false)
   // Which tab a 'View photos' search came from, so the Photostream's back link returns there
-  const [tagBackView, setTagBackView] = useState<'tags' | 'cleanup'>('tags')
+  const [tagBackView, setTagBackView] = useState<'tags' | 'cleanup' | 'photo'>('tags')
   const [onThisDayVisited, setOnThisDayVisited] = useState(false)
   const [timelineVisited, setTimelineVisited] = useState(false)
   const [mapVisited, setMapVisited] = useState(false)
@@ -113,9 +115,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   // The save window's Go to Video originals (#453)
   useEffect(() => window.flickrAPI.onOpenVideoOriginals(() => { setAppMode('you'); setBackupRequest({ list: 'videos', nonce: Date.now() }); setCleanupVisited(true); setView('cleanup') }), [])
   // Set by 'Open in Photostream' in On This Day or the Timeline; the photostream applies it as a date range
-  const [dateSearchRequest, setDateSearchRequest] = useState<{ from: string; to: string; privacy?: PrivacyFilter; media?: 'photo' | 'video'; tag?: string; backLabel?: string; nonce: number } | null>(null)
+  const [dateSearchRequest, setDateSearchRequest] = useState<{ from: string; to: string; privacy?: PrivacyFilter; media?: 'photo' | 'video'; tag?: string; backLabel?: string; dateField?: 'taken' | 'posted'; nonce: number } | null>(null)
   const handledDateSearch = useRef(0)
-  const [dateBackView, setDateBackView] = useState<'onthisday' | 'timeline' | 'cleanup'>('onthisday')
+  const [dateBackView, setDateBackView] = useState<'onthisday' | 'timeline' | 'cleanup' | 'photo'>('onthisday')
   const [otdJump, setOtdJump] = useState<{ month: number; day: number; year?: number; nonce: number } | null>(null)
   // In a narrow window the sub-tab row tightens (smaller text and gaps) so all eight labels still fit on one line
   const [tight, setTight] = useState(typeof window !== 'undefined' && window.innerWidth < 860)
@@ -178,7 +180,12 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     setAlbumLocated(null)
     if (!shownAlbumId) return
     let live = true
-    void window.flickrAPI.getAlbumMediaCounts(shownAlbumId).then(c => { if (live && c.photos + c.videos > 0) setAlbumLocated(c.located) }).catch(() => undefined)
+    void window.flickrAPI.getAlbumMediaCounts(shownAlbumId).then(c => {
+      if (!live || c.photos + c.videos === 0) return
+      setAlbumLocated(c.located)
+      // An album opened from a collection arrives with no count, and Download then said "No items" (#544): fill it in from the library list
+      setSelectedAlbum(a => (a && a.id === shownAlbumId && a.photoCount + a.videoCount === 0 ? { ...a, photoCount: c.photos, videoCount: c.videos } : a))
+    }).catch(() => undefined)
     return () => { live = false }
   }, [shownAlbumId])
   const [albumLastClickedId, setAlbumLastClickedId] = useState<string | null>(null)
@@ -466,6 +473,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     const idx = loadedPhotostreamPhotos.findIndex(p => p.id === photo.id)
     if (idx === -1) return
     setPhotoDetailIndex(idx)
+    setDetailSnapshot(null)
     setPhotoDetailSource('photostream')
     setPhotoDetailReturnView(view)
     setView('photo-detail')
@@ -475,6 +483,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     const idx = loadedAlbumPhotos.findIndex(p => p.id === photo.id)
     if (idx === -1) return
     setPhotoDetailIndex(idx)
+    setDetailSnapshot(null)
     setPhotoDetailSource('album')
     setPhotoDetailReturnView(view)
     setView('photo-detail')
@@ -483,6 +492,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const handleClosePhotoDetail = useCallback((): void => {
     setView(photoDetailReturnView)
     setPhotoDetailIndex(null)
+    setDetailSnapshot(null)
   }, [photoDetailReturnView])
 
   const handlePrevPhoto = useCallback((): void => {
@@ -491,7 +501,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   }, [photoDetailIndex])
 
   const fetchMoreForDetail = useCallback(async (): Promise<void> => {
-    if (fetchingMoreDetail) return
+    if (fetchingMoreDetail || detailSnapshot) return   // a photo brought back by Back to the photo steps through the photos as they were
     if (photoDetailSource === 'photostream') {
       if (!photostreamPageInfo || photostreamPageInfo.page >= photostreamPageInfo.pages) return
       setFetchingMoreDetail(true)
@@ -513,19 +523,19 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         setFetchingMoreDetail(false)
       }
     }
-  }, [fetchingMoreDetail, photoDetailSource, photostreamPageInfo, albumPageInfo, photostreamSort, selectedAlbum])
+  }, [fetchingMoreDetail, detailSnapshot, photoDetailSource, photostreamPageInfo, albumPageInfo, photostreamSort, selectedAlbum])
 
   const handleNextPhoto = useCallback((): void => {
     if (photoDetailIndex === null) return
-    const photos = photoDetailSource === 'photostream' ? loadedPhotostreamPhotos : loadedAlbumPhotos
+    const photos = detailSnapshot?.photos ?? (photoDetailSource === 'photostream' ? loadedPhotostreamPhotos : loadedAlbumPhotos)
     if (photoDetailIndex < photos.length - 1) {
       setPhotoDetailIndex(photoDetailIndex + 1)
       if (photoDetailIndex >= photos.length - 4) fetchMoreForDetail()
-    } else {
+    } else if (!detailSnapshot) {
       waitingToAdvanceRef.current = true
       fetchMoreForDetail()
     }
-  }, [photoDetailIndex, photoDetailSource, loadedPhotostreamPhotos, loadedAlbumPhotos, fetchMoreForDetail])
+  }, [photoDetailIndex, photoDetailSource, loadedPhotostreamPhotos, loadedAlbumPhotos, fetchMoreForDetail, detailSnapshot])
 
   // A tag clicked in the photo detail panel: inside an album it filters that album, otherwise it
   // searches the whole photostream. Commas would split one tag into two in Flickr's search.
@@ -536,6 +546,66 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     setPhotoDetailIndex(null)
     setView('photostream')
   }, [exitPhotostreamSelect])
+
+  // One rule for a tag or date clicked in a photo viewer (#542): the Photostream opens filtered to it, with "‹ Back to the photo". The screen the
+  // viewer was on stays underneath with its viewer open; the Photostream's own viewer is opened again on top of where it was
+  // detail: the Photostream's or an album's own viewer, brought back whole (its photos as they were, the same place in them) rather than
+  // as a one-photo copy that lost its privacy, dates and arrows (3.32 UAT)
+  const [photoBack, setPhotoBack] = useState<{ view: MainView; photo: AlbumFitPhoto | null; list?: AlbumFitPhoto[]; at?: number; detail?: { photos: FlickrPhoto[]; index: number; name: string } } | null>(null)
+  const [returnPeek, setReturnPeek] = useState<{ photo: AlbumFitPhoto; name: string; list?: AlbumFitPhoto[]; at?: number } | null>(null)
+  const drillFromViewer = useCallback((d: DrillRequest, from: MainView, reopen: AlbumFitPhoto | null, detail?: { photos: FlickrPhoto[]; index: number; name: string }): void => {
+    exitPhotostreamSelect()
+    setShowHistory(false); setReturnPeek(null); setAppMode('you')   // nothing may stay on top of the Photostream it opens
+    setPhotoBack({ view: from, photo: detail ? null : reopen, ...(detail ? { detail } : {}), ...(!detail && reopen && d.list ? { list: d.list, at: d.at ?? 0 } : {}) })
+    setPhotoDetailIndex(null)
+    setDetailSnapshot(null)
+    if (d.kind === 'tag') {
+      setDateSearchRequest(null); setTagBackView('photo')
+      setTagSearchRequest({ tags: [d.tag.replace(/,/g, ' ').trim()], mode: 'any', nonce: Date.now() })
+    } else {
+      setTagSearchRequest(null); setDateBackView('photo')
+      setDateSearchRequest({ from: d.day, to: d.day, dateField: d.field, backLabel: 'the photo', nonce: Date.now() })
+    }
+    setView('photostream')
+  }, [exitPhotostreamSelect])
+  const viewRefForDrill = useRef(view); viewRefForDrill.current = view
+  const returnViewForDrill = useRef(photoDetailReturnView); returnViewForDrill.current = photoDetailReturnView
+  useEffect(() => {
+    // A viewer over the whole window closed itself before asking, so going back shows its photo again. A viewer opened on the photo page
+    // goes back to the screen under that page, never to an empty photo page
+    const on = (e: Event): void => {
+      const d = (e as CustomEvent<DrillRequest>).detail
+      if (!d) return
+      const v = viewRefForDrill.current
+      drillFromViewer(d, v === 'photo-detail' ? returnViewForDrill.current : v, d.stays ? null : d.photo)
+    }
+    window.addEventListener(DRILL_EVENT, on)
+    return () => window.removeEventListener(DRILL_EVENT, on)
+  }, [drillFromViewer])
+  const asPeek = (p: FlickrPhoto): AlbumFitPhoto => ({ photoId: p.id, title: p.title, thumbUrl: p.thumbnailUrl ?? '', dateTaken: p.dateTaken, ...(p.media ? { media: p.media } : {}) } as AlbumFitPhoto)
+  // The name of a screen, for a back button that returns to it
+  const viewLabel = (v: MainView): string => ({
+    photostream: 'Photostream', tags: 'Tags', cleanup: 'Health Check', onthisday: 'On This Day', timeline: 'Timeline', map: 'Map', albums: 'Albums',
+    'album-detail': selectedAlbum?.title || 'Album', collections: 'Collections', 'collection-detail': currentCollection?.title || 'Collection', 'photo-detail': 'Photostream'
+  } as Record<MainView, string>)[v]
+  // Used once: the link goes away (the Photostream keeps its filter), so it never stays behind with nowhere to go
+  const backToPhoto = (): void => {
+    const b = photoBack
+    setPhotoBack(null)
+    if (tagBackView === 'photo') { setTagSearchRequest(null); setTagBackView('tags') }
+    if (dateBackView === 'photo') { setDateSearchRequest(null); setDateBackView('onthisday') }
+    if (!b) return
+    if (b.detail) {
+      setDetailSnapshot({ photos: b.detail.photos, name: b.detail.name })
+      setPhotoDetailIndex(b.detail.index)
+      setPhotoDetailReturnView(b.view)
+      setView('photo-detail')
+      return
+    }
+    setView(b.view)
+    // The one-photo viewer's back button names the screen it closes to, never "Photostream" by default (3.32 UAT)
+    if (b.photo) setReturnPeek({ photo: b.photo, name: viewLabel(b.view), ...(b.list ? { list: b.list, at: b.at ?? 0 } : {}) })
+  }
 
   const handleDetailTagClick = useCallback((tag: string): void => {
     if (photoDetailSource === 'album' && selectedAlbum) {
@@ -589,11 +659,11 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
 
   const currentCollection = collectionPath[collectionPath.length - 1] ?? null
 
-  const detailPhotos = photoDetailSource === 'photostream' ? loadedPhotostreamPhotos : loadedAlbumPhotos
+  const detailPhotos = detailSnapshot?.photos ?? (photoDetailSource === 'photostream' ? loadedPhotostreamPhotos : loadedAlbumPhotos)
   const detailPhoto = photoDetailIndex !== null ? (detailPhotos[photoDetailIndex] ?? null) : null
   const detailPageInfo = photoDetailSource === 'photostream' ? photostreamPageInfo : albumPageInfo
-  const detailHasMore = detailPageInfo !== null && detailPageInfo.page < detailPageInfo.pages
-  const detailSourceName = photoDetailSource === 'photostream' ? 'Photostream' : (selectedAlbum?.title ?? 'Album')
+  const detailHasMore = !detailSnapshot && detailPageInfo !== null && detailPageInfo.page < detailPageInfo.pages
+  const detailSourceName = detailSnapshot?.name ?? (photoDetailSource === 'photostream' ? 'Photostream' : (selectedAlbum?.title ?? 'Album'))
 
   return (
     <div style={styles.container}>
@@ -736,7 +806,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           <ScreenTop
             context={<span style={{ ...headingDialog }}>Photostream</span>}
             actions={<>
-              <button style={{ ...primaryBtn, display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={() => setPhotostreamSelectMode(true)}><Icon name="check" /> Select photos</button>
+              {/* The album's order on every photo screen: Download first and pink, then Select photos (Clara, 3.32; owner confirmed) */}
               {photostreamFiltersActive ? (
               <button
                 style={{ ...styles.selectButton, border: '1px solid var(--ff-pink)', color: 'var(--ff-pink-action)' }}
@@ -749,7 +819,6 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
             ) : (
               <SmartDownloadButton
                 label="Download all"
-                quiet
                 onDownload={(mode) => {
                   const smartMode = mode === 'all' ? undefined : mode
                   const photoCount = loadedPhotostreamPhotos.filter(p => p.media !== 'video').length
@@ -771,6 +840,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                 }}
               />
             )}
+              <button style={{ ...styles.selectButton, display: 'inline-flex', alignItems: 'center', gap: 6 }} onClick={() => setPhotostreamSelectMode(true)}><Icon name="check" /> Select photos</button>
               {/* Refresh is a visible button now, not hidden in ⋯ (#470); ⋯ shows only when it has something in it */}
               <button
                 style={toolbarBtn}
@@ -815,6 +885,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               ) : (
                 <SmartDownloadButton
                   label="Download album"
+                  disabled={selectedAlbum.photoCount + selectedAlbum.videoCount === 0}   // until the count is known, Download would say "No items" (#544)
                   onDownload={(mode) => {
                     const mt = albumMediaFilter !== 'all' ? albumMediaFilter : undefined
                     const pf = albumPrivacyFilter !== 'all' ? albumPrivacyFilter : undefined
@@ -886,7 +957,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
             </>
           ) : (
             <>
-              <button style={styles.selectButton} onClick={handleSelectAll}>Select all</button>
+              {/* The same words on every select row (Paige, 3.32 copy review): Select all only takes the photos loaded and shown */}
+              <span style={styles.selectedCount} role="status">{albumSelectedIds.size > 0 ? `${countOf(albumSelectedIds.size, 'photo')} selected` : 'Click photos to select them. Shift-click another photo to also select all the photos in between.'}</span>
+              <button style={styles.selectButton} onClick={handleSelectAll} title={`Select the ${countOf(albumFilteredPhotos.length, 'photo')} shown below. This doesn’t select every photo in the album.`}>Select all {albumFilteredPhotos.length.toLocaleString()} shown</button>
               {albumSelectedIds.size > 0 && (
                 <button style={styles.selectButton} onClick={() => setAlbumSelectedIds(new Set())}>Clear selection</button>
               )}
@@ -899,9 +972,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                 disabled={albumSelectedIds.size === 0}
                 onClick={handleDownloadAlbumSelected}
               >
-                <Icon name="arrowDown" /> Download selected ({albumSelectedIds.size})
+                <Icon name="arrowDown" /> {albumSelectedIds.size > 0 ? `Download ${countOf(albumSelectedIds.size, 'photo')}` : 'Download selected'}
               </button>
-              <button style={styles.doneButton} onClick={exitAlbumSelect}>Cancel</button>
+              <button style={styles.doneButton} onClick={exitAlbumSelect}>Done</button>
             </>
           )}
           </div>
@@ -910,8 +983,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
 
       {appMode === 'you' && view === 'photostream' && photostreamSelectMode && (
         <div style={styles.photostreamToolbar}>
-          <span style={styles.selectedCount}>{countOf(photostreamSelectedIds.size, 'photo')} selected</span>
-          <button style={styles.selectButton} onClick={selectAllPhotostream}>Select all</button>
+          <span style={styles.selectedCount} role="status">{photostreamSelectedIds.size > 0 ? `${countOf(photostreamSelectedIds.size, 'photo')} selected` : 'Click photos to select them. Shift-click another photo to also select all the photos in between.'}</span>
+          <button style={styles.selectButton} onClick={selectAllPhotostream} title={`Select the ${countOf(photostreamFilteredPhotos.length, 'photo')} shown below. This doesn’t select every photo on Flickr.`}>Select all {photostreamFilteredPhotos.length.toLocaleString()} shown</button>
           {photostreamSelectedIds.size > 0 && (
             <button style={styles.selectButton} onClick={() => setPhotostreamSelectedIds(new Set())}>Clear selection</button>
           )}
@@ -922,9 +995,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
             disabled={photostreamSelectedIds.size === 0}
             onClick={handleDownloadPhotostreamSelected}
           >
-            <Icon name="arrowDown" /> Download selected ({photostreamSelectedIds.size})
+            <Icon name="arrowDown" /> {photostreamSelectedIds.size > 0 ? `Download ${countOf(photostreamSelectedIds.size, 'photo')}` : 'Download selected'}
           </button>
-          <button style={styles.doneButton} onClick={exitPhotostreamSelect}>Cancel</button>
+          <button style={styles.doneButton} onClick={exitPhotostreamSelect}>Done</button>
         </div>
       )}
 
@@ -967,12 +1040,12 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
             onFilteredPhotosChange={setPhotostreamFilteredPhotos}
             onFiltersActiveChange={setPhotostreamFiltersActive}
             tagSearchRequest={tagSearchRequest}
-            onBackToTags={() => { if (tagBackView === 'cleanup') setCleanupVisited(true); else setTagsVisited(true); setView(tagBackView) }}
-            backToTagsLabel={tagBackView === 'cleanup' ? 'Health Check' : 'Tags'}
+            onBackToTags={() => { if (tagBackView === 'photo') { backToPhoto(); return } if (tagBackView === 'cleanup') setCleanupVisited(true); else setTagsVisited(true); setView(tagBackView) }}
+            backToTagsLabel={tagBackView === 'photo' ? 'the photo' : tagBackView === 'cleanup' ? 'Health Check' : 'Tags'}
             handledTagRequest={handledTagSearch}
             dateSearchRequest={dateSearchRequest}
             handledDateRequest={handledDateSearch}
-            onBackToDates={() => { if (dateBackView === 'timeline') setTimelineVisited(true); else if (dateBackView === 'cleanup') setCleanupVisited(true); else setOnThisDayVisited(true); setView(dateBackView) }}
+            onBackToDates={() => { if (dateBackView === 'photo') { backToPhoto(); return } if (dateBackView === 'timeline') setTimelineVisited(true); else if (dateBackView === 'cleanup') setCleanupVisited(true); else setOnThisDayVisited(true); setView(dateBackView) }}
           />
         </div>
         {onThisDayVisited && (
@@ -1084,6 +1157,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               onToggleSelect={handleAlbumToggleSelect}
               onPhotosLoaded={setLoadedAlbumPhotos}
               onPageInfo={(page, pages) => setAlbumPageInfo({ page, pages })}
+              // An album the library doesn't list yet (made since the last Update) still gets a count, so Download album turns on (#544, code review)
+              onFirstPage={(total, videos) => { const id = selectedAlbum.id; if (total > 0) setSelectedAlbum(a => (a && a.id === id && a.photoCount + a.videoCount === 0 ? { ...a, photoCount: Math.max(0, total - videos), videoCount: Math.min(videos, total) } : a)) }}
               onFilteredPhotosChange={setAlbumFilteredPhotos}
               onExtraFiltersChange={setAlbumExtraFilters}
               onMediaFilterChange={setAlbumMediaFilter}
@@ -1107,10 +1182,13 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               onNext={handleNextPhoto}
               onClose={handleClosePhotoDetail}
               sourceName={detailSourceName}
-              onTagClick={handleDetailTagClick}
+              onTagClick={tag => photoDetailSource === 'album' && !detailSnapshot ? handleDetailTagClick(tag) : drillFromViewer({ kind: 'tag', tag, photo: asPeek(detailPhoto) }, photoDetailReturnView, asPeek(detailPhoto), { photos: detailPhotos, index: photoDetailIndex!, name: detailSourceName })}
+              onDateClick={(field, day) => drillFromViewer({ kind: 'date', field, day, photo: asPeek(detailPhoto) }, photoDetailReturnView, asPeek(detailPhoto), { photos: detailPhotos, index: photoDetailIndex!, name: detailSourceName })}
             />
           </div>
         )}
+        {/* "‹ Back to the photo" after a tag or date click in the Photostream's own viewer opens that photo again on top (#542) */}
+        {returnPeek && <PhotoPeek photos={returnPeek.list ?? [returnPeek.photo]} start={returnPeek.at ?? 0} sourceName={returnPeek.name} onClose={() => setReturnPeek(null)} />}
         </ErrorBoundary>
       </main>
 

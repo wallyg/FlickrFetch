@@ -4,7 +4,7 @@ import Icon from '../ui/Icon'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedEffect } from '../ui/useDebounce'
 import type { FlickrPhoto, PhotoPage, SearchOperator, DateRangeField, TagMode, LicenseFilter } from '../../shared/types'
-import { MediaFilter, DownloadFilter, PrivacyFilter, PrivacyLevel, PRIVACY_OPTIONS, PRIVACY_LABELS, JustifiedIcon, GridIcon, ListIcon, PrivacyIcon, Chip, PhotoListRow, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, LICENSE_FILTER_LABEL, getPrivacyLevel, sharedStyles, DateMode, getPresetDates, formatDateChip, loadRowHeight, saveRowHeight, computeJustifiedRows, DOWNLOAD_FILTER_LABEL } from './PhotoGridShared'
+import { MediaFilter, DownloadFilter, PrivacyFilter, PrivacyLevel, PRIVACY_OPTIONS, PRIVACY_LABELS, JustifiedIcon, GridIcon, ListIcon, PrivacyIcon, Chip, PhotoListRow, tileKeys, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, LICENSE_FILTER_LABEL, getPrivacyLevel, sharedStyles, DateMode, getPresetDates, formatDateChip, loadRowHeight, saveRowHeight, computeJustifiedRows, DOWNLOAD_FILTER_LABEL } from './PhotoGridShared'
 import InfoTip from '../ui/InfoTip'
 import { cleanTag } from '../../shared/tags'
 import EmptyState from './EmptyState'
@@ -40,6 +40,7 @@ interface AlbumPhotoGridProps {
   onToggleSelect?: (photo: FlickrPhoto, shiftKey: boolean) => void
   onPhotosLoaded?: (photos: FlickrPhoto[]) => void
   onPageInfo?: (page: number, pages: number) => void
+  onFirstPage?: (total: number, videos: number) => void   // the album's count from Flickr, and the videos on its first page (#544)
   onFilteredPhotosChange?: (photos: FlickrPhoto[]) => void
   onMediaFilterChange?: (filter: 'all' | 'photo' | 'video') => void
   onPrivacyFilterChange?: (filter: PrivacyFilter) => void
@@ -53,7 +54,7 @@ interface AlbumPhotoGridProps {
   handledTagRequest?: React.MutableRefObject<number>
 }
 
-export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onFilteredPhotosChange, onMediaFilterChange, onPrivacyFilterChange, onExtraFiltersChange, tagFilterRequest, onSearchWholePhotostream, handledTagRequest }: AlbumPhotoGridProps): React.JSX.Element {
+export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onFirstPage, onFilteredPhotosChange, onMediaFilterChange, onPrivacyFilterChange, onExtraFiltersChange, tagFilterRequest, onSearchWholePhotostream, handledTagRequest }: AlbumPhotoGridProps): React.JSX.Element {
   const [photos, setPhotos] = useState<FlickrPhoto[]>([])
   useTextNews(n => setPhotos(prev => retitled(prev, n)))   // a title changed here shows at once (#337)
   const [pageInfo, setPageInfo] = useState<Pick<PhotoPage, 'page' | 'pages' | 'total'> | null>(null)
@@ -115,6 +116,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
         setPageInfo({ page: data.page, pages: data.pages, total: data.total })
         onPhotosLoaded?.(data.photos)
         onPageInfo?.(data.page, data.pages)
+        onFirstPage?.(data.total, data.photos.filter(p => p.media === 'video').length)
       })
       .catch((err: unknown) => { if (req === albumReq.current) setError(err instanceof Error ? err.message : 'Couldn\'t load photos.') })
       .finally(() => { if (req === albumReq.current) setLoading(false) })
@@ -571,6 +573,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
                   ...(!selectMode && hoveredId === photo.id ? { transform: 'scale(1.015)', boxShadow: '0 4px 16px var(--ff-shadow-mid)', zIndex: 2 } : {})
                 }}
                 onClick={(e) => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo)}
+                {...tileKeys(e => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo), photo.title, selectMode ? isSelected : undefined)}
                 onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id, photo.media)}
                 onMouseEnter={() => setHoveredId(photo.id)}
                 onMouseLeave={() => setHoveredId(null)}
@@ -638,6 +641,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
                       ...(!selectMode && hoveredId === photo.id ? { transform: 'scale(1.015)', boxShadow: '0 4px 16px var(--ff-shadow-mid)', zIndex: 2 } : {})
                     }}
                     onClick={(e) => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo)}
+                    {...tileKeys(e => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo), photo.title, selectMode ? isSelected : undefined)}
                     onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id, photo.media)}
                     onMouseEnter={() => setHoveredId(photo.id)}
                     onMouseLeave={() => setHoveredId(null)}

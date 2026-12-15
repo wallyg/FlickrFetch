@@ -24,7 +24,7 @@ export function dateExtra(media: MediaChoice, albums: PickedAlbum[], privacy: Pr
 
 /** The words added to a count or a download note: " (videos only)", " (friends only)", " (in Trip 2019 or Paris)". */
 export function extraNote(media: MediaChoice, albums: PickedAlbum[], privacy: PrivacyFilter): string {
-  const p = privacy === 'all' ? '' : privacy === 'friendsFamily' ? ' (friends & family only)' : ` (${PRIVACY_LABELS[privacy].toLowerCase()} only)`
+  const p = privacy === 'all' ? '' : privacy === 'friendsFamily' ? ' (friends and family only)' : ` (${PRIVACY_LABELS[privacy].toLowerCase()} only)`
   const m = media === 'photo' ? ' (photos only)' : media === 'video' ? ' (videos only)' : ''
   const a = albums.length > 0 ? ` (in ${albums.map(x => x.title || '(no title)').join(' or ')})` : ''
   return p + m + a
@@ -44,7 +44,7 @@ export function openTitle(extra: DateExtra | undefined, what: string, base = 'Se
   return extra?.albumIds?.length ? `The Photostream cannot filter by album, so this opens every photo from ${what} (the Photos / Videos and privacy choices carry over)` : base
 }
 
-export default function DateFilterBar({ media, onMedia, privacy, onPrivacy, albums, onAlbums, levels, hasCatalog, onClearAll, onOpenHealth }: {
+export default function DateFilterBar({ media, onMedia, privacy, onPrivacy, albums, onAlbums, levels, hasCatalog, onClearAll, onOpenHealth, hideAlbums = false }: {
   media: MediaChoice; onMedia: (m: MediaChoice) => void
   privacy: PrivacyFilter; onPrivacy: (p: PrivacyFilter) => void
   albums: PickedAlbum[]; onAlbums: (a: PickedAlbum[]) => void
@@ -52,6 +52,7 @@ export default function DateFilterBar({ media, onMedia, privacy, onPrivacy, albu
   hasCatalog: boolean              // false until a Rebuild has saved each photo's privacy
   onClearAll: () => void
   onOpenHealth: () => void
+  hideAlbums?: boolean             // someone else's photos (#415): your albums don't hold them
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const badge = (privacy !== 'all' ? 1 : 0) + albums.length
@@ -91,11 +92,11 @@ export default function DateFilterBar({ media, onMedia, privacy, onPrivacy, albu
               </div>
               {!hasCatalog && <span style={{ fontSize: 12, color: 'var(--ff-text-secondary)' }}>Needs one Rebuild of your library list. <button style={linkBtn} onClick={onOpenHealth}>Open Health Check</button></span>}
             </div>
-            <div style={{ ...sharedStyles.drawerRow, padding: '6px 12px' }}>
+            {!hideAlbums && <div style={{ ...sharedStyles.drawerRow, padding: '6px 12px' }}>
               <span style={sharedStyles.drawerLabel}>Album</span>
               <AlbumBox chosen={albums} onToggle={toggleAlbum} />
               <span style={{ fontSize: 12, color: 'var(--ff-text-secondary)' }}>Pick one or more; photos in any of them show.</span>
-            </div>
+            </div>}
           </div>
         </div>
       )}

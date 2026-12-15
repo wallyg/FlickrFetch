@@ -3,6 +3,7 @@ import Icon from '../ui/Icon'
 import type { DayPhoto, PrivacyScope } from '../../shared/types'
 import { segGroup, segBtn, selectedOn } from '../ui/kit'
 import { asButton } from '../ui/a11y'
+import { PRIVACY_WORDS, privacyLevelOfNumber } from '../../shared/privacy'
 
 // Small pieces shared by On This Day and the Timeline.
 
@@ -44,19 +45,22 @@ export function ScopeToggle({ scope, counts, enabled, onChange }: {
 }
 
 // A click opens the photo; in select mode (the Select photos button) a click ticks it instead, and every tile shows an empty tick circle to say so.
-export function PhotoTile({ photo, selected, onClick, selectMode = false }: { photo: DayPhoto; selected: boolean; onClick: () => void; selectMode?: boolean }): React.JSX.Element {
+// The tile's own hover says who can see the photo, so the small padlock needn't be hit exactly (3.32 UAT). Someone else's photo (mine
+// false) has no right-click menu: that menu is built from your own account
+export function PhotoTile({ photo, selected, onClick, selectMode = false, mine = true }: { photo: DayPhoto; selected: boolean; onClick: () => void; selectMode?: boolean; mine?: boolean }): React.JSX.Element {
+  const privacy = photo.privacy > 0 ? PRIVACY_WORDS[privacyLevelOfNumber(photo.privacy)] : ''
   return (
     <div
       {...asButton(onClick)}
       aria-pressed={selectMode ? selected : undefined}
-      aria-label={photo.title || '(no title)'}
-      onContextMenu={e => { e.preventDefault(); window.flickrAPI.showPhotoMenu(photo.id, photo.media) }}
-      title={`${photo.title || '(no title)'}\n${selectMode ? 'Click to select.' : 'Click to open.'} Right-click for more.`}
+      aria-label={`${photo.title || '(no title)'}${privacy ? `, ${privacy}` : ''}`}
+      onContextMenu={e => { e.preventDefault(); if (mine) window.flickrAPI.showPhotoMenu(photo.id, photo.media) }}
+      title={`${photo.title || '(no title)'}${privacy ? `\n${privacy}` : ''}\n${selectMode ? 'Click to select.' : 'Click to open.'}${mine ? ' Right-click for more.' : ''}`}
       style={{ position: 'relative', borderRadius: 8, overflow: 'hidden', background: 'var(--ff-border)', cursor: 'pointer',
         outline: selected ? '3px solid var(--ff-pink)' : 'none', outlineOffset: -3 }}
     >
       {photo.privacy > 0 && (
-        <span style={{ position: 'absolute', left: 5, top: 5, zIndex: 2, fontSize: 11, background: 'var(--ff-glass)', borderRadius: 8, padding: '0 4px' }} title="Not public"><Icon name="lock" /></span>
+        <span style={{ position: 'absolute', left: 5, top: 5, zIndex: 2, fontSize: 11, background: 'var(--ff-glass)', borderRadius: 8, padding: '0 4px' }} title={PRIVACY_WORDS[privacyLevelOfNumber(photo.privacy)]} role="img" aria-label={PRIVACY_WORDS[privacyLevelOfNumber(photo.privacy)]}><Icon name="lock" /></span>
       )}
       {photo.media === 'video' && (
         <span style={{ position: 'absolute', right: 5, bottom: 26, zIndex: 2, fontSize: 11, background: 'var(--ff-scrim-strong)', color: 'var(--ff-white)', borderRadius: 8, padding: '0px 6px' }} title="Video"><Icon name="play" /> Video</span>
@@ -67,6 +71,8 @@ export function PhotoTile({ photo, selected, onClick, selectMode = false }: { ph
         <span style={{ position: 'absolute', right: 5, top: 5, zIndex: 2, width: 18, height: 18, boxSizing: 'border-box', background: 'var(--ff-glass)', border: '2px solid var(--ff-white)', borderRadius: 50 }} aria-hidden="true" />
       )}
       <img src={photo.thumbUrl} alt="" loading="lazy" style={{ width: '100%', aspectRatio: '1', objectFit: 'cover', display: 'block' }} />
+      {/* A video always looks like a video, even when its picture is black or missing (#546) */}
+      {photo.media === 'video' && <span aria-hidden="true" style={{ position: 'absolute', left: '50%', top: 'calc(50% - 10px)', transform: 'translate(-50%, -50%)', zIndex: 1, width: 32, height: 32, borderRadius: 50, background: 'var(--ff-scrim-strong)', color: 'var(--ff-white)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 14 }}><Icon name="play" /></span>}
       <span style={{ display: 'block', fontSize: 11, padding: '2px 4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', background: 'var(--ff-surface)', color: 'var(--ff-text)' }}>
         {photo.title || '(no title)'}
       </span>

@@ -15,14 +15,16 @@ const src = (p: string): string => readFileSync(join(process.cwd(), p), 'utf8')
 
 test('a tag on the Tags screen offers the three Open lines, then Edit and Delete on every photo with it', () => {
   assert.deepEqual(tagMenuLines('tags', 12, false, true), [
-    'Open in FlickrFetch', 'Open on Flickr', "Open in Flickr's organizer", 'Edit on all 12 photos…', 'Delete from all 12 photos…'
+    'Open in FlickrFetch', 'Open on Flickr', "Open in Flickr's organizer", 'Edit this tag on all 12 photos…', 'Delete this tag from all 12 photos…'
   ])
-  assert.equal(tagMenuLines('tags', 1, false, true)[3], 'Edit on all 1 photo…')
+  assert.equal(tagMenuLines('tags', 1, false, true)[3], 'Edit this tag on its 1 photo…')
+  // on a photo, with only that photo carrying the tag, the "all" pair would repeat "this photo only" (Paige, 3.32)
+  assert.deepEqual(tagMenuLines('viewer', 1, true, true).slice(3), ['Edit this tag on this photo only…', 'Delete this tag from this photo only…'])
 })
 
 test('a tag in the photo viewer adds the lines for this photo', () => {
   assert.deepEqual(tagMenuLines('viewer', undefined, true, true), [
-    'Open in FlickrFetch', 'Open on Flickr', "Open in Flickr's organizer", 'Edit on all photos…', 'Edit on this photo…', 'Delete from this photo…', 'Delete from all photos…'
+    'Open in FlickrFetch', 'Open on Flickr', "Open in Flickr's organizer", 'Edit this tag on every photo that has it…', 'Edit this tag on this photo only…', 'Delete this tag from this photo only…', 'Delete this tag from every photo that has it…'
   ])
 })
 
@@ -52,16 +54,16 @@ test('the ⋯ on a Tags row is always shown (it was hover-only and nobody found 
 test('with two or more tags ticked the menu on a row is off, with a note that says why, and still shows', () => {
   const row = src('src/renderer/components/TagsPanel.tsx')
   assert.match(row, /offNote=\{selected\.size >= 2 \? SEVERAL_TICKED : undefined\}/)
-  assert.match(row, /const SEVERAL_TICKED = 'Several tags are selected\. Use Edit tag… or View photos below, or clear them first\.'/)
+  assert.match(row, /const SEVERAL_TICKED = 'This menu works on one tag, and several are selected\. Use Edit tag… or Open in FlickrFetch in the bar at the bottom, or click Clear selection there\.'/)
   const menu = src('src/renderer/ui/MoreMenu.tsx')
   assert.match(menu, /onClick=\{\(\) => \{ if \(!offNote\) setOpen\(o => !o\) \}\}/)   // pressing it does nothing, and (not being a disabled button) the press still never reaches the row
   assert.match(menu, /aria-disabled=\{offNote \? true : undefined\}/)
 })
 
-test('the bar under the ticked tags has Edit tag… beside View photos, working on all of them', () => {
+test('the bar under the ticked tags has Edit tag… beside Open in FlickrFetch, working on all of them', () => {
   const row = src('src/renderer/components/TagsPanel.tsx')
   const bar = row.slice(row.indexOf('style={styles.trayActions}'))
-  assert.match(bar, /setEditCard\(\{ from: \[\.\.\.selected\.values\(\)\] \}\)\} title=[^>]*>Edit tag…<\/button>\s*<button [^\n]*onClick=\{viewTicked\}>View photos/)
+  assert.match(bar, /setEditCard\(\{ from: \[\.\.\.selected\.values\(\)\] \}\)\} title=[^>]*>Edit tag…<\/button>\s*<button [^\n]*onClick=\{viewTicked\}>Open in FlickrFetch/)
 })
 
 test('both lines that leave the app for the browser carry the arrow, so the menu does not show it on one line only', () => {
@@ -157,7 +159,7 @@ test('every way to view the photos of a tag opens a kept-symbol tag from the lib
   assert.match(hook, /mode === 'all' \? \[\.\.\.perTag\[0\]\]\.filter\(id => perTag\.every/)   // all-mode keeps only photos that have every tag
   const panel = src('src/renderer/components/TagsPanel.tsx')
   assert.match(panel, /tags\.some\(hasKeptSymbol\)\) showInViewer\(\[\.\.\.selected\.keys\(\)\]\.map\(k => \[k\]\), selectMode/)
-  assert.match(panel, /onClick=\{viewTicked\}>View photos/)
+  assert.match(panel, /onClick=\{viewTicked\}>Open in FlickrFetch/)
   assert.match(panel, /\{peekNode\}/)
   const viewer = src('src/renderer/components/PhotoDetail.tsx')
   assert.match(viewer, /if \(hasKeptSymbol\(tag\)\) showInViewer\(\[listNames\(tag\)\], 'any'/)
@@ -203,7 +205,9 @@ test('every tag finding can be parked on the plan, a missing-tag row included', 
 
 test('every photo viewer of your own photos carries the tag menu: the pop-over viewer passes a tag click', () => {
   const peek = src('src/renderer/components/PhotoPeek.tsx')
-  assert.match(peek, /onTagClick=\{tag => showTag\(\[listNames\(tag\)\]/)
+  // 3.32 (#542): a tag or date click opens the Photostream with "Back to the photo", the same from every viewer
+  assert.match(peek, /onTagClick=\{notMine \? \(onTheirDrill \? tag => onTheirDrill\(\{ kind: 'tag', tag \}\) : undefined\) : tag => \{ if \(!inPane\) onClose\(\); drill\(\{ kind: 'tag', tag, photo, stays: inPane, list: photos, at \}\) \}\}/)
+  assert.match(peek, /onDateClick=\{notMine \? \(onTheirDrill \? \(field, day\) => onTheirDrill\(\{ kind: 'date', field, day \}\) : undefined\) : \(field, day\) => \{ if \(!inPane\) onClose\(\); drill\(/)
   assert.match(peek, /data-ff-viewer/)
   assert.match(src('src/renderer/components/PlanBox.tsx'), /closest\?\.\('\[data-ff-viewer\]'\)/)
   // a viewer rendered anywhere else must also pass onTagClick, or its tags are plain labels

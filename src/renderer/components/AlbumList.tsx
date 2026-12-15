@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import Icon from '../ui/Icon'
 import type { FlickrAlbum } from '../../shared/types'
-import { GridIcon, ListIcon, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize } from './PhotoGridShared'
+import { GridIcon, ListIcon, NameSearch, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize } from './PhotoGridShared'
 import BackToTop from '../ui/BackToTop'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { toolbarBtn } from '../ui/kit'
@@ -129,29 +129,7 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
   return (
     <div style={styles.scroll}>
       <div style={styles.toolbar}>
-        <div className="ff-search" style={styles.searchGroup}>
-          <select
-            style={styles.operatorSelect}
-            value={searchOperator}
-            onChange={e => setSearchOperator(e.target.value as AlbumSearchOperator)}
-          >
-            <option value="contains">Name contains</option>
-            <option value="starts">Starts with</option>
-            <option value="ends">Ends with</option>
-            <option value="exact">Exact match</option>
-          </select>
-          <input
-            ref={searchRef}
-            style={styles.searchInput}
-            type="text"
-            placeholder="Search albums…"
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-          />
-          {searchQuery && (
-            <button style={styles.searchClearBtn} onClick={() => setSearchQuery('')}><Icon name="close" /></button>
-          )}
-        </div>
+        <NameSearch value={searchQuery} onChange={setSearchQuery} op={searchOperator} onOp={setSearchOperator} placeholder="Search albums…" label="Search albums" inputRef={searchRef} />
         <div style={styles.rightGroup}>
           {refreshNote && <span role="alert" style={{ ...styles.countLabel, color: 'var(--ff-error-ink)' }}>{refreshNote}</span>}
           <span style={styles.countLabel}>

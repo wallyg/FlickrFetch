@@ -63,7 +63,7 @@ test('no photos is said in words, for the tags and the any or all choice', () =>
 test('with no photos, both buttons that open photos are turned off with the same look and say why', () => {
   const panel = readFileSync('src/renderer/components/TagsPanel.tsx', 'utf8')
   assert.equal(panel.match(/matchCount === 0 \? \{ \.\.\.styles\.\w+, \.\.\.offLook \}/g)?.length, 2)
-  assert.match(panel, /disabled=\{matchCount === 0\} title=\{matchCount === 0 \? `Nothing to view\./)
+  assert.match(panel, /disabled=\{matchCount === 0\} title=\{matchCount === 0 \? `Nothing to open\./)
   // a disabled button gets no pointer events, so the hover card finds it only when it carries the tip itself
   assert.match(readFileSync('src/renderer/components/BatchEditButton.tsx', 'utf8'), /disabled=\{busy \|\| !!off\} data-tip=\{off\}/)
 })

@@ -7,6 +7,20 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.32',
+    date: 'December 2026',
+    highlights: [
+      'Someone else\'s On This Day and Timeline — on a person\'s page in Discover, open the new On This Day or Timeline tab and click the Show button. FlickrFetch keeps a list of the photos they share with you and refreshes it once a day. Nothing is downloaded, and nothing changes on Flickr. The people you set up appear at the top of Discover › People',
+      'Discover — a person\'s Photos tab and Download all no longer stop at about 4,000 photos, and photos that aren\'t public show a privacy badge, as in My Flickr',
+      'Click a tag or a date on a photo — in the photo viewer, a tag, the Taken date or the Uploaded date shows the matching photos on the Photostream. "‹ Back to the photo" returns you to it',
+      'The photo viewer — a privacy badge that\'s easier to read, with who can see the photo on hover; details that say when they\'re loading, and offer Try again if they can\'t load; a Play button on videos; and Open on Flickr › Flickr\'s organizer. The tag menu says how many photos an edit will change',
+      'Selecting photos — the Photostream, albums, the Timeline and On This Day use the same buttons: Select all, Clear selection, Download and Done. On Health Check lists, Select all and the filter box now sit beside the list\'s count. On Tags, the main button is now Open in FlickrFetch',
+      'On This Day — new « and » buttons jump past empty days to the nearest date with photos',
+      'Keyboard and screen readers — press Tab to move between photos and Return to open one. Screen readers say which photo you\'re on and name the buttons that show only an icon',
+      'Fixed — date searches find photos taken in the early morning; a failed copy says so; a photo found by its ID shows whose it is; Download album works for an album in a collection; a black video thumbnail fixes itself; and Edit tag no longer shows an error when you open it after an earlier edit finished in the background'
+    ]
+  },
+  {
     version: '3.31',
     date: 'December 2026',
     highlights: [

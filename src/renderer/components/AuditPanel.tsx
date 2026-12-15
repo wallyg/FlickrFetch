@@ -393,8 +393,6 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
         <div style={styles.rail}>
           <RailHead first>Show</RailHead>
           {STATUS_LABELS.map(st => <RailRow key={st.key} selected={status === st.key} label={st.label} count={row ? row[st.key] : 0} onSelect={() => setStatus(st.key)} />)}
-          <RailHead>Filter</RailHead>
-          <input ref={filterRef} style={filterInput} placeholder="Filter this list…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter this list" />
           <RailHead>This list</RailHead>
           <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save every row of this list as a spreadsheet" onClick={async () => { setListSaved(await window.flickrAPI.saveAuditListCsv({ category, status, search, sort: sortNow, reason: category === 'junk' && reason ? reason : undefined })) }}>Export this list</button>
           {listSaved && <div style={{ ...styles.muted, padding: '6px 8px 2px' }}>Saved to {listSaved.split('/').pop()} <button style={{ ...styles.viewBtn, marginLeft: 0 }} onClick={() => window.flickrAPI.showInFinder(listSaved)}>Show in Finder</button></div>}
@@ -402,7 +400,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
         </div>
 
         <div style={styles.main}>
-          <ListHead sort={<span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>{category === 'junk' && reasons && (
+          <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter this list…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter this list" />} selectAll={category === 'missing' ? undefined : { ticked: ticked.size, shown: rows.length, onAll: () => setTicked(new Set(rows.map(keyOf))), onNone: () => setTicked(new Set()) }} sort={<span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>{category === 'junk' && reasons && (
             <label style={styles.reasonBox}>Reason
               <select style={styles.reasonSelect} value={reason} aria-label="Show only one kind of problem" onChange={e => setReason(e.target.value)}>
                 <option value="">All ({Object.values(reasons).reduce((n, x) => n + x, 0).toLocaleString()})</option>

@@ -13,13 +13,13 @@ import { EDITING_AVAILABLE } from '../shared/features'
 import { isAppOwner } from './appOwner'
 import { hasEditingKey, ownKeyHint, saveOwnKey, clearOwnKey } from './credentials'
 import { SignInRevokedError } from './signInCheck'
-import { getUserInfo, getPhotos, getPhotoSizes, getPhotoInfo, getPhotoExif, getAlbums, getAlbumPhotos, getPublicAlbumPhotos, getCollectionTree, getDiscoverCollectionTree, resolveVideoUrl, getRecentlyUpdated, findDiscoverUser, getPublicPhotos, getUserPublicAlbums, getContacts, getUserTags, getUserGroups, getGroupPhotos, getInterestingness, requestLog, checkTokenPerms, checkSignIn, onSignInTakenBack, clearTagSearchMemory } from './flickr'
+import { clearEarlyMorning, getUserInfo, getPhotos, getPhotoSizes, getPhotoInfo, getPhotoExif, getAlbums, getAlbumPhotos, getPublicAlbumPhotos, getCollectionTree, getDiscoverCollectionTree, resolveVideoUrl, getRecentlyUpdated, findDiscoverUser, getPublicPhotos, getUserPublicAlbums, getContacts, getUserTags, getUserGroups, getGroupPhotos, getInterestingness, requestLog, checkTokenPerms, checkSignIn, onSignInTakenBack, clearTagSearchMemory } from './flickr'
 import { downloadPhoto, downloadToFolder, pickSize, takeSaved } from './downloader'
 import { noteSize, resetSizeTally, smallerSoFar } from './sizeTally'
 import { changedSinceSaved } from './smartFilter'
 import { endExifTool } from './exiftool'
 import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from './settings'
-import { registerTagIpc, stopTagScan, flickrCall } from './tagIndex'
+import { registerTagIpc, stopTagScan, flickrCall, onScanFinished } from './tagIndex'
 import { registerTagEditIpc, pauseTagEditForSignOut } from './tagEdit'
 import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
@@ -36,6 +36,7 @@ import { registerLibraryStatsIpc } from './libraryStats'
 import { registerDashboardPdfIpc } from './dashboardPdf'
 import { registerLibraryExportIpc } from './libraryExport'
 import { registerMapIpc } from './mapPoints'
+import { registerKeptIpc, refreshKeptDue, stopAllKept } from './keptPeople'
 import { registerTileIpc } from './mapTiles'
 import { registerDatesIpc } from './dateViews'
 import { registerShareIpc, copyPhotoImage } from './share'
@@ -187,6 +188,8 @@ function openAccountDatabase(nsid: string): void {
 
 // Signing out (or a sign-in Flickr took back): stop what is running for this account, then close its database, so nothing carries over to the next account
 async function endAccountSession(): Promise<void> {
+  stopAllKept()   // first: a kept-list read never makes another Flickr request with the account you're leaving (#414, Vera's release pass)
+  clearEarlyMorning()
   batchQueue = []
   endPause()
   resumeResolve?.()
@@ -478,6 +481,8 @@ registerLibraryStatsIpc()
 registerDashboardPdfIpc(() => mainWindow)
 registerLibraryExportIpc(() => mainWindow)
 registerMapIpc()
+registerKeptIpc(() => mainWindow)
+onScanFinished(() => { void refreshKeptDue().catch(() => undefined) })   // kept people last read more than a day ago are read again after your Update (#414)
 registerTileIpc()
 registerDatesIpc(() => mainWindow)
 registerShareIpc(() => mainWindow)
@@ -1648,7 +1653,13 @@ ipcMain.on('photo:contextMenu', (_event, photoId: string, media?: string) => {
   }
   Menu.buildFromTemplate([
     { label: 'Open on Flickr', click: () => { void shell.openExternal(url) } },
-    { label: 'Copy Flickr link', click: () => { void clipboard.writeText(url) } },
+    // A failed copy says so instead of leaving the old clipboard to be pasted (#428). A copy that seems to work is checked too: the
+    // clipboard is read back to be sure the link is on it
+    { label: 'Copy Flickr link', click: () => {
+      void Promise.resolve().then(() => clipboard.writeText(url)).then(() => clipboard.readText()).then(t => t === url, () => false).then(ok => {
+        if (!ok && mainWindow) void dialog.showMessageBox(mainWindow, { type: 'warning', message: 'Couldn’t copy the link', detail: 'Try again. If it keeps failing, use Open on Flickr and copy the address there.' })
+      })
+    } },
     ...(media === 'video' ? [] : [
       { label: 'Copy photo (for messages)', click: () => copyPhoto('messages') },
       { label: 'Copy photo (original)', click: () => copyPhoto('original') }

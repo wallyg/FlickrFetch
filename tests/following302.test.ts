@@ -74,7 +74,11 @@ test('someone\'s albums, collections and tags get My Flickr\'s search and sort (
   const p = read('src/renderer/components/DiscoverPeople.tsx')
   assert.match(p, /<NameSearch value=\{albumsQuery\}/)
   assert.match(p, /<NameSearch value=\{collQuery\}/)
-  assert.match(p, /<option value="contains">Name contains<\/option>/)
+  // One search bar for My Flickr and Discover (3.32 UAT): the words live in the shared one, and My Flickr's albums and collections use it too
+  const shared = read('src/renderer/components/PhotoGridShared.tsx')
+  assert.match(shared, /<option value="contains">Name contains<\/option>[\s\S]{0,200}<option value="exact">Exact match<\/option>/)
+  assert.match(read('src/renderer/components/AlbumList.tsx'), /<NameSearch value=\{searchQuery\}[^\n]*inputRef=\{searchRef\}/)
+  assert.match(read('src/renderer/components/CollectionList.tsx'), /<NameSearch value=\{searchQuery\}[^\n]*inputRef=\{searchRef\}/)
   assert.match(p, /useState<NonNullable<TagListQuery\['sort'\]>>\('count'\)/)   // starts with Most photos first, the same words as My Flickr (3.31 UAT)
   assert.match(p, /aria-label="Show tags starting with a letter"/)
 })

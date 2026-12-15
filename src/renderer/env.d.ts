@@ -48,6 +48,12 @@ declare global {
       getMissingTagStats: () => Promise<MissingTagStats>
       openBatchEditor: (ids: string[], part: number) => Promise<{ parts: number; count: number }>
       getAlbumSummary: () => Promise<AlbumSummary>
+      freshVideoThumb: (id: string, url: string) => Promise<void>
+      listKept: () => Promise<import('../shared/types').KeptPerson[]>
+      keepPerson: (p: { nsid: string; username?: string; realname?: string; avatarUrl?: string }) => Promise<import('../shared/types').KeptResult>
+      refreshKept: (nsid: string) => Promise<import('../shared/types').KeptResult>
+      stopKeeping: (nsid: string) => Promise<void>
+      onKeptProgress: (cb: (p: import('../shared/types').KeptProgress) => void) => () => void
       getAlbumMediaCounts: (albumId: string) => Promise<{ photos: number; videos: number; located: number }>
       listAlbumItems: (query: AlbumListQuery) => Promise<AlbumListPage>
       getAlbumPhotoIds: (query: AlbumExportQuery) => Promise<string[]>

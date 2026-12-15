@@ -733,8 +733,8 @@ export default function MapPanel({ active, onDownload, onFullRescan, refreshKey,
             {far.total > far.located && <div style={dash.muted}>{countOf(far.total - far.located, 'photo has', 'photos have')} no location.</div>}
           </aside>
         ) : null}
-        {farPeek !== null && farCards.length > 0 && <PhotoPeek photos={far ? far.far.map(r => farCards.find(c => c.photoId === r.id)).filter((c): c is AlbumFitPhoto => !!c) : []} start={farPeek} sourceName="Far from the rest" onClose={() => setFarPeek(null)} />}
-        {peek !== null && photos[peek] && <PhotoPeek photos={photos} start={peek} sourceName="Map" hasMore={photos.length < total} loadMore={() => more(photos.length)} onClose={() => setPeek(null)} />}
+        {farPeek !== null && farCards.length > 0 && <PhotoPeek inPane photos={far ? far.far.map(r => farCards.find(c => c.photoId === r.id)).filter((c): c is AlbumFitPhoto => !!c) : []} start={farPeek} sourceName="Far from the rest" onClose={() => setFarPeek(null)} />}
+        {peek !== null && photos[peek] && <PhotoPeek inPane photos={photos} start={peek} sourceName="Map" hasMore={photos.length < total} loadMore={() => more(photos.length)} onClose={() => setPeek(null)} />}
       </div>
     </div>
   )

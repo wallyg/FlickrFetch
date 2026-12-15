@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
+import { countOf } from '../../shared/counts'
 import type { TagRow, TagLetterGroup, TagListQuery, TagTextOperator, TagMode } from '../../shared/types'
 import EmptyState from './EmptyState'
 import { ScanLine, ScanProgressCard } from './TagScanParts'
@@ -57,7 +58,7 @@ function spellingTip(row: TagRow): string {
 }
 
 // With two or more rows ticked a row's menu is off: its lines work on one tag, and the Edit tag… and View photos buttons at the bottom work on the ticked ones
-const SEVERAL_TICKED = 'Several tags are selected. Use Edit tag… or View photos below, or clear them first.'
+const SEVERAL_TICKED = 'This menu works on one tag, and several are selected. Use Edit tag… or Open in FlickrFetch in the bar at the bottom, or click Clear selection there.'
 
 export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsPanelProps): React.JSX.Element {
   const { status, progress, scanError, scanning, startScan, startFullRescan } = useTagScan()
@@ -141,7 +142,21 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     // Typed text narrows within the chosen letter. ("Just this tag" is already an exact match, so typed text wins there.)
     return { ...base, ...levelsToQuery(levels), ...(t ? { text: t, operator } : {}) }
   }, [levels, text, operator, sort, includeMachine])
-  useEffect(() => { setCopied(null) }, [query, selected])   // a "Copied" note is about what was on screen then
+  useEffect(() => { setCopied(null) }, [query, selected])
+  // Selected tags the search or letter now hides: the tray and the line above the list say so, so a selection never drops out of sight (Clara, 3.32 UAT)
+  const [hiddenTicks, setHiddenTicks] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    if (selected.size === 0 || (!text.trim() && levels.length === 0)) { setHiddenTicks(new Set()); return }
+    let live = true
+    const t = setTimeout(() => {
+      void window.flickrAPI.listTagNames(query).then(names => {
+        if (!live) return
+        const shown = new Set(names)
+        setHiddenTicks(new Set([...selected.values()].filter(d => !shown.has(d))))
+      }).catch(() => undefined)
+    }, 250)
+    return () => { live = false; clearTimeout(t) }
+  }, [query, selected, text, levels])   // a "Copied" note is about what was on screen then
 
   useEffect(() => {
     if (!ready) return
@@ -401,6 +416,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
 
       <div style={styles.listInfo}>
         {tagCountLine(total, text, operator, levels.length > 0)}
+        {hiddenTicks.size > 0 && <span style={styles.muted}> · {countOf(hiddenTicks.size, 'selected tag isn’t', 'selected tags aren’t')} shown by this search</span>}
         {levels.length > 0 && strips.length === levels.length + 1
           ? <span style={styles.muted}> · pick the next letter above to narrow further</span> : null}
         {total > 0 && (
@@ -425,9 +441,9 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
         <div style={styles.tray}>
           <div ref={chipsBox} style={styles.trayChips}>
             {[...selected.entries()].map(([name, display]) => (
-              <span key={name} style={styles.selChip}>
+              <span key={name} style={hiddenTicks.has(display) ? { ...styles.selChip, borderStyle: 'dashed' } : styles.selChip} title={hiddenTicks.has(display) ? 'Selected, but not shown by this search' : undefined}>
                 {display}
-                <button style={styles.selChipX} onClick={() => setSelected(prev => { const n = new Map(prev); n.delete(name); return n })}><Icon name="close" /></button>
+                <button style={styles.selChipX} aria-label={`Unselect the tag “${display}”`} title={`Unselect the tag “${display}”`} onClick={() => setSelected(prev => { const n = new Map(prev); n.delete(name); return n })}><Icon name="close" /></button>
               </span>
             ))}
           </div>
@@ -444,15 +460,15 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
               )}
               {matchCount === 0
                 ? <span role="status" style={styles.nonePill}>{noPhotosLine(selected.size, selectMode)}</span>
-                : <span style={styles.muted} title={shared ? COUNTED_ONCE : undefined}>{matchCount === null ? '' : selectedCountLine(matchCount, shared)}</span>}
+                : <span style={styles.muted} role="status" title={shared ? COUNTED_ONCE : undefined}>{countOf(selected.size, 'tag')} selected{matchCount === null ? '' : ` · ${selectedCountLine(matchCount, shared)}`}</span>}
               {copied?.at === 'ticked' && <span role="status" style={styles.muted}>{copied.note}</span>}
             </div>
             <div style={styles.trayActions}>
-              <button style={styles.linkBtn} onClick={() => setSelected(new Map())}>Clear</button>
+              <button style={styles.linkBtn} onClick={() => setSelected(new Map())}>Clear selection</button>
               <button style={styles.secondaryBtn} onClick={() => void copyTags('ticked', () => [...selected.values()])} title="Copies the names of the selected tags, separated by commas.">Copy</button>
               <BatchEditButton key={`${selectMode}|${[...selected.keys()].join('|')}`} style={matchCount === 0 ? { ...styles.organizerBtn, ...offLook } : styles.organizerBtn} noteHost={noteHost} off={matchCount === 0 ? `Nothing to open. ${noPhotosLine(selected.size, selectMode)}.` : undefined} getIds={() => libraryPhotoIds([...selected.keys()].map(k => [k]), selectMode)} />
               <button style={styles.secondaryBtn} onClick={() => setEditCard({ from: [...selected.values()] })} title={"Replace the selected tags with other tags, or delete them, on every photo that has them.\nYou see what will change first."}>Edit tag…</button>
-              <button style={matchCount === 0 ? { ...styles.primaryBtn, ...offLook } : styles.primaryBtn} disabled={matchCount === 0} title={matchCount === 0 ? `Nothing to view. ${noPhotosLine(selected.size, selectMode)}.` : undefined} onClick={viewTicked}>View photos</button>
+              <button style={matchCount === 0 ? { ...styles.primaryBtn, ...offLook } : styles.primaryBtn} disabled={matchCount === 0} title={matchCount === 0 ? `Nothing to open. ${noPhotosLine(selected.size, selectMode)}.` : 'Shows these photos here in FlickrFetch.'} onClick={viewTicked}>Open in FlickrFetch</button>
             </div>
           </div>
         </div>

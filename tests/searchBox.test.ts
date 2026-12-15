@@ -31,5 +31,5 @@ test('Return in the photo ID box opens the photo, and Open has room beside the f
 test('a photo ID not among the loaded photos opens in the one-photo view instead of doing nothing (#418)', () => {
   const grid = read('PhotoGrid.tsx')
   assert.match(grid, /setIdPeek\(\{ photoId: trimmed/)
-  assert.match(grid, /\{idPeek && <PhotoPeek photos=\{\[idPeek\]\}/)
+  assert.match(grid, /\{idPeek && <PhotoPeek notMine=\{idPeekNotMine\} photos=\{\[idPeek\]\}/)   // someone else's photo opens as Discover shows it (#435)
 })

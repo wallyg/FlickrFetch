@@ -11,7 +11,7 @@ import { foldAccents } from '../../shared/tags'
 import PhotoDetail from './PhotoDetail'
 import { AttributionNotice, DiscoverTile, DiscoverSelectBar } from './DiscoverExplore'
 import SmartDownloadButton from './SmartDownloadButton'
-import { GridIcon, ListIcon, JustifiedIcon, ChevronLeftIcon, sharedStyles as ss, type MediaFilter, type GridSize, type AlbumViewMode, type PhotoViewMode, type DownloadFilter, type LicenseFilter, type DateMode, getPresetDates, formatDateChip, Chip, PhotoListRow, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, sameSearchParams, loadAlbumViewMode, saveAlbumViewMode, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows } from './PhotoGridShared'
+import { GridIcon, ListIcon, JustifiedIcon, ChevronLeftIcon, sharedStyles as ss, NameSearch, TilePrivacyBadge, type NameOp, type MediaFilter, type GridSize, type AlbumViewMode, type PhotoViewMode, type DownloadFilter, type LicenseFilter, type DateMode, getPresetDates, formatDateChip, Chip, PhotoListRow, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, sameSearchParams, loadAlbumViewMode, saveAlbumViewMode, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows } from './PhotoGridShared'
 import EmptyState from './EmptyState'
 import WaveHeader, { DISCOVER_GUTTER } from './WaveHeader'
 import DateInput from '../ui/DateInput'
@@ -19,6 +19,8 @@ import { TagQueryBox } from '../ui/TagBox'
 import InfoTip from '../ui/InfoTip'
 import { OPERATOR_LABELS, TAG_SORTS, tagMatches } from './tagListShared'
 import { tagsAsText } from '../../shared/tagText'
+import KeptPane, { useKeptPeople, PeopleYouKeep } from './KeptTabs'
+import type { TheirDrill } from './PhotoPeek'
 
 const ALBUM_COLUMNS: Record<GridSize, string> = {
   small: 'repeat(auto-fill, minmax(130px, 1fr))',
@@ -27,14 +29,13 @@ const ALBUM_COLUMNS: Record<GridSize, string> = {
 }
 
 type PeopleView = 'home' | 'user-photos' | 'user-albums' | 'album-photos' | 'photo-detail'
-type UserTab = 'photos' | 'albums' | 'collections' | 'tags'
+type UserTab = 'photos' | 'albums' | 'collections' | 'tags' | 'onthisday' | 'timeline'   // the last two: someone's kept photos (3.32 UAT)
 // The count tiles above the faces (#302, #447): each one chooses what the grid below shows
 type FollowTile = 'following' | 'back' | 'notBack' | 'fans'
 const TILE_HEADINGS: Record<FollowTile, string> = { following: 'People you follow', back: 'Follow you back', notBack: "Don't follow you back", fans: "You don't follow back" }
 // For a search: "4 people you don't follow back match “mar”" (Paige, 3.31 fix pass)
 const TILE_ONE: Record<FollowTile, string> = { following: 'person you follow', back: 'person who follows you back', notBack: "person who doesn't follow you back", fans: "person you don't follow back" }
 const TILE_MANY: Record<FollowTile, string> = { following: 'people you follow', back: 'people who follow you back', notBack: "people who don't follow you back", fans: "people you don't follow back" }
-type NameOp = 'contains' | 'starts' | 'ends' | 'exact'
 /** The same name search as My Flickr's Albums and Collections (#533). */
 const nameMatches = (name: string | undefined, q: string, op: NameOp): boolean => {
   const w = q.trim().toLowerCase()
@@ -64,6 +65,17 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
   const [contacts, setContacts] = useState<DiscoverContact[]>([])
   const [contactsLoading, setContactsLoading] = useState(true)
   const [userTab, setUserTab] = useState<UserTab>('photos')
+  // Someone's kept photos (#414): their On This Day and Timeline tabs stay drawn once opened, so switching tabs keeps your place (Clara, 3.32 UAT)
+  const keptPeople = useKeptPeople()
+  const [keptSeen, setKeptSeen] = useState<{ nsid: string; onthisday: boolean; timeline: boolean }>({ nsid: '', onthisday: false, timeline: false })
+  const [otdJump, setOtdJump] = useState<{ month: number; day: number; year?: number; nonce: number } | null>(null)
+  useEffect(() => {
+    const who = foundUser?.nsid ?? ''
+    setKeptSeen(cur => {
+      const base = cur.nsid === who ? cur : { nsid: who, onthisday: false, timeline: false }
+      return userTab === 'onthisday' || userTab === 'timeline' ? { ...base, [userTab]: true } : base
+    })
+  }, [userTab, foundUser?.nsid]) // eslint-disable-line react-hooks/exhaustive-deps
   // Someone's tags (#413): their tags with counts, a box to filter the list, and the way back to it from their photos
   const [userTags, setUserTags] = useState<{ tag: string; count: number }[] | null>(null)
   const [tagsLoading, setTagsLoading] = useState(false)
@@ -452,6 +464,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       setAlbumPhotos(albumResult.photos)
       setAlbumPhotosPage(albumResult.page)
       setAlbumPhotosPages(albumResult.pages)
+      // An album opened from a collection arrives with no count (#544): take Flickr's total once the first page is in
+      if (album.photoCount + album.videoCount === 0 && typeof albumResult.total === 'number' && albumResult.total > 0) setActiveAlbum(cur => (cur && cur.id === album.id ? { ...cur, photoCount: albumResult.total as number } : cur))
     } catch (e) {
       if (req !== albumReqRef.current) return
       setAlbumPhotosError(plainError(e, 'Couldn\'t load the album. Check your internet connection, then click Try again.'))
@@ -731,6 +745,9 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
           onClose={() => setDetailIndex(null)}
           sourceName={sourceName}
           discoverMode
+          // Someone else's photo (#542): a tag or date shows their photos with it, on their Photos tab, with a chip to take it off
+          onTagClick={foundUser ? tag => { setDetailIndex(null); setView('user-photos'); setUserTab('photos'); setTagInput(tag); setTagMode('any'); void applySearch(undefined, { ...activeSearch, tagQuery: tag, tagMode: 'any' }) } : undefined}
+          onDateClick={foundUser ? (field, day) => { setDetailIndex(null); setView('user-photos'); setUserTab('photos'); setDateField(field); setDateMode('between'); setDateCustomMin(day); setDateCustomMax(day); void applySearch(undefined, { ...activeSearch, dateField: field, dateMin: day, dateMax: day }) } : undefined}
         />
       </div>
     )
@@ -761,6 +778,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
             <button role="tab" aria-selected={activeDiscoverCollection !== null} style={{ ...s.userTabBtn, ...(activeDiscoverCollection !== null ? s.userTabActive : {}) }}
               onClick={() => { setView('user-photos'); setUserTab('collections'); setActiveAlbum(null) }}>Collections</button>
             <button role="tab" aria-selected={false} style={s.userTabBtn} onClick={() => { setView('user-photos'); setUserTab('tags'); setActiveAlbum(null) }}>Tags</button>
+            <button role="tab" aria-selected={false} style={s.userTabBtn} onClick={() => { setView('user-photos'); setUserTab('onthisday'); setActiveAlbum(null) }}>On This Day</button>
+            <button role="tab" aria-selected={false} style={s.userTabBtn} onClick={() => { setView('user-photos'); setUserTab('timeline'); setActiveAlbum(null) }}>Timeline</button>
           </div>
           {/* Album header */}
           <div style={s.headerRow}>
@@ -777,6 +796,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
               {!albumSelectMode && (
                 <SmartDownloadButton
                   label="Download album"
+                  disabled={activeAlbum.photoCount + activeAlbum.videoCount === 0}   // until the count is known, Download would say "No items" (#544)
                   onDownload={() => {
                     void window.flickrAPI.startDiscoverSelectedBatch(
                       albumPhotos.map(p => ({ id: p.id, title: p.title })),
@@ -945,6 +965,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                             onMouseLeave={() => setHoveredId(null)}>
                             <img src={photo.url_m || photo.thumbnailUrl} alt={photo.title}
                               style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                            <TilePrivacyBadge photo={photo} />
                             {photo.media === 'video' && (
                               <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
                                 <div style={{ width: 28, height: 28, borderRadius: '50%', background: 'var(--ff-badge-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -988,13 +1009,21 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
     )
   }
 
+  // A tag or date clicked on one of their photos in their On This Day or Timeline: their Photos tab, filtered to it (3.32 UAT)
+  const theirDrill = (d: TheirDrill): void => {
+    setView('user-photos'); setUserTab('photos')
+    if (d.kind === 'tag') { setTagInput(d.tag); setTagMode('any'); void applySearch(undefined, { ...activeSearch, tagQuery: d.tag, tagMode: 'any' }) }
+    else { setDateField(d.field); setDateMode('between'); setDateCustomMin(d.day); setDateCustomMax(d.day); void applySearch(undefined, { ...activeSearch, dateField: d.field, dateMin: d.day, dateMax: d.day }) }
+  }
+  const keptNow = foundUser ? keptPeople.find(k => k.nsid === foundUser.nsid) ?? null : null
+
   // ── User profile view (photos + albums tabs)
   if (view === 'user-photos' && foundUser) {
     return (
       <div style={s.container}>
         <div style={s.stickyHeader}>
           <div style={s.headerRow}>
-            <button style={s.backBtn} onClick={() => { setView('home'); setFoundUser(null) }}><ChevronLeftIcon />Back</button>
+            <button style={s.backBtn} onClick={() => { setView('home'); setFoundUser(null) }}><ChevronLeftIcon />People</button>   {/* names where it goes, apart from the Timeline's own back buttons below (Clara, 3.32 UAT) */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flex: 1 }}>
               <img
                 src={foundUser.avatarUrl}
@@ -1060,6 +1089,14 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
               style={{ ...s.userTabBtn, ...(userTab === 'tags' ? s.userTabActive : {}) }}
               onClick={() => setUserTab('tags')}
             >Tags</button>
+            <button role="tab" aria-selected={userTab === 'onthisday'}
+              style={{ ...s.userTabBtn, ...(userTab === 'onthisday' ? s.userTabActive : {}) }}
+              onClick={() => setUserTab('onthisday')}
+            >On This Day</button>
+            <button role="tab" aria-selected={userTab === 'timeline'}
+              style={{ ...s.userTabBtn, ...(userTab === 'timeline' ? s.userTabActive : {}) }}
+              onClick={() => setUserTab('timeline')}
+            >Timeline</button>
           </div>
 
           {/* Photo toolbar — only in Photos tab */}
@@ -1370,6 +1407,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                                 onMouseLeave={() => setHoveredId(null)}>
                                 <img src={photo.url_m || photo.thumbnailUrl} alt={photo.title}
                                   style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
+                                <TilePrivacyBadge photo={photo} />
                                 {photo.media === 'video' && (
                                   <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', pointerEvents: 'none' }}>
                                     <div style={{ width: 28, height: 28, borderRadius: '50%', background: 'var(--ff-badge-bg)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -1685,6 +1723,18 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
             })()}
           </>
         )}
+        {/* Their On This Day and Timeline: drawn once opened and kept, hidden on the other tabs, so an open month or day stays put */}
+        {keptSeen.nsid === foundUser.nsid && keptSeen.onthisday && (
+          <div style={userTab === 'onthisday' ? undefined : { display: 'none' }}>
+            <KeptPane person={foundUser} kept={keptNow} tab="onthisday" active={isActive && userTab === 'onthisday'} jumpTo={otdJump} onOpenDay={() => undefined} onTheirDrill={theirDrill} />
+          </div>
+        )}
+        {keptSeen.nsid === foundUser.nsid && keptSeen.timeline && (
+          <div style={userTab === 'timeline' ? undefined : { display: 'none' }}>
+            <KeptPane person={foundUser} kept={keptNow} tab="timeline" active={isActive && userTab === 'timeline'} jumpTo={null}
+              onOpenDay={(month, day, year) => { setOtdJump({ month, day, year, nonce: Date.now() }); setUserTab('onthisday') }} onTheirDrill={theirDrill} />
+          </div>
+        )}
       </div>
     )
   }
@@ -1718,6 +1768,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       </WaveHeader>
 
       {searchError && <div style={s.searchError}>{searchError}</div>}
+
+      <PeopleYouKeep people={keptPeople} onOpen={p => void openUser({ nsid: p.nsid, username: p.username, realname: p.realname, avatarUrl: p.avatarUrl })} />
 
       {/* The count tiles (#302, #447): each one chooses what the grid below shows. The follower tiles show only when Flickr's followers page could be read */}
       <div style={s.tilesRow}>
@@ -1781,20 +1833,6 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
 }
 
 /** The search box of My Flickr's Albums and Collections: how to match, the text, and a clear button (#533). */
-function NameSearch({ value, onChange, op, onOp, placeholder, label }: { value: string; onChange: (v: string) => void; op: NameOp; onOp: (o: NameOp) => void; placeholder: string; label: string }): React.JSX.Element {
-  return (
-    <div className="ff-search" style={ss.searchGroup}>
-      <select style={ss.operatorSelect} value={op} onChange={e => onOp(e.target.value as NameOp)} aria-label="Search by">
-        <option value="contains">Name contains</option>
-        <option value="starts">Starts with</option>
-        <option value="ends">Ends with</option>
-        <option value="exact">Exact match</option>
-      </select>
-      <input style={ss.searchInput} placeholder={placeholder} aria-label={label} value={value} onChange={e => onChange(e.target.value)} />
-      {value && <button style={ss.searchClearBtn} aria-label="Clear search" title="Clear search" onClick={() => onChange('')}><Icon name="close" /></button>}
-    </div>
-  )
-}
 
 function ContactCard({ contact, onClick }: { contact: DiscoverContact; onClick: () => void }): React.JSX.Element {
   const [hovered, setHovered] = useState(false)

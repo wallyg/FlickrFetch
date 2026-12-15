@@ -225,6 +225,12 @@ export interface PhotoInfo {
   license: string
   isPrivate: boolean
   isPublic?: boolean   // visible to everyone (from Flickr's visibility); used to warn before downloading an original while signed out (#421)
+  ownerNsid?: string   // the photo owner's account (#435)
+  media?: 'photo' | 'video'
+  // Filled in for a viewer opened from a list that doesn't carry them (On This Day, the Timeline, the Map, a photo found by its ID) (3.32 UAT)
+  datePosted?: number   // uploaded, Unix seconds
+  lastUpdate?: number   // last changed on Flickr, Unix seconds
+  visibility?: { ispublic: number; isfriend: number; isfamily: number }
 }
 
 export interface PhotoSize {
@@ -746,6 +752,7 @@ export interface HealthOverview {
 // The filters of the Map tab. Choices inside one filter match ANY of them (two albums: photos in either); different filters all have to match.
 export type MapAccuracy = 'street' | 'town' | 'vague'   // Flickr's 1 to 16 precision: street 15 or 16, town or better 11 or more, vague 1 to 10 (none recorded matches none of these)
 export interface MapFilter {
+  owner?: string                      // a kept person's photos (#415), for the On This Day card only; none is your own
   media?: 'photo' | 'video'
   privacy?: 0 | 1 | 2 | 3 | 4         // 0 public, 1 friends, 2 family, 3 friends and family, 4 private
   dateField?: 'taken' | 'posted'      // which date the range applies to (default taken)
@@ -797,7 +804,7 @@ export interface DayInsights {
   withLocation: number         // counted the way the Map counts: a usable location, not 0, 0
   atZero?: number              // photos placed at exactly 0, 0: a failed location lookup the Map leaves out (#305)
 }
-export interface DayNeighbour { month: number; day: number; count: number }
+export interface DayNeighbour { month: number; day: number; count: number; videos?: number }   // count: photos and videos; videos: how many of them are videos (seek's hover says both)
 export interface DayView {
   hasData: boolean
   hasCatalog: boolean          // false until a Full rescan has saved each photo's privacy (3.5)
@@ -810,11 +817,12 @@ export interface DayView {
   years: DayYearGroup[]        // newest year first
   insights: DayInsights
   prev: DayNeighbour; next: DayNeighbour
+  seekPrev?: DayNeighbour | null; seekNext?: DayNeighbour | null   // the nearest earlier and later dates that have photos, skipping empty ones (3.32 UAT seek); null when there are none
 }
 // The Photos / Videos switch and the album choice, on top of the privacy scope: shared by On This Day and the Timeline
 export type DateMedia = 'photo' | 'video'
 export type DatePrivacy = 0 | 1 | 2 | 3 | 4   // 0 public, 1 friends, 2 family, 3 friends and family, 4 private
-export interface DateExtra { media?: DateMedia; albumIds?: string[]; privacy?: DatePrivacy }   // albumIds: photos in any of these albums; privacy: exactly this level
+export interface DateExtra { media?: DateMedia; albumIds?: string[]; privacy?: DatePrivacy; owner?: string }   // owner: a kept person's account (#415); none is your own photos   // albumIds: photos in any of these albums; privacy: exactly this level
 export interface DayQuery extends DateExtra { month: number; day: number; scope: PrivacyScope; perYear?: number; tag?: string }   // tag: only photos with this tag
 export interface DayPhotosQuery extends DateExtra { month: number; day: number; year: string; scope: PrivacyScope; offset: number; limit: number; tag?: string }
 export type DatePhotoIdsQuery = DateExtra & (
@@ -943,3 +951,8 @@ export interface SaveWindowState {
   note: SaveWindowNote | null // what just happened
   folders: string[]           // where originals were saved, for the summary
 }
+
+// Someone else's photos kept in FlickrFetch (#414)
+export interface KeptPerson { nsid: string; username: string; realname: string; avatarUrl: string; addedAt: number; refreshedAt: number | null; photoCount: number; failed: boolean; reading?: boolean }   // reading: a read of their photos is running now
+export interface KeptProgress { owner: string; done: number; pages: number; photos: number }
+export type KeptResult = { ok: boolean; count: number; reason?: 'signedOut' | 'failed' | 'stopped' | 'tooBig' | 'busy' }

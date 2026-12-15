@@ -255,8 +255,6 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             <div style={styles.rail}>
               <RailHead first>Show</RailHead>
               {STATUSES.map(st => <RailRow key={st.key} selected={status === st.key} label={st.label} count={row ? row[st.key] : 0} onSelect={() => setStatus(st.key)} />)}
-              <RailHead>Filter</RailHead>
-              <input ref={filterRef} style={filterInput} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />
               <RailHead>This list</RailHead>
               <button style={{ ...quietBtn, width: '100%' }} title="Save every row of this list as a spreadsheet" onClick={async () => { setSaved(await window.flickrAPI.saveAlbumCsv({ condition, status, search, sort })) }}>Export this list</button>
               {condition === 'noAlbum' && (
@@ -270,7 +268,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           </div>
 
           <div style={styles.main}>
-            <ListHead sort={<span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>{condition === 'misfit' && reasons && (
+            <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />} sort={<span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>{condition === 'misfit' && reasons && (
               <label style={styles.reasonBox}>Reason
                 <select style={styles.reasonSelect} value={reason} aria-label="Show only one kind of reason" onChange={e => setReason(e.target.value as MisfitReason | '')}>
                   <option value="">All ({reasons.all.toLocaleString()})</option>
@@ -280,7 +278,8 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             )}<SortBox<AlbumSort> value={sort} onChange={setSort} options={[
               { value: 'newest', label: condition === 'noAlbum' ? 'Newest taken first' : 'Newest first' },
               { value: 'oldest', label: condition === 'noAlbum' ? 'Oldest taken first' : 'Oldest first' },
-              { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} /></span>} tip={logicOf(`albums:${condition}`)} count={loading && rows.length === 0 ? '' : countLine()}>{INFO(condition).blurb}</ListHead>
+              { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} /></span>} tip={logicOf(`albums:${condition}`)} count={loading && rows.length === 0 ? '' : countLine()}
+              selectAll={{ ticked: selected.size, shown: rows.length, onAll: () => setSelected(new Set(rows.map(r => r.id))), onNone: () => setSelected(new Set()) }}>{INFO(condition).blurb}</ListHead>
 
             <div style={styles.list}>
               {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />

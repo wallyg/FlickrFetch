@@ -7,7 +7,7 @@ import { useFindShortcut } from '../hooks/useFindShortcut'
 import { quietBtn, primaryBtn } from '../ui/kit'
 import { DEBOUNCE, useDebouncedEffect } from '../ui/useDebounce'
 import type { AlbumFitPhoto, FlickrPhoto, PhotoSearchParams, SearchOperator, DateRangeField, TagMode, LicenseFilter } from '../../shared/types'
-import { MediaFilter, PhotoViewMode, DownloadFilter, PrivacyFilter, PrivacyLevel, PRIVACY_OPTIONS, PRIVACY_LABELS, GRID_COLUMNS, JustifiedIcon, GridIcon, ListIcon, PrivacyIcon, Chip, PhotoListRow, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, LICENSE_FILTER_LABEL, sameSearchParams, getPrivacyLevel, sharedStyles, DateMode, getPresetDates, formatDateChip, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows, DOWNLOAD_FILTER_LABEL } from './PhotoGridShared'
+import { MediaFilter, PhotoViewMode, DownloadFilter, PrivacyFilter, PrivacyLevel, PRIVACY_OPTIONS, PRIVACY_LABELS, GRID_COLUMNS, JustifiedIcon, GridIcon, ListIcon, PrivacyIcon, Chip, PhotoListRow, tileKeys, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, LICENSE_FILTER_LABEL, sameSearchParams, getPrivacyLevel, sharedStyles, DateMode, getPresetDates, formatDateChip, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows, DOWNLOAD_FILTER_LABEL } from './PhotoGridShared'
 import InfoTip from '../ui/InfoTip'
 import EmptyState from './EmptyState'
 import BackToTop from '../ui/BackToTop'
@@ -38,7 +38,7 @@ interface PhotoGridProps {
   // Remembers which request was already applied, so remounting this grid (Refresh) doesn't replay it
   handledTagRequest?: React.MutableRefObject<number>
   // From On This Day or the Timeline: show the photos taken between two dates (replaces any search or filters in place)
-  dateSearchRequest?: { from: string; to: string; privacy?: PrivacyFilter; media?: 'photo' | 'video'; tag?: string; backLabel?: string; nonce: number } | null
+  dateSearchRequest?: { from: string; to: string; privacy?: PrivacyFilter; media?: 'photo' | 'video'; tag?: string; backLabel?: string; dateField?: 'taken' | 'posted'; nonce: number } | null   // dateField: an Uploaded date clicked in the viewer (#542)
   handledDateRequest?: React.MutableRefObject<number>
   onBackToDates?: () => void
   active?: boolean   // this tab is showing (Cmd+F then jumps to the search box)
@@ -80,6 +80,9 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
   const [photoIdQuery, setPhotoIdQuery] = useState('')
   const [photoIdStatus, setPhotoIdStatus] = useState<'idle' | 'searching' | 'not-found'>('idle')
   const [idPeek, setIdPeek] = useState<AlbumFitPhoto | null>(null)   // a photo found by its ID that is not among the photos loaded so far (#418)
+  const [idPeekNotMine, setIdPeekNotMine] = useState(false)   // someone else's photo: it opens as Discover shows it (#435)
+  const [idPeekOwner, setIdPeekOwner] = useState('')
+  const idLookup = useRef(0)   // a slow lookup that finishes after you typed a new ID is ignored (#435)
   const [tagQuery, setTagQuery] = useState('')
   const [tagMode, setTagMode] = useState<TagMode>('any')
   const [dateField, setDateField] = useState<DateRangeField>('taken')
@@ -184,8 +187,9 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     setSearchQuery(''); setTagQuery(tq)
     // The dashboard's "every date" range (only privacy or photo or video narrows) is no date filter at all, so there is no date chip to read
     const everyDate = dateSearchRequest.from === ALL_TIME.from && dateSearchRequest.to === ALL_TIME.to
-    setDateField('taken'); setDateMode(everyDate ? 'all' : 'between'); setDateCustomMin(everyDate ? '' : dateSearchRequest.from); setDateCustomMax(everyDate ? '' : dateSearchRequest.to)
-    applySearch({ query: '', tagQuery: tq, tagMode: 'all', dateField: 'taken', ...(everyDate ? {} : { dateMin: dateSearchRequest.from, dateMax: dateSearchRequest.to }) })
+    const field = dateSearchRequest.dateField ?? 'taken'
+    setDateField(field); setDateMode(everyDate ? 'all' : 'between'); setDateCustomMin(everyDate ? '' : dateSearchRequest.from); setDateCustomMax(everyDate ? '' : dateSearchRequest.to)
+    applySearch({ query: '', tagQuery: tq, tagMode: 'all', dateField: field, ...(everyDate ? {} : { dateMin: dateSearchRequest.from, dateMax: dateSearchRequest.to }) })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateSearchRequest?.nonce])
 
@@ -251,14 +255,21 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     const existing = photos.find(p => p.id === trimmed)
     if (existing) { onPhotoSelect(existing); setPhotoIdStatus('idle'); return }
     // Fetch from Flickr
+    const ask = ++idLookup.current
     try {
       const { sizes, info } = await window.flickrAPI.getPhotoDetail(trimmed)
+      if (ask !== idLookup.current) return
       const thumb = sizes.find(s => s.label === 'Square') ?? sizes[0]
-      // Not among the photos loaded so far, so the Photostream's own view cannot show it: open it in the one-photo view instead (#418)
-      setIdPeek({ photoId: trimmed, title: info.title, thumbUrl: thumb?.source ?? '', flickrUrl: `https://www.flickr.com/photo.gne?id=${trimmed}`, dateTaken: info.dateTaken ?? undefined })
+      const me = (await window.flickrAPI.getAuthState().catch(() => ({ user: null }))).user?.nsid
+      if (ask !== idLookup.current) return
+      // Not among the photos loaded so far, so the Photostream's own view cannot show it: open it in the one-photo view instead (#418).
+      // Someone else's photo opens without your editing, right-click menu or download records, and a video keeps its play button (#435)
+      setIdPeekNotMine(!!info.ownerNsid && !!me && info.ownerNsid !== me)
+      setIdPeekOwner(info.ownerName || '')
+      setIdPeek({ photoId: trimmed, title: info.title, thumbUrl: thumb?.source ?? '', flickrUrl: `https://www.flickr.com/photo.gne?id=${trimmed}`, dateTaken: info.dateTaken ?? undefined, ...(info.media ? { media: info.media } : {}) } as AlbumFitPhoto)
       setPhotoIdStatus('idle')
     } catch {
-      setPhotoIdStatus('not-found')
+      if (ask === idLookup.current) setPhotoIdStatus('not-found')
     }
   }
 
@@ -280,7 +291,8 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     return result
   }, [photos, mediaFilter, privacyFilter, downloadFilter, licenseFilter, downloadRecords, searchMode, photoIdQuery])
 
-  useEffect(() => { onFilteredPhotosChange?.(filteredPhotos) }, [filteredPhotos, onFilteredPhotosChange])
+  // While a new search loads, nothing counts as shown yet: the old list would read "Download 100 shown" for a moment (#365)
+  useEffect(() => { onFilteredPhotosChange?.(loading ? [] : filteredPhotos) }, [filteredPhotos, loading, onFilteredPhotosChange])
 
   useEffect(() => {
     autoLoadCountRef.current = 0
@@ -370,11 +382,12 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
 
   return (
     <div style={styles.wrapper}>
-      {idPeek && <PhotoPeek photos={[idPeek]} start={0} sourceName="Photostream" onClose={() => setIdPeek(null)} />}
+      {idPeek && <PhotoPeek notMine={idPeekNotMine} photos={[idPeek]} start={0} sourceName={idPeekNotMine ? `${idPeekOwner ? `${idPeekOwner}’s` : 'Someone else’s'} photo (found by its ID)` : 'Photostream'} onClose={() => setIdPeek(null)} />}
       <style>{`@keyframes ff-pop { 0% { transform: scale(0.5); opacity: 0 } 65% { transform: scale(1.2) } 100% { transform: scale(1); opacity: 1 } } @keyframes ff-shimmer { 0%,100% { opacity: 0.55; } 50% { opacity: 1; } }`}</style>
       {selectMode && hasClientFilter && (
         <div style={styles.selectModeCount}>
-          {filteredPhotos.length.toLocaleString()} matching · {total.toLocaleString()} loaded
+          {/* Only the photos loaded so far are checked, so it says which ones (Paige, 3.32 cold read) */}
+          {page < pages ? `${filteredPhotos.length.toLocaleString()} of the first ${photos.length.toLocaleString()} photos match · ${countOf(total, 'photo')} in all` : `${filteredPhotos.length.toLocaleString()} of ${countOf(photos.length, 'photo')} match`}
         </div>
       )}
 
@@ -384,9 +397,9 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
           {/* ── Main row: Media + Title search + display controls ── */}
           <div style={styles.toolbar}>
 
-            <div style={styles.segGroup}>
+            <div style={styles.segGroup} role="group" aria-label="Photos or videos">
               {(['all', 'photo', 'video'] as MediaFilter[]).map(v => (
-                <button key={v} style={{ ...styles.seg, ...(mediaFilter === v ? styles.segActive : {}) }} onClick={() => setMediaFilter(v)}>
+                <button key={v} aria-pressed={mediaFilter === v} style={{ ...styles.seg, ...(mediaFilter === v ? styles.segActive : {}) }} onClick={() => setMediaFilter(v)}>
                   {v === 'all' ? 'All' : v === 'photo' ? 'Photos' : 'Videos'}
                 </button>
               ))}
@@ -424,7 +437,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                     onKeyDown={e => e.key === 'Enter' && triggerSearch()}
                   />
                   {searchQuery && (
-                    <button style={styles.searchClearBtn} onClick={() => { if (activeSearch.query) dismissSearchQuery(); else setSearchQuery('') }}><Icon name="close" /></button>
+                    <button style={styles.searchClearBtn} aria-label="Clear title search" title="Clear title search" onClick={() => { if (activeSearch.query) dismissSearchQuery(); else setSearchQuery('') }}><Icon name="close" /></button>
                   )}
                 </>
               ) : (
@@ -456,7 +469,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                   )}
                   {photoIdStatus === 'searching' && <span style={styles.idStatus}>…</span>}
                   {photoIdQuery && (
-                    <button style={styles.searchClearBtn} onClick={() => { setPhotoIdQuery(''); setPhotoIdStatus('idle') }}><Icon name="close" /></button>
+                    <button style={styles.searchClearBtn} aria-label="Clear photo ID search" title="Clear photo ID search" onClick={() => { setPhotoIdQuery(''); setPhotoIdStatus('idle') }}><Icon name="close" /></button>
                   )}
                 </>
               )}
@@ -473,14 +486,14 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
               )}
             </button>
 
-            <div style={styles.segGroupDensity}>
-              <button style={{ ...styles.densityBtn, ...(viewMode === 'list' ? styles.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'list'; setViewMode(m); savePhotoViewMode(m) }}>
+            <div style={styles.segGroupDensity} role="group" aria-label="View">
+              <button aria-label="List" title="List" aria-pressed={viewMode === 'list'} style={{ ...styles.densityBtn, ...(viewMode === 'list' ? styles.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'list'; setViewMode(m); savePhotoViewMode(m) }}>
                 <ListIcon />
               </button>
-              <button style={{ ...styles.densityBtn, ...(viewMode === 'grid' ? styles.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'grid'; setViewMode(m); savePhotoViewMode(m) }}>
+              <button aria-label="Grid" title="Grid" aria-pressed={viewMode === 'grid'} style={{ ...styles.densityBtn, ...(viewMode === 'grid' ? styles.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'grid'; setViewMode(m); savePhotoViewMode(m) }}>
                 <GridIcon size="medium" />
               </button>
-              <button style={{ ...styles.densityBtn, ...(viewMode === 'justified' ? styles.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'justified'; setViewMode(m); savePhotoViewMode(m) }}>
+              <button aria-label="Rows" title="Rows" aria-pressed={viewMode === 'justified'} style={{ ...styles.densityBtn, ...(viewMode === 'justified' ? styles.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'justified'; setViewMode(m); savePhotoViewMode(m) }}>
                 <JustifiedIcon />
               </button>
               {viewMode !== 'list' && (
@@ -489,6 +502,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                   value={rowHeight}
                   onChange={e => { const v = Number(e.target.value); setRowHeight(v); saveRowHeight(v) }}
                   style={styles.rowHeightSlider}
+                  aria-label="Photo size"
                   title={viewMode === 'justified' ? `Row height: ${rowHeight}px` : `Tile size: ${rowHeight}px`}
                 />
               )}
@@ -523,9 +537,9 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
               {/* Privacy */}
               <div style={styles.drawerRow}>
                 <span style={styles.drawerLabel}>Privacy</span>
-                <div style={styles.segGroup}>
+                <div style={styles.segGroup} role="group" aria-label="Privacy">
                   {PRIVACY_OPTIONS.map(v => (
-                    <button key={v} style={{ ...styles.seg, ...(privacyFilter === v ? styles.segActive : {}) }} onClick={() => setPrivacyFilter(v)}>
+                    <button key={v} aria-pressed={privacyFilter === v} style={{ ...styles.seg, ...(privacyFilter === v ? styles.segActive : {}) }} onClick={() => setPrivacyFilter(v)}>
                       {PRIVACY_LABELS[v]}
                     </button>
                   ))}
@@ -538,12 +552,12 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                 <div className="ff-search" style={styles.searchGroup}>
                   <TagQueryBox value={tagQuery} onChange={setTagQuery} onSubmit={triggerSearch} placeholder="paris, travel…" />
                   {tagQuery && (
-                    <button style={styles.searchClearBtn} onClick={() => { if (activeSearch.tagQuery) dismissTagQuery(); else setTagQuery('') }}><Icon name="close" /></button>
+                    <button style={styles.searchClearBtn} aria-label="Clear tag search" title="Clear tag search" onClick={() => { if (activeSearch.tagQuery) dismissTagQuery(); else setTagQuery('') }}><Icon name="close" /></button>
                   )}
                 </div>
-                <div style={styles.segGroup}>
+                <div style={styles.segGroup} role="group" aria-label="Match any or all tags">
                   {(['any', 'all'] as TagMode[]).map(v => (
-                    <button key={v} style={{ ...styles.seg, ...(tagMode === v ? styles.segActive : {}) }} onClick={() => setTagMode(v)}>
+                    <button key={v} aria-pressed={tagMode === v} style={{ ...styles.seg, ...(tagMode === v ? styles.segActive : {}) }} onClick={() => setTagMode(v)}>
                       {v}
                     </button>
                   ))}
@@ -554,10 +568,11 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
               {/* Date */}
               <div style={styles.drawerRow}>
                 <span style={styles.drawerLabel}>Date</span>
-                <div style={styles.segGroup}>
+                <div style={styles.segGroup} role="group" aria-label="Date taken or uploaded">
                   {(['taken', 'posted'] as DateRangeField[]).map(f => (
                     <button
                       key={f}
+                      aria-pressed={dateField === f}
                       style={{ ...styles.seg, ...(dateField === f ? styles.segActive : {}) }}
                       onClick={() => setDateField(f)}
                     >
@@ -733,6 +748,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                 onMouseEnter={() => setHoveredId(photo.id)}
                 onMouseLeave={() => setHoveredId(null)}
                 onClick={(e) => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo)}
+                {...tileKeys(e => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo), photo.title, selectMode ? isSelected : undefined)}
                 onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id, photo.media)}
               >
                 <img
@@ -799,6 +815,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                     onMouseEnter={() => setHoveredId(photo.id)}
                     onMouseLeave={() => setHoveredId(null)}
                     onClick={(e) => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo)}
+                    {...tileKeys(e => selectMode ? onToggleSelect?.(photo, e.shiftKey) : onPhotoSelect(photo), photo.title, selectMode ? isSelected : undefined)}
                     onContextMenu={() => window.flickrAPI.showPhotoMenu(photo.id, photo.media)}
                   >
                     <img

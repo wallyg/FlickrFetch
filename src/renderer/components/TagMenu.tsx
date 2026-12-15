@@ -62,13 +62,14 @@ export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flic
   ]
   if (onEdit && where !== 'health') {
     const from = [tag]
+    const onlyOne = count === 1 && !!photo   // one photo has the tag: "all" and "this photo only" would be the same, so tagMenuLines leaves the "all" pair out
     let at = 3
-    items.push({ key: 'editAll', label: lines[at++], hint: note, rule: true, onClick: () => onEdit({ from }) })
+    if (!onlyOne) items.push({ key: 'editAll', label: lines[at++], hint: note, rule: true, onClick: () => onEdit({ from }) })
     if (photo) {
-      items.push({ key: 'editOne', label: lines[at++], hint: note, onClick: () => onEdit({ from, photo }) })
+      items.push({ key: 'editOne', label: lines[at++], hint: note, rule: onlyOne, onClick: () => onEdit({ from, photo }) })
       items.push({ key: 'delOne', label: lines[at++], hint: note, onClick: () => onEdit({ from, deleting: true, photo }) })
     }
-    items.push({ key: 'delAll', label: lines[at], hint: note, onClick: () => onEdit({ from, deleting: true }) })
+    if (!onlyOne) items.push({ key: 'delAll', label: lines[at], hint: note, onClick: () => onEdit({ from, deleting: true }) })
   }
   const menu = where === 'health'
     ? <MoreMenu label="Open" items={items} />

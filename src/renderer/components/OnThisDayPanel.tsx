@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
 import BatchEditButton from './BatchEditButton'
-import type { AlbumFitPhoto, DayPhoto, DayView, MapFilter, PrivacyScope } from '../../shared/types'
+import type { AlbumFitPhoto, DayPhoto, DayView, KeptPerson, MapFilter, PrivacyScope } from '../../shared/types'
 import { MONTHS, pad2, hourLabel, PhotoTile } from './DateViewParts'
 import ShareDialog from './ShareDialog'
 import PhotoPeek from './PhotoPeek'
@@ -20,6 +20,8 @@ import { useTileSize, TILE_MIN, TILE_MAX } from '../hooks/useTileSize'
 import { DownloadIcon } from '../ui/icons'
 import { dayPageUrl } from '../../shared/dayLinks'
 import DateInput from '../ui/DateInput'
+import { nameOf } from './KeptTabs'
+import type { TheirDrill } from './PhotoPeek'
 
 const iconBlue: React.CSSProperties = { color: 'var(--ff-blue)', display: 'inline-flex' }
 
@@ -33,12 +35,17 @@ interface Props {
   onDownload: (photos: { id: string; title: string }[], title: string, note: string) => void
   onFullRescan: () => void
   onShowOnMap?: (filter: MapFilter, albums: { id: string; title: string }[]) => void   // opens the Map on these photos (#305)
+  owner?: KeptPerson | null   // someone you keep (#415), shown on their page in Discover; null is your own photos
+  onTheirDrill?: (d: TheirDrill) => void   // a tag or date clicked on one of their photos
 }
 const LEVEL: Record<PrivacyFilter, 0 | 1 | 2 | 3 | 4 | undefined> = { all: undefined, public: 0, friends: 1, family: 2, friendsFamily: 3, private: 4 }
 
 const PREVIEW = 8   // photos shown per year before "Show all"
 
-export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDownload, onFullRescan, onShowOnMap }: Props): React.JSX.Element {
+export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDownload, onFullRescan, onShowOnMap: showOnMapProp, owner = null, onTheirDrill }: Props): React.JSX.Element {
+  // Someone else's photos (#415): their kept list, with your own tools hidden (the Map, the collage, the organizer, editing, your albums)
+  const mine = owner === null
+  const onShowOnMap = mine ? showOnMapProp : undefined
   const [tileSize, setTileSize] = useTileSize()
   const now = new Date()
   const [month, setMonth] = useState(now.getMonth() + 1)
@@ -48,7 +55,7 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
   const [tag, setTag] = useState<{ key: string; label: string } | null>(null)   // show only photos with this tag
   const [media, setMedia] = useState<MediaChoice>('all')   // All, Photos or Videos
   const [albums, setAlbums] = useState<PickedAlbum[]>([])   // only photos in any of these albums
-  const extra = useMemo(() => dateExtra(media, albums, privacy), [media, albums, privacy])
+  const extra = useMemo(() => { const x = dateExtra(mine ? media : media, mine ? albums : [], privacy); return owner ? { ...(x ?? {}), owner: owner.nsid } : x }, [media, albums, privacy, owner, mine])
 
   const [data, setData] = useState<DayView | null>(null)
   const [failed, setFailed] = useState(false)
@@ -56,7 +63,8 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
   const [allYears, setAllYears] = useState(false)   // Across the years: the five biggest years, or every year
   const [selected, setSelected] = useState<Map<string, DayPhoto>>(new Map())
   const [share, setShare] = useState<{ source: 'years' | 'year' | 'ticked'; year?: string } | null>(null)   // the collage maker, opened for one of three sources
-  const [nsid, setNsid] = useState('')   // whose Flickr pages "On Flickr" opens
+  const [nsid, setNsid] = useState('')   // your account, for "On Flickr"
+  const pageNsid = owner ? owner.nsid : nsid   // whose Flickr pages "On Flickr" opens: someone you keep has their own (#415)
   const [selectMode, setSelectMode] = useState(false)   // Select photos: a click ticks a photo; otherwise a click opens it
   const [peek, setPeek] = useState<string | null>(null)   // the photo open in the viewer, by id
   const [insightsOpen, setInsightsOpen] = useState<boolean>(() => { try { return localStorage.getItem('ff-otd-insights') === 'open' } catch { return false } })   // the insights fold into one line; remembered
@@ -121,7 +129,10 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
   const toggle = (p: DayPhoto): void => setSelected(prev => { const n = new Map(prev); if (n.has(p.id)) n.delete(p.id); else n.set(p.id, p); return n })
 
   const dateLabel = `${MONTHS[month - 1]} ${day}`
-  const scopeNote = (tag ? ` (tagged ${tag.label})` : '') + extraNote(media, albums, privacy)
+  const scopeNote = (tag ? ` (tagged ${tag.label})` : '') + extraNote(media, mine ? albums : [], privacy)
+  // Another person's photos start clean: your albums don't apply, and a tag picked for someone else may not be theirs
+  const ownerKey = owner?.nsid ?? ''
+  useEffect(() => { setTag(null); setAlbums([]) }, [ownerKey])
   const download = async (year?: string): Promise<void> => {
     const photos = await window.flickrAPI.getDatePhotoIds({ kind: 'day', month, day, year, scope, tag: tag?.key, ...extra })
     if (photos.length === 0) return
@@ -144,12 +155,15 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
   }
 
   // The photos the viewer steps through, in the order they are on the page (newest year first)
-  const peekList = useMemo<AlbumFitPhoto[]>(() => (data ? data.years.flatMap(y => expanded[y.year] ?? y.photos).map(p => ({ photoId: p.id, title: p.title, thumbUrl: p.thumbUrl, flickrUrl: '', privacy: p.privacy, dateTaken: p.dateTaken, media: p.media })) : []), [data, expanded])
+  const peekList = useMemo<AlbumFitPhoto[]>(() => (data ? data.years.flatMap(y => expanded[y.year] ?? y.photos.slice(0, PREVIEW)).map(p => ({ photoId: p.id, title: p.title, thumbUrl: p.thumbUrl, flickrUrl: '', privacy: p.privacy, dateTaken: p.dateTaken, media: p.media })) : []), [data, expanded])
 
   // One list that only changes when the photos do, so the collage maker is not restarted by every redraw of the page
   const candidates = useMemo(() => (data ? data.years.flatMap(y => expanded[y.year] ?? y.photos).filter(p => p.media !== 'video') : []), [data, expanded])
 
-  if (!data) return <div style={styles.pad}>{failed ? <LoadFailed what="your photos" onRetry={() => void load()} /> : <span style={styles.muted}>Loading your photos…</span>}</div>
+  const whose = owner ? `${nameOf(owner)}’s` : 'your'
+  if (!data) return <div style={styles.pad}>{failed ? <LoadFailed what={`${whose} photos`} onRetry={() => void load()} /> : <span style={styles.muted}>Loading {whose} photos…</span>}</div>
+  // Someone else's list with no dates to show is never a reason to rebuild your library (3.32 code review)
+  if (!data.hasData && owner) return <div style={styles.pad}><span style={styles.muted}>None of {nameOf(owner)}’s photos say when they were taken, so there’s nothing to show here.</span></div>
   if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>On This Day needs your photos' dates, and FlickrFetch hasn't read them yet. Open Health Check, click Updated at the top, then Rebuild from scratch.</span> <button style={linkBtn} onClick={onFullRescan}>Open Health Check ›</button></div>
 
   const ins = data.insights
@@ -203,9 +217,16 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 8, position: 'relative', flexWrap: 'wrap' }}>
             <div style={styles.navSeg}>
+              {/* Seek, like a car radio (3.32 UAT): jump past empty days to the nearest date with photos. The arrows still step one day */}
+              <button style={styles.navBtn} disabled={!data.seekPrev} onClick={() => data.seekPrev && step(data.seekPrev)}
+                title={data.seekPrev ? `Go back to ${MONTHS[data.seekPrev.month - 1]} ${data.seekPrev.day}, the nearest earlier date with photos (${itemsLabel(data.seekPrev.count, data.seekPrev.videos ?? 0)})` : 'No other date has photos'}
+                aria-label={data.seekPrev ? `Back to the nearest date with photos, ${MONTHS[data.seekPrev.month - 1]} ${data.seekPrev.day}` : 'No other date has photos'}>« {data.seekPrev ? `${MONTHS[data.seekPrev.month - 1].slice(0, 3)} ${data.seekPrev.day}` : ''}</button>
               <button style={styles.navBtn} onClick={() => step(data.prev)}>‹ {isToday ? 'Yesterday' : 'Previous day'} <span style={styles.muted}>({data.prev.count.toLocaleString()})</span></button>
               <button style={styles.navBtn} onClick={openPicker} title="Pick any date; only the month and day are used"><Icon name="calendar" /> Jump to date…</button>
-              <button style={{ ...styles.navBtn, borderRight: 'none' }} onClick={() => step(data.next)}>{isToday ? 'Tomorrow' : 'Next day'} <span style={styles.muted}>({data.next.count.toLocaleString()})</span> ›</button>
+              <button style={styles.navBtn} onClick={() => step(data.next)}>{isToday ? 'Tomorrow' : 'Next day'} <span style={styles.muted}>({data.next.count.toLocaleString()})</span> ›</button>
+              <button style={{ ...styles.navBtn, borderRight: 'none' }} disabled={!data.seekNext} onClick={() => data.seekNext && step(data.seekNext)}
+                title={data.seekNext ? `Go ahead to ${MONTHS[data.seekNext.month - 1]} ${data.seekNext.day}, the nearest later date with photos (${itemsLabel(data.seekNext.count, data.seekNext.videos ?? 0)})` : 'No other date has photos'}
+                aria-label={data.seekNext ? `Ahead to the nearest date with photos, ${MONTHS[data.seekNext.month - 1]} ${data.seekNext.day}` : 'No other date has photos'}>{data.seekNext ? `${MONTHS[data.seekNext.month - 1].slice(0, 3)} ${data.seekNext.day}` : ''} »</button>
             </div>
             {!isToday && <button style={quietBtn} onClick={goToday}>Today</button>}
             <DateInput
@@ -219,21 +240,21 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
         </div>
         </>}
         actions={<>
-          <button style={styles.cta} disabled={data.total - data.videos === 0} onClick={() => startShare('years')} title={data.videos > 0 ? 'Videos are left out of collages' : undefined}>
+          {mine && <button style={styles.cta} disabled={data.total - data.videos === 0} onClick={() => startShare('years')} title={data.videos > 0 ? 'Videos are left out of collages' : undefined}>
             <span style={styles.stack} aria-hidden="true"><s style={{ ...styles.stackCard, left: 0, top: 3, transform: 'rotate(-12deg)' }} /><s style={{ ...styles.stackCard, left: 6, top: 0, transform: 'rotate(3deg)' }} /><s style={{ ...styles.stackCard, left: 12, top: 3, transform: 'rotate(15deg)' }} /></span>
             Make a collage
-          </button>
+          </button>}
           <button style={{ ...pillBtn, padding: '4px 12px', fontSize: 13 }} disabled={data.total === 0} onClick={() => void download()}><span style={iconBlue}><DownloadIcon /></span>Download all {data.total.toLocaleString()}</button>
           {!selectMode && <button style={{ ...pillBtn, padding: '4px 12px', fontSize: 13 }} disabled={data.total === 0} onClick={() => setSelectMode(true)} title="Select photos to make a collage or download them"><span style={iconBlue}><Icon name="check" /></span>Select photos</button>}
           <MoreMenu label="Open" items={[
-            { key: 'map', label: 'On the Map', disabled: located === 0 || !onShowOnMap, onClick: showDayOnMap, title: located === 0 ? 'None of these photos have a location' : `${dateLabel} in every year, on the Map` },
+            ...(mine ? [{ key: 'map', label: 'On the Map', disabled: located === 0 || !onShowOnMap, onClick: showDayOnMap, title: located === 0 ? 'None of these photos have a location' : `${dateLabel} in every year, on the Map` }] : []),
             { key: 'flickr', label: 'On Flickr', hint: 'pick a year', disabled: true, onClick: () => undefined, title: 'Flickr cannot show this day across every year. Use Open on a year below.' }
           ]}>
-            <BatchEditButton style={styles.menuBtn} label="In Flickr's organizer" getIds={async () => (await window.flickrAPI.getDatePhotoIds({ kind: 'day', month, day, scope, tag: tag?.key, ...extra })).map(p => p.id)} />
+            {mine && <BatchEditButton style={styles.menuBtn} label="In Flickr's organizer" getIds={async () => (await window.flickrAPI.getDatePhotoIds({ kind: 'day', month, day, scope, tag: tag?.key, ...extra })).map(p => p.id)} />}
           </MoreMenu>
         </>}
         filters={<>
-        <DateFilterBar media={media} onMedia={setMedia} privacy={privacy} onPrivacy={setPrivacy} albums={albums} onAlbums={setAlbums}
+        <DateFilterBar media={media} onMedia={setMedia} privacy={privacy} onPrivacy={setPrivacy} albums={mine ? albums : []} onAlbums={setAlbums} hideAlbums={!mine}
           levels={data.levels} hasCatalog={data.hasCatalog} onOpenHealth={onFullRescan}
           onClearAll={() => { setMedia('all'); setPrivacy('all'); setAlbums([]); setTag(null) }} />
         </>}
@@ -258,16 +279,23 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
 
       {selectMode && (
         <div style={{ ...styles.row, justifyContent: 'flex-end' }}>
-          <span style={styles.muted}>{selected.size > 0 ? `${selected.size} selected` : 'Click photos to select them'}</span>
-          <button style={pillBtn} onClick={() => startShare('ticked')} disabled={pickedStills.length < 2} title={pickedStills.length < selected.size ? 'Videos are left out of collages' : 'Make a collage from the photos you selected'}><span style={iconBlue}><Icon name="collage" /></span>Collage</button>
-          <button style={pillBtn} disabled={selected.size === 0} onClick={downloadSelected}><span style={iconBlue}><DownloadIcon /></span>Download</button>
+          {/* The same words on every select row, as on the Photostream, albums and the Timeline (3.32 UAT) */}
+          <span style={styles.muted} role="status">{selected.size > 0 ? `${countOf(selected.size, 'photo')} selected` : 'Click photos to select them.'}</span>
+          {(() => {
+            const shown = data.years.flatMap(g => expanded[g.year] ?? g.photos.slice(0, PREVIEW))
+            return shown.length > 0 && selected.size < shown.length
+              ? <button style={pillBtn} title={`Select the ${countOf(shown.length, 'photo')} shown below.`} onClick={() => setSelected(new Map(shown.map(p => [p.id, p] as const)))}>Select all {shown.length.toLocaleString()} shown</button>
+              : null
+          })()}
+          {mine && <button style={pillBtn} onClick={() => startShare('ticked')} disabled={pickedStills.length < 2} title={pickedStills.length < selected.size ? 'Videos are left out of collages' : 'Make a collage from the photos you selected'}><span style={iconBlue}><Icon name="collage" /></span>Collage</button>}
+          <button style={pillBtn} disabled={selected.size === 0} onClick={downloadSelected}><span style={iconBlue}><DownloadIcon /></span>{selected.size > 0 ? `Download ${countOf(selected.size, 'photo')}` : 'Download selected'}</button>
           <MoreMenu label="Open" items={[
             { key: 'app', label: 'In FlickrFetch', hint: 'not for selected photos', disabled: true, onClick: () => undefined, title: 'FlickrFetch opens a date, not a hand-picked set of photos' },
             { key: 'flickr', label: 'On Flickr', hint: 'not for selected photos', disabled: true, onClick: () => undefined, title: 'Flickr has no page for a hand-picked set of photos' }
           ]}>
-            <BatchEditButton style={styles.menuBtn} label="In Flickr's organizer" getIds={async () => [...selected.values()].map(p => p.id)} />
+            {mine && <BatchEditButton style={styles.menuBtn} label="In Flickr's organizer" getIds={async () => [...selected.values()].map(p => p.id)} />}
           </MoreMenu>
-          {selected.size > 0 && <button style={linkBtn} onClick={() => setSelected(new Map())}>Clear</button>}
+          {selected.size > 0 && <button style={linkBtn} onClick={() => setSelected(new Map())}>Clear selection</button>}
           <button style={pillBtn} onClick={() => { setSelectMode(false); setSelected(new Map()) }}>Done</button>
         </div>
       )}
@@ -276,7 +304,10 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
         <div style={{ ...styles.muted, padding: '24px 4px' }}>
           {tag || media !== 'all' || privacy !== 'all' || albums.length > 0
             ? <>No photos on {dateLabel} match your filters. Change a filter, or <button style={linkBtn} onClick={() => { setMedia('all'); setPrivacy('all'); setAlbums([]); setTag(null) }}>Clear all</button>.</>
-            : <>No photos were taken on {dateLabel} in any year. Try ‹ {isToday ? 'Yesterday' : 'Previous day'} or {isToday ? 'Tomorrow' : 'Next day'} ›, or Jump to date.</>}
+            : data.seekPrev && data.seekNext
+              // Point to the seek buttons, which land on photos; the one-day arrows often don't for someone who posts now and then (3.32 dev check)
+              ? <>No photos were taken on {dateLabel} in any year. Click « {MONTHS[data.seekPrev.month - 1].slice(0, 3)} {data.seekPrev.day} or {MONTHS[data.seekNext.month - 1].slice(0, 3)} {data.seekNext.day} » to go to the nearest date with photos, or Jump to date.</>
+              : <>No photos were taken on {dateLabel} in any year. Try ‹ {isToday ? 'Yesterday' : 'Previous day'} or {isToday ? 'Tomorrow' : 'Next day'} ›, or Jump to date.</>}
         </div>
       ) : (
         <>
@@ -333,7 +364,7 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
             </Insight>
             {/* Places: a still picture of where the day's photos were taken, which opens the Map (#305). No map when none have a location */}
             <Insight icon={<Icon name="pin" />} title="Places">
-              {located > 0 && onShowOnMap && <DayMapCard filter={mapFilter} onOpen={showDayOnMap} label={`Map of ${countOf(located, 'photo')} from ${dateLabel}. Opens the Map.`} />}
+              {located > 0 && (onShowOnMap || !mine) && <DayMapCard filter={mine ? mapFilter : { ...mapFilter, owner: owner?.nsid }} onOpen={mine ? showDayOnMap : undefined} label={mine ? `Map of ${countOf(located, 'photo')} from ${dateLabel}. Opens the Map.` : `Map of ${countOf(located, 'photo')} from ${dateLabel}.`} />}
               <div style={{ marginTop: located > 0 ? 6 : 0 }}>{located === 0 ? `None of the ${data.total.toLocaleString()} have a location.` : `${locatedText}.`}{zeroNote}</div>
             </Insight>
           </div>}
@@ -349,19 +380,19 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
                   <b style={{ fontSize: 16 }}>{g.year}</b>
                   <span style={styles.muted}>{ago === 0 ? 'this year' : `${ago} year${ago === 1 ? '' : 's'} ago`} · {itemsLabel(g.count, g.videos)}</span>
                   <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 8, alignItems: 'center' }}>
-                    {g.count - g.videos >= 2 && <button style={pillBtn} onClick={() => startShare('year', g.year)} title={`Make a collage from the photos taken on ${dateLabel}, ${g.year}`}><span style={iconBlue}><Icon name="collage" /></span>Collage</button>}
+                    {mine && g.count - g.videos >= 2 && <button style={pillBtn} onClick={() => startShare('year', g.year)} title={`Make a collage from the photos taken on ${dateLabel}, ${g.year}`}><span style={iconBlue}><Icon name="collage" /></span>Collage</button>}
                     <button style={pillBtn} onClick={() => void download(g.year)} title={g.count === 1 ? `Download the ${g.videos ? 'video' : 'photo'} taken on ${dateLabel}, ${g.year}` : `Download the ${itemsLabel(g.count, g.videos)} taken on ${dateLabel}, ${g.year}`}><span style={iconBlue}><DownloadIcon /></span>Download</button>
                     <MoreMenu label="Open" items={[
-                      { key: 'app', label: 'In FlickrFetch', onClick: () => openYear(g.year), title: openTitle(extra, 'that date') },
+                      ...(mine ? [{ key: 'app', label: 'In FlickrFetch', onClick: () => openYear(g.year), title: openTitle(extra, 'that date') }] : []),
                       ...(onShowOnMap && located > 0 ? [{ key: 'map', label: 'On the Map', onClick: () => showYearOnMap(g.year), title: `${dateLabel}, ${g.year}, on the Map` }] : []),
-                      { key: 'flickr', label: 'On Flickr', hint: tag ? 'not with a tag' : undefined, disabled: !nsid || !!tag, onClick: () => window.flickrAPI.openExternal(dayPageUrl(nsid, g.year, month, day)), title: tag ? "Flickr's date pages cannot show one tag" : !nsid ? 'Sign in to Flickr to open this' : `Photos taken on ${dateLabel}, ${g.year}, on your Flickr page` }
+                      { key: 'flickr', label: 'On Flickr', hint: tag ? 'not with a tag' : undefined, disabled: !pageNsid || !!tag, onClick: () => window.flickrAPI.openExternal(dayPageUrl(pageNsid, g.year, month, day)), title: tag ? "Flickr's date pages cannot show one tag" : !pageNsid ? 'Sign in to Flickr to open this' : mine ? `Open your Flickr page to see photos taken on ${dateLabel}, ${g.year}.` : `Open ${owner ? `${nameOf(owner)}’s` : 'their'} Flickr page to see photos taken on ${dateLabel}, ${g.year}.` }
                     ]}>
-                      <BatchEditButton style={styles.menuBtn} label="In Flickr's organizer" getIds={async () => (await window.flickrAPI.getDatePhotoIds({ kind: 'day', month, day, year: g.year, scope, tag: tag?.key, ...extra })).map(p => p.id)} />
+                      {mine && <BatchEditButton style={styles.menuBtn} label="In Flickr's organizer" getIds={async () => (await window.flickrAPI.getDatePhotoIds({ kind: 'day', month, day, year: g.year, scope, tag: tag?.key, ...extra })).map(p => p.id)} />}
                     </MoreMenu>
                   </span>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(${tileSize}px, 1fr))`, gap: 8 }}>
-                  {shown.map(p => <PhotoTile key={p.id} photo={p} selected={selected.has(p.id)} selectMode={selectMode} onClick={() => (selectMode ? toggle(p) : setPeek(p.id))} />)}
+                  {shown.map(p => <PhotoTile key={p.id} mine={mine} photo={p} selected={selected.has(p.id)} selectMode={selectMode} onClick={() => (selectMode ? toggle(p) : setPeek(p.id))} />)}
                   {!expanded[g.year] && g.count > PREVIEW && (
                     <button style={styles.more} onClick={() => void showAll(g.year)}>Show all {g.count.toLocaleString()}</button>
                   )}
@@ -374,7 +405,7 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
 
       <BackToTop />
 
-      {peek && peekList.length > 0 && <PhotoPeek photos={peekList} start={Math.max(0, peekList.findIndex(p => p.photoId === peek))} sourceName={`On This Day, ${dateLabel}`} onClose={() => setPeek(null)} />}
+      {peek && peekList.length > 0 && <PhotoPeek inPane notMine={!mine} onTheirDrill={mine ? undefined : onTheirDrill} photos={peekList} start={Math.max(0, peekList.findIndex(p => p.photoId === peek))} sourceName={`On This Day, ${dateLabel}`} onClose={() => setPeek(null)} />}
 
       {share && (
         <ShareDialog
