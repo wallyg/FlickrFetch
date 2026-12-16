@@ -1,12 +1,14 @@
-import { safeStorage, app } from 'electron'
+import { app } from 'electron'
 import { join } from 'path'
-import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs'
+import { existsSync, writeFileSync, unlinkSync } from 'fs'
+import { readSecret, writeSecret, clearSecret, secretsAvailable } from './secretStore'
 import * as crypto from 'crypto'
 import OAuth from 'oauth-1.0a'
 import axios from 'axios'
 import { credentials, editCredentials, credentialProblem, keyPrint, forgetCredentialsCache } from './credentials'
 import { USER_AGENT } from './userAgent'
 import type { FlickrTokenData } from '../shared/types'
+import { logError, logLine } from './logSafe'
 
 // Two sign-ins (#318). 'read' is the one you make at the start, with the key built into the app: it is used for every look at Flickr.
 // 'edit' is the one that allows changes, made with your own key: it is used only to save tag edits.
@@ -190,7 +192,7 @@ export async function exchangeVerifier(verifierCode: string): Promise<FlickrToke
   } catch (err: unknown) {
     // Only the status is logged: the response and the verifier code are secrets
     const e = err as { response?: { status?: number } }
-    process.stderr.write(`[flickrfetch] sign-in failed: HTTP ${e.response?.status ?? 'no response'}\n`)
+    logLine(`sign-in failed: HTTP ${e.response?.status ?? 'no response'}`)
     throw err
   }
 
@@ -229,30 +231,31 @@ const memoryTokens: Partial<Record<Identity, FlickrTokenData>> = {}
 
 // Encrypt and save the token to disk, readable by this user only
 function persistToken(tokenData: FlickrTokenData, identity: Identity = 'read'): void {
-  if (!safeStorage.isEncryptionAvailable()) {
-    console.warn('safeStorage not available: the sign-in is kept for this session only and not saved')
+  if (!secretsAvailable()) {
+    logLine('safeStorage not available: the sign-in is kept for this session only and not saved')
     memoryTokens[identity] = tokenData
     return
   }
   delete memoryTokens[identity]
-  const encrypted = safeStorage.encryptString(JSON.stringify(tokenData))
-  writeFileSync(TOKEN_FILES[identity], encrypted.toString('base64'), { encoding: 'utf-8', mode: 0o600 })
+  writeSecret(TOKEN_FILES[identity], JSON.stringify(tokenData))   // encrypted with the keychain's newer calls (#420)
 }
 
+// From memory: the files were read once at startup (secretStore.ts, #420)
 function readTokenFile(identity: Identity): FlickrTokenData | null {
   const memory = memoryTokens[identity]
   if (memory) return memory
-  const file = TOKEN_FILES[identity]
-  if (!existsSync(file)) return null
+  const text = readSecret(TOKEN_FILES[identity])
+  if (!text) return null
   try {
-    const buf = Buffer.from(readFileSync(file, 'utf-8'), 'base64')
-    if (!safeStorage.isEncryptionAvailable()) return null   // an old unencrypted file is not trusted
-    return JSON.parse(safeStorage.decryptString(buf)) as FlickrTokenData
+    return JSON.parse(text) as FlickrTokenData
   } catch (err) {
-    console.error('Failed to load token:', err)
+    logError('Failed to load token', err)
     return null
   }
 }
+
+/** The files secretStore reads at startup for the sign-ins */
+export const SIGN_IN_FILES = (): string[] => [TOKEN_FILES.read, TOKEN_FILES.edit]
 
 // Read and decrypt the sign-in used for viewing, or return null if not found
 export function loadToken(): FlickrTokenData | null { return readTokenFile('read') }
@@ -263,9 +266,7 @@ export function loadEditToken(): FlickrTokenData | null { return readTokenFile('
 // Delete the stored viewing sign-in (sign out)
 export function clearToken(): void {
   delete memoryTokens.read
-  if (existsSync(TOKEN_FILES.read)) {
-    unlinkSync(TOKEN_FILES.read)
-  }
+  clearSecret(TOKEN_FILES.read)
   pendingRequestToken = null
   pendingRequestTokenSecret = null
 }
@@ -273,7 +274,7 @@ export function clearToken(): void {
 /** Forgets the sign-in that allows changes. Viewing is not affected. */
 export function clearEditToken(): void {
   delete memoryTokens.edit
-  if (existsSync(TOKEN_FILES.edit)) unlinkSync(TOKEN_FILES.edit)
+  clearSecret(TOKEN_FILES.edit)
 }
 
 /** Before 3.19 there was one sign-in, made with your own key when you had one, and it did every job. It is split once: a write sign-in made with your own
@@ -281,7 +282,7 @@ export function clearEditToken(): void {
  *  with the shared key). Returns whether the viewing sign-in was dropped, so the app can say why. Does nothing when no key of your own is saved. */
 export function splitOldSignIn(): boolean {
   const own = editCredentials()
-  if (!own || !existsSync(TOKEN_FILES.read)) return false
+  if (!own || !readSecret(TOKEN_FILES.read)) return false
   const old = readTokenFile('read')
   if (!old) return false
   if (old.keyPrint && old.keyPrint !== keyPrint(own.key)) return false   // made with another key (the shared one): already a viewing sign-in

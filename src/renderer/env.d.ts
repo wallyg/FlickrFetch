@@ -8,7 +8,8 @@ declare global {
       startAuth: () => Promise<void>
       verifyAuth: (code: string) => Promise<{ user: FlickrUser }>
       getAuthState: () => Promise<{ user: FlickrUser | null; takenBack?: boolean; keyMismatch?: boolean; keySplit?: boolean; editKept?: boolean }>
-      signOut: () => Promise<void>
+      signOut: (removeData?: boolean) => Promise<import('../shared/types').SignOutResult>
+      signOutRunning: () => Promise<import('../shared/types').SignOutRunning>
       getPhotos: (page: number, sort?: string, search?: PhotoSearchParams) => Promise<PhotoPage>
       getSizes: (photoId: string) => Promise<PhotoSize[]>
       getPhotoDetail: (photoId: string) => Promise<{ sizes: PhotoSize[]; info: PhotoInfo; exif: CameraExif }>

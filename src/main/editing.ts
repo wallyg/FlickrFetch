@@ -23,11 +23,12 @@ export function canEdit(token: FlickrTokenData | null, available: boolean = EDIT
   return available && canWrite(token)
 }
 
-/** The sign-in that allows changes, when it belongs to the account you are signed in with for viewing. A different account's is not used. */
+/** The sign-in that allows changes, only while the same account is signed in for viewing (#538): never while nobody is signed in, and never
+ *  for a different account. Sign out keeps it on this Mac (decided 15 Dec); Sign out and remove my data forgets it. */
 export function editSignIn(): FlickrTokenData | null {
   const edit = loadEditToken()
   const read = loadToken()
-  return edit && (!read || read.nsid === edit.nsid) ? edit : null
+  return edit && read && read.nsid === edit.nsid ? edit : null
 }
 
 export function editingStatus(available: boolean = EDITING_AVAILABLE): EditingStatus {

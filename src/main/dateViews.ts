@@ -11,6 +11,7 @@ import type {
   DayPhoto, DayYearGroup, DayInsights, DayView, DayQuery, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, DateExtra,
   TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, CameraRollDay
 } from '../shared/types'
+import { isNsid } from '../shared/nsid'
 
 // On This Day and the Timeline: read-only views over the local photo list (the dates, titles, thumbnails,
 // privacy and tags the scan keeps). Nothing here talks to Flickr or changes anything.
@@ -29,13 +30,14 @@ onDatabaseChange(() => { viewFor = ''; SRC = 'photo_meta' })   // a temporary vi
 const NOBODY = "(SELECT '' AS photo_id, '' AS title, '' AS thumb_url, '' AS date_taken, 0 AS privacy, 'photo' AS media, NULL AS latitude, NULL AS longitude, 0 AS has_location, NULL AS date_upload, 0 AS geo_accuracy, 0 AS date_unknown, '' AS tags WHERE 0)"
 function useSource(db: Database.Database, x?: DateExtra): boolean {
   if (x?.owner === undefined || x.owner === null || x.owner === '') { SRC = 'photo_meta'; return false }
-  const owner = typeof x.owner === 'string' && /^[\w-]+@N\d+$/.test(x.owner) ? x.owner : ''
+  const owner = isNsid(x.owner) ? x.owner : ''
   if (!owner || !db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'kept_person'").get() || !db.prepare('SELECT 1 FROM kept_person WHERE nsid = ?').get(owner)) {
     SRC = NOBODY
     return false
   }
   if (viewFor !== owner) {
-    // owner passed the account-ID check above, so it can sit in the view's text
+    // owner passed the account-ID check above, so it can sit in the view's text (a view can't take a bound value)
+    if (!isNsid(owner)) throw new Error('Not a Flickr account')
     db.exec(`DROP VIEW IF EXISTS temp.kept_src; CREATE TEMP VIEW kept_src AS SELECT k.photo_id, k.title, k.thumb_url, k.date_taken, ${KEPT_PRIVACY} AS privacy, k.media,
       k.latitude, k.longitude, (k.latitude IS NOT NULL) AS has_location, k.date_upload, k.geo_accuracy, 0 AS date_unknown, k.tags FROM kept_photo k WHERE k.owner = '${owner}'`)
     viewFor = owner

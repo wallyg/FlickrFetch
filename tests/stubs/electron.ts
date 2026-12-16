@@ -7,7 +7,15 @@ import { join } from 'node:path'
 const userData = mkdtempSync(join(tmpdir(), 'flickrfetch-tests-'))
 export const app = { getPath: (): string => userData, getVersion: (): string => '0.0.0', isPackaged: false, on: (): void => {} }
 export const ipcMain = { handle: (): void => {}, on: (): void => {} }
-export const safeStorage = { isEncryptionAvailable: (): boolean => false }
+// Tests set isEncryptionAvailable, encryptString and decryptString; the newer calls the app uses (#420) follow them
+export const safeStorage = {
+  isEncryptionAvailable: (): boolean => false,
+  encryptString: (s: string): Buffer => Buffer.from(s, 'utf-8'),
+  decryptString: (b: Buffer): string => b.toString('utf-8'),
+  async isAsyncEncryptionAvailable(): Promise<boolean> { return safeStorage.isEncryptionAvailable() },
+  async encryptStringAsync(s: string): Promise<Buffer> { return safeStorage.encryptString(s) },
+  async decryptStringAsync(b: Buffer): Promise<{ shouldReEncrypt: boolean; result: string }> { return { shouldReEncrypt: false, result: safeStorage.decryptString(b) } },
+}
 export const shell = { openExternal: async (): Promise<void> => {} }
 export const dialog = {}
 export const clipboard = { writeText: (): void => {} }

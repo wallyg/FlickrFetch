@@ -8,6 +8,7 @@ import type { AlbumKind, MapAccuracy, MapAlbumFar, MapAlbumHit, MapCellPage, Map
 import { farFromRest } from '../shared/albumFar'
 import { countryAt } from './libraryStats'
 import { albumKindFor } from './albumFit'
+import { isNsid } from '../shared/nsid'
 
 // The Photo Map (3.10): every photo with a location, kept in memory as plain numbers and grouped into dots and numbered circles for
 // whatever part of the world is on screen. Nothing here is fetched from Flickr and nothing is written: it reads the local library list.
@@ -38,10 +39,10 @@ const cellOf = (x: number, y: number, g: Grid): { cx: number; cy: number } => ({
 const ymd = (d: Date): number => d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate()
 
 // The photos that have a usable location. A location at exactly 0, 0 is a failed lookup (Health Check has its own check for it), so it is left off.
-export function loadPoints(db: Database.Database, src = 'photo_meta'): { points: MapPoint[]; photos: number } {
-  const photos = (db.prepare(`SELECT COUNT(*) AS n FROM ${src}`).get() as { n: number }).n
+export function loadPoints(db: Database.Database, src = 'photo_meta', params: unknown[] = []): { points: MapPoint[]; photos: number } {
+  const photos = (db.prepare(`SELECT COUNT(*) AS n FROM ${src}`).get(...params) as { n: number }).n
   const rows = db.prepare(`SELECT photo_id, latitude, longitude, date_taken, privacy, media, date_upload, geo_accuracy FROM ${src} WHERE latitude IS NOT NULL AND longitude IS NOT NULL`)
-    .all() as { photo_id: string; latitude: number; longitude: number; date_taken: string; privacy: number; media: string; date_upload: number | null; geo_accuracy: number | null }[]
+    .all(...params) as { photo_id: string; latitude: number; longitude: number; date_taken: string; privacy: number; media: string; date_upload: number | null; geo_accuracy: number | null }[]
   const points: MapPoint[] = []
   for (const r of rows) {
     if (!Number.isFinite(r.latitude) || !Number.isFinite(r.longitude) || (r.latitude === 0 && r.longitude === 0)) continue
@@ -149,7 +150,7 @@ export function cleanFilter(f: MapFilter | undefined): MapFilter {
   const from = date(g.dateFrom), to = date(g.dateTo)
   const md = typeof g.monthDay === 'number' && Number.isInteger(g.monthDay) && Math.floor(g.monthDay / 100) >= 1 && Math.floor(g.monthDay / 100) <= 12 && g.monthDay % 100 >= 1 && g.monthDay % 100 <= 31 ? g.monthDay : undefined
   const skip = typeof g.skipYear === 'number' && Number.isInteger(g.skipYear) && g.skipYear >= 1900 && g.skipYear <= 9999 ? g.skipYear : undefined
-  const owner = typeof g.owner === 'string' && /^[\w-]+@N\d+$/.test(g.owner) ? g.owner : undefined
+  const owner = isNsid(g.owner) ? g.owner : undefined
   return {
     ...(owner ? { owner } : {}),
     ...(md !== undefined ? { monthDay: md } : {}), ...(skip !== undefined ? { skipYear: skip } : {}),
@@ -217,8 +218,8 @@ export function mapView(q: MapViewQuery): MapView {
   return { clusters: r.clusters, inView: r.inView, matching: r.matching, located: points.length, photos, scanned }
 }
 
-// A kept person's photos as map points (#415): their kept list, shaped like your own (the account ID passed the check before it gets here)
-const KEPT_POINTS = (owner: string): string => `(SELECT photo_id, latitude, longitude, date_taken, CASE WHEN ispublic = 1 THEN 0 WHEN isfriend = 1 AND isfamily = 1 THEN 3 WHEN isfriend = 1 THEN 1 WHEN isfamily = 1 THEN 2 ELSE 4 END AS privacy, media, date_upload, geo_accuracy FROM kept_photo WHERE owner = '${owner}')`
+// A kept person's photos as map points (#415): their kept list, shaped like your own. The account ID is a bound value, never query text (#556)
+const KEPT_POINTS = `(SELECT photo_id, latitude, longitude, date_taken, CASE WHEN ispublic = 1 THEN 0 WHEN isfriend = 1 AND isfamily = 1 THEN 3 WHEN isfriend = 1 THEN 1 WHEN isfamily = 1 THEN 2 ELSE 4 END AS privacy, media, date_upload, geo_accuracy FROM kept_photo WHERE owner = ?)`
 
 export function mapSpots(q: MapFilter): { spots: MapSpot[]; total: number; box: LonLatBox | null } {
   const f = cleanFilter(q)
@@ -228,7 +229,7 @@ export function mapSpots(q: MapFilter): { spots: MapSpot[]; total: number; box: 
     const kept = db && db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'kept_person'").get() && db.prepare('SELECT 1 FROM kept_person WHERE nsid = ?').get(f.owner)
     if (!db || !kept) return { spots: [], total: 0, box: null }
     const { owner: _o, albumIds: _a, ...rest } = f   // albums hold only your own photos
-    return matchingSpots(loadPoints(db, KEPT_POINTS(f.owner)).points, rest)
+    return matchingSpots(loadPoints(db, KEPT_POINTS, [f.owner]).points, rest)
   }
   const { points, stamp } = current()
   return matchingSpots(points, f, allowFor(f, stamp))

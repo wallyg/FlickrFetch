@@ -7,6 +7,16 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.33',
+    date: 'December 2026',
+    highlights: [
+      'Sign out — now asks first, from the menu bar too, and says what stays on this Mac and what signing out will stop, like a download that\'s running',
+      'Sign out and remove my data — a new, optional choice that also clears your library list and the history FlickrFetch keeps on this Mac. Your downloads and your photos on Flickr stay. In the Sign out box and Settings › General',
+      'Someone else\'s On This Day — if their list is more than a day old, it updates by itself when you open their On This Day tab',
+      'Safer behind the scenes — your sign-in details never go into the app\'s records, and video downloads are checked to come from Flickr. Nothing for you to do'
+    ]
+  },
+  {
     version: '3.32',
     date: 'December 2026',
     highlights: [

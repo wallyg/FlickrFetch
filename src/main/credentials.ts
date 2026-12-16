@@ -1,8 +1,9 @@
-import { safeStorage, app } from 'electron'
+import { app } from 'electron'
 import { join } from 'path'
-import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs'
+import { readSecret, writeSecret, clearSecret, secretsAvailable } from './secretStore'
 import { createHash } from 'crypto'
 import { FLICKR_API_KEY, FLICKR_API_SECRET } from './config'
+import { logError } from './logSafe'
 
 // The one place that knows which Flickr key and secret the app signs its calls with. There are two jobs, and two keys (#318):
 //   viewing  every look at Flickr (your photos, your scans, Discover) is signed with the key built into the app, shared by all its users.
@@ -15,17 +16,21 @@ import { FLICKR_API_KEY, FLICKR_API_SECRET } from './config'
 export interface Credentials { key: string; secret: string }
 
 const KEY_FILE = (): string => join(app.getPath('userData'), 'key.enc')
+/** The file secretStore reads at startup for your own key */
+export const KEY_FILES = (): string[] => [KEY_FILE()]
 
 // undefined = not read from disk yet, null = no key of your own
 let own: Credentials | null | undefined
 
+// From memory: the file was read once at startup (secretStore.ts, #420)
 function readOwn(): Credentials | null {
   try {
-    if (!existsSync(KEY_FILE()) || !safeStorage.isEncryptionAvailable()) return null
-    const parsed = JSON.parse(safeStorage.decryptString(Buffer.from(readFileSync(KEY_FILE(), 'utf-8'), 'base64'))) as Partial<Credentials>
+    const text = readSecret(KEY_FILE())
+    if (!text) return null
+    const parsed = JSON.parse(text) as Partial<Credentials>
     return typeof parsed.key === 'string' && typeof parsed.secret === 'string' && !credentialProblem(parsed.key, parsed.secret) ? { key: parsed.key, secret: parsed.secret } : null
   } catch (err) {
-    console.error('Failed to read the saved Flickr key:', err)
+    logError('Failed to read the saved Flickr key', err)
     return null
   }
 }
@@ -72,15 +77,14 @@ export function credentialProblem(key: string, secret: string): string | null {
 
 /** Keeps your own key and secret. Throws when this computer cannot keep them safely (nothing is saved then). */
 export function saveOwnKey(key: string, secret: string): void {
-  if (!safeStorage.isEncryptionAvailable()) throw new Error('This computer cannot keep a key safely, so it was not saved.')
-  const encrypted = safeStorage.encryptString(JSON.stringify({ key, secret }))
-  writeFileSync(KEY_FILE(), encrypted.toString('base64'), { encoding: 'utf-8', mode: 0o600 })
+  if (!secretsAvailable()) throw new Error('This computer cannot keep a key safely, so it was not saved.')
+  writeSecret(KEY_FILE(), JSON.stringify({ key, secret }))
   own = { key, secret }
 }
 
 /** Forgets your own key (editing turns off). Viewing was never using it. */
 export function clearOwnKey(): void {
-  if (existsSync(KEY_FILE())) unlinkSync(KEY_FILE())
+  clearSecret(KEY_FILE())
   own = null
 }
 

@@ -4,6 +4,7 @@ import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 
 import { dirname, join } from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
 import type { MyAuditsResult } from '../shared/types'
+import { logError } from './logSafe'
 
 // A link from Health Check to a personal audits page (#384). Some audits are too particular to one library to build into the app, so they live on
 // a page its owner keeps for themself. The link shows only when that page is in FlickrFetch's data folder:
@@ -33,7 +34,7 @@ function refreshFailed(folder: string, limit: number): Promise<boolean> {
   return new Promise(done => {
     // NO_OPEN: the app opens the page itself once the script has finished
     execFile('/bin/bash', [script], { cwd: folder, timeout: limit, maxBuffer: 4 * 1024 * 1024, env: { ...process.env, NO_OPEN: '1' } }, (err, _out, errorOutput) => {
-      if (err) console.error('My audits refresh failed:', String(errorOutput).trim() || err.message)
+      if (err) logError('My audits refresh failed', String(errorOutput).trim() || err.message)
       done(!!err)
     })
   })

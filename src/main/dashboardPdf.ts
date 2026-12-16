@@ -1,6 +1,7 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { notePicked } from './pickedPaths'
 
 // "Save as PDF" on the Health Check dashboard: the window prints itself with the dashboard alone on the page (the screen marks the page for printing, and the
 // print styles in index.html hide the rest and let the dashboard run over as many pages as it needs). The page is printed first, while it still shows the
@@ -26,6 +27,7 @@ export async function saveDashboardPdf(getWindow: () => BrowserWindow | null): P
   }
   const picked = await dialog.showSaveDialog(win, { defaultPath: join(app.getPath('downloads'), `FlickrFetch library overview ${localDay()}.pdf`), filters: [{ name: 'PDF', extensions: ['pdf'] }] })
   if (picked.canceled || !picked.filePath) return null
+  notePicked(picked.filePath)
   try {
     writeFileSync(picked.filePath, pdf)
   } catch (err) {

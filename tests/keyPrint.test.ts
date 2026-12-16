@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -8,6 +8,7 @@ import { keyPrint, saveOwnKey, clearOwnKey, forgetCredentialsCache } from '../sr
 import { FLICKR_API_KEY } from '../src/main/config'
 import { getOAuthHeader, getOAuthHeaderForPost, onKeyMismatch, KeyMismatchError, startOAuthFlow, exchangeVerifier } from '../src/main/auth'
 import { checkSignIn } from '../src/main/flickr'
+import { loadSecrets } from '../src/main/secretStore'
 import type { FlickrTokenData } from '../src/shared/types'
 
 // A sign-in remembers which key made it (#317): with another key in use it is refused before Flickr is asked, instead of Flickr answering "Invalid auth token".
@@ -21,6 +22,7 @@ storage.isEncryptionAvailable = () => true
 storage.encryptString = s => Buffer.from(s.split('').reverse().join(''), 'utf-8')
 storage.decryptString = b => b.toString('utf-8').split('').reverse().join('')
 const keyFile = (): string => join(app.getPath('userData') as string, 'key.enc')
+before(async () => { await loadSecrets([]) })   // the app reads the keychain once at startup (#420)
 const tokenOf = (print?: string): FlickrTokenData => ({ accessToken: 'tok', accessTokenSecret: 'sec', nsid: '1@N00', username: 'u', realname: 'U', perms: 'read', keyPrint: print })
 const told: string[] = []
 onKeyMismatch(t => told.push(t))
@@ -60,14 +62,12 @@ test('an editing sign-in is signed with your own key: made with it, fine; made w
   assert.deepEqual(told, [], 'only a viewing sign-in signs you out')
 })
 
-test('when another copy of the app saved a new editing key since this one read it, the file is read again and the editing sign-in is fine', () => {
-  clearOwnKey(); saveOwnKey(KEY2, SECRET)
-  const keyTwoFile = readFileSync(keyFile(), 'utf-8')
-  saveOwnKey(KEY1, SECRET)   // this copy remembers key 1
-  writeFileSync(keyFile(), keyTwoFile, { encoding: 'utf-8', mode: 0o600 })   // the other copy then saved key 2 and signed in with it
+test('when another copy of the app saved a new editing key, this copy refuses the editing sign-in until it starts again, without signing anyone out', () => {
+  // Since 3.33 the key file is read once at startup (#420), and only one copy of the app runs at a time (requestSingleInstanceLock)
+  clearOwnKey(); saveOwnKey(KEY1, SECRET)
   told.length = 0
-  assert.ok(getOAuthHeader('https://example.test/a', 'GET', tokenOf(keyPrint(KEY2)), 'edit').Authorization)
-  assert.deepEqual(told, [])
+  assert.throws(() => getOAuthHeader('https://example.test/a', 'GET', tokenOf(keyPrint(KEY2)), 'edit'), KeyMismatchError)
+  assert.deepEqual(told, [], 'nobody is signed out')
   clearOwnKey(); forgetCredentialsCache()
 })
 

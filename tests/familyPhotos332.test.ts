@@ -41,9 +41,9 @@ test('#414: a kept list replaces a person\'s rows in one step, clears a missing 
 test('#414: kept lists stay out of the logs and out of your library, and every page is read before anything is written', () => {
   const k = read('src/main/keptPeople.ts')
   // the only log line gives the error's message, nothing about the person
-  const logs = k.split('\n').filter(l => /console\.(log|warn|error|info)/.test(l))
+  const logs = k.split('\n').filter(l => /console\.(log|warn|error|info)|\blog(Error|Line)\(/.test(l) && !/^import /.test(l))
   assert.equal(logs.length, 1)
-  assert.match(logs[0], /console\.warn\('Kept photos: a refresh failed:', message \|\| 'unknown error'\)/)
+  assert.match(logs[0], /logError\('Kept photos: a refresh failed', message \|\| 'unknown error'\)/)   // through logSafe since 3.33 (#535)
   assert.ok(!/photo_meta|tag_photo|album_photo|settings\.json|localStorage/.test(k), 'never your library tables, settings or page storage')
   assert.match(k, /flickr\.people\.getPhotos/)
   assert.match(k, /if \(gen !== dbGeneration\(\) \|\| flag\.stop \|\| mySession !== session\)/)   // the account is checked before writing
@@ -152,7 +152,7 @@ test('#428, #429, #435, #365: copies say when they fail, a photo found by ID kno
   assert.match(read('src/main/index.ts'), /message: 'Couldn’t copy the link'/)
   assert.match(read('src/renderer/components/PhotoDetail.tsx'), /\.catch\(\(\) => \{ setFailed\(true\)/)
   const grid = read('src/renderer/components/PhotoGrid.tsx')
-  assert.match(grid, /setIdPeekNotMine\(!!info\.ownerNsid && !!me && info\.ownerNsid !== me\)/)
+  assert.match(grid, /setIdPeekNotMine\(!\(info\.ownerNsid && me && info\.ownerNsid === me\)\)/)
   assert.match(grid, /if \(ask !== idLookup\.current\) return/)
   assert.match(grid, /onFilteredPhotosChange\?\.\(loading \? \[\] : filteredPhotos\)/)
   assert.match(read('src/main/flickr.ts'), /ownerNsid: String\(photo\.owner\?\.nsid \?\? ''\)/)

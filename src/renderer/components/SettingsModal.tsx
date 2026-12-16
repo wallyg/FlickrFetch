@@ -3,13 +3,14 @@ import DateStampEditor from './DateStampEditor'
 import { DATE_EXAMPLE_TAKEN, DEFAULT_DATE_PATTERN, formatDateStamp } from '../../shared/dateStamp'
 import CloseButton from '../ui/CloseButton'
 import Dialog from '../ui/Dialog'
-import { fieldBox, tabMark, primaryBtn, putAsideBtn, quietBtn, smallBtn, headingScreen } from '../ui/kit'
+import { fieldBox, tabMark, primaryBtn, putAsideBtn, quietBtn, smallBtn, headingScreen, dangerBtn } from '../ui/kit'
 import Icon from '../ui/Icon'
 import HealthCheckSettings from './HealthCheckSettings'
 import AlbumCheckSettings from './AlbumCheckSettings'
 import InfoTip from '../ui/InfoTip'
 import MapCacheControls from './MapCacheControls'
 import FlickrAccessSettings from './FlickrAccessSettings'
+import { OPEN_REMOVE_DATA } from './SignOutDialog'
 import { cacheLimitMb } from '../../shared/mapGeo'
 import type {
   FileNamingConfig, FileNamingCore, FileNamingSep, DateFormat, PartPosition,
@@ -380,6 +381,15 @@ export default function SettingsModal({ onClose, updateVersion, initialTab }: { 
                   <p style={s.sectionTitle}>Flickr access</p>
                 </div>
                 <FlickrAccessSettings />
+              </div>
+
+              {/* Your data on this Mac (#538): the same remove step as the Sign out box, for people who look in Settings */}
+              <div style={{ ...s.section, borderTop: '1px solid var(--ff-border)' }}>
+                <div style={s.sectionRow}>
+                  <p style={s.sectionTitle}>Your data on this Mac</p>
+                </div>
+                <p style={s.dataText}>FlickrFetch keeps your library list, download record, edit history and other lists on this Mac, so they&rsquo;re here each time you sign in. Signing out keeps them. To remove them, click Sign out and remove my data. Your downloaded photos and videos always stay.</p>
+                <div><button style={s.dataBtn} onClick={() => window.dispatchEvent(new Event(OPEN_REMOVE_DATA))}>Sign out and remove my data…</button></div>
               </div>
             </>
           )}
@@ -850,6 +860,8 @@ const s: Record<string, React.CSSProperties> = {
   content: { overflowY: 'auto', flex: 1 },
   section: { padding: '16px 24px' },
   sectionRow: { display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '12px' },
+  dataText: { fontSize: 13, color: 'var(--ff-text-secondary)', lineHeight: 1.5, margin: '8px 0 12px' },
+  dataBtn: { ...dangerBtn },
   sectionTitle: { fontSize: '11px', fontWeight: '700', color: 'var(--ff-text-secondary)', textTransform: 'uppercase' as const, letterSpacing: '0.07em', margin: 0 },
 
   // Tooltip

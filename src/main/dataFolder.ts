@@ -1,6 +1,7 @@
 import { app } from 'electron'
 import { join } from 'path'
 import { migrateDataFolder } from './dataFolderMigration'
+import { logError, logLine } from './logSafe'
 
 // This file must be the FIRST thing the main process imports. The sign-in and settings modules work out where their files live as soon as
 // they load, so the app's data folder has to be chosen before they do (it used to be chosen at the bottom of index.ts, too late for them).
@@ -9,7 +10,7 @@ const home = join(app.getPath('appData'), 'flickr-fetch')
 const before = app.getPath('userData')
 app.setPath('userData', home)
 try {
-  for (const line of migrateDataFolder(before, home)) process.stderr.write(`[flickrfetch] data folder: ${line}\n`)
+  for (const line of migrateDataFolder(before, home)) logLine(`data folder: ${line}`)
 } catch (err) {
-  process.stderr.write(`[flickrfetch] data folder merge failed, carrying on: ${err}\n`)
+  logError(`data folder merge failed, carrying on`, err)
 }

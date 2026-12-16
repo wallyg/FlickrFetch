@@ -44,7 +44,7 @@ test('no label, button or heading is in Title Case', () => {
     if (/data\/changelog\.ts$/.test(f)) continue
     readFileSync(f, 'utf8').split('\n').forEach((ln, i) => {
       const s = ln.trim()
-      if (s.startsWith('//') || s.startsWith('*') || /console\.|^import |font/i.test(ln)) return
+      if (s.startsWith('//') || s.startsWith('*') || /console\.|\blog(Error|Line)\(|^import |font/i.test(ln)) return
       for (const re of [literal, jsxText]) {
         re.lastIndex = 0
         for (let m = re.exec(ln); m; m = re.exec(ln)) {

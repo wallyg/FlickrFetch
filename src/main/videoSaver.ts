@@ -17,6 +17,7 @@ import { webSession, webSignInState, webSignedIn, isFlickrWebUrl, isSignInPage, 
 import { isOriginalVideoUrl, readVideoDims, videoExtension, videoIdFromUrl } from './videoFile'
 import { savedNote, smallerNote, repeatNote, otherNote, failedNote, nameTakenNote, folderText, FLICKR_DOWNLOAD_RING } from '../shared/saveWindowText'
 import type { PhotoInfo, SaveOriginalsRequest, SaveSourceKind, SaveWindowState } from '../shared/types'
+import { logError } from './logSafe'
 
 // The save window (#453, 3.28). Apps only get a re-made copy of a video; the owner's Download button on the video's Flickr page still gives the
 // original. This window opens each video's page in turn, signed in to flickr.com (the same sign-in as Settings › General › Flickr access). You
@@ -135,7 +136,7 @@ export function openSaveWindow(job: Job): number {
 function createWindow(): void {
   win = new BrowserWindow({
     width: 1120, height: 820, minWidth: 720, minHeight: 560, title: 'Save video originals', show: false,
-    webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false }
+    webPreferences: { preload: join(__dirname, '../preload/index.js'), contextIsolation: true, nodeIntegration: false, sandbox: true }   // sandbox written out (#539)
   })
   const appUrl = process.env['ELECTRON_RENDERER_URL']
   if (appUrl) void win.loadURL(`${appUrl}#save-window`)
@@ -312,7 +313,7 @@ async function caught(v: VideoToSave, part: string, ext: string, url: string, mi
     const i = info
     if (!i) return
     const { metadata } = loadSettings()
-    try { await embedMetadata(target, i, metadata) } catch (err) { process.stderr.write(`[flickrfetch] ExifTool video original: ${err}\n`) }
+    try { await embedMetadata(target, i, metadata) } catch (err) { logError(`ExifTool video original`, err) }
     writeSidecar(target, i, metadata)
   })
   if (live()) next()

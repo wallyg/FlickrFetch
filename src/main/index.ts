@@ -7,11 +7,12 @@ import { join, basename } from 'path'
 import { tmpdir } from 'os'
 import { readFileSync, mkdirSync, rmSync, createWriteStream } from 'fs'
 import archiver from 'archiver'
-import { startOAuthFlow, verifyOAuth, exchangeVerifier, saveToken, loadToken, clearToken, clearEditToken, checkCredentials, onKeyMismatch, KeyMismatchError, splitOldSignIn, splitNoticePending, clearSplitNotice } from './auth'
+import { startOAuthFlow, verifyOAuth, exchangeVerifier, saveToken, loadToken, clearToken, clearEditToken, SIGN_IN_FILES, checkCredentials, onKeyMismatch, KeyMismatchError, splitOldSignIn, splitNoticePending, clearSplitNotice } from './auth'
 import { editSignIn, editingStatus } from './editing'
 import { EDITING_AVAILABLE } from '../shared/features'
 import { isAppOwner } from './appOwner'
-import { hasEditingKey, ownKeyHint, saveOwnKey, clearOwnKey } from './credentials'
+import { hasEditingKey, ownKeyHint, saveOwnKey, clearOwnKey, KEY_FILES, forgetCredentialsCache } from './credentials'
+import { loadSecrets, secretsWritten } from './secretStore'
 import { SignInRevokedError } from './signInCheck'
 import { clearEarlyMorning, getUserInfo, getPhotos, getPhotoSizes, getPhotoInfo, getPhotoExif, getAlbums, getAlbumPhotos, getPublicAlbumPhotos, getCollectionTree, getDiscoverCollectionTree, resolveVideoUrl, getRecentlyUpdated, findDiscoverUser, getPublicPhotos, getUserPublicAlbums, getContacts, getUserTags, getUserGroups, getGroupPhotos, getInterestingness, requestLog, checkTokenPerms, checkSignIn, onSignInTakenBack, clearTagSearchMemory } from './flickr'
 import { downloadPhoto, downloadToFolder, pickSize, takeSaved } from './downloader'
@@ -20,7 +21,7 @@ import { changedSinceSaved } from './smartFilter'
 import { endExifTool } from './exiftool'
 import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from './settings'
 import { registerTagIpc, stopTagScan, flickrCall, onScanFinished } from './tagIndex'
-import { registerTagEditIpc, pauseTagEditForSignOut } from './tagEdit'
+import { registerTagEditIpc, pauseTagEditForSignOut, latestProgress } from './tagEdit'
 import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerPlanIpc } from './healthPlan'
@@ -36,8 +37,9 @@ import { registerLibraryStatsIpc } from './libraryStats'
 import { registerDashboardPdfIpc } from './dashboardPdf'
 import { registerLibraryExportIpc } from './libraryExport'
 import { registerMapIpc } from './mapPoints'
-import { registerKeptIpc, refreshKeptDue, stopAllKept } from './keptPeople'
-import { registerTileIpc } from './mapTiles'
+import { registerKeptIpc, refreshKeptDue, stopAllKept, keptReading } from './keptPeople'
+import { registerTileIpc, tileCacheRemoved } from './mapTiles'
+import { removeAccountData } from './removeData'
 import { registerDatesIpc } from './dateViews'
 import { registerShareIpc, copyPhotoImage } from './share'
 import { openWebSignIn, webSignInState, webSignOut, onFlickrWait } from './flickrWeb'
@@ -55,7 +57,10 @@ import { confirmGone, GONE_REASON, GONE_REMOVED, failureReason } from './failure
 import { estimateDownload, freeSpace, diskNearlyFull } from './downloadEstimate'
 import { noteSpeed, estimateSeconds } from './downloadSpeed'
 import { openDatabase, closeDatabase, writeBatchLog, writePhotoRecord, getPhotoRecord, getPhotoRecordsBatch, getBatchLog, clearBatchLog, searchPhotoRecords, deletePhotoRecord, deletePhotoRecords, clearPhotoRecords, forgetGonePhotos, writeDiscoverRecord, getDiscoverRecordsBatch, searchDiscoverRecords, deleteDiscoverRecord, deleteDiscoverRecords, clearDiscoverRecords, alreadyDownloaded, getDb, onRecordsChanged, savedOriginals } from './database'
-import type { AlreadyDownloaded, DownloadScope, DownloadEstimate, FailedPhoto, VideosApart, FlickrTokenData, KeyStatus, KeyResult, EditingStatus, AppHealth, SignInChecks, AppSettings, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, MetadataSettings, DiscoverUser, DiscoverContact, DiscoverGroup, FollowerPage, FollowerSee } from '../shared/types'
+import type { AlreadyDownloaded, DownloadScope, DownloadEstimate, FailedPhoto, VideosApart, FlickrTokenData, KeyStatus, KeyResult, EditingStatus, AppHealth, SignInChecks, AppSettings, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, MetadataSettings, DiscoverUser, DiscoverContact, DiscoverGroup, FollowerPage, FollowerSee, SignOutRunning, SignOutResult } from '../shared/types'
+import { logError, logLine } from './logSafe'
+import { notePicked, pathAllowed, folderChosen } from './pickedPaths'
+import { isNsid } from '../shared/nsid'
 
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([
@@ -76,7 +81,7 @@ function createSplash(): BrowserWindow {
     resizable: false,
     center: true,
     skipTaskbar: true,
-    webPreferences: { nodeIntegration: false, contextIsolation: true }
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true }   // written out (#539): an upgrade can't quietly change it
   })
 
   // Resources folder is next to the app in production, or in the project root in dev
@@ -140,7 +145,8 @@ function createWindow(): void {
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       nodeIntegration: false,
-      contextIsolation: true
+      contextIsolation: true,
+      sandbox: true   // written out (#539): it is the default today, and an upgrade can't quietly change it
     }
   })
 
@@ -182,7 +188,7 @@ function openAccountDatabase(nsid: string): void {
   try {
     openDatabase(nsid)
   } catch (err) {
-    process.stderr.write(`[flickrfetch] DB open failed, continuing without history: ${err}\n`)
+    logError(`DB open failed, continuing without history`, err)
   }
 }
 
@@ -214,7 +220,7 @@ function describeStartError(err: unknown): string {
   const status = (err as { response?: { status?: number } })?.response?.status
   if (status === 429) return 'Flickr is asking us to slow down. Wait 30 seconds, then try again.'
   if (status === 401) {
-    process.stderr.write('[flickrfetch] the sign-in was refused with HTTP 401 (check the API key and secret)\n')
+    logLine('the sign-in was refused with HTTP 401 (check the API key and secret)')
     return 'Flickr turned down the sign-in. Try again in a little while.'
   }
   return 'Couldn\'t reach Flickr. Check your internet connection, then try again.'
@@ -235,10 +241,10 @@ ipcMain.handle('auth:verify', async (_event, verifierCode: string) => {
     const user = await getUserInfo(tokenData)
     openAccountDatabase(tokenData.nsid)   // this account's own library list and download records
     clearSplitNotice()
-    process.stderr.write(`[flickrfetch] auth:verify SUCCESS: ${user.username}\n`)
+    logLine('signed in')   // never the username (#535)
     return { user }
   } catch (err: unknown) {
-    process.stderr.write(`[flickrfetch] auth:verify ERROR: ${err instanceof Error ? err.message : String(err)}\n`)
+    logError('sign-in check failed', err)
     const status = (err as { response?: { status?: number } })?.response?.status
     if (status === 401) {
       throw new Error('That code is not right. Check it and try again.')
@@ -429,7 +435,13 @@ ipcMain.handle('collections:getTree', async () => {
 // Settings
 ipcMain.handle('settings:get', () => loadSettings())
 // Merged with what is saved, so a panel that only knows some settings (the Settings window) cannot erase the others
-ipcMain.handle('settings:set', (_event, settings: Partial<AppSettings>) => saveSettings({ ...loadSettings(), ...settings }))
+ipcMain.handle('settings:set', (_event, settings: Partial<AppSettings>) => {
+  const now = loadSettings()
+  const next = { ...now, ...settings }
+  // The download folder changes only to a folder chosen in the app's own folder dialog (#539)
+  if (!folderChosen(next.downloadFolder, now.downloadFolder)) next.downloadFolder = now.downloadFolder
+  return saveSettings(next)
+})
 ipcMain.handle('settings:reset', () => resetSettings())
 // The App health screen is for the app's owner only (#314): both answers come from the main process, which checks the signed-in account
 ipcMain.handle('app:isOwner', (): boolean => isAppOwner())
@@ -495,7 +507,7 @@ ipcMain.handle('shell:pickFolder', async () => {
   const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
     properties: ['openDirectory', 'createDirectory']
   })
-  return canceled ? null : filePaths[0]
+  return canceled ? null : notePicked(filePaths[0])   // may become the download folder (#539)
 })
 
 // Batch downloads
@@ -709,7 +721,7 @@ async function runNextBatch(): Promise<void> {
       await runAlbumBatch(job.albumId!, job.albumTitle, job.mediaType, job.privacyFilter, job.track ?? true, job.smartMode, job.collectionPath, job.zipMode, job.videos)
     }
   } catch (err) {
-    process.stderr.write(`[flickrfetch] batch error: ${err}\n`)
+    logError(`batch error`, err)
     mainWindow?.webContents.send('batch:progress', {
       current: 0, total: 0, albumTitle: job.albumTitle, activeTitle: '', latestTitle: '', latestFilePath: null,
       status: 'error', error: String(err), queuedCount: batchQueue.length, queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount }))
@@ -851,7 +863,7 @@ async function runAlbumBatch(albumId: string, albumTitle: string, mediaType?: 'p
         }
         if (tryAgainAfterPause(err)) { i--; continue }   // Flickr busy, or paused during a wait: this photo again after Resume
         { const why = await whyFailed(err, photo, tokenData); if (why.gone) gonePhotos.push(why.photo); else { failedCount++; failedPhotos.push(why.photo) } }
-        process.stderr.write(`[flickrfetch] batch skip ${photo.id}: ${err}\n`)
+        logError(`batch skip ${photo.id}`, err)
         sendProgress({ current: i + 1, total, albumTitle, activeTitle: '', latestTitle: photo.title, latestFilePath: null, status: 'running', skippedCount, skippedSizeUnavailableCount, failedCount })
       }
     }
@@ -862,6 +874,7 @@ async function runAlbumBatch(albumId: string, albumTitle: string, mediaType?: 'p
         filters: [{ name: 'ZIP Archives', extensions: ['zip'] }]
       })
       if (!canceled && chosenPath) {
+        notePicked(chosenPath)
         await zipFolder(tempDir, chosenPath, { source: albumTitle, exportedAt: new Date().toISOString(), photos: manifestPhotos })
         lastFilePath = chosenPath
       }
@@ -973,7 +986,7 @@ async function runSelectedBatch(photos: { id: string; title: string; thumbnailUr
         }
         if (tryAgainAfterPause(err)) { i--; continue }   // Flickr busy, or paused during a wait: this photo again after Resume
         { const why = await whyFailed(err, photo, tokenData); if (why.gone) gonePhotos.push(why.photo); else { failedCount++; failedPhotos.push(why.photo) } }
-        process.stderr.write(`[flickrfetch] batch skip ${photo.id}: ${err}\n`)
+        logError(`batch skip ${photo.id}`, err)
         sendProgress({ current: i + 1, total, albumTitle, activeTitle: '', latestTitle: photo.title, latestFilePath: null, status: 'running', skippedCount, skippedSizeUnavailableCount, failedCount })
       }
     }
@@ -986,6 +999,7 @@ async function runSelectedBatch(photos: { id: string; title: string; thumbnailUr
         filters: [{ name: 'ZIP Archives', extensions: ['zip'] }]
       })
       if (!canceled && chosenPath) {
+        notePicked(chosenPath)
         await zipFolder(tempDir, chosenPath, { source: baseTitle, exportedAt: new Date().toISOString(), photos: manifestPhotos })
         lastFilePath = chosenPath
       }
@@ -1198,7 +1212,7 @@ async function runDiscoverPublicBatch(
       }
       if (tryAgainAfterPause(err)) { i--; continue }   // Flickr busy, or paused during a wait: this photo again after Resume
       { const why = await whyFailed(err, photo, tokenData); if (why.gone) gonePhotos.push(why.photo); else { failedCount++; failedPhotos.push(why.photo) } }
-      process.stderr.write(`[flickrfetch] discover batch skip ${photo.id}: ${err}\n`)
+      logError(`discover batch skip ${photo.id}`, err)
       sendProgress({ current: i + 1, total, albumTitle, activeTitle: '', latestTitle: photo.title, latestFilePath: null, status: 'running', skippedCount, skippedSizeUnavailableCount, failedCount })
     }
   }
@@ -1367,7 +1381,7 @@ async function runPhotostreamBatch(albumTitle: string, track = true, smartMode?:
         }
         if (tryAgainAfterPause(err)) { i--; continue }   // Flickr busy, or paused during a wait: this photo again after Resume
         { const why = await whyFailed(err, photo, tokenData); if (why.gone) gonePhotos.push(why.photo); else { failedCount++; failedPhotos.push(why.photo) } }
-        process.stderr.write(`[flickrfetch] batch skip ${photo.id}: ${err}\n`)
+        logError(`batch skip ${photo.id}`, err)
         sendProgress({ current: i + 1, total, albumTitle, activeTitle: '', latestTitle: photo.title, latestFilePath: null, status: 'running', skippedCount, skippedSizeUnavailableCount, failedCount })
       }
     }
@@ -1379,6 +1393,7 @@ async function runPhotostreamBatch(albumTitle: string, track = true, smartMode?:
         filters: [{ name: 'ZIP Archives', extensions: ['zip'] }]
       })
       if (!canceled && chosenPath) {
+        notePicked(chosenPath)
         await zipFolder(tempDir, chosenPath, { source: 'Photostream', exportedAt: new Date().toISOString(), photos: manifestPhotos })
         lastFilePath = chosenPath
       }
@@ -1455,7 +1470,7 @@ ipcMain.handle('discover:followersMutual', async (): Promise<FollowerPage> => {
 ipcMain.handle('discover:userTags', async (_e, nsid: string): Promise<{ tag: string; count: number }[]> => {
   const tokenData = loadToken()
   if (!tokenData) throw new Error('Not authenticated')
-  if (typeof nsid !== 'string' || !/^[\w-]+@N\d+$/.test(nsid)) return []
+  if (!isNsid(nsid)) return []
   return getUserTags(nsid, tokenData)
 })
 
@@ -1530,6 +1545,7 @@ ipcMain.handle('batch:startDiscoverSelected', async (_event, photos: { id: strin
 })
 
 ipcMain.handle('batch:retryDiscoverSelected', async (_event, photos: { id: string; title: string }[], albumTitle: string, targetFolder: string) => {
+  if (!pathAllowed(targetFolder, loadSettings().downloadFolder)) return   // only a folder the app saved into (#539)
   if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'unknown' }))) return
   ensureDownloadFolder(targetFolder)
   enqueueBatch({ type: 'discover-selected', photos, albumTitle, discoverFolder: targetFolder, track: true })
@@ -1569,7 +1585,7 @@ ipcMain.handle('batch:startSelected', async (_event, photos: { id: string; title
 
 // Try again for photos that failed: into the folder the first try used
 ipcMain.handle('batch:retrySelected', async (_event, photos: { id: string; title: string; seq?: number }[], albumTitle: string, targetFolder: string) => {
-  if (typeof targetFolder !== 'string' || targetFolder === '') return
+  if (!pathAllowed(targetFolder, loadSettings().downloadFolder)) return   // only a folder the app saved into (#539)
   if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'photos', ids: photos.map(p => p.id) }))) return
   enqueueBatch({ type: 'selected', photos, albumTitle, track: true, targetFolder })
 })
@@ -1629,6 +1645,7 @@ ipcMain.handle('batch:removeFromQueue', (_event, id: string) => {
 
 // Open the saved file's location in Finder
 ipcMain.on('shell:showInFinder', (_event, filePath: string) => {
+  if (!pathAllowed(filePath, loadSettings().downloadFolder)) return   // the download folder or a file saved from a dialog (#539)
   shell.showItemInFolder(filePath)
 })
 
@@ -1683,10 +1700,28 @@ ipcMain.handle('shell:confirm', async (_event, message: string, detail?: string,
 })
 
 // Sign out: clear the stored token
-ipcMain.handle('auth:signout', async () => {
+// What Sign out would stop, so its box can say so (#538)
+ipcMain.handle('auth:running', (): SignOutRunning => {
+  let tagEdit: SignOutRunning['tagEdit'] = null
+  try { const s = latestProgress()?.state; tagEdit = s === 'running' || s === 'undoing' ? 'running' : s === 'paused' ? 'paused' : null } catch { /* no library yet */ }
+  return { download: activeBatchController !== null, waiting: batchQueue.length, tagEdit, textSaving: textSaves.pending > 0, keptReading: keptReading() }
+})
+
+// Sign out. With removeData (#538), everything this account keeps on this Mac goes too, after its database is closed, and the editing
+// permission is forgotten. Plain Sign out keeps both; the editing permission then works only while this account is signed in again.
+ipcMain.handle('auth:signout', async (_e, removeData?: unknown): Promise<SignOutResult> => {
+  const remove = removeData === true
+  const nsid = loadToken()?.nsid ?? ''
   await endAccountSession()
+  let failed: string[] = []
+  if (remove && nsid) {
+    failed = (await removeAccountData(app.getPath('userData'), nsid, app.getPath('temp'))).failed
+    tileCacheRemoved()
+    clearEditToken()
+  }
   clearToken()
   forgetOwnerNsid()
+  return { removed: remove && failed.length === 0, failed }
 })
 
 // The bar says when a download is waiting on Flickr before trying a photo again (#472). The next progress update (the photo saved or failed)
@@ -1758,9 +1793,24 @@ ipcMain.handle('db:deleteDiscoverRecord', (_event, photoId: string) => deleteDis
 ipcMain.handle('db:deleteDiscoverRecords', (_event, photoIds: string[]) => deleteDiscoverRecords(photoIds))
 ipcMain.handle('db:clearDiscoverRecords', (_event, beforeMs?: number, afterMs?: number) => clearDiscoverRecords(beforeMs, afterMs))
 
-app.whenReady().then(() => {
+// One copy of FlickrFetch at a time (#538, #420): the saved sign-ins are read once at startup, and removing an account's data must not pull
+// files from under another copy. Opening it again brings the open window forward instead.
+const onlyCopy = app.requestSingleInstanceLock()
+if (!onlyCopy) app.quit()
+app.on('second-instance', () => {
+  if (!mainWindow) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+})
+
+app.whenReady().then(async () => {
+  if (!onlyCopy) return
+  // First: the saved sign-ins and your own key are read once, with the keychain's newer calls, before anything asks for them (#420)
+  await loadSecrets([...SIGN_IN_FILES(), ...KEY_FILES()]).catch(err => logError('Failed to read the saved sign-ins', err))
+  forgetCredentialsCache()
   // Before 3.19 one sign-in did every job; with a key of your own saved it is split once (#318). A failure here must never stop the window opening.
-  try { splitOldSignIn() } catch (err) { console.error('Failed to split the old sign-in:', err) }
+  try { splitOldSignIn() } catch (err) { logError('Failed to split the old sign-in', err) }
   const signedIn = loadToken()
   if (signedIn) openAccountDatabase(signedIn.nsid)   // nobody signed in: no database until someone does
   // Build the macOS app menu with a proper About item
@@ -1887,6 +1937,7 @@ app.on('before-quit', (event) => {
 app.on('will-quit', async (event) => {
   event.preventDefault()
   closeDatabase()
+  await secretsWritten()   // a sign-in or key saved a moment ago is on disk before the app goes (#420)
   await endExifTool()
   app.exit()
 })

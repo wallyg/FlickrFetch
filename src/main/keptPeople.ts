@@ -4,6 +4,8 @@ import { getDb, dbGeneration } from './database'
 import { flickrCall } from './tagIndex'
 import { loadToken } from './auth'
 import type { KeptPerson, KeptProgress } from '../shared/types'
+import { logError } from './logSafe'
+import { isNsid, isFlickrPicture } from '../shared/nsid'
 
 // Keep someone else's photos in FlickrFetch (#414). For a person you choose, FlickrFetch keeps the list of their photos your account may see
 // (public, and the friends and family ones they share with you), so their On This Day and Timeline (#415) are instant. Rules from the 3.32
@@ -58,6 +60,13 @@ function wipingDeletes(db: Database.Database, work: () => void): void {
   const before = Number(db.pragma('secure_delete', { simple: true }))
   db.pragma('secure_delete = ON')
   try { work() } finally { db.pragma(`secure_delete = ${before ? 'ON' : 'OFF'}`) }
+  emptyJournal(db)
+}
+
+// The database's side journal (the -wal file) keeps copies of changed pages until it is folded back in. After a list is replaced or removed,
+// fold it in and empty it, so removed rows don't linger there (#556). Skipped quietly when another reader holds it; the next one empties it.
+function emptyJournal(db: Database.Database): void {
+  try { db.pragma('wal_checkpoint(TRUNCATE)') } catch { /* busy: the next write's checkpoint does it */ }
 }
 
 export interface KeptRow {
@@ -128,16 +137,18 @@ export function forgetKept(db: Database.Database, owner: string): void {
   })())
 }
 
-// What the page sends is checked as text, and the picture address must be a web address (Vera, 3.32 release pass)
+// What the page sends is checked as text, and the picture address must be Flickr's (Vera, 3.32 release pass; #556)
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? v.slice(0, max) : '')
 
 export function addKept(db: Database.Database, p: { nsid: string; username?: string; realname?: string; avatarUrl?: string }, at: number): void {
   keptTables(db)
   db.prepare('INSERT INTO kept_person (nsid, username, realname, avatar_url, added_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(nsid) DO UPDATE SET username = excluded.username, realname = excluded.realname, avatar_url = excluded.avatar_url')
-    .run(p.nsid, text(p.username, 200), text(p.realname, 200), /^https:\/\//.test(text(p.avatarUrl, 500)) ? text(p.avatarUrl, 500) : '', at)
+    .run(p.nsid, text(p.username, 200), text(p.realname, 200), isFlickrPicture(p.avatarUrl) ? p.avatarUrl : '', at)   // a picture from Flickr only (#556)
 }
 
 const running = new Map<string, { stop: boolean; done: Promise<void> }>()
+/** True while someone's list is being read (the Sign out box says so, #538) */
+export const keptReading = (): boolean => running.size > 0
 // Goes up at Sign out: a refresh or the daily loop started before it stops at its next step, so the old sign-in is never used again (Vera, 3.32 code review)
 let session = 0
 // Flickr's answer when the person's account is gone (deleted, or not visible to you): their list is emptied, not kept forever (Vera)
@@ -186,7 +197,7 @@ export async function refreshKept(owner: string, progress?: (p: KeptProgress) =>
       return { ok: true, count: 0 }
     }
     // Only the message, never the person or the request (Vera, #535)
-    console.warn('Kept photos: a refresh failed:', message || 'unknown error')
+    logError('Kept photos: a refresh failed', message || 'unknown error')
     if (db && gen === dbGeneration() && isKept(db, owner)) db.prepare('UPDATE kept_person SET failed = 1 WHERE nsid = ?').run(owner)
     return { ok: false, count: 0, reason: 'failed' }
   } finally {
@@ -212,7 +223,7 @@ export async function refreshKeptDue(now = Date.now()): Promise<void> {
 }
 
 export function registerKeptIpc(getWindow: () => BrowserWindow | null): void {
-  const nsidOk = (v: unknown): v is string => typeof v === 'string' && /^[\w-]+@N\d+$/.test(v)
+  const nsidOk = isNsid
   ipcMain.handle('kept:list', () => { const db = getDb(); return db ? listKept(db) : [] })
   ipcMain.handle('kept:add', async (_e, p: { nsid: string; username?: string; realname?: string; avatarUrl?: string }) => {
     if (!p || !nsidOk(p.nsid)) throw new Error('Not a Flickr account')

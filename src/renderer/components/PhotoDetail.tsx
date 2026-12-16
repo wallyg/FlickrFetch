@@ -653,7 +653,7 @@ export default function PhotoDetail({
 
           {!loadingDetail && originalSize && (
             <div style={{ marginBottom: '4px' }}>
-              <p style={{ ...styles.fieldLabel, marginBottom: '2px' }}>Photo resolution</p>
+              <p style={{ ...styles.fieldLabel, marginBottom: '2px' }}>{photo.media === 'video' ? 'Video resolution' : 'Photo resolution'}</p>
               <p style={styles.metaDim}>{originalSize.width} × {originalSize.height}</p>
             </div>
           )}

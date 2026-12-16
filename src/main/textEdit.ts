@@ -16,6 +16,7 @@ import { isCameraTitle } from '../shared/cameraNames'
 import { descriptionFlags } from '../shared/descriptionFlags'
 import { oneAtATime } from './saveQueue'
 import type { PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, TitleSuggestion } from '../shared/types'
+import { logError } from './logSafe'
 
 // Editing one photo's title and description (#337): its own saved log (apart from the tag edit log, so a title save never replaces a tag edit's
 // Undo all), the hookup to Flickr, the suggested title, and putting the new text into the local library list at once. The logic of a save and an
@@ -72,7 +73,7 @@ export function noteText(d: Database.Database, photoId: string, text: PhotoText)
     const tags = (d.prepare('SELECT n.name AS name FROM tag_photo tp JOIN tag_names n ON n.id = tp.tag_id WHERE tp.photo_id = ?').all(photoId) as { name: string }[]).map(r => r.name)
     d.prepare('UPDATE photo_meta SET title = ?, has_description = ?, desc_flags = ? WHERE photo_id = ?')
       .run(text.title, text.description.trim() ? 1 : 0, descriptionFlags(text.description, text.title, tags), photoId)
-  } catch (err) { console.error("Could not note the new text in the library list:", err) }   // no library list yet: the next scan brings it
+  } catch (err) { logError("Could not note the new text in the library list", err) }   // no library list yet: the next scan brings it
 }
 
 /** The title the card can start from, worked out from the title Flickr has now. Nothing is suggested for a check that is off, or that you marked fine for this photo. */
@@ -128,7 +129,7 @@ async function onPhoto<T extends TextSaveResult | TextUndoResult>(photoId: strin
     if (result.ok || result.why === 'unsure') updateListSoon(getWindow)
     return result
   } catch (err) {
-    console.error('Editing a title or description failed:', err)
+    logError('Editing a title or description failed', err)
     return { ok: false, why: 'failed', message: "Couldn't tell if it saved. Open the photo on Flickr to see what it has now." }
   } finally {
     busy.delete(photoId)

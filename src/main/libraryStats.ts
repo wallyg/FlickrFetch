@@ -6,6 +6,7 @@ import { makeLookup, type Lookup, type Topo } from './placeLookup'
 import countriesTopo from '../renderer/assets/countries-50m.json'
 import statesTopo from '../renderer/assets/states-us.json'
 import type { LibraryStats, Named, Ranked } from '../shared/types'
+import { logError } from './logSafe'
 
 // The numbers behind the Health Check dashboard: totals, patterns over time, who can see the photos, what is filled in, where they were taken,
 // the most-used tags and albums, and a few records. Everything is worked out from the local library list, with no request to Flickr.
@@ -224,7 +225,7 @@ export function libraryStats(): LibraryStats {
     cache = { key, stats }
     return stats
   } catch (err) {
-    console.error('Library stats could not be read', err)   // usually the library tables are not there yet (no scan)
+    logError('Library stats could not be read', err)   // usually the library tables are not there yet (no scan)
     return NONE
   }
 }

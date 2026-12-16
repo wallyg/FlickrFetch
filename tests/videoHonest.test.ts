@@ -8,6 +8,7 @@ import type { AddressInfo } from 'node:net'
 import { downloadToFolder } from '../src/main/downloader'
 import { videoSizeFrom, videoKind, videoTries } from '../src/main/originals'
 import type { PhotoSize } from '../src/shared/types'
+import { allowTestRedirects } from '../src/main/downloader'
 
 // #424: Flickr's "Video Original" link for apps moves on to a re-made copy. A video is recorded by where the link really landed, named for the
 // kind of file it really is, and an old video whose app link answers "not found" is tried at its other sizes. Real downloads from a stand-in
@@ -37,6 +38,7 @@ test.before(async () => {
     res.writeHead(r.status, r.body ? { 'content-type': r.type ?? 'video/mp4', 'content-length': r.body.length } : {}).end(r.body)
   })
   await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok))
+  allowTestRedirects(['127.0.0.1'])   // the pretend Flickr runs here; real downloads stay on Flickr (#539)
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
 })
 test.after(() => { server.close() })

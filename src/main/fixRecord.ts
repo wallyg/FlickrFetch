@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import { getDb } from './database'
 import { ruleById } from '../shared/cleanupRules'
+import { logError } from './logSafe'
 
 // The record of fixed photo and album findings (#344), the photo and album side of the tag record (correctionLog.ts): "This one is fine" shows where
 // a check was wrong, and this shows where it was right and what you did. It keeps what each flagged item looked like, and after the next scan notes
@@ -204,7 +205,7 @@ export function setPlanned(check: string, keys: string[], on: boolean): void {
 let looker: () => void = () => undefined
 export function setHealthLooker(fn: () => void): void { looker = fn }
 export function noteHealthFixes(): void {
-  try { looker() } catch (err) { console.error('Failed to note fixed findings:', err) }
+  try { looker() } catch (err) { logError('Failed to note fixed findings', err) }
 }
 
 export function fixCount(db: Database.Database): number {

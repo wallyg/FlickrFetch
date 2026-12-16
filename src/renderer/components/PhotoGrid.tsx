@@ -264,7 +264,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
       if (ask !== idLookup.current) return
       // Not among the photos loaded so far, so the Photostream's own view cannot show it: open it in the one-photo view instead (#418).
       // Someone else's photo opens without your editing, right-click menu or download records, and a video keeps its play button (#435)
-      setIdPeekNotMine(!!info.ownerNsid && !!me && info.ownerNsid !== me)
+      setIdPeekNotMine(!(info.ownerNsid && me && info.ownerNsid === me))   // yours only when FlickrFetch is sure (#556)
       setIdPeekOwner(info.ownerName || '')
       setIdPeek({ photoId: trimmed, title: info.title, thumbUrl: thumb?.source ?? '', flickrUrl: `https://www.flickr.com/photo.gne?id=${trimmed}`, dateTaken: info.dateTaken ?? undefined, ...(info.media ? { media: info.media } : {}) } as AlbumFitPhoto)
       setPhotoIdStatus('idle')

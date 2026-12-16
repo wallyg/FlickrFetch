@@ -26,6 +26,11 @@ export function useKeptPeople(): KeptPerson[] {
   return list
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000
+export const STALE_AFTER_MS = 30 * DAY_MS   // a list not refreshed in a month says so plainly (#556)
+// A person's list is refreshed when their tab opens and the list is more than a day old, once per person each time the app runs (#556)
+const openedRefresh = new Set<string>()
+
 const ago = (at: number | null, now: number): string => {
   if (at === null) return 'not refreshed yet'
   const min = Math.round((now - at) / 60000)
@@ -71,6 +76,16 @@ export default function KeptPane({ person, kept, tab, active, jumpTo, onOpenDay,
     return () => clearInterval(t)
   }, [kept?.reading, busy])
 
+  // Opening their tab with a list more than a day old refreshes it (#556): no list is dropped silently, and a photo they made private or
+  // deleted leaves soon (Flickr's API terms). Once per person each run, so a failing refresh isn't tried again and again.
+  useEffect(() => {
+    if (!active || !kept || kept.refreshedAt === null || kept.reading || busy || openedRefresh.has(kept.nsid)) return
+    if (Date.now() - kept.refreshedAt < DAY_MS) return
+    openedRefresh.add(kept.nsid)
+    void refresh()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, kept?.nsid, kept?.refreshedAt, kept?.reading, busy])
+
   const finish = useCallback((who: string, r: KeptResult): void => {
     window.dispatchEvent(new Event(KEPT_CHANGED))
     if (who !== person.nsid) return
@@ -89,7 +104,7 @@ export default function KeptPane({ person, kept, tab, active, jumpTo, onOpenDay,
     finish(who, await window.flickrAPI.refreshKept(who).catch(() => ({ ok: false, count: 0, reason: 'failed' as const })))
   }
   const remove = async (): Promise<void> => {
-    const ok = await window.flickrAPI.confirm(`Remove the list of ${name}’s photos?`, `Their On This Day and Timeline will be empty until you show them again. Nothing changes on Flickr.`, 'Remove list')
+    const ok = await window.flickrAPI.confirm(`Remove the list of ${name}’s photos?`, `${name}’s On This Day and Timeline tabs will be empty until you click their Show button again. Nothing changes on Flickr. Time Machine backups of this Mac may still have an older copy.`, 'Remove list')
     if (!ok) return
     await window.flickrAPI.stopKeeping(person.nsid).catch(() => undefined)
     setProgress(null); setNote(null)
@@ -137,7 +152,9 @@ export default function KeptPane({ person, kept, tab, active, jumpTo, onOpenDay,
 
   const line = (
     <div style={styles.line}>
-      <span>List of {countOf(kept.photoCount, 'photo')} · {ago(kept.refreshedAt, now)}{kept.failed ? ' · couldn’t refresh last time, click Refresh list to try again' : ''}</span>
+      <span>List of {countOf(kept.photoCount, 'photo')} · {ago(kept.refreshedAt, now)}{now - kept.refreshedAt > STALE_AFTER_MS
+        ? `. Some may have changed or been made private since.`
+        : kept.failed ? ' · couldn’t refresh last time, click Refresh list to try again' : ''}</span>
       <button style={styles.link} onClick={() => void refresh()}>Refresh list</button>
       <button style={styles.link} onClick={() => void remove()}>Remove list</button>
       {note && <span style={styles.note} role="status">{note}</span>}

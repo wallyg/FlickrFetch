@@ -172,9 +172,14 @@ export function cacheKeeper(dir: string): { saved: (added: number, limitBytes: n
   }
 }
 
+// The cache's size keeper, so removing an account's data (#538) can tell it the folder is gone
+let tileKeeper: { reset: () => void } | null = null
+export function tileCacheRemoved(): void { tileKeeper?.reset(); failedAt.clear() }
+
 export function registerTileIpc(): void {
   const dir = join(app.getPath('userData'), 'map-tiles')
   const keeper = cacheKeeper(dir)
+  tileKeeper = keeper
   ipcMain.handle('map:tile', async (_event, z: number, x: number, y: number) => {
     const settings = loadSettingsCached()
     if (settings.mapStreet !== true) return null   // nothing is ever asked of OpenStreetMap unless the street map is on

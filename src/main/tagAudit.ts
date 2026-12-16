@@ -33,6 +33,7 @@ import type {
   AuditCategory, AuditConfidence, AuditOdd, AuditSort, AuditExportQuery, AuditFinding, AuditListPage, AuditListQuery, AuditPlanRow,
   AuditOverview, AuditSetRequest, AuditStatus, AuditSummary, MissingTagStats, OddCountStatus, OddProgress
 } from '../shared/types'
+import { logError } from './logSafe'
 
 // Tag audit: reads the local tag index and lists likely problems by type. Read-only: nothing here
 // changes Flickr or any file. The user's choices (add to plan, this one is fine) are kept in the
@@ -534,7 +535,7 @@ function spellingVerdicts(db: Database.Database, drafts: { word?: string; catego
       db.transaction(() => { for (const [w, v] of answers) keep.run(w, langs, v.lang, v.name ? 1 : 0) })()
       spellAnswered++
       spellWindow?.()?.webContents.send('audit:spelling')
-    }).catch(err => { spellFailedAt = Date.now(); console.error('Failed to check tag spelling:', err) }).finally(() => { spellAsking = null })
+    }).catch(err => { spellFailedAt = Date.now(); logError('Failed to check tag spelling', err) }).finally(() => { spellAsking = null })
   }
   return known
 }
@@ -594,7 +595,7 @@ function currentFindings(db: Database.Database): Finding[] | null {
     dropped.push(s)
   }
   // What a plan item or a tag fixed elsewhere looked like, kept for good so the checks can be calibrated (#322). Never lets a failure here stop the checks.
-  try { noteCorrections(db, drafts.map(d => ({ tag: d.tag, category: d.category, display: d.display, suggested: d.replacement, count: d.count })), names, wordsKey, dropped) } catch (err) { console.error('Failed to log corrections:', err) }
+  try { noteCorrections(db, drafts.map(d => ({ tag: d.tag, category: d.category, display: d.display, suggested: d.replacement, count: d.count })), names, wordsKey, dropped) } catch (err) { logError('Failed to log corrections', err) }
   cache = { builtFor: stamp, words: fullKey, computedAt: Date.now(), findings, ids: new Map(records.map(r => [r.name, r.id])), raws: new Map(records.map(r => [r.name, rawsOf(r)])), missingIds: missing.photoIds, missingSuggestions: missing.suggestions }
   return findings
 }
@@ -701,9 +702,9 @@ export function startOddCount(getWindow: () => BrowserWindow | null): { ok: true
   }).then(final => {
     if (final.running || db !== getDb()) return
     let gone = ''
-    try { gone = nothingLeftNote(waiting.filter(r => leftNothing(db, r.tag)).map(r => r.spelling)) } catch (err) { console.error('Odd spellings note:', err) }   // never turns a finished count into a failed one
+    try { gone = nothingLeftNote(waiting.filter(r => leftNothing(db, r.tag)).map(r => r.spelling)) } catch (err) { logError('Odd spellings note', err) }   // never turns a finished count into a failed one
     if (gone) tell({ ...final, message: [gone, final.message].filter(Boolean).join(' ') })
-  }).catch(err => { console.error('Counting odd spellings stopped:', err); tell({ running: false, done: counting.done, total: counting.total, message: "Couldn't finish counting. What was read is kept." }) })
+  }).catch(err => { logError('Counting odd spellings stopped', err); tell({ running: false, done: counting.done, total: counting.total, message: "Couldn't finish counting. What was read is kept." }) })
   return { ok: true }
 }
 
@@ -748,7 +749,7 @@ function shownFindings(db: Database.Database): Finding[] | null {
     const forget = db.prepare('DELETE FROM tag_audit_state WHERE tag_name = ? AND category = ?')
     const rows = done.flatMap(f => parked.all(f.tag, f.category) as StateRow[])
     for (const f of done) { forget.run(f.tag, f.category); f.status = 'open' }
-    try { noteDonePlan(db, rows) } catch (err) { console.error('Failed to log corrections:', err) }
+    try { noteDonePlan(db, rows) } catch (err) { logError('Failed to log corrections', err) }
   }
   return shown.concat(unfoundPlanned(db, all))
 }
@@ -917,7 +918,7 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
     const word = (db.prepare('SELECT value FROM tag_index_meta WHERE key = ?').get(titleOkKey(req.tag)) as { value: string } | undefined)?.value
     if (word !== undefined) {
       db.prepare('DELETE FROM tag_index_meta WHERE key = ?').run(titleOkKey(req.tag))
-      try { unacceptTitleWord(db, word) } catch (err) { console.error('Failed to take back the title spelling:', err) }
+      try { unacceptTitleWord(db, word) } catch (err) { logError('Failed to take back the title spelling', err) }
     }
   }
   const findings = currentFindings(db) ?? []
@@ -958,7 +959,7 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
   finding.replacement = replacement
   if (req.status === 'fine') for (const f of twins) if (f.status === 'open') move(f, 'fine')
   if (req.status === 'fine' && finding.fromTitles) {   // one mark covers both (#483); the word is remembered so Undo can take it back
-    try { acceptTitleWord(db, finding.fromTitles); db.prepare('INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES (?, ?)').run(titleOkKey(req.tag), finding.fromTitles) } catch (err) { console.error('Failed to accept the title spelling:', err) }
+    try { acceptTitleWord(db, finding.fromTitles); db.prepare('INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES (?, ?)').run(titleOkKey(req.tag), finding.fromTitles) } catch (err) { logError('Failed to accept the title spelling', err) }
   }
   return covered
 }

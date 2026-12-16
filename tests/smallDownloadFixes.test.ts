@@ -10,6 +10,7 @@ import { downloadPhoto } from '../src/main/downloader'
 import { isGoneFromFlickr, GONE_REASON } from '../src/main/failures'
 import { openDatabase, writeBatchLog, getBatchLog } from '../src/main/database'
 import type { PhotoSize } from '../src/shared/types'
+import { allowTestRedirects } from '../src/main/downloader'
 
 // 3.26 small download fixes: #425 photos deleted on Flickr, #431 one-photo downloads named for what Flickr sent, #434 honest Backup help.
 
@@ -28,6 +29,7 @@ test.before(async () => {
     res.writeHead(404).end()
   })
   await new Promise<void>(ok => server.listen(0, '127.0.0.1', ok))
+  allowTestRedirects(['127.0.0.1'])   // the pretend Flickr runs here; real downloads stay on Flickr (#539)
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   openDatabase('small@N00')
 })

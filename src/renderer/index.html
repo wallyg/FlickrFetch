@@ -4,9 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!-- What this page may load (#293): its own code and styles, pictures from Flickr (and data or blob pictures the app makes, such as map tiles
-         and the collage), video from https, and nothing else. No plugins, frames or forms. The dev server adds 'unsafe-inline' to script-src
+         and the collage), video from Flickr (since 3.33, #539), and nothing else. No plugins, frames or forms. The dev server adds 'unsafe-inline' to script-src
          for React's reload helper (electron.vite.config.ts); a built copy never has it. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.staticflickr.com https://*.flickr.com; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.staticflickr.com https://*.flickr.com; media-src 'self' blob: https://*.staticflickr.com https://*.flickr.com; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'" />
     <title>FlickrFetch</title>
     <style>
       :root {

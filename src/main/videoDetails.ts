@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import axios from 'axios'
 import { ipcMain } from 'electron'
 import { USER_AGENT } from './userAgent'
+import { isFlickrWebUrl } from './flickrWeb'
 import type { FixCheck, FlickrTokenData, VideoPill, VideoDetailRow, VideoSummary, VideoAlbumRow, VideoReadProgress } from '../shared/types'
 
 // Every video's details, read once (#424): its original's size and kind from Flickr's list, and where Flickr's app link for it really goes
@@ -59,10 +60,15 @@ export function appLink(id: string, pathAlias: string, owner: string, originalSe
   return `https://www.flickr.com/photos/${pathAlias || owner}/${id}/play/orig/${originalSecret}/`
 }
 
+// A move off Flickr is never followed (#539): the check then answers unknown
+function onlyFlickr(options: Record<string, unknown>): void {
+  if (!isFlickrWebUrl(`https://${String(options.hostname ?? options.host ?? '')}/`)) throw new Error('moved off Flickr')
+}
+
 /** Where a video's app link really goes: follows Flickr's moves and reads only the start of the reply. */
 export async function whereLinkLands(url: string): Promise<{ landed: string; status: 'ok' | 'broken' | 'unknown' }> {
   try {
-    const res = await axios.get(url, { headers: { 'User-Agent': USER_AGENT, Range: 'bytes=0-0', 'Accept-Encoding': 'identity' }, responseType: 'stream', timeout: 30000, maxRedirects: 6, validateStatus: () => true })
+    const res = await axios.get(url, { headers: { 'User-Agent': USER_AGENT, Range: 'bytes=0-0', 'Accept-Encoding': 'identity' }, responseType: 'stream', timeout: 30000, maxRedirects: 6, validateStatus: () => true, beforeRedirect: onlyFlickr })
     ;(res.data as { destroy?: () => void }).destroy?.()
     const finalUrl = String((res.request as { res?: { responseUrl?: string } } | undefined)?.res?.responseUrl ?? url)
     if (res.status === 404 || res.status === 410) return { landed: nameOf(finalUrl), status: 'broken' }

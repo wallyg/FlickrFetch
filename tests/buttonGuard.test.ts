@@ -85,7 +85,8 @@ test('error lines say Couldn\'t, never Failed to, could not be, or please', () =
   const all = [...files(SRC, /\.tsx?$/), ...readdirSync(join(root, 'src/main')).filter(n => /\.ts$/.test(n)).map(n => join(root, 'src/main', n))]
   for (const f of all) {
     if (/data\/changelog\.ts$/.test(f)) continue
-    const code = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1').split('\n').filter(l => !l.includes('console.')).join('\n')   // a note to the log is not a line the person reads
+    if (/main\/logSafe\.ts$/.test(f)) continue   // only writes to the log
+    const code = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1').split('\n').filter(l => !/console\.|\blog(Error|Line)\(/.test(l)).join('\n')   // a note to the log is not a line the person reads
     for (const m of code.matchAll(/(?:['"`>])[^'"`<\n]*(?:Failed to |\bplease\b|\bPlease\b|could not be (?:loaded|saved|read|updated)|Could not )[^'"`<\n]*/g)) bad.push(`${relative(root, f)}: ${m[0].slice(0, 80)}`)
   }
   assert.deepEqual(bad, [], 'Say "Couldn\'t load ...". No "please". See the voice rules in assets/brand/brand-tokens.md.')

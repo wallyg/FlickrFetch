@@ -7,6 +7,7 @@ import { safeStorage, app } from 'electron'
 import { FLICKR_API_KEY, FLICKR_API_SECRET } from '../src/main/config'
 import { apiKey, apiSecret, credentials, credentialProblem, isBuiltInKey, saveOwnKey, clearOwnKey, hasEditingKey, editCredentials, ownKeyHint, forgetCredentialsCache } from '../src/main/credentials'
 import { checkCredentials } from '../src/main/auth'
+import { loadSecrets, secretsWritten } from '../src/main/secretStore'
 
 // Your own Flickr key (#124, #318): which key does which job, how it is kept, how it is checked, and that nothing else reads the built-in one.
 // Viewing always uses the built-in key; a key of your own is used for editing only.
@@ -18,16 +19,19 @@ type FakeStorage = { isEncryptionAvailable: () => boolean; encryptString: (s: st
 const storage = safeStorage as unknown as FakeStorage
 const scramble = (s: string): Buffer => Buffer.from(s.split('').reverse().join(''), 'utf-8')
 const unscramble = (b: Buffer): string => b.toString('utf-8').split('').reverse().join('')
-function keychain(available: boolean): void {
+const keyFile = (): string => join(app.getPath('userData') as string, 'key.enc')
+// The app reads saved files once at startup with the keychain's newer calls (#420); this does the same
+const restart = async (): Promise<void> => { await secretsWritten(); await loadSecrets([keyFile()]); forgetCredentialsCache() }
+async function keychain(available: boolean): Promise<void> {
   storage.isEncryptionAvailable = () => available
   storage.encryptString = scramble
   storage.decryptString = unscramble
+  await restart()
 }
-const keyFile = (): string => join(app.getPath('userData') as string, 'key.enc')
 const fresh = (): void => { clearOwnKey(); forgetCredentialsCache() }
 
-test('without a key of your own, viewing uses the built-in key and there is no editing key', () => {
-  keychain(true); fresh()
+test('without a key of your own, viewing uses the built-in key and there is no editing key', async () => {
+  await keychain(true); fresh()
   assert.equal(hasEditingKey(), false)
   assert.equal(editCredentials(), null)
   assert.equal(ownKeyHint(), null)
@@ -50,8 +54,8 @@ test('the key built into the app is recognized, with any capital letters, and no
   if (/^[0-9a-f]{32}$/i.test(FLICKR_API_KEY)) assert.match(credentialProblem(FLICKR_API_KEY, SECRET) ?? '', /already uses/)
 })
 
-test('your own key is kept encrypted for editing only: viewing keeps the built-in key even after it is saved, and forgetting it removes the file', () => {
-  keychain(true); fresh()
+test('your own key is kept encrypted for editing only: viewing keeps the built-in key even after it is saved, and forgetting it removes the file', async () => {
+  await keychain(true); fresh()
   saveOwnKey(KEY, SECRET)
   assert.equal(hasEditingKey(), true)
   assert.deepEqual(editCredentials(), { key: KEY, secret: SECRET })
@@ -59,9 +63,10 @@ test('your own key is kept encrypted for editing only: viewing keeps the built-i
   assert.equal(apiSecret(), FLICKR_API_SECRET)
   assert.deepEqual(credentials(), { key: FLICKR_API_KEY, secret: FLICKR_API_SECRET })
   assert.equal(ownKeyHint(), KEY.slice(-4))
+  await secretsWritten()   // saved in the background (#420)
   const onDisk = readFileSync(keyFile(), 'utf-8')
   assert.ok(!onDisk.includes(KEY) && !onDisk.includes(SECRET), 'neither is written as plain text')
-  forgetCredentialsCache()   // as after a restart: read from the file again
+  await restart()   // as after a restart: read from the file again
   assert.deepEqual(editCredentials(), { key: KEY, secret: SECRET })
   clearOwnKey()
   assert.equal(existsSync(keyFile()), false)
@@ -69,25 +74,26 @@ test('your own key is kept encrypted for editing only: viewing keeps the built-i
   assert.equal(apiKey(), FLICKR_API_KEY)
 })
 
-test('where the keychain cannot be used, nothing is saved and editing has no key', () => {
-  keychain(false); fresh()
+test('where the keychain cannot be used, nothing is saved and editing has no key', async () => {
+  await keychain(false); fresh()
   assert.throws(() => saveOwnKey(KEY, SECRET), /not saved/)
   assert.equal(existsSync(keyFile()), false)
   assert.equal(hasEditingKey(), false)
   assert.equal(apiKey(), FLICKR_API_KEY)
 })
 
-test('a saved file that cannot be read or is not a key is ignored, not trusted', () => {
-  keychain(true); fresh()
+test('a saved file that cannot be read or is not a key is ignored, not trusted, and never deleted', async () => {
+  await keychain(true); fresh()
   saveOwnKey(KEY, SECRET)
   storage.decryptString = () => { throw new Error('keychain locked') }
-  forgetCredentialsCache()
+  await restart()
   assert.equal(hasEditingKey(), false)
   assert.equal(apiKey(), FLICKR_API_KEY)
+  assert.ok(existsSync(keyFile()), 'a file that couldn\'t be read is kept')
   storage.decryptString = () => JSON.stringify({ key: 'nope', secret: 'nope' })
-  forgetCredentialsCache()
+  await restart()
   assert.equal(hasEditingKey(), false)
-  keychain(true); fresh()
+  await keychain(true); fresh()
 })
 
 test('Flickr must accept a key and secret before they count: accepted, refused (401), and not reachable', async () => {

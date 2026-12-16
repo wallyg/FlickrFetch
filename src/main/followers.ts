@@ -1,5 +1,6 @@
 import { webPage } from './flickrWeb'
 import type { FollowerPage, FollowerPerson, FollowerSee } from '../shared/types'
+import { isNsid, isFlickrPicture } from '../shared/nsid'
 
 // Who follows you (#447). Flickr's API only lists the people you follow; it has no list of your followers. Flickr's own web page of
 // "people who call you a contact" does, with exact counts, and it is read here with the flickr.com sign-in FlickrFetch already keeps for
@@ -7,7 +8,8 @@ import type { FollowerPage, FollowerPerson, FollowerSee } from '../shared/types'
 // It is one of Flickr's older pages, so a change there could break this: then nothing is shown, never a 0 or a guess.
 
 export const FOLLOWERS_PER_PAGE = 15
-const decode = (t: string): string => t.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&#x27;|&apos;/g, "'").replace(/&nbsp;/g, ' ').trim()
+// &amp; is decoded last, so a name written as "&amp;lt;" shows as "&lt;", exactly as written (#539)
+export const decode = (t: string): string => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&#x27;|&apos;/g, "'").replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').trim()
 const num = (t: string | undefined): number | null => (t === undefined ? null : Number(t.replace(/[^\d]/g, '')))
 
 /** Reads one page of the followers list. Null when the page isn't the one expected (Flickr changed it, or it isn't your own list). */
@@ -25,13 +27,13 @@ export function parseFollowerPage(html: string): FollowerData | null {
     // The account ID, which matches the people you follow. A link can carry someone's custom web address instead, so the ID is read first from
     // the row's status tag, then from the picture address, and the link only when it is itself an ID (Vera's review of 3.31)
     const href = /href="\/photos\/([^/"]+)\/"/.exec(chunk)?.[1] ?? ''
-    const nsid = /uber_contact_status_([\w-]+@N\d+)"/.exec(chunk)?.[1] ?? /[#/]([\w-]+@N\d+)(?:\.jpg)?"/.exec(chunk)?.[1] ?? (/^[\w-]+@N\d+$/.test(href) ? href : '')
+    const nsid = /uber_contact_status_([\w-]+@N\d+)"/.exec(chunk)?.[1] ?? /[#/]([\w-]+@N\d+)(?:\.jpg)?"/.exec(chunk)?.[1] ?? (isNsid(href) ? href : '')
     if (!nsid) continue
     const img = /<img src="([^"]+)"[^>]*alt="([^"]*)"/.exec(chunk)
     const realname = /class="contact-list-fullname"><a[^>]*>([^<]*)<\/a>/.exec(chunk)?.[1] ?? ''
     const added = /class="contact-list-added[^"]*">([^<]*)</.exec(chunk)?.[1] ?? ''
     const avatar = img?.[1] ?? ''
-    const flickrPicture = /^https:\/\/([\w-]+\.)*(staticflickr|flickr)\.com\//.test(avatar)   // pictures from Flickr only
+    const flickrPicture = isFlickrPicture(avatar)   // pictures from Flickr only
     people.push({ nsid: decode(nsid), username: decode(img?.[2] ?? ''), realname: decode(realname), avatarUrl: flickrPicture ? avatar.split('#')[0] : '', added: decode(added) })
   }
   return { counts: { all, oneWay, mutual }, people, page, pages }
@@ -39,7 +41,7 @@ export function parseFollowerPage(html: string): FollowerData | null {
 
 /** One page of your followers: 'mutual' (people you follow back) or 'one-way' (people you don't follow), newest first. */
 export async function readFollowerPage(nsid: string, see: FollowerSee, page: number): Promise<FollowerPage> {
-  if (!/^[\w-]+@N\d+$/.test(nsid)) return { ok: false, reason: 'unreadable' }
+  if (!isNsid(nsid)) return { ok: false, reason: 'unreadable' }
   const p = Math.max(1, Math.min(1000, Math.floor(page) || 1))
   try {
     const r = await webPage(`https://www.flickr.com/people/${nsid}/contacts/rev/${see === 'mutual' ? 'mutual' : 'one-way'}/${p > 1 ? `?page=${p}` : ''}`)

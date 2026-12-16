@@ -956,3 +956,13 @@ export interface SaveWindowState {
 export interface KeptPerson { nsid: string; username: string; realname: string; avatarUrl: string; addedAt: number; refreshedAt: number | null; photoCount: number; failed: boolean; reading?: boolean }   // reading: a read of their photos is running now
 export interface KeptProgress { owner: string; done: number; pages: number; photos: number }
 export type KeptResult = { ok: boolean; count: number; reason?: 'signedOut' | 'failed' | 'stopped' | 'tooBig' | 'busy' }
+
+// Sign out (#538): what it would stop, and what removing the account's data did
+export interface SignOutRunning {
+  download: boolean                         // a download is running
+  waiting: number                           // downloads waiting their turn
+  tagEdit: 'running' | 'paused' | null      // a tag edit or Undo running, or paused waiting to be resumed
+  textSaving: boolean                       // a title or description is being saved
+  keptReading: boolean                      // someone's list of photos is being read
+}
+export interface SignOutResult { removed: boolean; failed: string[] }

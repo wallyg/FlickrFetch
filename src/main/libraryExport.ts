@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3'
 import { csvCell } from './csv'
 import { getDb } from './database'
 import { ownerNsid } from './owner'
+import { notePicked } from './pickedPaths'
 
 // Library spreadsheets (#354): five linked CSV files about your own library, for a spreadsheet or an AI assistant. Everything comes from the list
 // already on this computer, so no Flickr requests are made. The files link like a small database: photo_id and album_id are Flickr's own ids, and a tag
@@ -136,6 +137,7 @@ export function registerLibraryExportIpc(getWindow: () => BrowserWindow | null):
     const options: Electron.OpenDialogOptions = { title: 'Choose where to save the spreadsheets', buttonLabel: 'Save here', defaultPath: app.getPath('downloads'), properties: ['openDirectory', 'createDirectory'] }
     const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
     if (picked.canceled || !picked.filePaths[0]) return null
+    notePicked(picked.filePaths[0])
     try {
       const result = writeLibraryExport(db, picked.filePaths[0], { nsid, withLocation: !!withLocation })
       shell.showItemInFolder(result.folder)

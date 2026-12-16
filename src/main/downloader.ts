@@ -10,6 +10,8 @@ import { embedMetadata, shouldSkipGps } from './exiftool'
 import { originalDownloadUrl, HELD_BACK_HEADER, pictureSizeFrom, sizeFromFile, isPictureFile, looksLikeText, isStandIn, videoSizeFrom, videoKind, videoTries } from './originals'
 import { fetchOriginal, isFlickrWebUrl } from './flickrWeb'
 import type { PhotoSize, PhotoInfo, DownloadSize, DownloadedSize, ConflictBehavior, MetadataSettings } from '../shared/types'
+import { logError } from './logSafe'
+import { notePicked } from './pickedPaths'
 
 
 export function pickSize(sizes: PhotoSize[], downloadSize: DownloadSize): PhotoSize | undefined {
@@ -64,7 +66,7 @@ export function writeSidecar(filePath: string, info: PhotoInfo, settings: Metada
       : info
     writeFileSync(`${filePath}.json`, JSON.stringify(record, null, 2), 'utf-8')
   } catch (err) {
-    process.stderr.write(`[flickrfetch] Sidecar JSON write failed: ${err}\n`)
+    logError(`Sidecar JSON write failed`, err)
   }
 }
 
@@ -138,12 +140,16 @@ function fromDownloadLink(chosen: PhotoSize, signal?: AbortSignal, pause?: Abort
   return link ? fetchOriginal(link, { signal, pause }) : Promise.resolve(null)
 }
 
-// A photo is never taken from anywhere but Flickr: a size Flickr doesn't have has been answered with a move to a "photo unavailable" picture
+// A photo or video is never taken from anywhere but Flickr (videos too since 3.33, #539: Flickr's video links land on live.staticflickr.com): a size Flickr doesn't have has been answered with a move to a "photo unavailable" picture
 // on another site, which would be saved in the photo's place (third review, 6 Dec)
-function stayOnFlickr(options: Record<string, unknown>): void {
+export function stayOnFlickr(options: Record<string, unknown>): void {
   const host = String(options.hostname ?? options.host ?? '')
+  if (testHosts.includes(host)) return
   if (!isFlickrWebUrl(`https://${host}/`)) throw new Error('Flickr sent a stand-in picture, not this photo. Try again later.')
 }
+// The tests' pretend Flickr runs on this Mac; nothing in the app ever calls this
+let testHosts: string[] = []
+export function allowTestRedirects(hosts: string[]): void { testHosts = hosts }
 
 async function openDownload(chosen: PhotoSize, signal?: AbortSignal, hooks: DownloadHooks = {}): Promise<OpenedDownload> {
   const res = await (hooks.original ?? fromDownloadLink)(chosen, signal, hooks.pause)
@@ -159,7 +165,7 @@ async function openDownload(chosen: PhotoSize, signal?: AbortSignal, hooks: Down
     timeout: 60000,   // no answer for a minute: fail instead of hanging
     // The file as it is, not compressed for the trip: then the size Flickr gives is the size of what is saved (fourth review)
     headers: { 'User-Agent': USER_AGENT, 'Accept-Encoding': 'identity' },
-    ...(chosen.media === 'photo' ? { beforeRedirect: stayOnFlickr } : {})
+    beforeRedirect: stayOnFlickr
   })
   const encoding = String(response.headers['content-encoding'] ?? '').toLowerCase()
   return { stream: response.data, totalBytes: parseInt(String(response.headers['content-length'] || '0'), 10), encoded: !!encoding && encoding !== 'identity', heldBack: !!response.headers[HELD_BACK_HEADER], contentType: String(response.headers['content-type'] ?? ''), fromDownloadLink: false, landedAt: String((response.request as { res?: { responseUrl?: string } } | undefined)?.res?.responseUrl ?? chosen.source) }
@@ -256,7 +262,7 @@ export async function downloadPhoto(
   })
 
   if (picked.canceled || !picked.filePath) return null
-  let filePath = picked.filePath
+  let filePath = notePicked(picked.filePath)
 
   const opened = await openWithFallback(sizes, chosen, signal)
   const { stream, totalBytes } = opened
@@ -296,7 +302,7 @@ export async function downloadPhoto(
     try {
       await embedMetadata(filePath, photoInfo, metadataSettings)
     } catch (err) {
-      process.stderr.write(`[flickrfetch] ExifTool embedding failed: ${err}\n`)
+      logError(`ExifTool embedding failed`, err)
     }
     writeSidecar(filePath, photoInfo, metadataSettings)
   }
@@ -372,7 +378,7 @@ export async function downloadToFolder(
     try {
       await embedMetadata(target, photoInfo, metadataSettings)
     } catch (err) {
-      process.stderr.write(`[flickrfetch] ExifTool batch embed failed: ${err}\n`)
+      logError(`ExifTool batch embed failed`, err)
     }
     writeSidecar(target, photoInfo, metadataSettings)
   }

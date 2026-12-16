@@ -12,6 +12,7 @@ import { previewReplace, previewTyped, needsListUpdate, listUpdateKey, leftAlone
 import { oddPhotoIds, oddSpellingsOf } from './tagAudit'
 import { refreshAfterChange } from './tagIndex'
 import type { TagEditPreview, TagEditProgress, TagEditState, LeftAlone, Leftovers } from '../shared/types'
+import { logError } from './logSafe'
 
 // Tag edits (#311): the saved log of each run (what every photo's tags were, and became), the preview from the local tag list, and the
 // runner's hookup to Flickr and the window. The logic of a run itself is in tagEditRun.ts. Every Flickr call here starts with requireEditing().
@@ -193,7 +194,7 @@ export async function pauseTagEditForSignOut(): Promise<void> {
     const state = dbStore.getRun(going.runId)?.state
     dbStore.setState(going.runId, state === 'running' || state === 'paused' ? 'paused' : state === 'undoing' || state === 'stopped' ? 'stopped' : state ?? 'paused', SIGNED_OUT_MESSAGE)
   } catch (err) {
-    console.error('Could not pause the tag edit:', err)
+    logError('Could not pause the tag edit', err)
   } finally {
     current = null
   }
@@ -310,9 +311,9 @@ function goOn(runId: number, getWindow: () => BrowserWindow | null, way: 'run' |
   const editor = editorFor(getWindow)
   const opened = dbGeneration()
   const ended = (way === 'run' ? editor.run(runId) : editor.undo(runId)).catch(err => {
-    console.error(way === 'run' ? 'Tag edit stopped:' : 'Undo stopped:', err)
+    logError(way === 'run' ? 'Tag edit stopped' : 'Undo stopped', err)
     if (dbGeneration() === opened) dbStore.setState(runId, way === 'run' ? 'paused' : 'stopped', way === 'run' ? 'The edit stopped partway. Press Resume to carry on.' : 'Undo stopped partway. Press Undo all to finish putting photos back.')
-  }).catch(err => console.error('Could not note that the edit stopped:', err))
+  }).catch(err => logError('Could not note that the edit stopped', err))
   current = { editor, runId, ended }
 }
 

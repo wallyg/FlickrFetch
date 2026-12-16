@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import { clearFineReason } from './fineReasons'
 import { askSpellChecker, spellKey } from './spellChecker'
 import { oneEdit, respelled, startPlace, suspectPlaces, suspectWords, titleWords, wordKey, withPlace, type PlaceSuspect, type Suspect } from '../shared/titleSpelling'
+import { logError } from './logSafe'
 
 // Health Check > Photos > Misspelled title (#347): the suspected words of your titles, less those the Mac's spell checker knows, and the places at
 // the start of a title that look like a typo of one used much more (#369; the spell checker has no say there). The verdicts are kept, so the checker is
@@ -108,7 +109,7 @@ export async function askAboutTitles(db: Database.Database): Promise<void> {
       if (state === s) { settle(db, s, titleCounts(db)); syncAccepted(db, s) }
     } catch (err) {
       failed = { stamp: s.stamp, at: Date.now() }
-      console.error('Failed to check title spelling:', err)
+      logError('Failed to check title spelling', err)
     } finally { asking = null }
   })()
   await asking

@@ -15,6 +15,7 @@ import { FollowUp } from './followUp'
 import type {
   FlickrTokenData, TagIndexStatus, TagScanProgress, TagListQuery, TagListPage, TagRow, TagLetterGroup
 } from '../shared/types'
+import { logError, logLine } from './logSafe'
 
 // Local tag index for the Tags tab.
 // Flickr gives no tag counts, so we read each photo's tags once (500 photos per request,
@@ -482,10 +483,10 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
     try {
       const read = await syncAlbums(db, (m, p) => flickrCall(tokenData, m, p), { nsid: tokenData.nsid, mode: 'refresh', cancelled: () => cancelRequested, progress: () => undefined })
       if (read) setMeta(db, 'albums_scanned_at', Date.now())
-    } catch (err) { process.stderr.write(`[flickrfetch] Album update failed: ${err}\n`) }
+    } catch (err) { logError(`Album update failed`, err) }
   }
   const tAlbums = lap()
-  process.stderr.write(`[flickrfetch] Update took ${((Date.now() - startedAt) / 1000).toFixed(1)}s for ${photosDone} changed photos: changed list ${tChanged}ms, untagged check ${tUntagged}ms, counts ${tCounts}ms, spellings ${tSpellings}ms, total ${tTotal}ms, albums ${tAlbums}ms\n`)
+  logLine(`Update took ${((Date.now() - startedAt) / 1000).toFixed(1)}s for ${photosDone} changed photos: changed list ${tChanged}ms, untagged check ${tUntagged}ms, counts ${tCounts}ms, spellings ${tSpellings}ms, total ${tTotal}ms, albums ${tAlbums}ms`)
   send({ mode: 'refresh', phase: 'done', page: pages, pages, photos: photosDone, total: photosDone })
 }
 
@@ -528,7 +529,7 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
   cancelRequested = false
   const run = mode === 'full' ? runFullScan : (d: Database.Database, t: FlickrTokenData, s: Sender) => runRefresh(d, t, s, skipAlbums)
   run(db, tokenData, send)
-    .then(() => { if (!cancelRequested) setTimeout(() => afterScan.forEach(cb => { try { cb() } catch (err) { console.error('After an update:', err) } }), 0) })
+    .then(() => { if (!cancelRequested) setTimeout(() => afterScan.forEach(cb => { try { cb() } catch (err) { logError('After an update', err) } }), 0) })
     .catch(err => {
       const message = err instanceof Error ? err.message : String(err)
       send({ mode, phase: 'error', page: 0, pages: 0, photos: 0, total: 0, error: message })

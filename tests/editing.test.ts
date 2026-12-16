@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
 import axios from 'axios'
 import { safeStorage } from 'electron'
@@ -8,6 +8,7 @@ import { setPhotoTags, flickrHttp } from '../src/main/flickr'
 import { keyPrint } from '../src/main/credentials'
 import { saveOwnKey, clearOwnKey, forgetCredentialsCache } from '../src/main/credentials'
 import { EDITING_AVAILABLE } from '../src/shared/features'
+import { loadSecrets } from '../src/main/secretStore'
 import type { FlickrTokenData } from '../src/shared/types'
 
 // Editing is off unless turned on (#95, #318): a second sign-in that asked Flickr for permission to edit, made with a key of your own. Viewing never uses either.
@@ -24,6 +25,8 @@ function fresh(): void {
   storage.decryptString = unscramble
   clearOwnKey(); forgetCredentialsCache(); clearToken(); clearEditToken(); clearSplitNotice()
 }
+// The app reads the keychain once at startup (#420); here the stand-in keychain is ready before any test
+before(async () => { fresh(); await loadSecrets([]) })
 const token = (perms?: 'read' | 'write'): FlickrTokenData => ({ accessToken: 'a', accessTokenSecret: 'b', nsid: '1@N01', username: 'me', realname: 'Me', keyPrint: keyPrint(KEY), ...(perms ? { perms } : {}) })
 const post = (reply: string) => { (axios as unknown as { post: unknown }).post = async () => ({ data: reply }) }
 
@@ -52,6 +55,7 @@ test('editing is off for a sign-in that only reads, an older sign-in with no rec
 test('editing is part of this version (3.17), and a sign-in that only reads still cannot edit', () => {
   fresh()
   saveOwnKey(KEY, SECRET)
+  saveToken(token('read'))   // signed in for viewing as the same account: editing works only then (#538)
   assert.equal(EDITING_AVAILABLE, true, '3.17 ships the tag editor')
   saveToken(token('read'), 'edit')
   assert.equal(canEdit(token('read')), false)
@@ -66,6 +70,7 @@ test('editing is part of this version (3.17), and a sign-in that only reads stil
 test('the switch can still turn editing off for everyone: with it off, nothing can edit, even with a write sign-in and a key of your own', () => {
   fresh()
   saveOwnKey(KEY, SECRET)
+  saveToken(token('read'))
   saveToken(token('write'), 'edit')
   assert.equal(canEdit(token('write'), false), false)
   assert.equal(editingStatus(false).on, false)
@@ -80,6 +85,7 @@ test('status and the guard that every write starts with', () => {
   assert.deepEqual(editingStatus(true), { on: false, hasOwnKey: false, available: true, hasWriteSignIn: false })
   assert.throws(() => requireEditing(true), /Editing is off/)
   saveOwnKey(KEY, SECRET)
+  saveToken(token('read'))
   saveToken(token('read'), 'edit')
   assert.deepEqual(editingStatus(true), { on: false, hasOwnKey: true, available: true, hasWriteSignIn: false })
   assert.throws(() => requireEditing(true), /Editing is off/)
@@ -87,7 +93,19 @@ test('status and the guard that every write starts with', () => {
   assert.deepEqual(editingStatus(true), { on: true, hasOwnKey: true, available: true, hasWriteSignIn: true })
   assert.equal(requireEditing(true).nsid, '1@N01')
   assert.equal(loadEditToken()?.perms, 'write', 'the permission is kept with the editing sign-in')
-  assert.equal(loadToken(), null, 'the sign-in for viewing is a separate one, and was not touched')
+  assert.equal(loadToken()?.perms, 'read', 'the sign-in for viewing is a separate one, and was not touched')
+  fresh()
+})
+
+test('#538: with nobody signed in for viewing, the saved editing sign-in can\'t edit, and it works again when the same account signs in', () => {
+  fresh()
+  saveOwnKey(KEY, SECRET)
+  saveToken(token('write'), 'edit')
+  assert.equal(editingStatus(true).on, false, 'signed out: nothing can edit')
+  assert.throws(() => requireEditing(true), /Editing is off/)
+  assert.equal(loadEditToken()?.perms, 'write', 'Sign out keeps it on this Mac')
+  saveToken(token('read'))
+  assert.equal(editingStatus(true).on, true, 'the same account signed back in')
   fresh()
 })
 

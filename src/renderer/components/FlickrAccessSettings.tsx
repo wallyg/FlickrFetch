@@ -77,10 +77,16 @@ export default function FlickrAccessSettings(): React.JSX.Element | null {
       <div style={styles.row}>
         <span style={styles.label}>Editing</span>
         <b style={styles.value}>{editing.on ? 'On: FlickrFetch can change your tags, titles and descriptions' : 'Off'}</b>
-        {panel === 'none' && (canTurnOff
-          ? <button style={smallBtn} disabled={busy} onClick={turnOff}>Turn off editing</button>
-          : <button style={doThisSmallBtn} onClick={() => open('turnOn')}>{keyStatus.own ? 'Turn on editing' : 'Set up editing…'}</button>)}
       </div>
+      {/* The button sits on its own line under the words, lined up with them, so it never wraps to the start of the row (3.33 UAT) */}
+      {panel === 'none' && (
+        <div style={styles.row}>
+          <span style={styles.label} />
+          {canTurnOff
+            ? <button style={smallBtn} disabled={busy} onClick={turnOff}>Turn off editing</button>
+            : <button style={doThisSmallBtn} onClick={() => open('turnOn')}>{keyStatus.own ? 'Turn on editing' : 'Set up editing…'}</button>}
+        </div>
+      )}
       {panel === 'none' && keyStatus.own && (
         <div style={styles.row}>
           <span style={styles.label} />

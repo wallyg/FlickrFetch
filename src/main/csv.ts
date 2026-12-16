@@ -2,6 +2,7 @@ import { app, dialog } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { writeFileSync } from 'fs'
 import { join } from 'path'
+import { notePicked } from './pickedPaths'
 
 // Shared spreadsheet export for the audit and health lists.
 
@@ -22,6 +23,7 @@ export async function saveCsvFile(getWindow: () => BrowserWindow | null, default
   const options = { defaultPath: join(app.getPath('downloads'), defaultName), filters: [{ name: 'Spreadsheet', extensions: ['csv'] }] }
   const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
   if (result.canceled || !result.filePath) return null
+  notePicked(result.filePath)   // Show in Finder may name it (#539)
   try {
     writeFileSync(result.filePath, BYTE_ORDER_MARK + [header, ...lines].map(l => l.join(',')).join('\n') + '\n', 'utf-8')
   } catch (err) {

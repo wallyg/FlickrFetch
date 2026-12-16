@@ -23,6 +23,7 @@ import { DESC_ONLY_LINK, DESC_COPIES_TITLE, DESC_ONLY_MARKUP, DESC_LOOKS_LIKE_TA
 import type { DuplicateGroup, DuplicatePhoto, DuplicateQuery, DuplicatePage, DuplicateStats,
   HealthCondition, HealthExportQuery, HealthListPage, HealthListQuery, HealthOverview, HealthPhoto, HealthSetRequest, HealthSort, HealthSummary, PlanStatus
 } from '../shared/types'
+import { logError } from './logSafe'
 
 // Metadata health: photos with missing or doubtful metadata (no title, a date in the future, a description that is only
 // a link, a location at 0, 0 ...). Each check is one "condition". Read-only report built from the local copy the scan
@@ -259,7 +260,7 @@ const SPELLING_WAIT_MS = 2500   // usually about a second
 
 /** Waits a moment for the spell checker, so counts come whole. If it takes longer, the counts are given without it and `late` is called when it is done: nothing else waits on it. */
 export async function spellingSoon(late: () => void, waitMs: number = SPELLING_WAIT_MS): Promise<void> {
-  const asked = titleSpellingReady().catch(err => { console.error('Failed to check title spelling:', err) })
+  const asked = titleSpellingReady().catch(err => { logError('Failed to check title spelling', err) })
   let timer: ReturnType<typeof setTimeout> | undefined
   const slow = await Promise.race([asked.then(() => false), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), waitMs) })])
   clearTimeout(timer)

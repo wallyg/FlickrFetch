@@ -98,7 +98,7 @@ test('someone\'s kept photos: tabs on their page, the owner\'s wording, a readin
   assert.match(k, /`See the photos \$\{name\} took on this date in past years\.` : `See every month and day \$\{name\} took photos\.`/)
   assert.match(k, /To show them, FlickrFetch keeps a list on your Mac of the photos \{name\} shares with you: their public photos, plus any they share with friends or family if you’re on those lists\. It refreshes the list once a day until you remove it\. Nothing is downloaded, and nothing changes on Flickr\./)
   assert.match(k, /`Show \$\{name\}’s On This Day` : `Show \$\{name\}’s Timeline`/)
-  assert.match(k, /Remove the list of \$\{name\}’s photos\?`, `Their On This Day and Timeline will be empty until you show them again\. Nothing changes on Flickr\.`, 'Remove list'/)
+  assert.match(k, /Remove the list of \$\{name\}’s photos\?`, `\$\{name\}’s On This Day and Timeline tabs will be empty until you click their Show button again\. Nothing changes on Flickr\. Time Machine backups of this Mac may still have an older copy\.`, 'Remove list'/)   // reworded in 3.33 after Paige's cold read (#556)
   assert.match(k, /Reading \{name\}’s photos…/)
   assert.match(k, />Refresh list<\/button>\n\s*<button style=\{styles\.link\} onClick=\{\(\) => void remove\(\)\}>Remove list<\/button>/)
   assert.doesNotMatch(k, /isn’t told|Stop keeping/)

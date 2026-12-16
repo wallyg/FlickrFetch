@@ -7,6 +7,7 @@ import { loadToken } from './auth'
 import { getPhotoSizes } from './flickr'
 import { originalDownloadUrl, HELD_BACK_HEADER } from './originals'
 import { fetchOriginal, FlickrBusyError } from './flickrWeb'
+import { notePicked } from './pickedPaths'
 
 // Support for the On This Day collage and card maker: fetching picture bytes for the canvas (Flickr's
 // picture servers do not allow a web page to read them directly), saving the result, and copying it.
@@ -108,6 +109,7 @@ export function registerShareIpc(getWindow: () => BrowserWindow | null): void {
     const options = { defaultPath: join(app.getPath('downloads'), safeName), filters: [{ name: 'Image', extensions: ['png'] }] }
     const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
     if (result.canceled || !result.filePath) return null
+    notePicked(result.filePath)
     try {
       writeFileSync(result.filePath, Buffer.from(dataUrl.slice(PNG_PREFIX.length), 'base64'))
     } catch (err) {

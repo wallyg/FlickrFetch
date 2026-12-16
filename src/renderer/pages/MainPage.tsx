@@ -37,6 +37,7 @@ import SmartDownloadButton from '../components/SmartDownloadButton'
 import DiscoverPage from './DiscoverPage'
 import { electronSupport } from '../../shared/electronSupport'
 import PhotoPeek, { DRILL_EVENT, type DrillRequest } from '../components/PhotoPeek'
+import SignOutDialog, { OPEN_REMOVE_DATA } from '../components/SignOutDialog'
 
 
 function IconBtn({ label, onClick, children, badge, showLabel }: { label: string; onClick: () => void; children: React.ReactNode; badge?: boolean; showLabel?: boolean }) {
@@ -65,7 +66,7 @@ type MainView = 'photostream' | 'tags' | 'cleanup' | 'onthisday' | 'timeline' | 
 
 interface MainPageProps {
   user: FlickrUser
-  onSignOut: () => void
+  onSignOut: (removeData?: boolean) => Promise<void>
 }
 
 export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.Element {
@@ -234,7 +235,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [photostreamRefreshKey, setPhotostreamRefreshKey] = useState(0)
   const [showAlbumOverflow, setShowAlbumOverflow] = useState(false)
   const [showResetConfirm, setShowResetConfirm] = useState(false)
-  const [showSignOutConfirm, setShowSignOutConfirm] = useState(false)
+  const [showSignOutConfirm, setShowSignOutConfirm] = useState<false | 'choose' | 'remove'>(false)   // the Sign out box, or its remove-data step (#538)
   const [collectionToDownload, setCollectionToDownload] = useState<FlickrCollection | null>(null)
   const [collectionNote, setCollectionNote] = useState<string | null>(null)   // what the last "Download all albums" did, when it did less than asked
   useEffect(() => window.flickrAPI.onTagScanProgress(p => { if (p.phase === 'done') setDataKey(k => k + 1) }), [])
@@ -282,9 +283,16 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   }, [])
 
   useEffect(() => {
-    const unsubscribe = window.flickrAPI.onMenuSignOut(() => onSignOut())
+    // The Mac menu's Sign Out opens the same box as the avatar menu, never signing out straight away (#538)
+    const unsubscribe = window.flickrAPI.onMenuSignOut(() => setShowSignOutConfirm('choose'))
     return unsubscribe
-  }, [onSignOut])
+  }, [])
+  useEffect(() => {
+    // Settings › General › Your data on this Mac opens the remove step
+    const open = (): void => { setShowSettings(false); setShowSignOutConfirm('remove') }
+    window.addEventListener(OPEN_REMOVE_DATA, open)
+    return () => window.removeEventListener(OPEN_REMOVE_DATA, open)
+  }, [])
 
   useEffect(() => {
     const unsubscribe = window.flickrAPI.onUpdateAvailable(({ version }) => setUpdateVersion(version))
@@ -692,7 +700,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
             <Icon name="cog" size={18} />
           </IconBtn>
           <div style={{ position: 'relative' }}>
-            <button style={styles.avatarBtn} onClick={() => setShowAvatarPopover(o => !o)}>
+            <button style={styles.avatarBtn} onClick={() => setShowAvatarPopover(o => !o)} aria-label={`Account menu for ${displayName}`} aria-haspopup="menu" aria-expanded={showAvatarPopover}>
               {upkeepNote && <span style={styles.upkeepDot} title="App health has a note" />}
               <img
                 src={user.avatarUrl}
@@ -737,7 +745,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                   )}
                   <button
                     style={styles.avatarPopoverSignOut}
-                    onClick={() => { setShowAvatarPopover(false); setShowSignOutConfirm(true) }}
+                    onClick={() => { setShowAvatarPopover(false); setShowSignOutConfirm('choose') }}
                   >Sign out</button>
                 </div>
               </>
@@ -1229,16 +1237,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           </Dialog>
         )
       })()}
-      {showSignOutConfirm && (
-        <Dialog label="Sign out of Flickr" size="small" onClose={() => setShowSignOutConfirm(false)} cardStyle={{ padding: 24 }}>
-            <p style={styles.confirmTitle}>Sign out of Flickr?</p>
-            <p style={styles.confirmBody}>You&rsquo;ll need to reconnect your Flickr account to use FlickrFetch.<br /><br />Your downloaded photos and your download history stay on this computer.</p>
-            <div style={styles.confirmActions}>
-              <button style={styles.confirmCancel} onClick={() => setShowSignOutConfirm(false)}>Cancel</button>
-              <button style={styles.confirmDestructive} onClick={() => { setShowSignOutConfirm(false); onSignOut() }}>Sign out</button>
-            </div>
-</Dialog>
-      )}
+      {showSignOutConfirm && <SignOutDialog username={user.username} startAt={showSignOutConfirm} onClose={() => setShowSignOutConfirm(false)} onSignOut={onSignOut} />}
       {showSettings && <SettingsModal initialTab={settingsTab} onClose={() => { setShowSettings(false); setSettingsKey(k => k + 1) }} updateVersion={updateVersion ?? undefined} />}
       {showHistory && <HistoryPanel onClose={() => setShowHistory(false)} />}
       {aboutVersion && <AboutModal version={aboutVersion} onClose={() => setAboutVersion(null)} />}
