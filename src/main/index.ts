@@ -20,7 +20,7 @@ import { noteSize, resetSizeTally, smallerSoFar } from './sizeTally'
 import { changedSinceSaved } from './smartFilter'
 import { endExifTool } from './exiftool'
 import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from './settings'
-import { registerTagIpc, stopTagScan, flickrCall, onScanFinished } from './tagIndex'
+import { registerTagIpc, stopTagScan, flickrCall, onScanFinished, scanRunning } from './tagIndex'
 import { registerTagEditIpc, pauseTagEditForSignOut, latestProgress } from './tagEdit'
 import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
@@ -40,6 +40,8 @@ import { registerMapIpc } from './mapPoints'
 import { registerKeptIpc, refreshKeptDue, stopAllKept, keptReading } from './keptPeople'
 import { registerTileIpc, tileCacheRemoved } from './mapTiles'
 import { removeAccountData } from './removeData'
+import { registerHistoryIpc } from './libraryHistory'
+import { registerDataBackupIpc } from './backupIpc'
 import { registerDatesIpc } from './dateViews'
 import { registerShareIpc, copyPhotoImage } from './share'
 import { openWebSignIn, webSignInState, webSignOut, onFlickrWait } from './flickrWeb'
@@ -500,6 +502,23 @@ registerDatesIpc(() => mainWindow)
 registerShareIpc(() => mainWindow)
 registerBatchIpc()
 registerBackupIpc()
+registerHistoryIpc(getDb)   // library history's Settings row (#579)
+// Back up and restore your FlickrFetch data (#578). A restore waits until nothing is running, then opens the database again so nothing from
+// before is reused.
+registerDataBackupIpc({
+  getWindow: () => mainWindow,
+  getDb,
+  signedIn: () => { const t = loadToken(); return t ? { nsid: t.nsid, username: t.username } : null },
+  busy: () => {
+    if (activeBatchController !== null || batchQueue.length > 0) return 'A download is running. Restore when it has finished.'
+    if (scanRunning()) return 'Your library list is being updated. Restore when it has finished.'
+    try { const s = latestProgress()?.state; if (s === 'running' || s === 'undoing') return 'A tag edit is running. Restore when it has finished.' } catch { /* no edits yet */ }
+    if (textSaves.pending > 0) return 'A title or description is being saved. Restore when it has finished.'
+    if (keptReading()) return 'A list of someone\'s photos is being read. Restore when it has finished.'
+    return null
+  },
+  reopen: nsid => { closeDatabase(); openAccountDatabase(nsid) },
+})
 
 // Folder picker dialog
 ipcMain.handle('shell:pickFolder', async () => {

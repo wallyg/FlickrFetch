@@ -7,6 +7,16 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.34',
+    date: 'December 2026',
+    highlights: [
+      'Back up your FlickrFetch data — save a file with your Health Check marks, spelling words, edit history and download record, and restore it here or on another Mac. In Settings › General',
+      'Photos deleted on Flickr — once a day FlickrFetch checks for them in the background and takes them off your library list, without a Rebuild',
+      'Library history — FlickrFetch now notes what changes outside the app and which photos are deleted on Flickr, for views coming in a later version. The Updated menu shows today\'s changes',
+      'Fixed — saving library spreadsheets no longer freezes the app or leaves a half-saved folder, and a very old library list no longer calls every photo Public'
+    ]
+  },
+  {
     version: '3.33',
     date: 'December 2026',
     highlights: [

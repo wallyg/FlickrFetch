@@ -4,7 +4,6 @@ import TagEditPill from './TagEditPill'
 import Icon from '../ui/Icon'
 import type { TagIndexStatus, TagScanProgress } from '../../shared/types'
 import { quietBtn, linkBtn, primaryBtn, headingCard } from '../ui/kit'
-import RichNote from '../ui/RichNote'
 
 // Pieces of the library scan shown in both the Tags tab and the Cleanup tab.
 
@@ -39,55 +38,104 @@ export function ScanProgressCard({ progress }: { progress: TagScanProgress | nul
   )
 }
 
-// Cleanup's one data control: how fresh the library list is, and what to do about it. Opens a small panel with the
-// counts, a main Update button and a quieter Rebuild.
-export function LibraryDataChip({ status, info, onUpdate, onRebuild, compact }: { status: TagIndexStatus; info?: string; onUpdate: () => void; onRebuild: () => void; compact?: boolean }): React.JSX.Element {
+// Cleanup's one data control: how fresh the library list is, and what to do about it. Layout C from Clara's mock-up (3.34 UAT, the owner's pick):
+// today's news first in a soft band, one short line per button, and the Rebuild details in the Rebuild question where the decision is made.
+// The button reads as a menu (no refresh icon, named for the list).
+export function LibraryDataChip({ status: given, onUpdate, onRebuild, compact }: { status: TagIndexStatus; onUpdate: () => void; onRebuild: () => void; compact?: boolean }): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const [fresh, setFresh] = useState<TagIndexStatus | null>(null)   // read again each time the panel opens, so "today" is today
+  const [, setTick] = useState(0)
   const box = useRef<HTMLSpanElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const status = open && fresh ? fresh : given
+  useEffect(() => { const t = setInterval(() => setTick(n => n + 1), 60000); return () => clearInterval(t) }, [])   // "2 min ago" keeps up
   useEffect(() => {
     if (!open) return
+    void window.flickrAPI.getTagIndexStatus().then(setFresh).catch(() => undefined)
+    panel.current?.focus()   // focus moves into the panel, so the news is read out before the buttons
     const away = (e: MouseEvent): void => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false) }
-    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc)
-    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc) }
+    // Heard first (capture) and marked handled, so the same Esc doesn't also clear rows ticked in the list behind (as the Plan box, 3.30)
+    const esc = (e: KeyboardEvent): void => { if (e.key === 'Escape' && !document.querySelector('[data-ff-viewer], [data-dialog]')) { e.preventDefault(); e.stopPropagation(); setOpen(false); button.current?.focus() } }
+    document.addEventListener('mousedown', away); document.addEventListener('keydown', esc, true)
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', esc, true) }
   }, [open])
   const old = !status.lastScanAt || Date.now() - status.lastScanAt > 7 * 24 * 3600 * 1000
-  // What the dot means, on hover: green while the list was read in the last 7 days, amber after that
   const days = status.lastScanAt ? Math.floor((Date.now() - status.lastScanAt) / 86400000) : null
   const dotNote = !status.lastScanAt ? 'Your library list has not been read yet. Open this menu to build it.'
     : old ? `Out of date: your library list was last read ${countOf(days ?? 0, 'day')} ago. Open this menu and choose Update now.`
-    : 'Up to date: read within the last 7 days. This shows only how old the list is; it does not check Flickr.'
-  const when = status.lastScanAt ? new Date(status.lastScanAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : 'never'
+    : 'Green: updated in the last 7 days. Amber: not updated for more than 7 days. Click to update it.'
+  const label = compact ? `List updated ${formatWhen(status.lastScanAt, true)}` : `Library list updated ${formatWhen(status.lastScanAt)}`   // the short form names the list too
+  const news = todayNews(status)
+  const updatedToday = !!status.lastScanAt && calendarDaysAgo(status.lastScanAt) === 0
+  const time = (t: number): string => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  const lastUpdated = (t: number): string => { const d = calendarDaysAgo(t); return d === 0 ? `today at ${time(t)}` : d === 1 ? `yesterday at ${time(t)}` : `${new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} at ${time(t)}` }
+  const ago = status.lastFullScanAt ? calendarDaysAgo(status.lastFullScanAt) : 0
+  const rebuilt = status.lastFullScanAt ? `Rebuilt ${new Date(status.lastFullScanAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} (${ago === 0 ? 'today' : ago === 1 ? 'yesterday' : `${ago} days ago`})` : 'Never rebuilt'
+  const auto = status.autoUpdate === 'open' ? 'FlickrFetch also updates your list each time you open the app.'
+    : status.autoUpdate === 'off' ? 'FlickrFetch doesn’t update it on its own; you can change that in Settings › General.'
+    : 'FlickrFetch also updates your list once a day while it’s open.'
   return (
     <span ref={box} style={{ position: 'relative', display: 'inline-flex' }}>
       <button
+        ref={button}
         style={{ ...quietBtn, display: 'inline-flex', alignItems: 'center', gap: 8, padding: '4px 12px', ...(old ? { border: '1px solid var(--ff-warning)', background: 'var(--ff-warning-bg)' } : {}) }}
-        onClick={() => setOpen(o => !o)} aria-expanded={open} aria-label="Library data: update or rebuild"
+        onClick={() => { setOpen(o => !o); setFresh(null) }} aria-expanded={open} aria-haspopup="dialog"
+        aria-label={`${label}. Opens your library list: what changed today, Update now and Rebuild.`}
+        title={[dotNote, news.length ? `Changes found today: ${news.join(', ')}` : ''].filter(Boolean).join('\n')}
       >
-        <span title={dotNote} style={{ width: 8, height: 8, borderRadius: '50%', background: old ? 'var(--ff-warning)' : 'var(--ff-success)' }} />
-        <Icon name="refresh" size={15} />
-        {compact ? '' : 'Updated '}{formatWhen(status.lastScanAt, compact)}
+        <span style={{ width: 8, height: 8, borderRadius: '50%', background: old ? 'var(--ff-warning)' : 'var(--ff-success)' }} />
+        {label}
         <Icon name="chevronDown" size={10} style={{ opacity: 0.6 }} />
       </button>
       {open && (
-        <div style={styles.dataPanel} role="dialog" aria-label="Your library list">
+        <div ref={panel} tabIndex={-1} data-ff-panel="" style={styles.dataPanel} role="dialog" aria-label="Your library list">
           <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ff-navy)' }}>Your library list</div>
-          <div style={{ ...styles.muted, fontSize: 12, marginTop: 2 }}>{countOf(status.tagCount, 'tag')} · {countOf(status.indexedPhotos, 'photo')} · updated {when}</div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginTop: 12 }}>
+          <div style={{ ...styles.muted, fontSize: 12, marginTop: 2 }}>{countOf(status.indexedPhotos, 'photo')} · {status.tagCount.toLocaleString()} different {status.tagCount === 1 ? 'tag' : 'tags'}. FlickrFetch’s copy of your photo details, kept on this Mac.</div>
+          <div style={styles.newsBand} role="status">
+            {!updatedToday ? <span>Not checked yet today.</span>
+              : news.length === 0 ? <span>Nothing changed today.</span>
+              : (<>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ff-navy)' }}>Changes found today</div>
+                  <ul style={{ listStyle: 'none', margin: '4px 0', padding: 0 }}>{news.map(n => <li key={n} style={{ padding: '2px 0' }}>{n}</li>)}</ul>
+                  <div style={{ ...styles.muted, fontSize: 12 }}>Your list already has these changes.</div>
+                </>)}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 16 }}>
             <button style={styles.updateBtn} onClick={() => { setOpen(false); onUpdate() }}><Icon name="refresh" /> Update now</button>
-            <span style={{ ...styles.muted, fontSize: 12 }}>Looks for new and edited photos, usually a few seconds. It does not notice deleted photos.</span>
+            <span style={{ ...styles.muted, fontSize: 12 }}>Gets new and edited photos in a few seconds.</span>
           </div>
-          <div style={{ height: 1, background: 'var(--ff-border)', margin: '12px 0 8px' }} />
-          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+          <div style={{ ...styles.muted, fontSize: 12, marginTop: 6 }}>{status.lastScanAt ? `Last updated ${lastUpdated(status.lastScanAt)}. ` : ''}{auto} Photos deleted on Flickr leave your list at the first update each day.</div>
+          <div style={{ height: 1, background: 'var(--ff-border)', margin: '12px 0' }} />
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: 12 }}>
             <button style={{ ...styles.linkBtn, whiteSpace: 'nowrap', padding: 0, fontSize: 13 }} onClick={() => { setOpen(false); onRebuild() }}>Rebuild from scratch…</button>
-            <span style={{ ...styles.muted, fontSize: 12 }}>Reads every photo again, three to five minutes. Use it after deleting photos, or if the counts look wrong.</span>
+            <span style={{ flex: 1 }} />
+            <span style={{ ...styles.muted, fontSize: 12, whiteSpace: 'nowrap' }}>{rebuilt}</span>
           </div>
-          {info && <div style={{ ...styles.muted, fontSize: 12, marginTop: 8 }}><RichNote text={info} /></div>}
+          <div style={{ ...styles.muted, fontSize: 12, marginTop: 4 }}>Try this if the photo count above doesn’t match the count on Flickr.</div>
         </div>
       )}
     </span>
   )
 }
+
+// Today's library history (#579), one item each: what left, what changed on Flickr outside FlickrFetch, what arrived. Empty on a quiet day.
+export function todayNews(status: TagIndexStatus): string[] {
+  const t = status.historyToday
+  if (!t) return []
+  return [
+    t.gone ? `${countOf(t.gone, 'photo')} deleted on Flickr` : '',
+    t.changed ? `${countOf(t.changed, 'photo')} edited on Flickr` : '',
+    t.new ? `${countOf(t.new, 'photo')} added on Flickr` : '',
+  ].filter(Boolean)
+}
+
+// Whole calendar days between then and today (Dec 13 seen on Dec 15 is 2 days ago, whatever the hour)
+export function calendarDaysAgo(t: number, now = Date.now()): number {
+  const day = (x: number): number => { const d = new Date(x); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000 }
+  return Math.max(0, Math.round(day(now) - day(t)))
+}
+
 
 // "Not now" on the upgrade notice hides it until the app is opened again (a Rebuild is what makes it go for good)
 let upgradeNoticeHidden = false
@@ -112,7 +160,8 @@ export function ScanNotices({ status, scanError, onRebuild }: { status: TagIndex
       {(libraryGap < 0 || libraryGap > 10) && gapDismissed !== pair && (
         <div style={{ ...styles.notice, display: 'flex', gap: 12, alignItems: 'flex-start' }} role="status">
           <span style={styles.alertIcon}><Icon name="warning" size={18} /></span>
-          <span style={{ flex: 1, minWidth: 0 }}>Flickr reports {countOf(status.flickrTotal ?? 0, 'photo')} but {status.indexedPhotos.toLocaleString()} are in your library list. Photos may have been added or removed. Update picks up new and changed photos, but only a Rebuild drops deleted ones.</span>
+          <span style={{ flex: 1, minWidth: 0 }}>Flickr has {countOf(status.flickrTotal ?? 0, 'photo')}, but your library list has {status.indexedPhotos.toLocaleString()}. Click Rebuild… to read every photo again so the two match. It takes three to five minutes.</span>
+          <button style={styles.secondaryBtn} onClick={onRebuild}>Rebuild…</button>
           <button style={styles.dismiss} onClick={() => dismissGap(pair)} aria-label="Dismiss this notice" title="Dismiss until the numbers change"><Icon name="close" /></button>
         </div>
       )}
@@ -144,7 +193,7 @@ export function ScanLine({ status, scanError, onRefresh, onFullRescan }: {
         </div>
         <div style={{ flex: 1 }} />
         <TagEditPill />
-        <LibraryDataChip status={status} info={'Tags are read from your photos once and kept on this computer.\n\nReading and updating this list change nothing on Flickr or your files. Edit tag changes your tags on Flickr, only when you choose to.'} onUpdate={onRefresh} onRebuild={onFullRescan} />
+        <LibraryDataChip status={status} onUpdate={onRefresh} onRebuild={onFullRescan} />
       </div>
       <ScanNotices status={status} scanError={scanError} onRebuild={onFullRescan} />
     </>
@@ -158,6 +207,7 @@ const styles: Record<string, React.CSSProperties> = {
   muted: { color: 'var(--ff-text-secondary)', fontSize: '13px' },
   notice: { margin: '0 24px 6px', padding: '8px 12px', background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderRadius: '8px', fontSize: '13px', color: 'var(--ff-text-secondary)' },
   secondaryBtn: { ...quietBtn, padding: '4px 12px' },
+  newsBand: { marginTop: 12, padding: '8px 12px', background: 'var(--ff-warm)', borderRadius: 8, fontSize: 13, color: 'var(--ff-text)', lineHeight: 1.4 },
   alertIcon: { color: 'var(--ff-warning)', display: 'inline-flex', flex: 'none', marginTop: 2 },
   dismiss: { background: 'none', border: 'none', cursor: 'pointer', padding: 4, color: 'var(--ff-text-secondary)', display: 'inline-flex', flex: 'none', borderRadius: 6 },
   linkBtn: { ...linkBtn, fontSize: '13px' },

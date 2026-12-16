@@ -249,3 +249,6 @@ export function acceptSpelling(db: Database.Database, photoId: string, accept: b
   // Taking a spelling back also takes back the reason you gave, whichever photo you gave it on
   if (!accept) for (const id of lost) clearFineReason('photos:titleSpelling', id)
 }
+
+/** Makes sure the title spelling tables exist (a restore from a backup, #578, writes into them). */
+export function ensureTitleSpellingTables(db: Database.Database): void { tables(db) }

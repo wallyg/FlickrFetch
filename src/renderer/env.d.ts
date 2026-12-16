@@ -10,6 +10,12 @@ declare global {
       getAuthState: () => Promise<{ user: FlickrUser | null; takenBack?: boolean; keyMismatch?: boolean; keySplit?: boolean; editKept?: boolean }>
       signOut: (removeData?: boolean) => Promise<import('../shared/types').SignOutResult>
       signOutRunning: () => Promise<import('../shared/types').SignOutRunning>
+      historySummary: () => Promise<{ since: string | null; days: number; changes: number; gone: number; bytes: number } | null>
+      clearHistory: () => Promise<boolean>
+      saveDataBackup: (withLocation: boolean) => Promise<{ path: string; photos: number } | { error: string } | null>
+      inspectDataBackup: () => Promise<import('../shared/types').DataBackupInspect | { error: string } | null>
+      cancelDataRestore: () => Promise<void>
+      restoreDataBackup: () => Promise<{ ok: true; savedCurrent: string; auditsFolder: string | null } | { error: string }>
       getPhotos: (page: number, sort?: string, search?: PhotoSearchParams) => Promise<PhotoPage>
       getSizes: (photoId: string) => Promise<PhotoSize[]>
       getPhotoDetail: (photoId: string) => Promise<{ sizes: PhotoSize[]; info: PhotoInfo; exif: CameraExif }>

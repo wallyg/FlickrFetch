@@ -3,6 +3,7 @@ import { useRememberScroll } from '../hooks/useRememberScroll'
 import type { AuditCategory, HealthCondition, TagMode } from '../../shared/types'
 import { CLEANUP_RULES } from '../../shared/cleanupRules'
 import EmptyState from './EmptyState'
+import { OPEN_RESTORE } from './DataBackupDialogs'
 import Icon from '../ui/Icon'
 import ClickNote from '../ui/ClickNote'
 import AuditPanel from './AuditPanel'
@@ -80,6 +81,7 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
           body={"Health Check looks through a list of your photos and tags that FlickrFetch keeps on this computer. It takes a few minutes the first time."}
         >
           <button style={styles.primaryBtn} onClick={() => void scan.startScan('full')}>Scan my photos</button>
+          <button style={quietBtn} onClick={() => window.dispatchEvent(new Event(OPEN_RESTORE))} title="On a new Mac, bring back a backup of your FlickrFetch data">Restore from a backup…</button>
           {scan.scanError && <div style={styles.error}>{scan.scanError}</div>}
         </EmptyState>
       </div>

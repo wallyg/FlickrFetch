@@ -74,3 +74,6 @@ export function registerFineIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('fine:reasonsFor', (_event, checkId: string, keys: string[]) => fineReasonsFor(checkId, keys))
   ipcMain.handle('fine:saveCsv', () => saveCsvFile(getWindow, 'marked-fine-with-reasons.csv', ['Check', 'Item', 'Reason', 'Note', 'Date', 'Check id', 'Key (photo, tag or album id)'], csvRows()))
 }
+
+/** Makes sure the fine-reasons table exists (a restore from a backup, #578, writes into it). */
+export function ensureFineTables(): void { fineDb() }

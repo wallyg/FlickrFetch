@@ -1,0 +1,116 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
+import { gzipSync, gunzipSync } from 'node:zlib'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { memoryDb, addPhotos, addTag, addAlbum } from './helpers'
+import { writeBackup, readBackup, restoreTables, settingsToRestore, restoreAuditFiles, summarize, AUDIT_FILES, BACKUP_FORMAT } from '../src/main/backup'
+import { keptTables } from '../src/main/keptPeople'
+
+// #578 Back up and restore your FlickrFetch data (decided 15 Dec with Clara and Vera)
+const ME = '12345678@N00'
+const dir = (): string => mkdtempSync(join(tmpdir(), 'ff-backup-'))
+
+function library() {
+  const db = memoryDb()
+  addPhotos(db, [{ id: '1', title: 'Beach', lat: 40.71234, lon: -74.00567, privacy: 0 }, { id: '2', title: 'Private one', privacy: 4 }])
+  db.prepare("UPDATE photo_meta SET thumb_url = 'https://live.staticflickr.com/x/2_secret_q.jpg' WHERE photo_id = '2'").run()
+  addTag(db, 'beach', ['1'])
+  addAlbum(db, 'A1', 'Summer', ['1'])
+  keptTables(db)
+  db.prepare("INSERT INTO kept_person (nsid, username, added_at) VALUES ('9@N01', 'someone', 1)").run()
+  db.prepare("INSERT INTO kept_photo (owner, photo_id, title) VALUES ('9@N01', '77', 'Their photo')").run()
+  db.exec(`CREATE TABLE tag_edit_run (id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER NOT NULL, from_json TEXT NOT NULL, to_json TEXT NOT NULL, state TEXT NOT NULL, message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE health_fix (id INTEGER PRIMARY KEY, condition TEXT, before TEXT, after TEXT)`)
+  db.prepare("INSERT INTO tag_edit_run (created, from_json, to_json, state) VALUES (1, '[]', '[]', 'paused')").run()
+  db.prepare("INSERT INTO health_fix (id, condition, before, after) VALUES (1, 'locTitle', '40.71234, -74.00567 (accuracy 16)', 'location removed')").run()
+  return db
+}
+const info = (withLocation = false, auditsFolder: string | null = null) => ({ app: '3.34.0', createdAt: Date.UTC(2026, 11, 15), nsid: ME, username: 'me', withLocation, settings: { spellCheck: true }, auditsFolder })
+
+test('a backup holds the library and history but never picture links, other people\'s photos, or (by default) coordinates', async () => {
+  const d = dir(), f = join(d, 'b.ffbackup')
+  const r = await writeBackup(library(), f, info(false))
+  assert.equal(r.photos, 2)
+  const raw = gunzipSync(readFileSync(f)).toString('utf8')
+  assert.ok(!raw.includes('staticflickr'), 'no picture links')
+  assert.ok(!raw.includes('Their photo') && !raw.includes('"kept_photo"'), 'other people\'s photos stay out')
+  assert.ok(raw.includes('someone'), 'who you keep lists for goes in')
+  assert.ok(!raw.includes('40.71234') && !raw.includes('74.00567'), 'no coordinates, not even in the fix log\'s text')
+  assert.ok(!raw.toLowerCase().includes('token') && !raw.includes('accessToken'))
+  assert.deepEqual(readdirSync(d), ['b.ffbackup'], 'no half-written file left beside it')
+  const b = readBackup(f)
+  assert.equal(b.format, BACKUP_FORMAT)
+  assert.equal(summarize(b).photos, 2)
+  const withPlaces = join(d, 'p.ffbackup')
+  await writeBackup(library(), withPlaces, info(true))
+  assert.ok(gunzipSync(readFileSync(withPlaces)).toString('utf8').includes('40.71234'), 'coordinates only when asked')
+})
+
+test('restore replaces this account\'s data from the backup\'s rows, brings paused edits back stopped, and keeps kept people without photos', async () => {
+  const d = dir(), f = join(d, 'b.ffbackup')
+  await writeBackup(library(), f, info(true))
+  const target = memoryDb()
+  addPhotos(target, [{ id: '999', title: 'Only here' }])
+  keptTables(target)
+  target.exec(`CREATE TABLE tag_edit_run (id INTEGER PRIMARY KEY AUTOINCREMENT, created INTEGER NOT NULL, from_json TEXT NOT NULL, to_json TEXT NOT NULL, state TEXT NOT NULL, message TEXT NOT NULL DEFAULT '');
+    CREATE TABLE health_fix (id INTEGER PRIMARY KEY, condition TEXT, before TEXT, after TEXT)`)
+  restoreTables(target, readBackup(f), ME)
+  const titles = (target.prepare('SELECT title FROM photo_meta ORDER BY photo_id').all() as { title: string }[]).map(r => r.title)
+  assert.deepEqual(titles, ['Beach', 'Private one'], 'replaced, not merged')
+  assert.equal((target.prepare("SELECT state FROM tag_edit_run").get() as { state: string }).state, 'stopped')
+  assert.equal((target.prepare('SELECT COUNT(*) AS n FROM kept_person').get() as { n: number }).n, 1)
+  assert.equal((target.prepare('SELECT refreshed_at FROM kept_person').get() as { refreshed_at: number | null }).refreshed_at, null, 'their photos are read again')
+})
+
+test('another account\'s backup is refused, and a crafted file can only fill the app\'s own tables and columns', async () => {
+  const d = dir(), f = join(d, 'b.ffbackup')
+  await writeBackup(library(), f, info())
+  assert.throws(() => restoreTables(memoryDb(), readBackup(f), '99999999@N09'), /another Flickr account/)
+  const crafted = { format: BACKUP_FORMAT, version: 1, app: 'x', createdAt: 1, account: { nsid: ME, username: 'me' }, withLocation: false, settings: {}, audits: { files: {} },
+    tables: { sqlite_master: { columns: ['sql'], rows: [['CREATE TRIGGER x']] }, evil_table: { columns: ['a'], rows: [[1]] }, photo_meta: { columns: ['photo_id', 'title', 'not_a_column'], rows: [['5', 'Five', 'x']] } } }
+  const cf = join(d, 'crafted.ffbackup')
+  writeFileSync(cf, gzipSync(JSON.stringify(crafted)))
+  const target = memoryDb()
+  restoreTables(target, readBackup(cf), ME)
+  assert.equal((target.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('evil_table') OR type = 'trigger'").get() as { n: number }).n, 0)
+  assert.equal((target.prepare("SELECT title FROM photo_meta WHERE photo_id = '5'").get() as { title: string }).title, 'Five')
+  const bad = join(d, 'bad.ffbackup'); writeFileSync(bad, 'not a backup')
+  assert.throws(() => readBackup(bad), /isn't a FlickrFetch backup/)
+  const bogusColumn = join(d, 'col.ffbackup')
+  writeFileSync(bogusColumn, gzipSync(JSON.stringify({ ...crafted, tables: { photo_meta: { columns: ['photo_id); DROP TABLE photo_meta; --'], rows: [] } } })))
+  assert.throws(() => readBackup(bogusColumn), /damaged/)
+  const newer = join(d, 'newer.ffbackup'); writeFileSync(newer, gzipSync(JSON.stringify({ ...crafted, version: 99 })))
+  assert.throws(() => readBackup(newer), /newer FlickrFetch/)
+})
+
+test('restored settings: only check settings this version has, of the same kind, and never a folder', () => {
+  const current = { spellCheck: true, downloadFolder: '/Users/me/Pictures/FlickrFetch', minTitleLength: 3 }
+  assert.deepEqual(settingsToRestore(current, { spellCheck: false, downloadFolder: '/etc', minTitleLength: 'x', unknownThing: 1 }), { spellCheck: false })
+})
+
+test('My audits: only the hand-written text files, into a new folder, never a script', () => {
+  assert.ok(!AUDIT_FILES.some(f => /\.(py|command|sh|html)$/.test(f)))
+  const parent = dir()
+  mkdirSync(join(parent, 'my-audits'))
+  writeFileSync(join(parent, 'my-audits', 'audits.txt'), 'live rules')
+  const folder = restoreAuditFiles(parent, { 'audits.txt': 'backed up rules', 'refresh.command': 'rm -rf ~', 'update.py': 'evil', '../escape.txt': 'x' }, new Date(2026, 11, 15))
+  assert.ok(folder && folder.endsWith('my-audits (restored 2026-12-15)'))
+  assert.deepEqual(readdirSync(folder!), ['audits.txt'])
+  assert.equal(readFileSync(join(parent, 'my-audits', 'audits.txt'), 'utf8'), 'live rules', 'the live folder is never written over')
+  assert.ok(!existsSync(join(parent, 'escape.txt')))
+})
+
+test('Back up and Restore are found in Settings, the remove step, Health Check\'s first screen and Health Check › Backup', () => {
+  const read = (f: string): string => readFileSync(join(process.cwd(), f), 'utf8')
+  assert.match(read('src/renderer/components/SettingsModal.tsx'), /OPEN_BACKUP\)\)\}>Back up…<\/button>[\s\S]{0,200}OPEN_RESTORE\)\)\}>Restore from a backup…<\/button>/)
+  assert.match(read('src/renderer/components/SignOutDialog.tsx'), /OPEN_BACKUP\)\)\}>Save a backup first&hellip;<\/button>/)
+  assert.match(read('src/renderer/components/CleanupPanel.tsx'), /OPEN_RESTORE\)\)\}[^>]*>Restore from a backup…<\/button>/)
+  assert.match(read('src/renderer/components/BackupPanel.tsx'), /This page is about your photo files\. To back up FlickrFetch&rsquo;s own data/)
+  const r = read('src/renderer/components/DataBackupDialogs.tsx')
+  assert.match(r, /if \(info && !done\) \{ cancelRef\.current\?\.focus\(\)/, 'restore starts on Cancel')
+  const ipc = read('src/main/backupIpc.ts')
+  assert.ok(ipc.indexOf('await writeBackup(db, savedCurrent') < ipc.indexOf('restoreTables(db, backup, who.nsid)'), 'what is here now is saved first')
+  assert.match(ipc, /const wait = deps\.busy\(\)\n    if \(wait\) return \{ error: wait \}/)
+})

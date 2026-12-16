@@ -11,6 +11,7 @@ import InfoTip from '../ui/InfoTip'
 import MapCacheControls from './MapCacheControls'
 import FlickrAccessSettings from './FlickrAccessSettings'
 import { OPEN_REMOVE_DATA } from './SignOutDialog'
+import { OPEN_BACKUP, OPEN_RESTORE } from './DataBackupDialogs'
 import { cacheLimitMb } from '../../shared/mapGeo'
 import type {
   FileNamingConfig, FileNamingCore, FileNamingSep, DateFormat, PartPosition,
@@ -389,6 +390,11 @@ export default function SettingsModal({ onClose, updateVersion, initialTab }: { 
                   <p style={s.sectionTitle}>Your data on this Mac</p>
                 </div>
                 <p style={s.dataText}>FlickrFetch keeps your library list, download record, edit history and other lists on this Mac, so they&rsquo;re here each time you sign in. Signing out keeps them. To remove them, click Sign out and remove my data. Your downloaded photos and videos always stay.</p>
+                <HistoryRow />
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                  <button style={quietBtn} onClick={() => window.dispatchEvent(new Event(OPEN_BACKUP))}>Back up…</button>
+                  <button style={quietBtn} onClick={() => window.dispatchEvent(new Event(OPEN_RESTORE))}>Restore from a backup…</button>
+                </div>
                 <div><button style={s.dataBtn} onClick={() => window.dispatchEvent(new Event(OPEN_REMOVE_DATA))}>Sign out and remove my data…</button></div>
               </div>
             </>
@@ -848,6 +854,27 @@ export default function SettingsModal({ onClose, updateVersion, initialTab }: { 
   )
 }
 
+// Library history (#579): since when it has been recording, its size, and Clear. The views that use it come in a later version.
+function HistoryRow(): React.JSX.Element {
+  const [h, setH] = useState<{ since: string | null; days: number; changes: number; gone: number; bytes: number } | null>(null)
+  const load = useCallback(() => { void window.flickrAPI.historySummary().then(setH).catch(() => setH(null)) }, [])
+  useEffect(() => { load() }, [load])
+  const clear = async (): Promise<void> => {
+    const ok = await window.flickrAPI.confirm('Clear your library history?', 'FlickrFetch forgets what it has noted about changes made outside the app and photos deleted on Flickr. Your library list, edit history and photos stay. Nothing changes on Flickr.', 'Clear history')
+    if (!ok) return
+    await window.flickrAPI.clearHistory().catch(() => false)
+    load()
+  }
+  const size = h ? (h.bytes < 1024 * 1024 ? `${Math.max(1, Math.round(h.bytes / 1024)).toLocaleString('en-US')} KB` : `${(h.bytes / 1024 / 1024).toFixed(1)} MB`) : ''
+  const since = h?.since ? new Date(`${h.since}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : null
+  return (
+    <p style={s.dataText}>
+      <b>Library history{since ? ` (${size})` : ''}:</b> {since ? `since ${since}, FlickrFetch has noted photos changed outside the app and photos deleted on Flickr. Notes about changes are kept for a year. Notes about deleted photos stay until you clear them. ` : 'FlickrFetch starts noting photos changed outside the app and photos deleted on Flickr the next time you click Update now. '}
+      {since && <button style={s.linkInline} onClick={() => void clear()}>Clear library history</button>}
+    </p>
+  )
+}
+
 const s: Record<string, React.CSSProperties> = {
   header: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 24px 0', flexShrink: 0 },
   title: { ...headingScreen },
@@ -862,6 +889,7 @@ const s: Record<string, React.CSSProperties> = {
   sectionRow: { display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '12px' },
   dataText: { fontSize: 13, color: 'var(--ff-text-secondary)', lineHeight: 1.5, margin: '8px 0 12px' },
   dataBtn: { ...dangerBtn },
+  linkInline: { background: 'none', border: 'none', padding: 0, color: 'var(--ff-blue)', textDecoration: 'underline', cursor: 'pointer', fontSize: 13 },
   sectionTitle: { fontSize: '11px', fontWeight: '700', color: 'var(--ff-text-secondary)', textTransform: 'uppercase' as const, letterSpacing: '0.07em', margin: 0 },
 
   // Tooltip

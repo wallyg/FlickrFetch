@@ -50,8 +50,16 @@ export type Scope =
   | { kind: 'known'; mayHavePrivate: boolean }   // a single photo whose privacy was just asked of Flickr
   | { kind: 'unknown' }                          // other people's photos, whose privacy the list does not say
 
+/** Whether the library list knows who can see each photo. A list made before 3.5 and never rebuilt has no privacy saved, and every photo in it
+ *  reads as public (#433), so it can't promise a download is public only. */
+export function privacySaved(db: Database.Database | null): boolean {
+  if (!db) return false
+  try { return (db.prepare("SELECT value FROM tag_index_meta WHERE key = 'has_catalog_v2'").get() as { value: string } | undefined)?.value === '1' } catch { return false }
+}
+
 /** Whether a download of this scope could include a non-public photo. */
 export function scopeMayHavePrivate(db: Database.Database | null, scope: Scope): boolean {
+  if (scope.kind !== 'known' && scope.kind !== 'unknown' && !privacySaved(db)) return true   // privacy never saved: assume it might (#433)
   switch (scope.kind) {
     case 'photos': return photosMayHavePrivate(db, scope.ids)
     case 'album':

@@ -10,7 +10,7 @@ import { photosMayHavePrivate, albumMayHavePrivate, libraryMayHavePrivate, scope
 
 function library(): Database.Database {
   const db = new Database(':memory:')
-  db.exec('CREATE TABLE photo_meta (photo_id TEXT PRIMARY KEY, privacy INTEGER NOT NULL DEFAULT 0); CREATE TABLE album_photo (album_id TEXT, photo_id TEXT)')
+  db.exec('CREATE TABLE photo_meta (photo_id TEXT PRIMARY KEY, privacy INTEGER NOT NULL DEFAULT 0); CREATE TABLE album_photo (album_id TEXT, photo_id TEXT); CREATE TABLE tag_index_meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO tag_index_meta VALUES (\'has_catalog_v2\', \'1\')')   // privacy saved (#433)
   const add = db.prepare('INSERT INTO photo_meta VALUES (?, ?)')
   add.run('1', 0); add.run('2', 0); add.run('3', 3); add.run('4', 4)
   const put = db.prepare('INSERT INTO album_photo VALUES (?, ?)')
@@ -57,4 +57,13 @@ test('every download of your own photos asks first', () => {
     assert.match(body, /await okToDownloadOriginals\(/, `${handler} warns before downloading originals while signed out`)
     assert.ok(body.indexOf('okToDownloadOriginals') < Math.max(body.indexOf('enqueueBatch'), body.indexOf('downloadPhoto(')), `${handler} asks before it starts`)
   }
+})
+
+test('#433: a library list made before privacy was saved can\'t promise a download is public only, so the warning still shows', () => {
+  const db = library()
+  db.prepare("UPDATE tag_index_meta SET value = '0' WHERE key = 'has_catalog_v2'").run()
+  assert.equal(scopeMayHavePrivate(db, { kind: 'photos', ids: ['1', '2'] }), true)
+  assert.equal(scopeMayHavePrivate(db, { kind: 'album', albumId: 'open' }), true)
+  assert.equal(scopeMayHavePrivate(db, { kind: 'photostream' }), true)
+  assert.equal(scopeMayHavePrivate(db, { kind: 'known', mayHavePrivate: false }), false, 'a photo whose privacy was just asked of Flickr')
 })

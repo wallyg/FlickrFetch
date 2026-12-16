@@ -1,4 +1,4 @@
-import { ipcMain } from 'electron'
+import { ipcMain, app } from 'electron'
 import type { BrowserWindow } from 'electron'
 import type Database from 'better-sqlite3'
 import { apiKey } from './credentials'
@@ -6,8 +6,9 @@ import { createHash } from 'crypto'
 import { loadToken } from './auth'
 import { loadSettings } from './settings'
 import { signedGet, clearTagSearchMemory } from './flickr'
-import { getDb } from './database'
+import { getDb, forgetGonePhotos } from './database'
 import { foldLatinAccents, cleanTag } from '../shared/tags'
+import { isGoneFromFlickr } from '../shared/goneFromFlickr'
 import { realWords } from './wordList'
 import { descriptionFlags } from '../shared/descriptionFlags'
 import { syncAlbums } from './albumSync'
@@ -16,6 +17,7 @@ import type {
   FlickrTokenData, TagIndexStatus, TagScanProgress, TagListQuery, TagListPage, TagRow, TagLetterGroup
 } from '../shared/types'
 import { logError, logLine } from './logSafe'
+import { HistoryRun, recordGone, historySummary, type RunInfo } from './libraryHistory'
 
 // Local tag index for the Tags tab.
 // Flickr gives no tag counts, so we read each photo's tags once (500 photos per request,
@@ -184,7 +186,9 @@ function parsePhotosPage(data: Record<string, unknown>): PhotosPage {
 
 // ── Writing photos into the index ────────────────────────────────────────────
 
-function indexPhotos(db: Database.Database, photos: RawPhoto[], scanId: number, tagIds: Map<string, number>): void {
+function indexPhotos(db: Database.Database, photos: RawPhoto[], scanId: number, tagIds: Map<string, number>, history?: HistoryRun | null): void {
+  // Library history (#579): how the changed photos looked until now, before they're overwritten. Never allowed to stop an Update.
+  if (history) { try { history.note(photos) } catch (err) { logError('Library history: noting changes failed', err) } }
   const insertTag = db.prepare('INSERT INTO tag_names (name) VALUES (?)')
   const deleteLinks = db.prepare('DELETE FROM tag_photo WHERE photo_id = ?')
   const upsertPhoto = db.prepare(`
@@ -356,10 +360,62 @@ async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenDat
 
 type Sender = (progress: TagScanProgress) => void
 
+// Noticing photos deleted on Flickr without a Rebuild (#417, decided 15 Dec). Update reads only photos Flickr says changed, and Flickr never
+// lists a deleted one there. So when the library list holds more photos than Flickr's own total, or once a day with the first Update, every
+// photo ID is read (about 1 request per 500 photos, no extras). A photo the sweep didn't see is asked about once more (getInfo); only when Flickr
+// answers "not found" is it taken off the list, after its library-history record is kept. Pages can shift while it reads, so more than
+// SWEEP_CONFIRM_MAX missing photos are left for a Rebuild (the "numbers differ" notice offers one) rather than asked about one by one.
+export const SWEEP_CONFIRM_MAX = 200
+export function sweepDue(localCount: number, flickrTotal: number | null, lastSweepDay: string | null, today: string): boolean {
+  return (flickrTotal !== null && localCount > flickrTotal) || lastSweepDay !== today
+}
+async function sweepDeleted(db: Database.Database, tokenData: FlickrTokenData): Promise<{ checked: boolean; removed: number; tooMany: boolean }> {
+  const seen = new Set<string>()
+  let page = 1, pages = 1
+  try {
+    while (page <= pages) {
+      if (cancelRequested) return { checked: false, removed: 0, tooMany: false }
+      const data = await flickrCall(tokenData, 'flickr.people.getPhotos', { user_id: 'me', per_page: PER_PAGE, page, extras: '' })
+      const parsed = parsePhotosPage(data)
+      pages = parsed.pages
+      for (const ph of parsed.photos) seen.add(String(ph.id))
+      page++
+    }
+  } catch (err) { logError('Checking for deleted photos stopped', err); return { checked: false, removed: 0, tooMany: false } }
+  const missing = (db.prepare('SELECT photo_id FROM tag_indexed_photo').all() as { photo_id: string }[]).map(r => r.photo_id).filter(id => !seen.has(id))
+  if (missing.length > SWEEP_CONFIRM_MAX) return { checked: true, removed: 0, tooMany: true }
+  const gone: string[] = []
+  for (const id of missing) {
+    if (cancelRequested) break
+    try { await flickrCall(tokenData, 'flickr.photos.getInfo', { photo_id: id }) } catch (err) { if (isGoneFromFlickr(err)) gone.push(id) }   // anything else: not gone
+  }
+  const removed = gone.length ? forgetGonePhotos(gone, 'sweep').length : 0
+  return { checked: true, removed, tooMany: false }
+}
+
+// Library history (#579): one recorder per Update or Rebuild. A problem with it is logged and never stops the scan.
+function startHistory(db: Database.Database, since: number, withAlbums: boolean): HistoryRun | null {
+  try { return new HistoryRun(db, since, withAlbums) } catch (err) { logError('Library history could not start', err); return null }
+}
+// The settings the checks run with go into the record, so a jump in finds can say a setting changed (#583). Nothing that names a folder.
+export function checkSettingsOf(all: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(all)) if (!/folder|path|window|token|key|secret/i.test(k)) out[k] = v
+  return out
+}
+function finishHistory(db: Database.Database, history: HistoryRun | null, flickrTotal: number | null): void {
+  if (!history) return
+  try {
+    const info: RunInfo = { appVersion: app.getVersion(), flickrTotal, settings: checkSettingsOf(loadSettings() as unknown as Record<string, unknown>) }
+    history.finish(info)
+  } catch (err) { logError('Library history: writing today\'s entry failed', err) }
+}
+
 async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, send: Sender): Promise<void> {
   const startedAt = Date.now()
   const scanId = startedAt
   const tagIds = loadTagIds(db)
+  const history = startHistory(db, metaNumber(db, 'last_scan_start') ?? startedAt, metaNumber(db, 'has_albums_37') === 1)
   let page = 1
   let pages = 1
   let total = 0
@@ -379,7 +435,7 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
     const parsed = parsePhotosPage(data)
     pages = parsed.pages
     total = parsed.total
-    indexPhotos(db, parsed.photos, scanId, tagIds)
+    indexPhotos(db, parsed.photos, scanId, tagIds, history)
     photosDone += parsed.photos.length
     send({ mode: 'full', phase: 'scanning', page, pages, photos: photosDone, total })
     page++
@@ -393,6 +449,8 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
     recomputeCounts(db)
     throw new Error(`Flickr's list changed while it was being read (${seen.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} photos), so nothing was removed from your list. Run Rebuild again.`)
   }
+  // What left is kept in the library history before its row goes (#579, #581); a Rebuild used to remove it without a trace
+  try { recordGone(db, (db.prepare('SELECT photo_id FROM tag_indexed_photo WHERE scan_id != ?').all(scanId) as { photo_id: string }[]).map(r => r.photo_id), 'rebuild') } catch (err) { logError('Library history: noting removed photos failed', err) }
   db.transaction(() => {
     // Anything not seen in this scan is gone from Flickr
     db.prepare('DELETE FROM tag_photo WHERE photo_id IN (SELECT photo_id FROM tag_indexed_photo WHERE scan_id != ?)').run(scanId)
@@ -421,6 +479,7 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
   if (!albumsRead) { send({ mode: 'full', phase: 'cancelled', page: pages, pages, photos: photosDone, total }); return }
   setMeta(db, 'has_albums_37', 1)
   setMeta(db, 'albums_scanned_at', Date.now())
+  finishHistory(db, history, total)
   send({ mode: 'full', phase: 'done', page: pages, pages, photos: photosDone, total })
 }
 
@@ -438,6 +497,7 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
   const minDate = Math.floor((lastStart - REFRESH_MARGIN_MS) / 1000)
   const lap = timer()   // how long each part of an Update takes, written to the log, so a slow one can be traced
   const tagIds = loadTagIds(db)
+  const history = startHistory(db, lastStart, !skipAlbums && metaNumber(db, 'has_albums_37') === 1)
   let page = 1
   let pages = 1
   let photosDone = 0
@@ -455,7 +515,7 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
     }
     const parsed = parsePhotosPage(data)
     pages = parsed.pages
-    indexPhotos(db, parsed.photos, scanId, tagIds)
+    indexPhotos(db, parsed.photos, scanId, tagIds, history)
     photosDone += parsed.photos.length
     send({ mode: 'refresh', phase: 'scanning', page, pages, photos: photosDone, total: parsed.total })
     page++
@@ -473,7 +533,14 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
 
   // Ask Flickr for the current photo total so the tab can flag new or removed photos
   const totalData = await flickrCall(tokenData, 'flickr.people.getPhotos', { user_id: 'me', per_page: 1, page: 1 })
-  setMeta(db, 'flickr_total', parsePhotosPage(totalData).total)
+  const flickrTotal = parsePhotosPage(totalData).total
+  setMeta(db, 'flickr_total', flickrTotal)
+  // Photos deleted on Flickr (#417): checked quietly in the background once this Update is done, so Update stays quick (it takes about two
+  // minutes on a big library). Not after a tag edit's quick Update (skipAlbums), which changes nothing about which photos exist.
+  if (!skipAlbums) {
+    const localCount = (db.prepare('SELECT COUNT(*) AS n FROM tag_indexed_photo').get() as { n: number }).n
+    if (sweepDue(localCount, flickrTotal, getMeta(db, 'last_sweep_day'), new Date().toDateString())) sweepPending = true
+  }
   setMeta(db, 'last_scan_start', startedAt)
   setMeta(db, 'last_scan_at', Date.now())
   clearTagSearchMemory()
@@ -486,6 +553,7 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
     } catch (err) { logError(`Album update failed`, err) }
   }
   const tAlbums = lap()
+  finishHistory(db, history, metaNumber(db, 'flickr_total'))
   logLine(`Update took ${((Date.now() - startedAt) / 1000).toFixed(1)}s for ${photosDone} changed photos: changed list ${tChanged}ms, untagged check ${tUntagged}ms, counts ${tCounts}ms, spellings ${tSpellings}ms, total ${tTotal}ms, albums ${tAlbums}ms`)
   send({ mode: 'refresh', phase: 'done', page: pages, pages, photos: photosDone, total: photosDone })
 }
@@ -495,7 +563,7 @@ export const scanRunning = (): boolean => scanning
 
 // True while an automatic (background) Update is running: it sends no progress and the UI does not show it as a scan
 let quiet = false
-let runningMode: 'full' | 'refresh' = 'refresh'   // what the running scan is, so a different request is not mistaken for it
+let runningMode: 'full' | 'refresh' | 'sweep' = 'refresh'   // what the running scan is, so a different request is not mistaken for it
 
 // Stops a running scan and waits for it to finish (up to 10 seconds), so the database can be closed without it still writing
 export async function stopTagScan(): Promise<void> {
@@ -507,6 +575,28 @@ export async function stopTagScan(): Promise<void> {
 // Told when an update or rebuild finishes without a failure or a stop: Odd characters recounts a few changed photos then (#456)
 const afterScan: (() => void)[] = []
 export function onScanFinished(cb: () => void): void { afterScan.push(cb) }
+
+// The background check for deleted photos (#417), run once an Update is done: no progress screen, only a final "done" so screens refresh.
+// It counts as a scan, so nothing else writes the library list meanwhile; Update or Rebuild pressed during it is asked to wait a minute.
+let sweepPending = false
+function startQuietSweep(getWindow: () => BrowserWindow | null): void {
+  sweepPending = false
+  if (scanning) return
+  const tokenData = loadToken()
+  if (!tokenData) return
+  let db: Database.Database
+  try { db = requireDb() } catch { return }
+  scanning = true; quiet = true; runningMode = 'sweep'; cancelRequested = false
+  sweepDeleted(db, tokenData)
+    .then(r => {
+      if (r.checked) { setMeta(db, 'last_sweep_day', new Date().toDateString()); setMeta(db, 'last_sweep_at', Date.now()) }
+      if (r.removed) { recomputeCounts(db); clearTagSearchMemory(); logLine(`Took ${r.removed} photos deleted on Flickr off the library list`) }
+      if (r.tooMany) logLine('More photos are missing than a quick check should remove: a Rebuild will sort them out')
+      if (r.removed) getWindow()?.webContents.send('tags:scanProgress', { mode: 'refresh', phase: 'done', page: 0, pages: 0, photos: 0, total: 0 })
+    })
+    .catch(err => logError('Checking for deleted photos stopped', err))
+    .finally(() => { scanning = false; quiet = false; followUp.ended(cancelRequested) })   // an edit's quick Update asked for meanwhile runs now
+}
 
 export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserWindow | null, silent = false, skipAlbums = false): { started: boolean } {
   if (scanning) {
@@ -534,7 +624,11 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
       const message = err instanceof Error ? err.message : String(err)
       send({ mode, phase: 'error', page: 0, pages: 0, photos: 0, total: 0, error: message })
     })
-    .finally(() => { scanning = false; quiet = false; followUp.ended(cancelRequested) })
+    .finally(() => {
+      scanning = false; quiet = false; followUp.ended(cancelRequested)
+      if (sweepPending && !cancelRequested) setTimeout(() => startQuietSweep(getWindow), 0)
+      else sweepPending = false
+    })
   return { started: true }
 }
 
@@ -562,7 +656,9 @@ export function getTagIndexStatus(): TagIndexStatus {
     hasPhotoMeta: metaNumber(db, 'has_photo_meta') === 1,
     hasCatalog: metaNumber(db, 'has_catalog_v2') === 1,
     hasCatalogV3: metaNumber(db, 'has_scan_36') === 1,
-    hasAlbums: metaNumber(db, 'has_albums_37') === 1
+    hasAlbums: metaNumber(db, 'has_albums_37') === 1,
+    historyToday: (() => { try { return historySummary(db).today } catch { return null } })(),   // the Updated panel's one line (#579)
+    autoUpdate: autoUpdateMode()   // so the panel can say whether the list updates on its own
   }
 }
 

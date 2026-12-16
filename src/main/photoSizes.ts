@@ -50,3 +50,6 @@ export async function pixelSizes(db: Database.Database, ids: string[], ask: ((id
   await Promise.all(Array.from({ length: Math.min(AT_ONCE, missing.length) }, worker))
   return out
 }
+
+/** Makes sure the photo size table exists (a restore from a backup, #578, writes into it). */
+export function ensurePhotoSizeTable(db: Database.Database): void { ensureTable(db) }

@@ -38,6 +38,7 @@ import DiscoverPage from './DiscoverPage'
 import { electronSupport } from '../../shared/electronSupport'
 import PhotoPeek, { DRILL_EVENT, type DrillRequest } from '../components/PhotoPeek'
 import SignOutDialog, { OPEN_REMOVE_DATA } from '../components/SignOutDialog'
+import { BackupDialog, RestoreDialog, OPEN_BACKUP, OPEN_RESTORE } from '../components/DataBackupDialogs'
 
 
 function IconBtn({ label, onClick, children, badge, showLabel }: { label: string; onClick: () => void; children: React.ReactNode; badge?: boolean; showLabel?: boolean }) {
@@ -236,6 +237,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [showAlbumOverflow, setShowAlbumOverflow] = useState(false)
   const [showResetConfirm, setShowResetConfirm] = useState(false)
   const [showSignOutConfirm, setShowSignOutConfirm] = useState<false | 'choose' | 'remove'>(false)   // the Sign out box, or its remove-data step (#538)
+  const [dataBox, setDataBox] = useState<null | 'backup' | 'restore'>(null)   // Back up or Restore your FlickrFetch data (#578)
   const [collectionToDownload, setCollectionToDownload] = useState<FlickrCollection | null>(null)
   const [collectionNote, setCollectionNote] = useState<string | null>(null)   // what the last "Download all albums" did, when it did less than asked
   useEffect(() => window.flickrAPI.onTagScanProgress(p => { if (p.phase === 'done') setDataKey(k => k + 1) }), [])
@@ -292,6 +294,13 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     const open = (): void => { setShowSettings(false); setShowSignOutConfirm('remove') }
     window.addEventListener(OPEN_REMOVE_DATA, open)
     return () => window.removeEventListener(OPEN_REMOVE_DATA, open)
+  }, [])
+  useEffect(() => {
+    // Back up (Settings, the remove step) and Restore (Settings, Health Check's first screen) open over whatever is showing (#578)
+    const backup = (): void => { setShowSettings(false); setDataBox('backup') }
+    const restore = (): void => { setShowSettings(false); setDataBox('restore') }
+    window.addEventListener(OPEN_BACKUP, backup); window.addEventListener(OPEN_RESTORE, restore)
+    return () => { window.removeEventListener(OPEN_BACKUP, backup); window.removeEventListener(OPEN_RESTORE, restore) }
   }, [])
 
   useEffect(() => {
@@ -1238,6 +1247,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         )
       })()}
       {showSignOutConfirm && <SignOutDialog username={user.username} startAt={showSignOutConfirm} onClose={() => setShowSignOutConfirm(false)} onSignOut={onSignOut} />}
+      {dataBox === 'backup' && <BackupDialog onClose={() => setDataBox(null)} />}
+      {dataBox === 'restore' && <RestoreDialog onClose={() => setDataBox(null)} />}
       {showSettings && <SettingsModal initialTab={settingsTab} onClose={() => { setShowSettings(false); setSettingsKey(k => k + 1) }} updateVersion={updateVersion ?? undefined} />}
       {showHistory && <HistoryPanel onClose={() => setShowHistory(false)} />}
       {aboutVersion && <AboutModal version={aboutVersion} onClose={() => setAboutVersion(null)} />}

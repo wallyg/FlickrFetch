@@ -77,6 +77,7 @@
       .ff-search :focus-visible { outline: none !important; }
       /* A dialog takes focus as a whole when it opens; it needs no ring of its own. */
       [data-dialog]:focus-visible { outline: none !important; }
+      [data-ff-panel]:focus, [data-ff-panel]:focus-visible { outline: none !important; }   /* a pop-up panel that takes focus so its news is read out: no ring round all of it (3.34 UAT) */
       /* Saving the Health Check dashboard as a PDF: the screen marks the page (data-printing) and everything but the dashboard is left out, so it prints
          alone and runs over as many pages as it needs. Controls (data-noprint) stay off the paper; cards (data-card) are not cut across two pages. */
       [data-print-only] { display: none; }

@@ -44,7 +44,7 @@ export function useTagScan(): {
   }, [])
 
   const startFullRescan = useCallback(async (): Promise<void> => {
-    const ok = await window.flickrAPI.confirm('Rebuild from scratch?', 'This reads all your photos again to rebuild your library list: tags, titles, dates, places and albums.\n\nIt takes a few minutes.', 'Rebuild')
+    const ok = await window.flickrAPI.confirm('Rebuild from scratch?', 'This reads every photo again to rebuild your library list: tags, titles, dates, places and albums. It takes 3 to 5 minutes, and you can use the rest of FlickrFetch while it runs.\n\nYour Health Check marks, library history and download record stay. Nothing changes on Flickr.', 'Rebuild')
     if (ok) void startScan('full')
   }, [startScan])
 

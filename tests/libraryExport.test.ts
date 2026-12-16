@@ -18,14 +18,15 @@ function library() {
     { id: '102', title: '=SUM(A1)', taken: '2020-01-01 10:00:00', privacy: 2 }
   ])
   addAlbum(db, '9001', 'Philadelphia', ['101', '102'])
+  db.prepare("INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES ('has_catalog_v2', '1')").run()   // privacy saved (#433)
   const id = addTag(db, 'Old City', ['101'])
   db.prepare('INSERT INTO tag_raw (tag_id, raw, raw_lower) VALUES (?, ?, ?), (?, ?, ?)').run(id, 'Old City', 'old city', id, 'oldcity', 'oldcity')
   return db
 }
 
-test('writes five linked files and a note into a new dated folder, without locations by default', () => {
+test('writes five linked files and a note into a new dated folder, without locations by default', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'ff-export-'))
-  const r = writeLibraryExport(library(), parent, { nsid: '12345678@N00', withLocation: false }, when)
+  const r = await writeLibraryExport(library(), parent, { nsid: '12345678@N00', withLocation: false }, when)
   assert.equal(r.files, 5); assert.equal(r.photos, 2)
   assert.match(r.folder, /FlickrFetch library 2026-12-06$/)
   assert.deepEqual(readdirSync(r.folder).sort(), [ABOUT_FILE, 'album_photos.csv', 'albums.csv', 'photo_tags.csv', 'photos.csv', 'tags.csv'].sort())
@@ -40,11 +41,11 @@ test('writes five linked files and a note into a new dated folder, without locat
   assert.match(readFileSync(join(r.folder, ABOUT_FILE), 'utf8'), /Photo locations are left out/)
 })
 
-test('locations only when asked for, and a second export the same day gets its own folder', () => {
+test('locations only when asked for, and a second export the same day gets its own folder', async () => {
   const parent = mkdtempSync(join(tmpdir(), 'ff-export-'))
   const db = library()
-  writeLibraryExport(db, parent, { nsid: 'x', withLocation: false }, when)
-  const r = writeLibraryExport(db, parent, { nsid: 'x', withLocation: true }, when)
+  await writeLibraryExport(db, parent, { nsid: 'x', withLocation: false }, when)
+  const r = await writeLibraryExport(db, parent, { nsid: 'x', withLocation: true }, when)
   assert.match(r.folder, /FlickrFetch library 2026-12-06 \(2\)$/)
   const photos = lines(r.folder, 'photos.csv')
   assert.match(photos[0], /,latitude,longitude$/)
@@ -58,4 +59,24 @@ test('the dashboard has one Export menu with the PDF and the spreadsheets', () =
   assert.match(src, /label: 'Dashboard as PDF…'/)
   assert.match(src, /label: 'Library spreadsheets \(CSV\)…'/)
   assert.match(src, /Include photo locations/)
+})
+
+test('#433: a list made before privacy was saved says Unknown, never Public, and the note says to Rebuild', async () => {
+  const db = memoryDb()
+  addPhotos(db, [{ id: '201', title: 'Old', taken: '2010-01-01 10:00:00', privacy: 0 }])
+  const parent = mkdtempSync(join(tmpdir(), 'ff-export-'))
+  const r = await writeLibraryExport(db, parent, { nsid: 'x', withLocation: false }, when)
+  assert.match(lines(r.folder, 'photos.csv')[1], /,Unknown \(run a Rebuild\),/)
+  assert.match(readFileSync(join(r.folder, ABOUT_FILE), 'utf8'), /says Unknown: this library list was made before FlickrFetch saved who can see each photo\. Run a Rebuild/)
+})
+
+test('#427: a save that fails partway leaves no folder behind; #426: the save lets the app carry on between chunks', async () => {
+  const db = library()
+  const parent = mkdtempSync(join(tmpdir(), 'ff-export-'))
+  db.close()   // every read now fails, after the hidden folder exists
+  await assert.rejects(() => writeLibraryExport(db, parent, { nsid: 'x', withLocation: false }, when))
+  assert.deepEqual(readdirSync(parent), [], 'no half-written folder, hidden or not')
+  const src = readFileSync(join(process.cwd(), 'src/main/libraryExport.ts'), 'utf8')
+  assert.match(src, /if \(chunk\.length >= 5000\) \{ writeSync\(fd, chunk\.join\('\\n'\) \+ '\\n'\); chunk = \[\]; await breathe\(\) \}/)
+  assert.match(src, /renameSync\(partial, folder\)/)
 })

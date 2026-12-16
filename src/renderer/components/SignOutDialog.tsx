@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import Dialog from '../ui/Dialog'
 import { quietBtn, headingDialog, linkBtn } from '../ui/kit'
 import type { SignOutRunning } from '../../shared/types'
+import { OPEN_BACKUP } from './DataBackupDialogs'
 
 // The Sign out box (#538, decided 15 Dec with Vera and Clara). Plain Sign out keeps this account's data on the Mac, so it's there when you sign
 // back in; nothing can change your Flickr while you're signed out. "Sign out and remove my data…" opens a second step that names everything
@@ -61,6 +62,7 @@ export default function SignOutDialog({ username, startAt = 'choose', onClose, o
           <li>saved maps</li>
           <li>FlickrFetch&rsquo;s permission to edit your Flickr</li>
         </ul>
+        <p style={styles.body}>Want a copy you can restore later? <button style={styles.inlineLink} onClick={() => window.dispatchEvent(new Event(OPEN_BACKUP))}>Save a backup first&hellip;</button></p>
         <p style={styles.body}>Your downloaded photos and videos, your settings and the Flickr key you added in Settings stay. Time Machine backups of this Mac may still have older copies. Nothing changes on Flickr.</p>
         {running?.tagEdit === 'paused' && <p style={styles.warn} role="note">A tag edit is paused, with some photos changed and some not. After this, it can&rsquo;t be resumed or undone from FlickrFetch.</p>}
         {running?.tagEdit === 'running' && <p style={styles.warn} role="note">A tag edit is running. It stops, and after this it can&rsquo;t be resumed or undone from FlickrFetch.</p>}

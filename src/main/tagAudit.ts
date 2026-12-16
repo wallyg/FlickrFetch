@@ -1045,3 +1045,6 @@ export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('audit:plan', () => auditPlan())
   ipcMain.handle('audit:saveListCsv', (_event, q: AuditExportQuery) => saveCsvFile(getWindow, `tag-audit-${q.category}-${q.status}.csv`, LIST_CSV_HEADER, listCsvRows(q)))
 }
+
+/** Makes sure the tag check tables exist (a restore from a backup, #578, writes into them). */
+export function ensureAuditTables(): void { auditDb() }

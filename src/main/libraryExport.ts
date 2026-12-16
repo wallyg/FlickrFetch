@@ -1,11 +1,12 @@
 import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
-import { closeSync, existsSync, mkdirSync, openSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, writeSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 import { csvCell } from './csv'
 import { getDb } from './database'
 import { ownerNsid } from './owner'
 import { notePicked } from './pickedPaths'
+import { privacySaved } from './originalsGate'
 
 // Library spreadsheets (#354): five linked CSV files about your own library, for a spreadsheet or an AI assistant. Everything comes from the list
 // already on this computer, so no Flickr requests are made. The files link like a small database: photo_id and album_id are Flickr's own ids, and a tag
@@ -28,6 +29,8 @@ const num = (v: number | null | undefined): string => (v === null || v === undef
 
 /** The five files, each read from the database row by row as it is written. */
 export function libraryExportFiles(db: Database.Database, opts: { nsid: string; withLocation: boolean }): ExportFile[] {
+  // A list made before 3.5 and never rebuilt has no privacy saved: say so instead of calling every photo Public (#433)
+  const whoCanSee = privacySaved(db) ? (p: number): string => WHO_CAN_SEE[p] ?? '' : (): string => 'Unknown (run a Rebuild)'
   const photoUrl = (id: string): string => `https://www.flickr.com/photos/${opts.nsid}/${id}`
   const albumUrl = (id: string): string => `https://www.flickr.com/photos/${opts.nsid}/albums/${id}`
   return [
@@ -37,7 +40,7 @@ export function libraryExportFiles(db: Database.Database, opts: { nsid: string; 
       rows: function* () {
         const q = db.prepare('SELECT photo_id, title, date_taken, date_upload, media, privacy, latitude, longitude, has_location FROM photo_meta ORDER BY date_taken, photo_id')
         for (const p of q.iterate() as Iterable<{ photo_id: string; title: string; date_taken: string; date_upload: number | null; media: string; privacy: number; latitude: number | null; longitude: number | null; has_location: number }>) {
-          yield [p.photo_id, csvCell(p.title ?? ''), p.date_taken ?? '', flickrTime(p.date_upload), p.media ?? 'photo', WHO_CAN_SEE[p.privacy] ?? '', photoUrl(p.photo_id),
+          yield [p.photo_id, csvCell(p.title ?? ''), p.date_taken ?? '', flickrTime(p.date_upload), p.media ?? 'photo', whoCanSee(p.privacy), photoUrl(p.photo_id),
             ...(opts.withLocation ? (p.has_location ? [num(p.latitude), num(p.longitude)] : ['', '']) : [])]
         }
       }
@@ -82,7 +85,7 @@ export function libraryExportFiles(db: Database.Database, opts: { nsid: string; 
 }
 
 export const ABOUT_FILE = 'About these files.txt'
-export function aboutText(withLocation: boolean, when = new Date()): string {
+export function aboutText(withLocation: boolean, when = new Date(), privacyKnown = true): string {
   return [
     `FlickrFetch library spreadsheets, made ${when.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}.`,
     'Made from the list of your photos on this computer, as of your last Update or Rebuild.',
@@ -95,37 +98,51 @@ export function aboutText(withLocation: boolean, when = new Date()): string {
     '- photo_tags.csv: which tag is on which photo (photo_id, tag).',
     '',
     withLocation ? 'photos.csv includes each photo\'s latitude and longitude, where it has one. Take care where you share these files.' : 'Photo locations are left out.',
-    'who_can_see in photos.csv says whether a photo is public, or seen only by friends, family or you. Take care where you share these files.'
+    privacyKnown ? 'who_can_see in photos.csv says whether a photo is public, or seen only by friends, family or you. Take care where you share these files.'
+      : 'who_can_see in photos.csv says Unknown: this library list was made before FlickrFetch saved who can see each photo. Run a Rebuild in FlickrFetch, then save the spreadsheets again.'
   ].join('\n') + '\n'
 }
 
 // Starts each file with a byte-order mark so Excel reads it as UTF-8
 const BYTE_ORDER_MARK = String.fromCharCode(0xfeff)
 
-/** Writes the files into a new folder inside `parent`, a few thousand lines at a time. Returns the folder and how many photos went in. */
-export function writeLibraryExport(db: Database.Database, parent: string, opts: { nsid: string; withLocation: boolean }, when = new Date()): LibraryExportResult {
+// Lets the window and a running download carry on between chunks (#426): a big library has about a million photo-tag lines
+const breathe = (): Promise<void> => new Promise(r => setImmediate(r))
+
+/** Writes the files into a new folder inside `parent`, a few thousand lines at a time, letting the app carry on between chunks (#426). The
+ *  files go into a hidden folder first, renamed to its real name only when every file is written; if anything fails, that folder is deleted, so
+ *  a half-written folder is never left behind (#427). Returns the folder and how many photos went in. */
+export async function writeLibraryExport(db: Database.Database, parent: string, opts: { nsid: string; withLocation: boolean }, when = new Date()): Promise<LibraryExportResult> {
   const base = `FlickrFetch library ${localDay(when)}`
   let folder = join(parent, base)
   for (let n = 2; existsSync(folder); n++) folder = join(parent, `${base} (${n})`)
-  mkdirSync(folder, { recursive: true })
-  const files = libraryExportFiles(db, opts)
-  let photos = 0
-  for (const f of files) {
-    const fd = openSync(join(folder, f.name), 'w')
-    try {
-      writeSync(fd, BYTE_ORDER_MARK + f.header.join(',') + '\n')
-      let chunk: string[] = []
-      for (const row of f.rows()) {
-        chunk.push(row.join(','))
-        if (f.name === 'photos.csv') photos++
-        if (chunk.length >= 5000) { writeSync(fd, chunk.join('\n') + '\n'); chunk = [] }
-      }
-      if (chunk.length) writeSync(fd, chunk.join('\n') + '\n')
-    } finally { closeSync(fd) }
+  const partial = join(parent, `.${base} (being saved ${Date.now()})`)
+  mkdirSync(partial, { recursive: true })
+  try {
+    const files = libraryExportFiles(db, opts)
+    let photos = 0
+    for (const f of files) {
+      const fd = openSync(join(partial, f.name), 'w')
+      try {
+        writeSync(fd, BYTE_ORDER_MARK + f.header.join(',') + '\n')
+        let chunk: string[] = []
+        for (const row of f.rows()) {
+          chunk.push(row.join(','))
+          if (f.name === 'photos.csv') photos++
+          if (chunk.length >= 5000) { writeSync(fd, chunk.join('\n') + '\n'); chunk = []; await breathe() }
+        }
+        if (chunk.length) writeSync(fd, chunk.join('\n') + '\n')
+      } finally { closeSync(fd) }
+    }
+    const about = openSync(join(partial, ABOUT_FILE), 'w')
+    try { writeSync(about, aboutText(opts.withLocation, when, privacySaved(db))) } finally { closeSync(about) }
+    for (let n = 2; existsSync(folder); n++) folder = join(parent, `${base} (${n})`)   // a folder of that name made meanwhile
+    renameSync(partial, folder)
+    return { folder, files: files.length, photos }
+  } catch (err) {
+    try { rmSync(partial, { recursive: true, force: true }) } catch { /* nothing more to do */ }   // only the folder this save made
+    throw err
   }
-  const about = openSync(join(folder, ABOUT_FILE), 'w')
-  try { writeSync(about, aboutText(opts.withLocation, when)) } finally { closeSync(about) }
-  return { folder, files: files.length, photos }
 }
 
 export function registerLibraryExportIpc(getWindow: () => BrowserWindow | null): void {
@@ -139,7 +156,7 @@ export function registerLibraryExportIpc(getWindow: () => BrowserWindow | null):
     if (picked.canceled || !picked.filePaths[0]) return null
     notePicked(picked.filePaths[0])
     try {
-      const result = writeLibraryExport(db, picked.filePaths[0], { nsid, withLocation: !!withLocation })
+      const result = await writeLibraryExport(db, picked.filePaths[0], { nsid, withLocation: !!withLocation })
       shell.showItemInFolder(result.folder)
       return result
     } catch (err) {

@@ -3,6 +3,8 @@ import { app } from 'electron'
 import { basename, dirname } from 'node:path'
 import { accountDbFile } from './accountDb'
 import type { BatchLogEntry, PhotoDownloadRecord, DiscoverDownloadRecord, DownloadedSize, AlreadyDownloaded, FailedPhoto } from '../shared/types'
+import { recordGone } from './libraryHistory'
+import { logError } from './logSafe'
 
 let db: Database.Database | null = null
 
@@ -444,7 +446,7 @@ export function clearDiscoverRecords(beforeMs?: number, afterMs?: number): void 
 /** Takes photos confirmed deleted from Flickr off the library list (agreed 8 Dec, #425): the same rows a Rebuild drops for a photo it no longer
  *  sees, plus its album places, video details and raw tags. Only your own photos are on the list, so another person's is left alone. The
  *  download record stays: it's the history of what you saved. Returns the ids taken off. */
-export function forgetGonePhotos(ids: readonly string[]): string[] {
+export function forgetGonePhotos(ids: readonly string[], how: 'download' | 'sweep' = 'download'): string[] {
   if (!db || ids.length === 0) return []
   const d = db
   const has = (t: string): boolean => !!d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t)
@@ -452,6 +454,8 @@ export function forgetGonePhotos(ids: readonly string[]): string[] {
   const mine = ids.filter(id => d.prepare('SELECT 1 FROM photo_meta WHERE photo_id = ?').get(id))
   if (mine.length === 0) return []
   const tables = ['tag_photo', 'photo_meta', 'tag_indexed_photo', 'album_photo', 'video_detail', 'photo_raw'].filter(has)
+  // What they were goes into the library history first (#579, #581); a problem there never stops them being taken off
+  try { recordGone(d, mine, how) } catch (err) { logError('Library history: noting removed photos failed', err) }
   d.transaction(() => {
     for (const id of mine) for (const t of tables) d.prepare(`DELETE FROM ${t} WHERE photo_id = ?`).run(id)
     if (has('tag_names')) {   // tag counts as a Rebuild leaves them

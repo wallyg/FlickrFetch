@@ -357,6 +357,8 @@ export interface TagIndexStatus {
   hasCatalogV3: boolean           // true when it also saved the media type, upload date and description flags (3.6)
   hasAlbums: boolean              // true when the albums and which photo is in which album have been read (3.7)
   hasPhotoMeta: boolean           // true when the scan also saved titles, descriptions, locations and thumbnails
+  historyToday?: { changed: number; gone: number; new: number } | null   // library history for today (#579): changed elsewhere, left, new
+  autoUpdate?: 'open' | 'daily' | 'off'   // when the list updates on its own (Settings)
 }
 
 export interface TagScanProgress {
@@ -966,3 +968,7 @@ export interface SignOutRunning {
   keptReading: boolean                      // someone's list of photos is being read
 }
 export interface SignOutResult { removed: boolean; failed: string[] }
+
+// Back up and restore (#578): what a backup holds, next to what is on this Mac now
+export interface DataBackupCounts { photos: number; fineMarks: number; edits: number; downloads: number; historyDays: number }
+export interface DataBackupInspect { backup: DataBackupCounts & { createdAt: number; app: string; username: string; withLocation: boolean; auditFiles: number }; current: DataBackupCounts }

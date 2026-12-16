@@ -399,3 +399,6 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
     return { ok: true, runId }
   })
 }
+
+/** Makes sure the tag edit tables exist (a restore from a backup, #578, writes into them). */
+export function ensureTagEditTables(): void { db() }

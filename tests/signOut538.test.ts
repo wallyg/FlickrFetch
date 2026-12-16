@@ -106,7 +106,7 @@ test('the Sign out box: says what it stops, stays open while signing out, and th
   assert.match(m, /window\.flickrAPI\.onMenuSignOut\(\(\) => setShowSignOutConfirm\('choose'\)\)/, 'the Mac menu opens the box, never signs out straight away')
   assert.doesNotMatch(m, /onMenuSignOut\(\(\) => onSignOut\(\)\)/)
   assert.match(m, /window\.addEventListener\(OPEN_REMOVE_DATA, open\)/)
-  assert.match(read('src/renderer/components/SettingsModal.tsx'), /Your data on this Mac[\s\S]{0,600}window\.dispatchEvent\(new Event\(OPEN_REMOVE_DATA\)\)/)
+  assert.match(read('src/renderer/components/SettingsModal.tsx'), /Your data on this Mac[\s\S]{0,1200}window\.dispatchEvent\(new Event\(OPEN_REMOVE_DATA\)\)/)
 })
 
 test('3.33 UAT fix pass: curly apostrophes, a visible Cancel, the flickr.com line, a named account button, the Editing row, and Video resolution', () => {

@@ -12,6 +12,7 @@ import { asButton } from '../ui/a11y'
 import BackToTop from '../ui/BackToTop'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
+import { OPEN_BACKUP } from './DataBackupDialogs'
 
 // The Backup report in Health Check: how much of your library has been downloaded, worked out from FlickrFetch's own download
 // records and your library list. Nothing is asked of Flickr and nothing is changed.
@@ -122,6 +123,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
 
       {section === 'overview' ? (
         <div style={dash.wrap}>
+          <div style={{ ...dash.muted, margin: '0 0 8px' }}>This page is about your photo files. To back up FlickrFetch&rsquo;s own data (your marks, edit history and download record), use <button style={{ background: 'none', border: 'none', color: 'var(--ff-blue)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline', padding: 0 }} onClick={() => window.dispatchEvent(new Event(OPEN_BACKUP))}>Back up</button> in Settings &rsaquo; General.</div>
           <div style={dash.card}>
             <h3 style={dash.cardTitle}>How much of your library is downloaded? <span style={dash.hint}>(from FlickrFetch’s own records)</span></h3>
             {!summary ? <div style={dash.muted}>{summaryFailed ? <>Couldn't load this. <button style={{ background: 'none', border: 'none', color: 'var(--ff-blue)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline', padding: 0 }} onClick={() => setAttempt(n => n + 1)}>Try again</button></> : 'Counting…'}</div> : (
