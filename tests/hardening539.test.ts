@@ -85,3 +85,22 @@ test('only the tests ever let a download follow a move to their pretend Flickr',
   assert.deepEqual(callers, [])
   assert.equal((read('src/main/downloader.ts').match(/allowTestRedirects\(/g) ?? []).length, 1, 'declared, never called')
 })
+
+test('code review: a link inside an allowed folder that points elsewhere is refused, and the app\'s own batch folders stay allowed', () => {
+  const { mkdtempSync, mkdirSync, symlinkSync, rmSync } = require('node:fs') as typeof import('node:fs')
+  const { tmpdir } = require('node:os') as typeof import('node:os')
+  forgetPicked()
+  const root = mkdtempSync(join(tmpdir(), 'ff-paths-'))
+  try {
+    const dl = join(root, 'Pictures', 'FlickrFetch'), outside = join(root, 'Elsewhere')
+    mkdirSync(dl, { recursive: true }); mkdirSync(outside)
+    symlinkSync(outside, join(dl, 'sneaky'))
+    assert.ok(!pathAllowed(join(dl, 'sneaky'), dl), 'the link itself')
+    assert.ok(!pathAllowed(join(dl, 'sneaky', 'new folder'), dl), 'a folder that would be made through the link')
+    assert.ok(pathAllowed(join(dl, 'Albums', 'Not made yet'), dl), 'a real folder Try again will make')
+  } finally { rmSync(root, { recursive: true, force: true }); forgetPicked() }
+  const index = read('src/main/index.ts')
+  assert.match(index, /const albumFolder = notePicked\(join\(zipParentDir, safeAlbumTitle\)\)/)
+  assert.match(index, /notePicked\(targetFolder\)   \/\/ the app's own folder/)
+  assert.equal((index.match(/pauseFolder = notePicked\(targetFolder\)/g) ?? []).length, 2)
+})

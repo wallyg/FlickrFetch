@@ -1,4 +1,5 @@
-import { isAbsolute, resolve, sep } from 'path'
+import { isAbsolute, resolve, sep, basename, join } from 'path'
+import { realpathSync } from 'fs'
 
 // Paths the page may hand back to the app (#539). The page only ever learns a path from the app itself: the download folder, a folder
 // or file the person chose in one of the app's own Save or Choose dialogs, or a file saved inside the download folder. So a request
@@ -13,9 +14,26 @@ export function notePicked<T extends string | null | undefined>(path: T): T {
   return path
 }
 
+// The real place on disk, so a link inside an allowed folder can't point somewhere else (code review). A path that doesn't exist yet
+// (a folder Try again will make) is checked by its nearest existing parent.
+function real(path: string): string {
+  let p = resolve(path), rest = ''
+  for (let i = 0; i < 64; i++) {
+    try { return resolve(realpathSync.native(p), rest) } catch { /* not there yet: try its parent */ }
+    const up = resolve(p, '..')
+    if (up === p) break
+    rest = rest ? join(basename(p), rest) : basename(p)
+    p = up
+  }
+  return resolve(path)
+}
 const within = (path: string, folder: string): boolean => {
   const f = resolve(folder)
-  return path === f || path.startsWith(f.endsWith(sep) ? f : f + sep)
+  if (path === f || path.startsWith(f.endsWith(sep) ? f : f + sep)) {
+    const rp = real(path), rf = real(f)
+    return rp === rf || rp.startsWith(rf.endsWith(sep) ? rf : rf + sep)
+  }
+  return false
 }
 
 /** True when the page may name this path: inside the download folder, or a dialog's choice (or inside a folder chosen in one). */

@@ -82,15 +82,16 @@ export default function KeptPane({ person, kept, tab, active, jumpTo, onOpenDay,
     if (!active || !kept || kept.refreshedAt === null || kept.reading || busy || openedRefresh.has(kept.nsid)) return
     if (Date.now() - kept.refreshedAt < DAY_MS) return
     openedRefresh.add(kept.nsid)
-    void refresh()
+    void refresh(true)
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, kept?.nsid, kept?.refreshedAt, kept?.reading, busy])
 
-  const finish = useCallback((who: string, r: KeptResult): void => {
+  const finish = useCallback((who: string, r: KeptResult, auto = false): void => {
     window.dispatchEvent(new Event(KEPT_CHANGED))
     if (who !== person.nsid) return
     setBusy(false); setProgress(null)
-    setNote(r.ok ? null : why(r.reason ?? 'failed', nameOf(person)))
+    // The refresh on opening the tab says nothing when the daily one got there first (code review)
+    setNote(r.ok || (auto && r.reason === 'busy') ? null : why(r.reason ?? 'failed', nameOf(person)))
   }, [person])
   const show = async (): Promise<void> => {
     const who = person.nsid
@@ -98,10 +99,10 @@ export default function KeptPane({ person, kept, tab, active, jumpTo, onOpenDay,
     window.dispatchEvent(new Event(KEPT_CHANGED))
     finish(who, await window.flickrAPI.keepPerson({ nsid: who, username: person.username, realname: person.realname, avatarUrl: person.avatarUrl }).catch(() => ({ ok: false, count: 0, reason: 'failed' as const })))
   }
-  const refresh = async (): Promise<void> => {
+  const refresh = async (auto = false): Promise<void> => {
     const who = person.nsid
     setNote(null); setBusy(true); setProgress({ owner: who, done: 0, pages: 1, photos: 0 })
-    finish(who, await window.flickrAPI.refreshKept(who).catch(() => ({ ok: false, count: 0, reason: 'failed' as const })))
+    finish(who, await window.flickrAPI.refreshKept(who).catch(() => ({ ok: false, count: 0, reason: 'failed' as const })), auto)
   }
   const remove = async (): Promise<void> => {
     const ok = await window.flickrAPI.confirm(`Remove the list of ${name}’s photos?`, `${name}’s On This Day and Timeline tabs will be empty until you click their Show button again. Nothing changes on Flickr. Time Machine backups of this Mac may still have an older copy.`, 'Remove list')

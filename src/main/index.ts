@@ -748,7 +748,7 @@ async function runAlbumBatch(albumId: string, albumTitle: string, mediaType?: 'p
   const safeAlbumTitle = safeFolderName(albumTitle)
   const safeCollectionParts = (collectionPath ?? []).map(safeFolderName).filter(Boolean)
   const zipParentDir = join(downloadFolder, ...safeCollectionParts)
-  const albumFolder = join(zipParentDir, safeAlbumTitle)
+  const albumFolder = notePicked(join(zipParentDir, safeAlbumTitle))   // the app's own folder: Try again and Show in Finder may name it later, even after the download folder changes (code review)
 
   const tempDir = zipMode ? join(tmpdir(), `ff-zip-${Date.now()}`) : null
   if (tempDir) mkdirSync(tempDir, { recursive: true })
@@ -908,6 +908,7 @@ async function runSelectedBatch(photos: { id: string; title: string; thumbnailUr
 
   const { fileNaming, downloadFolder, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = batchSettings()
   const { baseTitle, folder: targetFolder, zipName, photostream } = selectedPlace({ downloadFolder, albumTitle, folderName, targetFolder: retryFolder })
+  notePicked(targetFolder)   // the app's own folder (code review)
 
   const tempDir = zipMode ? join(tmpdir(), `ff-zip-${Date.now()}`) : null
   if (tempDir) mkdirSync(tempDir, { recursive: true })
@@ -1034,7 +1035,7 @@ async function runDiscoverSelectedBatch(photos: { id: string; title: string; thu
   if (!tokenData) return
   const { fileNaming, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = batchSettings()
   const forcedMetadata = discoverMetadata(metadata)
-  pauseFolder = targetFolder
+  pauseFolder = notePicked(targetFolder)   // the app's own folder (code review)
   ensureDownloadFolder(targetFolder)
 
   const sendProgress = (p: Omit<BatchProgress, 'queuedCount' | 'queuedAlbums'>): void => {
@@ -1127,7 +1128,7 @@ async function runDiscoverPublicBatch(
 
   const { fileNaming, showDockProgress, notifyOnComplete, conflictBehavior, downloadSize, openFinderOnComplete, metadata } = batchSettings()
   const forcedMetadata = discoverMetadata(metadata)
-  pauseFolder = targetFolder
+  pauseFolder = notePicked(targetFolder)   // the app's own folder (code review)
   ensureDownloadFolder(targetFolder)
 
   const sendProgress = (p: Omit<BatchProgress, 'queuedCount' | 'queuedAlbums'>): void => {
@@ -1263,6 +1264,7 @@ async function runPhotostreamBatch(albumTitle: string, track = true, smartMode?:
   ensureDownloadFolder(downloadFolder)
 
   const sendProgress = (p: Omit<BatchProgress, 'queuedCount' | 'queuedAlbums'>): void => {
+    notePicked(downloadFolder)
     const full = { ...p, saveFolder: tempDir ? undefined : downloadFolder, zipMode: !!tempDir, smallerCount: smallerSoFar(), paused: isPaused, pausedReason: isPaused ? pausedReason : undefined, queuedCount: batchQueue.length, queuedAlbums: batchQueue.map(j => ({ id: j.id, title: j.albumTitle, photoCount: j.photoCount, videoCount: j.videoCount })) }
     lastBatchProgress = full
     mainWindow?.webContents.send('batch:progress', full)

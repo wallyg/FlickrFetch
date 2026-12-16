@@ -42,7 +42,13 @@ export default function App(): React.JSX.Element {
 
   // Sign out, and with removeData everything this account keeps on this Mac (#538). The sign-in page says what happened.
   const handleSignOut = async (removeData = false): Promise<void> => {
-    const r = await window.flickrAPI.signOut(removeData).catch(() => ({ removed: false, failed: removeData ? ['your data'] : [] }))
+    const result = await window.flickrAPI.signOut(removeData).catch(() => null)
+    // If the sign-out call failed and the sign-in is still saved, stay put and say so (code review)
+    if (!result && (await window.flickrAPI.getAuthState().catch(() => ({ user: null }))).user) {
+      window.alert('Couldn\'t finish signing out. Quit FlickrFetch, open it again, and try Sign out again.')
+      return
+    }
+    const r = result ?? { removed: false, failed: removeData ? ['your data'] : [] }
     forgetOverview()   // the Health Check front page remembers its last answer; the next account must not see it
     setNotice(!removeData ? '' : r.failed.length === 0
       ? 'You\'re signed out, and your FlickrFetch data was removed from this Mac. Your downloaded photos and videos are still in their folder.'
