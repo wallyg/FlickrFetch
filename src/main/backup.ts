@@ -116,7 +116,12 @@ export function readBackup(path: string): Backup {
   const size = statSync(path).size
   if (size > MAX_FILE_BYTES) throw new Error('This file is too big to be a FlickrFetch backup.')
   let data: unknown
-  try { data = JSON.parse(gunzipSync(readFileSync(path), { maxOutputLength: MAX_JSON_BYTES }).toString('utf8')) } catch { throw new Error('This isn\'t a FlickrFetch backup, or it\'s damaged. Choose another file.') }
+  let text: string
+  try { text = gunzipSync(readFileSync(path), { maxOutputLength: MAX_JSON_BYTES }).toString('utf8') } catch (err) {
+    if (err instanceof RangeError || (err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE' || (err as { code?: string }).code === 'ERR_STRING_TOO_LONG') throw new Error('This backup is too big for FlickrFetch to restore.')
+    throw new Error('This isn\'t a FlickrFetch backup, or it\'s damaged. Choose another file.')
+  }
+  try { data = JSON.parse(text) } catch { throw new Error('This isn\'t a FlickrFetch backup, or it\'s damaged. Choose another file.') }
   const b = data as Partial<Backup>
   if (!b || b.format !== BACKUP_FORMAT || typeof b.version !== 'number') throw new Error('This isn\'t a FlickrFetch backup.')
   if (b.version > BACKUP_VERSION) throw new Error('This backup was made by a newer FlickrFetch. Update FlickrFetch, then restore it.')
@@ -173,7 +178,8 @@ export function restoreTables(db: Database.Database, b: Backup, signedIn: string
       tables++
     }
     if (tableExists(db, 'kept_photo')) db.prepare('DELETE FROM kept_photo WHERE owner NOT IN (SELECT nsid FROM kept_person)').run()
-    if (tableExists(db, 'kept_person')) db.prepare('UPDATE kept_person SET refreshed_at = NULL, photo_count = 0').run()   // their photos are read again
+    // Their photos are read again: the list keeps its last refreshed time, marked as needing a refresh, so the tab refreshes itself on opening (code review)
+    if (tableExists(db, 'kept_person')) db.prepare('UPDATE kept_person SET refreshed_at = MIN(COALESCE(refreshed_at, 1), ?)').run(Date.now() - 2 * 86400000)
     if (tableExists(db, 'tag_edit_run')) db.prepare("UPDATE tag_edit_run SET state = 'stopped', message = 'Brought back from a backup, so it can''t be resumed or undone from FlickrFetch.' WHERE state IN ('running', 'paused', 'undoing')").run()
   })()
   return { tables, skipped }
@@ -181,12 +187,23 @@ export function restoreTables(db: Database.Database, b: Backup, signedIn: string
 
 /** The check settings a backup brings back: only ones this version has, of the same kind, and nothing that names a folder (Vera: restoring the
  *  download folder would get around the 3.33 folder check). */
+// Settings about how files are named and written are never restored (a crafted backup must not steer where or how files are saved, code review)
+const NEVER_RESTORE = /folder|path|window|token|key|secret|naming|filename|metadata|conflict|downloadSize|zip/i
+// A nested value comes back only if it has the same shape as this version's: the same keys, each of the same kind
+function sameShape(a: unknown, b: unknown, depth = 0): boolean {
+  if (typeof a !== typeof b || Array.isArray(a) !== Array.isArray(b) || (a === null) !== (b === null)) return false
+  if (typeof a !== 'object' || a === null) return true
+  if (depth > 4) return false
+  if (Array.isArray(a)) return (b as unknown[]).every(x => typeof x !== 'object' || x === null)   // lists of plain values only
+  const ka = Object.keys(a as object), kb = Object.keys(b as object)
+  return kb.every(k => ka.includes(k) && !NEVER_RESTORE.test(k) && sameShape((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], depth + 1))
+}
 export function settingsToRestore(current: Record<string, unknown>, backedUp: Record<string, unknown> | undefined): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   if (!backedUp || typeof backedUp !== 'object') return out
   for (const [k, v] of Object.entries(backedUp)) {
-    if (/folder|path|window|token|key|secret/i.test(k)) continue
-    if (!(k in current) || typeof current[k] !== typeof v) continue
+    if (NEVER_RESTORE.test(k)) continue
+    if (!(k in current) || !sameShape(current[k], v)) continue
     out[k] = v
   }
   return out

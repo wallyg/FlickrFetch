@@ -225,3 +225,22 @@ test('no escape codes show as text in the panel (a \\u2019 in screen text is a b
   const jsxText = p.split('\n').filter(l => />[^<{]*\\u20/.test(l))
   assert.deepEqual(jsxText, [])
 })
+
+test('code review: an Undo made in FlickrFetch is FlickrFetch\'s own change, not an edit on Flickr; status reads only today\'s counts; a requested Update waits for the sweep', () => {
+  const db = library()
+  db.exec(`CREATE TABLE tag_edit_run (id INTEGER PRIMARY KEY, created INTEGER NOT NULL, from_json TEXT, to_json TEXT, state TEXT, message TEXT, touched INTEGER);
+    CREATE TABLE tag_edit_row (run_id INTEGER, photo_id TEXT, seq INTEGER, status TEXT, before_json TEXT, after_json TEXT, note TEXT DEFAULT '', PRIMARY KEY (run_id, photo_id));
+    CREATE TABLE text_edit (id INTEGER PRIMARY KEY, created INTEGER, photo_id TEXT, before_json TEXT, sent_json TEXT, after_json TEXT, status TEXT)`)
+  overwrite(db, '1', { tags: ['harbor'], title: 'Harbor day', lastupdate: 150 })   // the edit happened in an earlier window
+  db.prepare("INSERT INTO tag_edit_run VALUES (1, 100, '[]', '[]', 'undone', '', 500)").run()
+  db.prepare("INSERT INTO tag_edit_row VALUES (1, '1', 1, 'undone', '[\"habor\"]', '[\"harbor\"]', '')").run()
+  db.prepare("INSERT INTO text_edit VALUES (1, 500, '1', '{\"title\":\"Beach day\"}', '{\"title\":\"Harbor day\"}', '{}', 'undone')").run()
+  const run = new HistoryRun(db, 400, true)
+  run.note([{ id: '1', lastupdate: 300 }])
+  overwrite(db, '1', { tags: ['habor'], title: 'Beach day', lastupdate: 300 })   // the Undo put them back
+  assert.equal(run.finish(info, DAY), 0)
+  assert.equal(rows(db).length, 0)
+  const t = read('src/main/tagIndex.ts')
+  assert.match(t, /historyToday: \(\(\) => \{ try \{ return historyToday\(db\) \} catch/)
+  assert.match(t, /if \(runningMode === 'sweep'\) \{ followUp\.ask\(/)
+})

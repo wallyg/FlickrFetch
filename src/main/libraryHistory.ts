@@ -112,23 +112,27 @@ export function ownEdits(db: Database.Database, ids: string[], since: number): M
   const want = new Set(ids)
   const has = (t: string): boolean => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t)
   if (has('tag_edit_row') && has('tag_edit_run')) {
-    const rows = db.prepare(`SELECT r.photo_id, r.before_json, r.after_json FROM tag_edit_row r JOIN tag_edit_run u ON u.id = r.run_id
-      WHERE r.status = 'changed' AND COALESCE(u.touched, u.created) >= ? ORDER BY u.id, r.seq`).all(since) as { photo_id: string; before_json: string | null; after_json: string | null }[]
+    // An edit that was undone counts the other way round (the Undo is FlickrFetch's too); if the edit and its Undo fall in the same window,
+    // the photo looks the same before and after, so nothing is recorded either way (code review)
+    const rows = db.prepare(`SELECT r.photo_id, r.status, r.before_json, r.after_json FROM tag_edit_row r JOIN tag_edit_run u ON u.id = r.run_id
+      WHERE r.status IN ('changed', 'undone') AND COALESCE(u.touched, u.created) >= ? ORDER BY u.id, r.seq`).all(since) as { photo_id: string; status: string; before_json: string | null; after_json: string | null }[]
     for (const r of rows) {
       if (!want.has(r.photo_id)) continue
       const list = (j: string | null): string[] => { try { const v = JSON.parse(j ?? '[]'); return Array.isArray(v) ? v.map(t => cleanTag(String(t))).filter(Boolean) : [] } catch { return [] } }
-      const before = new Set(list(r.before_json)), after = new Set(list(r.after_json))
+      const undone = r.status === 'undone'
+      const before = new Set(list(undone ? r.after_json : r.before_json)), after = new Set(list(undone ? r.before_json : r.after_json))
       const e = get(r.photo_id)
       for (const t of after) if (!before.has(t)) { e.added.add(t); e.removed.delete(t) }
       for (const t of before) if (!after.has(t)) { e.removed.add(t); e.added.delete(t) }
     }
   }
   if (has('text_edit')) {
-    const rows = db.prepare("SELECT photo_id, sent_json FROM text_edit WHERE status = 'saved' AND created >= ? ORDER BY id").all(since) as { photo_id: string; sent_json: string }[]
+    const rows = db.prepare("SELECT photo_id, status, before_json, sent_json FROM text_edit WHERE status IN ('saved', 'undone') AND created >= ? ORDER BY id").all(since) as { photo_id: string; status: string; before_json: string; sent_json: string }[]
     for (const r of rows) {
       if (!want.has(r.photo_id)) continue
       try {
-        const sent = JSON.parse(r.sent_json) as { title?: string; description?: string }
+        // A saved change set the sent text; an undone one put the text from before back (both FlickrFetch's)
+        const sent = JSON.parse(r.status === 'undone' ? r.before_json : r.sent_json) as { title?: string; description?: string }
         const e = get(r.photo_id)
         if (typeof sent.title === 'string') e.title = sent.title
         if (typeof sent.description === 'string') e.description = sent.description.trim() !== ''
@@ -384,6 +388,17 @@ export function recordGone(db: Database.Database, ids: readonly string[], how: '
       put.run(id, day, now, how, JSON.stringify({ ...rest, hadPlace: p !== '', uploaded: x?.date_upload ?? null, media: x?.media ?? 'photo', placeholderDate: x?.date_unknown === 1, albums, fineMarks: marks, download: downloaded, savedAt }))
     }
   })()
+}
+
+/** Today's counts only, for the library list panel: three quick counts, read on every status check (code review). */
+export function historyToday(db: Database.Database, now = Date.now()): { changed: number; gone: number; new: number } {
+  historyTables(db)
+  const day = localDay(now)
+  return {
+    changed: count(db, 'SELECT COUNT(*) AS n FROM history_change WHERE day = ?', day),
+    gone: count(db, 'SELECT COUNT(*) AS n FROM history_gone WHERE day = ?', day),
+    new: count(db, 'SELECT COUNT(*) AS n FROM history_new WHERE day = ?', day),
+  }
 }
 
 export interface HistorySummary { since: string | null; days: number; changes: number; gone: number; bytes: number; today: { changed: number; gone: number; new: number } }

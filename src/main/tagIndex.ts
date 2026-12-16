@@ -17,7 +17,7 @@ import type {
   FlickrTokenData, TagIndexStatus, TagScanProgress, TagListQuery, TagListPage, TagRow, TagLetterGroup
 } from '../shared/types'
 import { logError, logLine } from './logSafe'
-import { HistoryRun, recordGone, historySummary, type RunInfo } from './libraryHistory'
+import { HistoryRun, recordGone, historyToday, type RunInfo } from './libraryHistory'
 
 // Local tag index for the Tags tab.
 // Flickr gives no tag counts, so we read each photo's tags once (500 photos per request,
@@ -602,6 +602,7 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
   if (scanning) {
     // The user pressed Update or Rebuild while the quiet one was running: let them see it from here on
     if (quiet && !silent) {
+      if (runningMode === 'sweep') { followUp.ask(() => { try { startTagScan(mode, getWindow, false, skipAlbums) } catch { /* signed out meanwhile */ } }); return { started: false } }   // asked for during the quiet deleted-photo check: runs as soon as it ends (code review)
       if (mode !== runningMode) throw new Error('An automatic update is running in the background. Try again in a minute.')
       quiet = false; return { started: true }
     }
@@ -657,7 +658,7 @@ export function getTagIndexStatus(): TagIndexStatus {
     hasCatalog: metaNumber(db, 'has_catalog_v2') === 1,
     hasCatalogV3: metaNumber(db, 'has_scan_36') === 1,
     hasAlbums: metaNumber(db, 'has_albums_37') === 1,
-    historyToday: (() => { try { return historySummary(db).today } catch { return null } })(),   // the Updated panel's one line (#579)
+    historyToday: (() => { try { return historyToday(db) } catch { return null } })(),   // the Updated panel's one line (#579)
     autoUpdate: autoUpdateMode()   // so the panel can say whether the list updates on its own
   }
 }

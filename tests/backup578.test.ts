@@ -61,7 +61,7 @@ test('restore replaces this account\'s data from the backup\'s rows, brings paus
   assert.deepEqual(titles, ['Beach', 'Private one'], 'replaced, not merged')
   assert.equal((target.prepare("SELECT state FROM tag_edit_run").get() as { state: string }).state, 'stopped')
   assert.equal((target.prepare('SELECT COUNT(*) AS n FROM kept_person').get() as { n: number }).n, 1)
-  assert.equal((target.prepare('SELECT refreshed_at FROM kept_person').get() as { refreshed_at: number | null }).refreshed_at, null, 'their photos are read again')
+  assert.ok(Date.now() - ((target.prepare('SELECT refreshed_at FROM kept_person').get() as { refreshed_at: number }).refreshed_at) > 86400000, 'their photos are read again (marked older than a day)')
 })
 
 test('another account\'s backup is refused, and a crafted file can only fill the app\'s own tables and columns', async () => {
@@ -113,4 +113,17 @@ test('Back up and Restore are found in Settings, the remove step, Health Check\'
   const ipc = read('src/main/backupIpc.ts')
   assert.ok(ipc.indexOf('await writeBackup(db, savedCurrent') < ipc.indexOf('restoreTables(db, backup, who.nsid)'), 'what is here now is saved first')
   assert.match(ipc, /const wait = deps\.busy\(\)\n    if \(wait\) return \{ error: wait \}/)
+})
+
+test('code review: nested settings come back only in this version\'s shape, never file naming; kept lists refresh themselves after a restore; a too-big backup says so', async () => {
+  const current = { checks: { typos: true, minLength: 3 }, fileNaming: { pattern: '{title}' }, spellCheck: true }
+  assert.deepEqual(settingsToRestore(current, { checks: { typos: false, minLength: 5 }, fileNaming: { pattern: '../../{title}' }, spellCheck: false }), { checks: { typos: false, minLength: 5 }, spellCheck: false })
+  assert.deepEqual(settingsToRestore(current, { checks: { typos: false, extra: { downloadFolder: '/etc' } } }), {}, 'a different shape is left out')
+  const d = dir(), f = join(d, 'b.ffbackup')
+  await writeBackup(library(), f, info())
+  const target = memoryDb(); keptTables(target)
+  restoreTables(target, readBackup(f), ME)
+  const k = target.prepare('SELECT refreshed_at FROM kept_person').get() as { refreshed_at: number | null }
+  assert.ok(k.refreshed_at !== null && Date.now() - k.refreshed_at > 86400000, 'older than a day, so opening the tab refreshes it')
+  assert.match(readFileSync(join(process.cwd(), 'src/main/backup.ts'), 'utf8'), /This backup is too big for FlickrFetch to restore\./)
 })
