@@ -1,3 +1,4 @@
+import { RESPELL_MAX_PHOTOS } from '../../shared/tagEdit'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import AuditOverview from './AuditOverview'
@@ -14,7 +15,7 @@ import { logicOf, ruleById } from '../../shared/cleanupRules'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import type { AlbumFitPhoto, AuditCategory, AuditClue, AuditFinding, AuditOdd, AuditSort, AuditStatus, AuditSummary, OddCountStatus, TagMode } from '../../shared/types'
 import { oddCountLabel, readTime, REASON_GROUPS, AUTO_ODD_MAX } from '../../shared/oddTags'
-import { quietBtn, primaryBtn, doThisBtn, selectedOn, filterInput, fieldBox, selectBox, linkBtn, chip as kitChip, faded } from '../ui/kit'
+import { quietBtn, primaryBtn, doThisBtn, selectedOn, filterInput, fieldBox, selectBox, fieldCompact, selectCompact, linkBtn, chip as kitChip, faded } from '../ui/kit'
 import SelectBar, { tickRows } from './SelectBar'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
 import TagMenu from './TagMenu'
@@ -60,6 +61,8 @@ const ROW_LABEL: Record<AuditCategory, string> = {
   possessive: 'Use instead',
   plural: 'Use this tag',
   missing: '',
+  placetag: '',
+  twocaps: 'Retype as',
   filename: 'Replace with'
 }
 // Only this check says something on a second line (the spellings that were typed); on the others it only repeated what the row already shows.
@@ -88,6 +91,7 @@ const CONFIDENCE_HINT: Record<string, string> = {
 }
 // What each clue means, for the Why? note on a Photos missing a tag row
 const CLUE_TEXT: Record<AuditClue['key'], (n: string, top?: string) => string> = {
+  pair: (n, top) => `${n} have a tag you always add together with this one, and this one with it${top ? ` (most often ${top})` : ''}`,
   habit: (n, top) => `${n} carry a tag that nearly always comes with this one${top ? ` (most often ${top})` : ''}`,
   album: n => `${n} are in an album where nearly every photo has this tag`,
   titlePlace: n => `${n} start their title with a place where nearly every photo has this tag`,
@@ -96,12 +100,12 @@ const CLUE_TEXT: Record<AuditClue['key'], (n: string, top?: string) => string> =
 }
 // The left column groups the checks by what they are about (Issues first inside each group)
 const TAG_GROUPS: { title: string; ids: string[] }[] = [
-  { title: 'Typos and joined-up words', ids: ['glued', 'several', 'runon', 'sentence', 'typo', 'junk', 'plural', 'possessive', 'spelling'].map(c => `tags:${c}`) },
+  { title: 'Typos and run-together words', ids: ['glued', 'several', 'runon', 'sentence', 'typo', 'junk', 'plural', 'possessive', 'spelling', 'twocaps'].map(c => `tags:${c}`) },
   { title: 'Accents', ids: ['notwin', 'noaccent'].map(c => `tags:${c}`) },
   { title: 'Tags that say nothing', ids: ['generic', 'numbers', 'filename', 'usedonce'].map(c => `tags:${c}`) },
-  { title: 'Gaps', ids: ['missing'].map(c => `tags:${c}`) }
+  { title: 'Gaps', ids: ['missing', 'placetag'].map(c => `tags:${c}`) }
 ]
-const ALL_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'junk', 'runon', 'sentence', 'notwin', 'noaccent', 'spelling', 'generic', 'numbers', 'filename', 'usedonce', 'plural', 'possessive', 'missing']
+const ALL_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'junk', 'runon', 'sentence', 'notwin', 'noaccent', 'spelling', 'generic', 'numbers', 'filename', 'usedonce', 'plural', 'possessive', 'missing', 'placetag', 'twocaps']
 const STATUS_LABELS: { key: AuditStatus; label: string }[] = [
   { key: 'open', label: 'Open' }, { key: 'plan', label: 'In plan' }, { key: 'fine', label: 'Marked fine' }
 ]
@@ -121,29 +125,57 @@ function GluedName({ text }: { text: string }): React.JSX.Element {
   return <>{parts}</>
 }
 
-// A Photos missing a tag row: the tag, how sure, how many photos may need it, why (on hover), and the photos themselves on request
-function MissingRow({ f, onChange, onShow }: { f: AuditFinding; onChange: (f: AuditFinding, next: 'open' | 'plan' | 'fine') => void; onShow: () => void }): React.JSX.Element {
+const CAPS_EDIT_MAX = RESPELL_MAX_PHOTOS   // Edit tag fixes capitals only by reading every photo of the tag, up to this many (#391)
+const OTHER = '\u0000other'   // the picker's "Type a different tag…" choice
+// A Photos missing a tag row: the tag, how sure, how many photos may need it, why (on hover), and the photos themselves on request.
+// No country or state tag uses the same row (#303): the place's tag, its photos, and the first time, a line to confirm the tag or pick another.
+function MissingRow({ f, onChange, onShow, onConfirm }: { f: AuditFinding; onChange: (f: AuditFinding, next: 'open' | 'plan' | 'fine') => void; onShow: () => void; onConfirm?: (tag: string) => void }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [photos, setPhotos] = useState<AlbumFitPhoto[] | null>(null)
   const [ticked, setTicked] = useState<Set<string>>(new Set())
   useEffect(() => {
     if (!open || photos) return
     let alive = true
-    void window.flickrAPI.getAuditPhotoIds(f.tag, 'missing').then(ids => window.flickrAPI.getPhotoCards(ids))
+    void window.flickrAPI.getAuditPhotoIds(f.tag, f.category).then(ids => window.flickrAPI.getPhotoCards(ids))
       .then(p => { if (alive) { setPhotos(p); setTicked(new Set(p.map(x => x.photoId))) } }).catch(() => { if (alive) setPhotos([]) })
     return () => { alive = false }
   }, [open, photos, f.tag])
   const toggle = (id: string, on: boolean): void => setTicked(prev => { const n = new Set(prev); if (on) n.add(id); else n.delete(id); return n })
-  const why = ['# Why these photos', ...(f.clues ?? []).map(c => `- ${CLUE_TEXT[c.key](c.n.toLocaleString(), c.top)}`), 'A photo can have several of these. A tag is suggested only when at least two agree.'].join('\n')
+  const place = f.place
+  const [pick, setPick] = useState('')
+  const [other, setOther] = useState('')
+  const why = place
+    ? ['# Why these photos', `You tagged ${place.share}% of your photos taken in ${place.name} with "${f.display}".`].join('\n')
+    : ['# Why these photos', ...(f.clues ?? []).map(c => `- ${CLUE_TEXT[c.key](c.n.toLocaleString(), c.top)}`), 'A photo can have several of these. A tag is suggested only when at least two agree, or when one is a pair of tags you always add together.'].join('\n')
+  const unconfirmed = !!place && !place.confirmed && !f.unflagged
   const picking = open && photos !== null
   return (
     <div style={styles.card}>
       <div style={faded(f.status)}>
       <div style={styles.l1}>
-        <span style={styles.tagName}>{f.display}</span>
+        <span style={styles.tagName}>{place ? place.name : f.display}</span>   {/* No country or state tag: the row is the place (3.35 UAT) */}
         {!f.unflagged && CONF_VARIES.includes('missing') && <span title={confHint('missing', f.confidence)} style={{ ...styles.pill, ...(f.confidence === 'high' ? styles.confVery : f.confidence === 'low' ? styles.pillLow : styles.confPossible) }}>{confLabel('missing', f.confidence)}</span>}
-        {!f.unflagged && <span style={styles.count}>{f.count.toLocaleString()} photo{f.count === 1 ? '' : 's'} may need it</span>}
+        {!f.unflagged && <span style={styles.count}>{place ? `${f.count.toLocaleString()} ${place.publicOnly ? 'public ' : ''}photo${f.count === 1 ? '' : 's'} without "${f.display}"` : `${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'} may need it`}</span>}
       </div>
+      {unconfirmed && onConfirm && (
+        <div style={styles.confirm} role="group" aria-label={`Your tag for ${place.name}`}>
+          <span>Your tag for {place.name} seems to be <b>"{f.display}"</b>.{place.tags.length > 1 ? ` A photo with ${place.tags.filter(t => t !== f.display).map(t => `"${t}"`).join(' or ')} counts too.` : ''}</span>
+          <button style={styles.secondaryBtn} onClick={() => onConfirm(f.display)}>That's right</button>
+          {pick === OTHER ? (
+            <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <input style={fieldCompact} value={other} autoFocus placeholder={`Your tag for ${place.name}`} aria-label={`Your tag for ${place.name}`} onChange={e => setOther(e.target.value)}
+                onKeyDown={e => { if (e.key === 'Enter' && other.trim()) onConfirm(other.trim()); if (e.key === 'Escape') setPick('') }} />
+              <button style={styles.secondaryBtn} disabled={!other.trim()} onClick={() => onConfirm(other.trim())}>Use it</button>
+            </span>
+          ) : (
+            <select style={selectCompact} value={pick} aria-label={`Pick another tag for ${place.name}`} onChange={e => { setPick(e.target.value); if (e.target.value && e.target.value !== OTHER) onConfirm(e.target.value) }}>
+              <option value="">Pick another tag…</option>
+              {place.tags.filter(t => t !== f.display).map(t => <option key={t} value={t}>{t}</option>)}
+              <option value={OTHER}>Type a different tag…</option>
+            </select>
+          )}
+        </div>
+      )}
       {f.unflagged ? <NotFlagged /> : <div style={styles.ev}><HoverNote text={why} block={false}>Why these photos?</HoverNote></div>}
       {open && (!photos ? <div style={{ ...styles.muted, marginTop: 8 }}>Loading photos…</div> : <PhotoStrip photos={photos} ticked={ticked} onToggle={toggle} />)}
       </div>
@@ -151,16 +183,16 @@ function MissingRow({ f, onChange, onShow }: { f: AuditFinding; onChange: (f: Au
         <RowActions status={f.status} onStatus={next => onChange(f, next)} unflagged={f.unflagged}
           planTitle="Add it to your plan until you have added the tag. It leaves the plan by itself after an Update, once no photo needs it."
           lead={f.unflagged ? undefined : <button style={styles.secondaryBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</button>}
-          noFix={picking && ticked.size === 0 ? (photos && photos.length === 0 ? 'Couldn\'t load the photos.' : 'Select a photo to add the tag in Flickr\'s organizer') : undefined}
+          noFix={unconfirmed ? 'Press That\'s right or Pick another tag to add it' : picking && ticked.size === 0 ? (photos && photos.length === 0 ? 'Couldn\'t load the photos.' : 'Select a photo to add the tag in Flickr\'s organizer') : undefined}
           fix={f.unflagged ? undefined : {
             line: f.count === 1 ? "The photo in Flickr's organizer" : `The ${f.count.toLocaleString()} photos in Flickr's organizer`,
             button: picking ? `Add "${f.display}" to ${ticked.size.toLocaleString()} in Flickr's organizer` : `Add "${f.display}" in Flickr's organizer`,
             key: `${f.tag}|${picking ? ticked.size : 'all'}`,
-            ids: () => (picking ? Promise.resolve([...ticked]) : window.flickrAPI.getAuditPhotoIds(f.tag, 'missing'))
+            ids: () => (picking ? Promise.resolve([...ticked]) : window.flickrAPI.getAuditPhotoIds(f.tag, f.category))
           }}
           places={[
             { line: 'This tag in FlickrFetch', button: 'Open in FlickrFetch', inApp: true, go: onShow },
-            ...(f.flickrUrl ? [{ line: 'This tag on Flickr', button: 'Open on Flickr', title: "Open this tag's page on your Flickr account", external: true, go: () => window.flickrAPI.openExternal(f.flickrUrl) }] : [])
+            ...(f.flickrUrl && !place ? [{ line: 'This tag on Flickr', button: 'Open on Flickr', title: "Open this tag's page on your Flickr account", external: true, go: () => window.flickrAPI.openExternal(f.flickrUrl) }] : [])
           ]} />
       </div>
     </div>
@@ -240,7 +272,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
     if (again) setUpdating(true)
     setFailed(false)
     try {
-      const page = await window.flickrAPI.listAuditFindings({ category, status, search: typed, sort: sortNow, reason: category === 'junk' && reason ? reason : undefined, offset, limit: again ? Math.max(PAGE, shown.current) : PAGE })
+      const page = await window.flickrAPI.listAuditFindings({ category, status, search: typed, sort: sortNow, reason: (category === 'junk' || category === 'spelling') && reason ? reason : undefined, offset, limit: again ? Math.max(PAGE, shown.current) : PAGE })
       if (req !== requestRef.current) return
       setRows(prev => (offset === 0 ? page.rows : [...prev, ...page.rows]))
       setTotal(page.total)
@@ -331,7 +363,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
     for (const f of picked) await window.flickrAPI.setAuditStatus({ tag: f.tag, category: f.category, status: next, replacement: drafts[keyOf(f)] ?? f.replacement })
     setTicked(new Set()); forgetOverview(); await loadSummary(); await loadRows(0, true); planChanged('tags')
   }
-  const canEdit = (f: AuditFinding): boolean => f.category !== 'missing' && !(f.odd && f.odd.unread === 0 && f.odd.found === 0)
+  const canEdit = (f: AuditFinding): boolean => f.category !== 'missing' && f.category !== 'placetag' && !(f.category === 'twocaps' && f.count > CAPS_EDIT_MAX) && !(f.odd && f.odd.unread === 0 && f.odd.found === 0)
   const openEdit = (f: AuditFinding, at: number): void => {
     setEditAt(prev => ({ key: keyOf(f), at, n: (prev?.n ?? 0) + 1 }))
     setEditCard(editStart(f, drafts[keyOf(f)] ?? f.replacement))
@@ -394,13 +426,21 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
           <RailHead first>Show</RailHead>
           {STATUS_LABELS.map(st => <RailRow key={st.key} selected={status === st.key} label={st.label} count={row ? row[st.key] : 0} onSelect={() => setStatus(st.key)} />)}
           <RailHead>This list</RailHead>
-          <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save every row of this list as a spreadsheet" onClick={async () => { setListSaved(await window.flickrAPI.saveAuditListCsv({ category, status, search, sort: sortNow, reason: category === 'junk' && reason ? reason : undefined })) }}>Export this list</button>
+          <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save every row of this list as a spreadsheet" onClick={async () => { setListSaved(await window.flickrAPI.saveAuditListCsv({ category, status, search, sort: sortNow, reason: (category === 'junk' || category === 'spelling') && reason ? reason : undefined })) }}>Export this list</button>
           {listSaved && <div style={{ ...styles.muted, padding: '6px 8px 2px' }}>Saved to {listSaved.split('/').pop()} <button style={{ ...styles.viewBtn, marginLeft: 0 }} onClick={() => window.flickrAPI.showInFinder(listSaved)}>Show in Finder</button></div>}
         </div>
         </div>
 
         <div style={styles.main}>
-          <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter this list…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter this list" />} selectAll={category === 'missing' ? undefined : { ticked: ticked.size, shown: rows.length, onAll: () => setTicked(new Set(rows.map(keyOf))), onNone: () => setTicked(new Set()) }} sort={<span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>{category === 'junk' && reasons && (
+          <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter this list…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter this list" />} selectAll={category === 'missing' || category === 'placetag' ? undefined : { ticked: ticked.size, shown: rows.length, onAll: () => setTicked(new Set(rows.map(keyOf))), onNone: () => setTicked(new Set()) }} sort={<span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>{category === 'spelling' && reasons && (
+            <label style={styles.reasonBox}>Show
+              <select style={styles.reasonSelect} value={reason} aria-label="Show which spellings" onChange={e => setReason(e.target.value)}>
+                <option value="">Spacing or punctuation differs ({(reasons.other ?? 0).toLocaleString()} tags)</option>
+                <option value="caps">Only capitals differ ({(reasons.caps ?? 0).toLocaleString()} tags)</option>
+                <option value="all">All ({((reasons.other ?? 0) + (reasons.caps ?? 0)).toLocaleString()} tags)</option>
+              </select>
+            </label>
+          )}{category === 'junk' && reasons && (
             <label style={styles.reasonBox}>Reason
               <select style={styles.reasonSelect} value={reason} aria-label="Show only one kind of problem" onChange={e => setReason(e.target.value)}>
                 <option value="">All ({Object.values(reasons).reduce((n, x) => n + x, 0).toLocaleString()})</option>
@@ -420,7 +460,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
             </label>
           )}<SortBox<AuditSort> value={sortNow} onChange={setSort} options={[
             ...(sureSort ? [{ value: 'suggested' as const, label: 'Most sure first' }, { value: 'unsure' as const, label: 'Least sure first' }] : [{ value: 'suggested' as const, label: 'Suggested order' }]), ...(category === 'sentence' ? [{ value: 'longest' as const, label: 'Longest first' }] : []), { value: 'most', label: 'Most photos' }, { value: 'fewest', label: 'Fewest photos' },
-            { value: 'alpha', label: 'A to Z' }, { value: 'alphaDesc', label: 'Z to A' }]} /></span>} tip={logicOf(`tags:${category}`)} count={loading && rows.length === 0 ? '' : `${listCount(total, 'tag', status)}${updating ? ' · Updating…' : ''}`}>
+            { value: 'alpha', label: 'A to Z' }, { value: 'alphaDesc', label: 'Z to A' }]} /></span>} tip={logicOf(`tags:${category}`)} count={loading && rows.length === 0 ? '' : `${listCount(total, category === 'placetag' ? 'place' : 'tag', status)}${updating ? ' · Updating…' : ''}`}>
             {category === 'sentence' ? sentenceBlurb(info.blurb, sentenceMin) : info.blurb}
           </ListHead>
           {countBar}
@@ -433,6 +473,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
               : rows.map(f => {
                 const key = keyOf(f)
                 if (category === 'missing') return <MissingRow key={key} f={f} onChange={(x, st) => void change(x, st)} onShow={() => showTag(f.display)} />
+                if (category === 'placetag') return <MissingRow key={key} f={f} onChange={(x, st) => void change(x, st)} onShow={() => showTag(f.display)} onConfirm={tag => { if (f.place) void window.flickrAPI.confirmPlaceTag(f.place.key, tag).then(() => loadRows(0)) }} />
                 return (
                   <div key={key} style={{ ...styles.card, ...styles.cardRow, ...(ticked.has(key) ? styles.cardOn : {}) }}>
                     <input type="checkbox" style={styles.tick} checked={ticked.has(key)} aria-label={`Select ${f.display}`}
@@ -464,7 +505,9 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                     <div style={{ ...styles.actions, ...(updating ? styles.dim : {}) }} title={updating ? 'Updating the list…' : undefined}>
                       <div style={updating ? styles.waiting : styles.asIs} onClickCapture={updating ? e => { e.preventDefault(); e.stopPropagation() } : undefined}>
                       <RowActions status={f.status} onStatus={next => void change(f, next)} unflagged={f.unflagged}
-                        edit={f.odd && f.odd.unread === 0 && f.odd.found === 0 ? null : <button style={doThisBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => openEdit(f, rows.indexOf(f))}>Edit tag…</button>}
+                        edit={f.odd && f.odd.unread === 0 && f.odd.found === 0 ? null
+                          : f.category === 'twocaps' && f.count > CAPS_EDIT_MAX ? <button style={{ ...doThisBtn, opacity: 0.5, cursor: 'default' }} disabled title={`Edit tag… works on tags with up to ${CAPS_EDIT_MAX} photos, and this one is on ${f.count.toLocaleString()}. Fix the photos typed this way on Flickr, or press This one is fine.`}>Edit tag…</button>
+                          : <button style={doThisBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => openEdit(f, rows.indexOf(f))}>Edit tag…</button>}
                         menu={<TagMenu where="health" tag={f.display} flickrUrl={f.flickrUrl} onShow={() => { if (counted(f.odd)) showTyped(f.tag, f.odd); else onViewPhotos([f.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(f.tag, f.category)} />} />
                       </div>
                     </div>
@@ -474,7 +517,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
               })}
             {failed && rows.length > 0 && <LoadFailed what="more" onRetry={() => void loadRows(rows.length)} />}
             {rows.length < total && <button style={styles.moreBtn} onClick={() => void loadRows(rows.length)}>Show more ({(total - rows.length).toLocaleString()} left)</button>}
-            {category !== 'missing' && <SelectBar unit="tag" count={ticked.size} photos={tickIds?.length ?? null} shown={rows.length} ids={() => tickIds ?? Promise.all(rows.filter(r => ticked.has(keyOf(r))).map(f => window.flickrAPI.getAuditPhotoIds(f.tag, f.category))).then(lists => [...new Set(lists.flat())])}
+            {category !== 'missing' && category !== 'placetag' && <SelectBar unit="tag" count={ticked.size} photos={tickIds?.length ?? null} shown={rows.length} ids={() => tickIds ?? Promise.all(rows.filter(r => ticked.has(keyOf(r))).map(f => window.flickrAPI.getAuditPhotoIds(f.tag, f.category))).then(lists => [...new Set(lists.flat())])}
               plan={status === 'open' ? { label: 'Add to plan', run: () => void planTicked('plan') } : status === 'plan' ? { label: 'Remove from plan', run: () => void planTicked('open') } : undefined}
               onClear={() => setTicked(new Set())} onSelectAll={() => setTicked(new Set(rows.map(keyOf)))} />}
             <BackToTop />
@@ -524,6 +567,7 @@ const styles: Record<string, React.CSSProperties> = {
   dim: { opacity: 0.5 },
   asIs: { display: 'contents' },
   secondaryBtn: { ...quietBtn },
+  confirm: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8, padding: '8px 12px', borderRadius: 8, background: 'var(--ff-tint)', fontSize: 13 },
   viewBtn: { ...linkBtn, whiteSpace: 'nowrap', marginLeft: 'auto' },
   moreBtn: { width: '100%', padding: 8, background: 'none', border: '1px dashed var(--ff-line-strong)', borderRadius: 8, color: 'var(--ff-text-secondary)', fontSize: 13, cursor: 'pointer', marginBottom: 12 },
 }

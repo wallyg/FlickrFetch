@@ -42,17 +42,21 @@ function refreshFailed(folder: string, limit: number): Promise<boolean> {
 
 let running: Promise<MyAuditsResult> | null = null
 
-/** Refreshes the page and opens it (3.27: in its own FlickrFetch window, #451). A failed refresh still opens the page as it was. A second press while
- *  one is under way joins it. */
-export function openMyAudits(folder: string = dataFolder(), open: (path: string) => Promise<string> = showInWindow, limit: number = REFRESH_LIMIT_MS): Promise<MyAuditsResult> {
-  running ??= (async (): Promise<MyAuditsResult> => {
-    if (!auditsPage(folder)) return { opened: false, refreshFailed: false }
-    const failed = await refreshFailed(folder, limit)
-    const page = auditsPage(folder)
-    return { opened: !!page && (await open(page)) === '', refreshFailed: failed }   // openPath answers with an error message, empty when it opened
-  })().finally(() => { running = null })
-  return running
+/** Opens the page at once, as it was last made (3.27: in its own FlickrFetch window, #451), then refreshes it in the background (3.35 UAT: waiting
+ *  for the refresh made the window slow to open). When the refresh ends, `refreshed` is told whether it worked; the window then offers the newer
+ *  page instead of reloading under you. A second press while a refresh is under way doesn't start another. */
+export async function openMyAudits(folder: string = dataFolder(), open: (path: string) => Promise<string> = showInWindow, limit: number = REFRESH_LIMIT_MS,
+  refreshed: (ok: boolean) => void = tellWindow): Promise<MyAuditsResult> {
+  const page = auditsPage(folder)
+  if (!page) return { opened: false, refreshFailed: false }
+  const opened = (await open(page)) === ''   // openPath answers with an error message, empty when it opened
+  if (opened && !running) {
+    running = refreshFailed(folder, limit).then(failed => { refreshed(!failed); return { opened: true, refreshFailed: failed } }).finally(() => { running = null })
+  }
+  return { opened, refreshFailed: false }
 }
+/** Tells the audits window the refresh has ended, so it can offer the newer page. */
+function tellWindow(ok: boolean): void { if (auditsWin && !auditsWin.isDestroyed()) auditsWin.webContents.send('auditsWin:refreshed', ok) }
 
 // ── The audits window (#451, 3.27) ───────────────────────────────────────────
 // The page opens in a FlickrFetch window, not the browser. Links to Flickr still open in the browser. The window's own preload (preload/audits.ts)
@@ -83,6 +87,7 @@ export function showInWindow(page: string): Promise<string> {
     if (url.startsWith('file:')) void shell.openPath(fileURLToPath(url))
     else external(url)
   })
+  win.webContents.on('found-in-page', (_event, r) => { if (!win.isDestroyed()) win.webContents.send('auditsWin:found', { active: r.activeMatchOrdinal, matches: r.matches }) })
   win.once('ready-to-show', () => win.show())
   return win.loadFile(page).then(() => '', (err: Error) => err.message)
 }
@@ -217,6 +222,13 @@ export function registerMyAuditsIpc(): void {
     if (page) await showInWindow(page)
     return { refreshed: !!page }
   })
+  // The bar offering the refreshed page, and the find bar (3.35 UAT)
+  ipcMain.handle('auditsWin:reload', async e => { if (!fromWindow(e)) return false; const page = auditsPage(); return !!page && (await showInWindow(page)) === '' })
+  ipcMain.handle('auditsWin:find', (e, text: unknown, forward: unknown, next: unknown) => {
+    if (!fromWindow(e) || typeof text !== 'string' || !text) return
+    e.sender.findInPage(text.slice(0, 200), { forward: forward !== false, findNext: next === true })
+  })
+  ipcMain.handle('auditsWin:stopFind', e => { if (fromWindow(e)) e.sender.stopFindInPage('clearSelection') })
   ipcMain.handle('auditsWin:lastRefreshed', e => { if (!fromWindow(e)) return null; const page = auditsPage(); try { return page ? statSync(page).mtimeMs : null } catch { return null } })
   ipcMain.handle('auditsWin:ignored', e => (fromWindow(e) ? readIgnores() : []))
   ipcMain.handle('auditsWin:ignore', (e, list: unknown, photo: unknown, title: unknown) => fromWindow(e) && addIgnore(dataFolder(), list, photo, title))

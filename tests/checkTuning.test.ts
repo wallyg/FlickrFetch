@@ -230,3 +230,40 @@ test('when your tags use a spelling more than your titles use theirs, that spell
   const why = readFileSync('src/main/titleSpelling.ts', 'utf8')
   assert.match(why, /your tags use “\$\{pick\.suggestion\}” on \$\{photosOf\(pick\.fromTags\.photos\)\}, or “\$\{pick\.fromTags\.titleWord\}” is in \$\{count\(pick\.fromTags\.titleUsed\)\} of your titles/, 'the Why line names both spellings')
 })
+
+test('#567: a Roman numeral written in capitals is not a typo, nor offered as a fix; everyday words that look like numerals are still checked', () => {
+  const arr = [tag('IIIe arrondissement', 40), ...using('IIIe', 5), ...using('arrondissement', 5), tag('XIIIe arrondissement', 1)]
+  assert.equal(typo(arr, 'xiiiearrondissement'), undefined, 'XIIIe is the 13th, not a slip for the 3rd')
+  const back = [tag('XIVe arrondissement', 40), ...using('XIVe', 5), ...using('arrondissement', 5), tag('XIVa arrondissement', 1)]
+  assert.equal(typo(back, 'xivaarrondissement'), undefined, 'a capital Roman numeral is never suggested as the fix')
+  const mix = [tag('Remixes', 40), ...using('Remixes', 5), tag('Remxies', 1)]
+  assert.ok(typo(mix, 'remxies'), 'ordinary words are still checked')
+  const de = [tag('Musee de Brooklyn', 40), ...using('Musee', 5), ...using('Brooklyn', 5), tag('Musee de Brooklin', 1)]
+  assert.ok(typo(de, 'museedebrooklin'), 'a lowercase "de" is not a Roman numeral')
+})
+
+test('#304: a pair of tags used together both ways is suggested on its own; a broader place still needs a second clue', async () => {
+  const { detectMissingTags } = await import('../src/main/missingTags')
+  const db = (await import('./helpers')).memoryDb()
+  const ids = (p: string, n: number): string[] => Array.from({ length: n }, (_, i) => `${p}${i}`)
+  // 60 photos with both NY and New York, one with NY only; 60 with Paris and France, 40 more with France only, and one Paris photo without France
+  addTag(db, 'NY', [...ids('n', 60), 'nOnly'])
+  addTag(db, 'New York', ids('n', 60))
+  addTag(db, 'Paris', [...ids('p', 60), 'pOnly'])
+  addTag(db, 'France', [...ids('p', 60), ...ids('f', 40)])
+  const r = detectMissingTags(db)
+  assert.deepEqual(r.photoIds.get('newyork'), ['nOnly'], 'NY without New York: the missing partner is suggested')
+  assert.equal(r.photoIds.get('france'), undefined, 'France on a Paris photo needs a second clue')
+  assert.equal(r.drafts.find(d => d.tag === 'newyork')?.clues[0]?.key, 'pair')
+})
+
+test('#391: a word typed with two capitals at the start is listed, beside a normal spelling or when the word is real; it leaves Typed more than one way', () => {
+  const slip = detectFindings([tag('Pearl Harbor', 40, ['Pearl Harbor', 'Pearl HArbor'])]).filter(f => f.tag === 'pearlharbor').map(f => [f.category, f.display, f.replacement, f.confidence])
+  assert.deepEqual(slip, [['twocaps', 'Pearl HArbor', 'Pearl Harbor', 'high']])
+  const lower = detectFindings([tag('Pearl Harbor', 40, ['Pearl HArbor', 'pearl harbor', 'PEARL HARBOR'])]).find(f => f.category === 'twocaps')
+  assert.equal(lower?.replacement, 'Pearl Harbor', 'the corrected word, not the lowercase or all-capitals spelling (Tess D1)')
+  assert.equal(detectFindings([tag('Ground ZEro', 3)]).find(f => f.category === 'twocaps')?.replacement, 'Ground Zero', 'only spelling, a real word')
+  assert.equal(detectFindings([tag('DCist', 3)]).find(f => f.category === 'twocaps'), undefined, 'not a dictionary word and no other spelling: a name')
+  assert.equal(detectFindings([tag('NYC Subway', 3), tag('McDonald', 3)]).find(f => f.category === 'twocaps'), undefined, 'all capitals and a capital in the middle are left alone')
+  assert.match(readFileSync('src/renderer/components/AuditPanel.tsx', 'utf8'), /f\.category === 'twocaps' && f\.count > CAPS_EDIT_MAX \? <button[^>]*disabled/)
+})

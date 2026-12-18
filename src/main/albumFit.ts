@@ -529,7 +529,6 @@ export function fitCounts(): { misfit: FitCount; missing: FitCount } {
   }
 }
 
-const NOT_SUGGESTED = 'No longer suggested: a setting or a neighboring photo may have changed.'
 
 const albumUrl = (owner: string | null, id: string): string => `https://www.flickr.com/photos/${owner ?? 'me'}/albums/${id}`
 const photoUrl = (owner: string | null, id: string): string => (owner ? `https://www.flickr.com/photos/${owner}/${id}` : `https://www.flickr.com/photo.gne?id=${id}`)
@@ -562,7 +561,7 @@ export function fitQuery(q: AlbumExportQuery, limit: number, offset: number): Al
       if (!info || !prof) return []
       return [{
         id: key, title: info.title, thumbUrl: info.thumb, isPhoto: true, status: q.status, unflagged: true,
-        detail: `In “${prof.title}”${info.date ? ` · Taken ${dayText(info.date)}` : ''}`, why: NOT_SUGGESTED, flickrUrl: photoUrl(owner, photoId),
+        detail: `In “${prof.title}”${info.date ? ` · Taken ${dayText(info.date)}` : ''}`, why: '', flickrUrl: photoUrl(owner, photoId),
         albumId, albumUrl: albumUrl(owner, albumId), album: albumOf(albumId, prof.title), ...kindOf(albumId), sortDate: info.date, sortTitle: info.title.toLowerCase()
       }]
     })
@@ -593,7 +592,7 @@ export function fitQuery(q: AlbumExportQuery, limit: number, offset: number): Al
       const prof = f.profiles.get(id)
       if (!prof) return []
       return [{
-        id, title: prof.title, thumbUrl: prof.thumb, isPhoto: false, status: q.status, unflagged: true, detail: 'No photos are suggested for it now', why: NOT_SUGGESTED,
+        id, title: prof.title, thumbUrl: prof.thumb, isPhoto: false, status: q.status, unflagged: true, detail: 'No photos are suggested for it now', why: '',
         flickrUrl: albumUrl(owner, id), albumId: id, albumUrl: albumUrl(owner, id), album: albumOf(id, prof.title), ...kindOf(id), description: descriptions.get(id) ?? '', count: 0,
         sortDate: String(prof.created ?? 0).padStart(12, '0'), sortTitle: prof.title.toLowerCase()
       }]

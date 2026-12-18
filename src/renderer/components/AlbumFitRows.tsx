@@ -52,7 +52,7 @@ export function MissingRow({ item, ticked: selected, onTick, onStatus, onKind, h
   }, [open, photos, item.albumId])
 
   const albumPage: RowPlace = { line: 'The album on Flickr', button: 'Open album', external: true, go: () => window.flickrAPI.openExternal(item.flickrUrl) }
-  const first = item.why.split('. ')[0].replace(/\.$/, '') + '.'
+  const first = item.why ? item.why.split('. ')[0].replace(/\.$/, '') + '.' : ''
   const toggle = (id: string, on: boolean): void => setTicked(prev => { const n = new Set(prev); if (on) n.add(id); else n.delete(id); return n })
 
   return (
@@ -63,7 +63,7 @@ export function MissingRow({ item, ticked: selected, onTick, onStatus, onKind, h
         <div style={faded(item.status)}>
         <div style={styles.title}>{item.title || '(no title)'}</div>
         <div style={styles.muted}>{item.detail}</div>
-        <div style={{ ...styles.muted, marginTop: 2 }}>{open ? item.why : first}</div>
+        {item.why && <div style={{ ...styles.muted, marginTop: 2 }}>{open ? item.why : first}</div>}
         {item.unflagged && <NotFlagged />}
 
         {open && (

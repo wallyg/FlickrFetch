@@ -11,15 +11,22 @@ export const nameOf = (code: string): string => {
   return name.toLowerCase() !== code.toLowerCase().replace('_', '-') ? name : MISSING_NAMES[code] ?? `Language code ${code}`
 }
 
+const LANGUAGES_CHANGED = 'ff-spell-languages'
+
 export default function SpellingLanguages(): React.JSX.Element {
   const [available, setAvailable] = useState<string[] | null>(null)
   const [chosen, setChosen] = useState<string[]>([])
   useEffect(() => {
     void window.flickrAPI.getSpellLanguages().then(r => { setAvailable(r.available); setChosen(r.chosen) }).catch(() => setAvailable([]))
+    // The same list shows under three checks: a change in one shows in the others at once (#503)
+    const follow = (e: Event): void => setChosen((e as CustomEvent<string[]>).detail)
+    window.addEventListener(LANGUAGES_CHANGED, follow)
+    return () => window.removeEventListener(LANGUAGES_CHANGED, follow)
   }, [])
   const toggle = (code: string, on: boolean): void => {
     const next = on ? [...chosen, code] : chosen.filter(c => c !== code)
     setChosen(next)
+    window.dispatchEvent(new CustomEvent(LANGUAGES_CHANGED, { detail: next }))
     void window.flickrAPI.setSettings({ spellLanguages: next })
   }
   const list = (available ?? []).slice().sort((a, b) => (a === 'en' ? -1 : b === 'en' ? 1 : nameOf(a).localeCompare(nameOf(b))))

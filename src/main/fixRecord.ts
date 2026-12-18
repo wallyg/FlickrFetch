@@ -208,14 +208,22 @@ export function noteHealthFixes(): void {
   try { looker() } catch (err) { logError('Failed to note fixed findings', err) }
 }
 
+// A photo or album that left your library is noted once per check that had flagged it. It's not a fix, so it is counted apart, once per item (#517)
+export const HOW_GONE = 'left your library'
 export function fixCount(db: Database.Database): number {
   ensureFixTables(db)
-  return (db.prepare('SELECT COUNT(*) AS n FROM health_fix').get() as { n: number }).n
+  return (db.prepare('SELECT COUNT(*) AS n FROM health_fix WHERE COALESCE(after, \'\') <> ?').get(GONE) as { n: number }).n
+}
+export function goneCount(db: Database.Database): number {
+  ensureFixTables(db)
+  return (db.prepare('SELECT COUNT(DISTINCT item_key) AS n FROM health_fix WHERE after = ?').get(GONE) as { n: number }).n
 }
 
 /** The rows for the spreadsheet, in the same columns as the tag record: date, check, item, before, after, how, photos, check id. */
 export function fixRows(db: Database.Database, cell: (s: string) => string): string[][] {
   ensureFixTables(db)
-  const rows = db.prepare('SELECT at, check_id, label, before, after, planned FROM health_fix ORDER BY at DESC, id DESC').all() as { at: number; check_id: string; label: string | null; before: string | null; after: string | null; planned: number }[]
-  return rows.map(r => [new Date(r.at).toISOString().slice(0, 10), cell(ruleById(r.check_id)?.name ?? r.check_id), cell(r.label ?? ''), cell(r.before ?? ''), cell(r.after ?? ''), cell(r.planned ? HOW_PLAN : HOW_OUTSIDE), '', cell(r.check_id)])
+  const rows = db.prepare('SELECT at, check_id, item_key, label, before, after, planned FROM health_fix ORDER BY at DESC, id DESC').all() as { at: number; check_id: string; item_key: string; label: string | null; before: string | null; after: string | null; planned: number }[]
+  const goneSeen = new Set<string>()   // one row per photo or album that left, however many checks had flagged it (#517)
+  return rows.filter(r => r.after !== GONE || (!goneSeen.has(r.item_key) && !!goneSeen.add(r.item_key)))
+    .map(r => [new Date(r.at).toISOString().slice(0, 10), cell(ruleById(r.check_id)?.name ?? r.check_id), cell(r.label ?? ''), cell(r.before ?? ''), cell(r.after ?? ''), cell(r.after === GONE ? HOW_GONE : r.planned ? HOW_PLAN : HOW_OUTSIDE), '', cell(r.check_id)])
 }

@@ -80,6 +80,10 @@ export interface AppSettings {
   duplicates?: Partial<DuplicateSettings>   // the number behind the Possible duplicates check (Tune checks)
   locationHints?: Partial<LocationHintSettings>   // the numbers behind the location and title hints in the Photos checks (Tune checks)
   missingTags?: Partial<MissingTagSettings>   // the numbers behind the "Photos missing a tag" check (Tune checks)
+  possessiveVenueWords?: string[]           // One-word tags ending in 's: tags that make a possessive the name of a place (#498); missing = the standard list
+  possessiveVenueShare?: number             // ...and the share of its photos (10 to 90 percent) that must carry one (#498)
+  newChecks?: Record<string, { first: number; opened?: boolean }>   // when each new check was first seen and whether its list was opened: its New label (3.35)
+  placeTagPrivacy?: 'public' | 'all'          // No country or state tag: look at public photos only (the default) or all (#303)
   albumFit?: Partial<AlbumFitSettings>   // the numbers behind the Album fit lists (Tune checks); anything missing uses its default
   cleanupRules?: Record<string, 'off' | 'optional' | 'on'>   // per check in the Cleanup tab; see shared/cleanupRules.ts
   mapStreet?: boolean          // the Map tab's street map: true on, false off, missing = never asked (the first time it is turned on, a note explains it)
@@ -408,7 +412,7 @@ export interface TagLetterGroup {
 }
 
 // ── Tag audit (read-only report of likely tag problems) ──────────────────────
-export type AuditCategory = 'glued' | 'typo' | 'notwin' | 'noaccent' | 'junk' | 'runon' | 'sentence' | 'spelling' | 'usedonce' | 'generic' | 'numbers' | 'filename' | 'missing' | 'plural' | 'possessive' | 'several'   // several: several of your tags typed as one tag (#496). missing: a tag that photos probably lack (the row is the tag to add; its photos are the ones missing it)
+export type AuditCategory = 'glued' | 'typo' | 'notwin' | 'noaccent' | 'junk' | 'runon' | 'sentence' | 'spelling' | 'usedonce' | 'generic' | 'numbers' | 'filename' | 'missing' | 'plural' | 'possessive' | 'several' | 'placetag' | 'twocaps'   // twocaps: a word typed with two capitals at the start, "Pearl HArbor" (#391). placetag: photos in a country or US state without your tag for it (#303); the row is the place. several: several of your tags typed as one tag (#496). missing: a tag that photos probably lack (the row is the tag to add; its photos are the ones missing it)
 export type AuditStatus = 'open' | 'plan' | 'fine'   // there is no 'fixed': a plan item whose problem is gone drops off the plan (#220)
 export type AuditConfidence = 'high' | 'medium' | 'low'
 
@@ -424,6 +428,7 @@ export interface AuditFinding {
   status: AuditStatus
   flickrUrl: string       // this tag's page on your Flickr account (a handy place to fix it by hand)
   clues?: AuditClue[]     // Photos missing a tag: how many of the photos each clue points to
+  place?: AuditPlace      // No country or state tag: the place, its learned tags, and whether you confirmed the one to add (#303)
   odd?: AuditOdd          // Odd characters, where the tag is also typed normally
   unflagged?: boolean     // in your plan, though the check no longer flags it
   word?: string           // Possible typos and Tags run together: the word put to the Mac's spell checker in your spelling languages (#406)
@@ -436,7 +441,9 @@ export interface AuditOdd { spellings: string[]; tagCount: number; found: number
 export interface OddCountStatus { running: boolean; done: number; total: number; message: string; rows: number; toRead: number }   // rows and toRead: Odd characters rows not yet counted, and the photos that would be read for them
 export type OddProgress = Pick<OddCountStatus, 'running' | 'done' | 'total' | 'message'>
 // habit: a tag it always travels with (top: the most common one); album; titlePlace: the place its title starts with; near: photos taken right beside it; titleName: the title contains the tag's name
-export interface AuditClue { key: 'habit' | 'album' | 'titlePlace' | 'near' | 'titleName'; n: number; top?: string }
+/** No country or state tag (#303): a place and the tags learned for it. `tags[0]` is the most used; `share` is the suggested tag's share of the place's photos. */
+export interface AuditPlace { key: string; name: string; level: 'country' | 'state'; tags: string[]; share: number; confirmed: boolean; publicOnly: boolean }
+export interface AuditClue { key: 'pair' | 'habit' | 'album' | 'titlePlace' | 'near' | 'titleName'; n: number; top?: string }   // pair: a tag habit both ways, enough on its own (#304)
 
 export interface AuditSummaryRow { category: AuditCategory; open: number; plan: number; fine: number }
 export interface AuditSummary { computedAt: number; hasIndex: boolean; rows: AuditSummaryRow[] }
@@ -482,6 +489,7 @@ export type HealthCondition =
   | 'descLink' | 'descCopy' | 'descMarkup' | 'descTags'                        // descriptions that are not real descriptions
   | 'locNull' | 'locVague' | 'locFar' | 'locTitle' | 'duplicates'                                                       // locations that look wrong
   | 'tagsMany'                                                                 // too many tags
+  | 'mayBePrivate'                                                             // public, though its tags are almost always on photos that aren't (#373)
 
 export interface HealthSummaryRow { condition: HealthCondition; open: number; fine: number; plan: number }   // plan: parked on your plan (#343), not counted in open
 export interface HealthSummary { hasData: boolean; photos: number; rows: HealthSummaryRow[]; spelling?: 'unavailable' | 'checking' }   // spelling: why Misspelled title is not complete yet (the Mac's spell checker could not be asked, or has not answered)
@@ -493,7 +501,7 @@ export interface HealthListQuery {
   sort?: HealthSort
   search?: string
   year?: string         // only photos taken in this year (from a dashboard cluster)
-  reason?: 'none' | 'camera'   // No title or camera-file title: only photos with no title, or only camera-file titles
+  reason?: string   // No title or camera-file title (none, camera), Unknown or default date (unknown, default, reset): only one kind
   offset: number
   limit: number
 }
@@ -514,8 +522,9 @@ export interface HealthPhoto {
   why?: string          // Misspelled title: the evidence, as a sentence
   hintMapUrl?: string   // a map showing the suggested place, or the geotag that looks wrong
   hintGeo?: { lat: number; lon: number }   // the same place as numbers, for opening the app's own Map on it
+  publicTags?: string[] // May not be meant to be public: the tags it is listed for, each of which you can say is fine to be public (#373)
 }
-export interface HealthListPage { rows: HealthPhoto[]; total: number; reasons?: { none: number; camera: number } }   // reasons: No title or camera-file title, how many rows of each kind (before the reason filter)
+export interface HealthListPage { rows: HealthPhoto[]; total: number; reasons?: Record<string, number> }   // reasons: the checks with a Reason menu, how many rows of each kind (before the reason filter)
 
 // Possible duplicates (#157): photos with the same date taken, to the second, uploaded at different times
 export interface DuplicatePhoto {

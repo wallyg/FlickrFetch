@@ -16,6 +16,7 @@ export function planLine(display: string, replacement: string, count: number, ca
   const rep = short ? cutLong(replacement) : replacement
   // `uncounted`: an oddly typed tag whose photos have not been counted yet, so the number is for the whole tag (#338)
   const photos = `(${uncounted ? 'up to ' : ''}${count.toLocaleString('en-US')} photo${count === 1 ? '' : 's'}${uncounted ? ', not counted yet' : ''})`
+  if (category === 'placetag') return `Add "${name}" to ${count.toLocaleString('en-US')} photo${count === 1 ? '' : 's'} taken there`   // a place tag: the job is adding it (#303)
   if (category === 'missing') return `Add "${name}" to ${count.toLocaleString('en-US')} photo${count === 1 ? '' : 's'} that may need it`   // a missing tag: the job is adding it, not changing one
   return category === 'spelling'
     ? `Use "${rep}" for every spelling of "${name}" ${photos}`
@@ -34,6 +35,7 @@ const JOBS: Record<string, (name: string) => string> = {
   'photos:tags': n => `Add tags to ${n}`,
   'photos:tagsOne': n => `Add more tags to ${n}`,
   'photos:tagsMany': n => `Remove some tags from ${n}`,
+  'photos:mayBePrivate': n => `Check who can see ${n}`,
   'photos:location': n => `Add a location to ${n}`,
   'photos:locNull': n => `Fix the location of ${n}`,
   'photos:locVague': n => `Make the location of ${n} more exact`,
@@ -53,7 +55,8 @@ const JOBS: Record<string, (name: string) => string> = {
 
 // Said of anything in your plan that its check no longer flags: it stays until it is fixed or you remove it
 export const NOT_FLAGGED = 'No longer flagged'
-export const NOT_FLAGGED_NOTE = 'The check no longer flags this. It stays in your plan until you fix it or remove it.'
+// One line (#502): what changed and what to do. A planned item you fixed leaves the plan by itself, so this only shows when it wasn't changed itself.
+export const NOT_FLAGGED_NOTE = 'The check no longer flags this, but it didn\'t change itself. A setting or a nearby photo did. Press Remove from plan if you don\'t need it.'
 
 /** One line of the checklist for a planned photo or album (#343). May not fit and May be missing name the album too. */
 export function healthJob(check: string, title: string, album = '', count = 0): string {

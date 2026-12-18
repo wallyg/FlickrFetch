@@ -22,6 +22,7 @@ import { loadSettings } from './settings'
 import { photoCards } from './photoCards'
 import { ruleById, ruleState, DEFAULT_GENERIC_WORDS } from '../shared/cleanupRules'
 import { detectMissingTags, missingSettings } from './missingTags'
+import { detectPlaceTags, placePrivacy, confirmPlaceTag, confirmedPlaceTags } from './placeTags'
 import { detectPlurals } from './pluralTags'
 import { detectPossessives } from './possessiveTags'
 import { askSpelling, availableSpellLanguages, spellKey, spellLanguages, type SpellVerdict } from './spellChecker'
@@ -54,12 +55,19 @@ export function looksLikeName(display: string): boolean {
   const long = (display.match(/\p{L}+/gu) ?? []).filter(w => w.length > 3)
   return long.length >= 3 && long.filter(w => w[0] !== w[0].toLowerCase()).length / long.length >= 0.6
 }
-export const AUDIT_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'notwin', 'noaccent', 'junk', 'runon', 'sentence', 'spelling', 'usedonce', 'generic', 'numbers', 'filename', 'missing', 'plural', 'possessive']
+export const AUDIT_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'notwin', 'noaccent', 'junk', 'runon', 'sentence', 'spelling', 'usedonce', 'generic', 'numbers', 'filename', 'missing', 'placetag', 'plural', 'possessive', 'twocaps']
 
 // ── Detection ────────────────────────────────────────────────────────────────
 
 const isMachine = (t: TagRecord): boolean => t.name.includes(':')
 const rawsOf = (t: TagRecord): string[] => (t.raws.length ? t.raws : [t.display])
+// A word that starts with two capitals and goes on in lowercase: "HArbor", "ZEro" (#391). An all-capitals word (NYC) or a capital in the middle (McDonald) is not one.
+const TWO_CAPS = /^[A-Z][A-Z][a-z]{2,}$/
+// A Roman numeral written in capitals, with or without a French ordinal ending (XIIIe, XIVe, IIIe, Ier): a number, never a typo or a typo's fix (#567).
+// Only capitals count, because "de", "le", "mix" and "di" read as numerals too.
+const ROMAN = /^(?=[MDCLXVI])M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})(e|er|re|ème|eme)?$/
+export const romanInCaps = (t: TagRecord, word: string): boolean =>
+  rawsOf(t).some(r => r.split(/\s+/).some(w => cleanTag(w) === word && ROMAN.test(w) && /^[MDCLXVI]{2,}/.test(w)))
 const lettersOnly = (s: string): boolean => /^\p{L}+$/u.test(s)
 const alnumOnly = (s: string): boolean => /^[\p{L}\p{N}]+$/u.test(s)
 const sameCase = (orig: string, lower: string): string =>
@@ -240,6 +248,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
       if (diff.length !== 1) continue
       const [bad, good] = diff[0]
       if (words.has(bad)) continue
+      if (romanInCaps(t, bad) || romanInCaps(p, good)) continue   // XIIIe is the 13th, not a slip for IIIe (#567)
       const use: TypoUse = { rare: t.count, popular: p.count, bad: wordFreq.get(bad) ?? 0, good: wordFreq.get(good) ?? 0 }
       const match: TypoMatch = { tag: p, bad, use }
       if (typoFits(use, TYPO_USUAL)) { if (!usual || p.count > usual.tag.count) usual = match }
@@ -305,9 +314,27 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
     }
   }
 
+  // 5b. Two capitals at the start (#391): a word typed with Shift held a moment too long, "Pearl HArbor". Listed when a normal spelling of the same
+  // tag is beside it, or when it is the tag's only spelling and the word is a dictionary word ("HArbor" -> harbor). Found from the spellings on
+  // this Mac, with no reading of photos. A tag listed here is left out of Typed more than one way, so one tag is on one list.
+  const twoCaps = new Set<string>()
+  for (const t of tags) {
+    if (isMachine(t)) continue
+    const raws = rawsOf(t)
+    const slip = raws.find(r => r.split(/\s+/).some(w => TWO_CAPS.test(w)))
+    if (!slip) continue
+    const normal = raws.find(r => r !== slip && !r.split(/\s+/).some(w => TWO_CAPS.test(w)) && r.toLowerCase() === slip.toLowerCase())
+    const fixed = slip.split(/(\s+)/).map(w => (TWO_CAPS.test(w) ? w[0] + w.slice(1).toLowerCase() : w)).join('')
+    if (!normal && !slip.split(/\s+/).filter(w => TWO_CAPS.test(w)).every(w => words.has(w.toLowerCase()))) continue
+    // The fix is always the corrected word (HArbor -> Harbor), never another spelling of the tag: that could be all lowercase or all capitals (3.35 UAT, Tess D1).
+    // Another spelling only makes it more likely the capitals are a slip.
+    add(t, 'twocaps', fixed, normal ? 'typed this way on some photos and another way on others' : 'the only way this tag is typed', normal ? 'high' : 'medium', slip)
+    twoCaps.add(t.name)
+  }
+
   // 6. Typed more than one way (cosmetic)
   for (const t of tags) {
-    if (t.raws.length < 2 || isMachine(t)) continue
+    if (t.raws.length < 2 || isMachine(t) || twoCaps.has(t.name)) continue
     const lowers = new Set(t.raws.map(r => r.split(/\s+/).filter(Boolean).join(' ').toLowerCase()))
     const kind = lowers.size === 1 ? CASE_ONLY_KIND : 'spacing or punctuation differs'
     add(t, 'spelling', t.display, `${t.raws.length} spellings, ${kind}`, lowers.size === 1 ? 'low' : 'medium')
@@ -370,14 +397,14 @@ function auditDb(): Database.Database {
 // "This one is fine" covers the accent twin of the tag too (Kanto and Kantō), on the same check: marking one answers for both, whenever the twin
 // turns up. Nothing extra is saved for the twin, so undoing the mark brings both back. A suggestion of a tag to add is about that spelling only.
 const twinKey = (category: string, tag: string): string => `${category}|${foldLatinAccents(tag).toLowerCase()}`   // also a capital accent Flickr keeps (Écolemilitaire, #403)
-const sharesFine = (category: AuditCategory): boolean => category !== 'missing'
+const sharesFine = (category: AuditCategory): boolean => category !== 'missing' && category !== 'placetag'
 // Singular and plural (#195): a fine mark is for the pair, so if the counts flip and the other form is flagged, it is covered too
 export const pairKey = (tag: string, replacement: string): string => [tag, cleanTag(replacement)].sort().join('|')
 
 // Checks whose answer depends on a rule or a list you can edit (or on other tags), so a plan item for one drops off the plan only when the tag itself is gone
 export const RULE_DEPENDENT: ReadonlySet<AuditCategory> = new Set<AuditCategory>(['glued', 'runon', 'plural', 'possessive', 'generic', 'sentence', 'several'])
 
-let cache: { builtFor: number; words: string; computedAt: number; findings: Finding[]; ids: Map<string, number>; raws: Map<string, string[]>; missingIds: Map<string, string[]>; missingSuggestions: number } | null = null
+let cache: { builtFor: number; words: string; computedAt: number; findings: Finding[]; ids: Map<string, number>; raws: Map<string, string[]>; missingIds: Map<string, string[]>; missingSuggestions: number; placeIds: Map<string, string[]> } | null = null
 
 function loadTagRecords(db: Database.Database): TagRecord[] {
   const byId = new Map<number, TagRecord>()
@@ -400,7 +427,8 @@ function indexStamp(db: Database.Database): number | null {
 // their own numbers. They are kept apart so changing one number does not rerun every check.
 let baseCache: { stamp: number; words: string; drafts: Draft[]; records: TagRecord[] } | null = null
 let missingCache: { stamp: number; key: string; result: ReturnType<typeof detectMissingTags> } | null = null
-onDatabaseChange(() => { cache = null; baseCache = null; missingCache = null })   // another account's data is never answered from these
+let placeCache: { stamp: number; key: string; result: ReturnType<typeof detectPlaceTags> } | null = null
+onDatabaseChange(() => { cache = null; baseCache = null; missingCache = null; placeCache = null })   // another account's data is never answered from these
 
 // A tag with a word Misspelled title has flagged in your titles (and you haven't accepted) is a Possible typo too, with the same fix (#483): the title
 // check compares words, so it finds a slip the tag check, which compares whole tags, can miss ("Cemeterio São Paulo"). Marking it fine accepts the word in titles too.
@@ -558,11 +586,13 @@ function currentFindings(db: Database.Database): Finding[] | null {
   const genericWords = loadSettings().auditGenericWords ?? DEFAULT_GENERIC_WORDS
   const albumsStamp = (db.prepare("SELECT value FROM tag_index_meta WHERE key = 'albums_scanned_at'").get() as { value: string } | undefined)?.value ?? ''
   const sentenceMin = sentenceMinSetting()
-  const wordsKey = `${genericWords.join('\n')}|${sentenceMin}`
+  const set = loadSettings()
+  const wordsKey = `${genericWords.join('\n')}|${sentenceMin}|${JSON.stringify(set.possessiveVenueWords ?? null)}|${set.possessiveVenueShare ?? ''}`   // the venue words change the possessive answer (#498)
   // The missing-tag numbers, the album numbers they share (nearby photos, titles) and the album scan all change the missing-tag answer
   const missingKey = `${missingSettings().key}|${albumsStamp}|${JSON.stringify(loadSettings().albumFit ?? {})}`
   const fromTitles = titleTypoWords(db)
-  const fullKey = `${wordsKey}|${missingKey}|${spellKey()}|${spellAnswered}|${fromTitles.map(w => w.key).join(',')}`
+  const placeKey = `${placePrivacy()}|${JSON.stringify(confirmedPlaceTags(db))}`
+  const fullKey = `${wordsKey}|${missingKey}|${placeKey}|${spellKey()}|${spellAnswered}|${fromTitles.map(w => w.key).join(',')}`
   if (cache && cache.builtFor === stamp && cache.words === fullKey) return cache.findings
   const states = new Map<string, StateRow>()
   for (const s of db.prepare('SELECT * FROM tag_audit_state').all() as StateRow[]) states.set(`${s.tag_name}|${s.category}`, s)
@@ -571,13 +601,16 @@ function currentFindings(db: Database.Database): Finding[] | null {
     const answeredRunons = new Set([...states.values()].filter(s => s.category === 'runon').map(s => s.tag_name))
     baseCache = { stamp, words: wordsKey, records, drafts: [...dropBothTagged(db, detectFindings(records, genericWords, answeredRunons, sentenceMin), records), ...detectSeveral(db, records), ...detectPlurals(db), ...detectPossessives(db)] }
   }
-  if (!missingCache || missingCache.stamp !== stamp || missingCache.key !== missingKey) missingCache = { stamp, key: missingKey, result: detectMissingTags(db) }
+  // No country or state tag first: Photos missing a tag leaves the country and state tags it suggests to it (3.35 review of every check)
+  if (!placeCache || placeCache.stamp !== stamp || placeCache.key !== placeKey) { placeCache = { stamp, key: placeKey, result: detectPlaceTags(db) }; missingCache = null }
+  const places = placeCache.result
+  if (!missingCache || missingCache.stamp !== stamp || missingCache.key !== missingKey) missingCache = { stamp, key: missingKey, result: detectMissingTags(db, places.owned) }
   const { records, drafts } = baseCache
   const missing = missingCache.result
   const fineTwins = new Set([...states.values()].filter(s => s.status === 'fine' && sharesFine(s.category)).map(s => twinKey(s.category, s.tag_name)))
   const finePairs = new Set([...states.values()].filter(s => s.status === 'fine' && s.category === 'plural').map(s => pairKey(s.tag_name, s.replacement ?? '')))
   const pairFine = (d: { category: AuditCategory; tag: string; replacement: string }): boolean => d.category === 'plural' && finePairs.has(pairKey(d.tag, d.replacement))
-  const findings: Finding[] = withSpelling([...drafts, ...titleTypoTags(records, drafts, fromTitles), ...missing.drafts].map(d => {
+  const findings: Finding[] = withSpelling([...drafts, ...titleTypoTags(records, drafts, fromTitles), ...missing.drafts, ...places.drafts].map(d => {
     const s = states.get(`${d.tag}|${d.category}`)
     return { ...d, status: (s ? s.status : fineTwins.has(twinKey(d.category, d.tag)) || pairFine(d) ? 'fine' : 'open') as AuditStatus, replacement: s?.replacement || d.replacement }
   }), spellingVerdicts(db, drafts))
@@ -596,7 +629,7 @@ function currentFindings(db: Database.Database): Finding[] | null {
   }
   // What a plan item or a tag fixed elsewhere looked like, kept for good so the checks can be calibrated (#322). Never lets a failure here stop the checks.
   try { noteCorrections(db, drafts.map(d => ({ tag: d.tag, category: d.category, display: d.display, suggested: d.replacement, count: d.count })), names, wordsKey, dropped) } catch (err) { logError('Failed to log corrections', err) }
-  cache = { builtFor: stamp, words: fullKey, computedAt: Date.now(), findings, ids: new Map(records.map(r => [r.name, r.id])), raws: new Map(records.map(r => [r.name, rawsOf(r)])), missingIds: missing.photoIds, missingSuggestions: missing.suggestions }
+  cache = { builtFor: stamp, words: fullKey, computedAt: Date.now(), findings, ids: new Map(records.map(r => [r.name, r.id])), raws: new Map(records.map(r => [r.name, rawsOf(r)])), missingIds: missing.photoIds, missingSuggestions: missing.suggestions, placeIds: places.photoIds }
   return findings
 }
 
@@ -771,7 +804,7 @@ export function auditSummary(): AuditSummary {
     const mine = findings.filter(f => f.category === category)
     return {
       category,
-      open: mine.filter(f => f.status === 'open').length,
+      open: mine.filter(f => f.status === 'open' && !isCapsOnly(f)).length,   // capitals-only spellings are shown only when asked for (3.35 review)
       plan: mine.filter(f => f.status === 'plan').length,
       fine: mine.filter(f => f.status === 'fine').length
     }
@@ -802,11 +835,12 @@ function matchingRows(q: AuditExportQuery): Finding[] {
   let rows: Finding[]
   rows = findings.filter(f => f.category === q.category && f.status === q.status && match(f))
   if (q.reason && q.category === 'junk') rows = rows.filter(f => reasonMatches(f.evidence, q.reason!))   // Odd characters, one kind of problem or one group of kinds (#455)
+  if (q.category === 'spelling' && q.reason !== 'all') rows = rows.filter(f => isCapsOnly(f) === (q.reason === 'caps'))   // Typed more than one way: capitals-only rows only when asked for (3.35 review)
   return sortFindings(rows.map(f => narrowOdd(db, f).finding), q.sort)
 }
 
 // Every check can be On, Optional or Off (Tune checks), including the cosmetic spelling check, which is Optional by default
-const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'several', 'junk', 'runon', 'sentence', 'spelling', 'plural', 'possessive', 'missing', 'generic', 'numbers', 'filename', 'usedonce']
+const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'several', 'junk', 'runon', 'sentence', 'spelling', 'twocaps', 'plural', 'possessive', 'missing', 'placetag', 'generic', 'numbers', 'filename', 'usedonce']
 
 // The numbers behind the dashboard: how many tags and photos are affected, and how the work is going
 export function auditOverview(): AuditOverview {
@@ -850,7 +884,7 @@ export function auditOverview(): AuditOverview {
   const cleanupRules = loadSettings().cleanupRules
   const stateOf = (c: AuditCategory): 'off' | 'optional' | 'on' => ruleState(cleanupRules, `tags:${c}`)
   const shown = DASHBOARD_CATEGORIES.filter(c => stateOf(c) !== 'off')
-  const live = findings.filter(f => shown.includes(f.category) && (f.status === 'open' || f.status === 'plan'))
+  const live = findings.filter(f => shown.includes(f.category) && (f.status === 'open' || f.status === 'plan') && !isCapsOnly(f))   // capitals-only spellings aren't counted (3.35 review)
   const liveOn = live.filter(f => stateOf(f.category) === 'on')
   // In plan and Marked fine count what those lists show (#341), not every mark ever saved: a mark on a tag the check no longer finds is left out of
   // Marked fine, and kept in In plan only as a "No longer flagged" row there
@@ -863,13 +897,16 @@ export function auditOverview(): AuditOverview {
       open: mine.filter(f => f.status === 'open').length,
       plan: listCount(category, 'plan'),
       fine: listCount(category, 'fine'),
-      photos: category === 'missing' ? photosMissing([...new Set(mine.map(f => f.tag))]) : photosFor(mine)
+      photos: category === 'spelling' ? 0 : category === 'missing' ? photosMissing([...new Set(mine.map(f => f.tag))]) : category === 'placetag' ? new Set(mine.flatMap(f => cache?.placeIds.get(f.tag) ?? [])).size : photosFor(mine)
     }
   })
   // Suggestions of a tag to add are not tag problems, so they stay out of the headline counts of tags and photos with problems
-  const flaggedOn = liveOn.filter(f => f.category !== 'missing')
+  // Counted apart from tag problems: suggestions of a tag to add, and Typed more than one way, which can't know which photos have the odd spelling
+  // without reading them, so it is counted in tags only (one odd spelling on a tag used 3,000 times marked all 3,000; 3.35 review)
+  const isGap = (c: AuditCategory): boolean => c === 'missing' || c === 'placetag' || c === 'spelling'
+  const flaggedOn = liveOn.filter(f => !isGap(f.category))
   const flagged = new Set(flaggedOn.map(f => f.tag))
-  const optional = live.filter(f => f.category !== 'missing' && stateOf(f.category) === 'optional' && !flagged.has(f.tag))
+  const optional = live.filter(f => !isGap(f.category) && stateOf(f.category) === 'optional' && !flagged.has(f.tag))
   return {
     hasIndex: true,
     totalTags, totalPhotos,
@@ -883,12 +920,16 @@ export function auditOverview(): AuditOverview {
   }
 }
 
+// Typed more than one way: a row whose spellings differ only in capitals (Flickr already treats them as one tag), hidden unless you ask for them
+const isCapsOnly = (f: { category: AuditCategory; evidence: string }): boolean => f.category === 'spelling' && f.evidence.includes(CASE_ONLY_KIND)
+
 export function auditList(q: AuditListQuery): AuditListPage {
-  const all = matchingRows({ ...q, reason: undefined })
+  const all = matchingRows({ ...q, reason: q.category === 'spelling' ? 'all' : undefined })
   // Odd characters has seven kinds of problem; the menu shows how many rows each has and can show just one
   let reasons: Record<string, number> | undefined
   if (q.category === 'junk') { reasons = {}; for (const f of all) reasons[f.evidence] = (reasons[f.evidence] ?? 0) + 1 }
-  const rows = q.reason ? matchingRows(q) : all
+  if (q.category === 'spelling') { const caps = all.filter(isCapsOnly).length; reasons = { other: all.length - caps, caps } }
+  const rows = q.reason || q.category === 'spelling' ? matchingRows(q) : all
   const offset = Math.max(q.offset, 0)
   const page = rows.slice(offset, offset + Math.min(Math.max(q.limit, 1), 500))
   const db = auditDb()
@@ -968,6 +1009,7 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
 export function auditPhotoIds(tag: string, category?: AuditCategory): string[] {
   const db = auditDb()
   if (category === 'missing') { currentFindings(db); return cache?.missingIds.get(tag) ?? [] }
+  if (category === 'placetag') { currentFindings(db); return cache?.placeIds.get(tag) ?? [] }
   if (category === 'junk') { const odd = oddPhotoIds(tag); if (odd) return odd }
   return (db.prepare('SELECT tp.photo_id FROM tag_photo tp JOIN tag_names n ON n.id = tp.tag_id WHERE n.name = ? ORDER BY tp.photo_id DESC').all(tag) as { photo_id: string }[]).map(r => r.photo_id)
 }
@@ -1035,7 +1077,10 @@ export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('audit:overview', () => auditOverview())
   ipcMain.handle('audit:list', (_event, q: AuditListQuery) => auditList(q))
   ipcMain.handle('audit:set', (_event, req: AuditSetRequest) => auditSet(req))
-  ipcMain.handle('audit:photoIds', (_event, tag: string, category?: AuditCategory) => (typeof tag === 'string' ? auditPhotoIds(tag, category === 'missing' || category === 'junk' ? category : undefined) : []))
+  ipcMain.handle('audit:photoIds', (_event, tag: string, category?: AuditCategory) => (typeof tag === 'string' ? auditPhotoIds(tag, category === 'missing' || category === 'junk' || category === 'placetag' ? category : undefined) : []))
+  // No country or state tag: confirm the tag for a place (or forget it, so the row asks again), and list the confirmed ones (#303)
+  ipcMain.handle('audit:confirmPlaceTag', (_event, place: unknown, tag: unknown) => { if (typeof place !== 'string' || !/^(country|state):/.test(place) || (tag !== null && typeof tag !== 'string')) return; confirmPlaceTag(auditDb(), place, typeof tag === 'string' ? tag.slice(0, 200) : null); cache = null })
+  ipcMain.handle('audit:placeTags', () => confirmedPlaceTags(auditDb()))
   ipcMain.handle('tags:flickrUrl', (_event, tag: string) => (typeof tag === 'string' ? tagUrl(cleanTag(tag)) : ''))
   ipcMain.handle('photos:cards', (_event, ids: string[]) => (Array.isArray(ids) ? photoCards(ids) : []))
   ipcMain.handle('audit:missingStats', () => missingStats())

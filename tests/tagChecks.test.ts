@@ -73,7 +73,8 @@ function parisFrance(): ReturnType<typeof memoryDb> {
   const db = memoryDb()
   const all = ids('p', 50)
   addPhotos(db, all.map(id => ({ id })))
-  addTag(db, 'Paris', all); addTag(db, 'France', all.slice(1))
+  addTag(db, 'Paris', all); addTag(db, 'France', [...all.slice(1), ...ids('f', 20)])   // France also on photos outside Paris: a broader place, not a pair (#304)
+  addPhotos(db, ids('f', 20).map(id => ({ id })))
   addAlbum(db, 'A', 'Paris trip', all)
   return db
 }
@@ -100,4 +101,22 @@ test('every check has a plain description, its full logic and reasons for "fine"
 test('check ids are unique', () => {
   const seen = new Set<string>()
   for (const r of CLEANUP_RULES) { assert.ok(!seen.has(r.id), `${r.id} is listed twice`); seen.add(r.id) }
+})
+
+test('#498: your own venue words and share decide when a possessive names a place', () => {
+  const db = memoryDb()
+  const photos = ids('g', 10)
+  addTag(db, "Mo's", photos); addTag(db, 'gallery', photos.slice(0, 2))   // 20% of its photos say "gallery"
+  assert.equal(detectPossessives(db, {} as never).length, 1, 'gallery is not a standard venue word... or 20% is under 30%')
+  assert.equal(detectPossessives(db, { possessiveVenueWords: ['Gallery'], possessiveVenueShare: 15 } as never).length, 0, 'your word at your share: a place')
+  assert.equal(detectPossessives(db, { possessiveVenueWords: ['Gallery'], possessiveVenueShare: 50 } as never).length, 1, 'a higher share: listed again')
+})
+
+test('3.35 review: a tag whose photos sit in one area is never suggested for a photo pinned far away; a skipped pair is left to No country or state tag', () => {
+  const db = memoryDb()
+  const BA = { lat: -34.6, lon: -58.38 }, LONDON = { lat: 51.5, lon: -0.12 }
+  addPhotos(db, [...ids('b', 120).map(id => ({ id, ...BA })), { id: 'near', ...BA }, { id: 'far', ...LONDON }])
+  addTag(db, 'Mural', [...ids('b', 120), 'near', 'far']); addTag(db, 'Buenos Aires', ids('b', 120))
+  assert.deepEqual(detectMissingTags(db).photoIds.get('buenosaires'), ['near'], 'the London photo is not offered Buenos Aires')
+  assert.equal(detectMissingTags(db, new Set(['near|buenosaires'])).photoIds.get('buenosaires'), undefined)
 })

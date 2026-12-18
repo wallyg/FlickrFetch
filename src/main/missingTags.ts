@@ -11,6 +11,8 @@ import type { AuditClue, AuditConfidence, MissingTagSettings } from '../shared/t
 //   the place its title starts with is nearly all tagged this way,
 //   every photo taken right beside it (same minutes, same spot) carries it,
 //   its title contains the tag's name (two or more words, such as "eiffel tower").
+// A tag habit that runs both ways (each tag on nearly all of the other's photos: NY and New York, NRHP and National Register of Historic Places)
+// is a pair you add together on purpose, so it is enough on its own (#304). A broader place (Paris -> France) runs one way only, so it still needs a second clue.
 // Suggestions only. Nothing here changes Flickr.
 
 export const MISSING_DEFAULTS: MissingTagSettings = { agree: 2, implication: 98, albumShare: 95, titleShare: 95 }
@@ -37,7 +39,18 @@ export interface MissingResult { drafts: MissingDraft[]; photoIds: Map<string, s
 
 const n = (x: number): string => x.toLocaleString('en-US')
 
-export function detectMissingTags(db: Database.Database): MissingResult {
+// A tag whose photos sit in one small area (90% within 20 km: a city, a landmark) is never suggested for a photo pinned well outside it: more than 3 times
+// the area's spread and at least 2 km (3.35 review of every check: a Buenos Aires tag on London photos, a Tokyo tag at Narita)
+const AREA_KM = 20, AREA_MIN_PINS = 10, AREA_TIMES = 3, AREA_MIN_KM = 2
+const kmBetween = (aLat: number, aLon: number, bLat: number, bLon: number): number => {
+  const r = Math.PI / 180, dLat = (bLat - aLat) * r, dLon = (bLon - aLon) * r
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin(dLon / 2) ** 2
+  return 12742 * Math.asin(Math.min(1, Math.sqrt(h)))
+}
+const pinned = (i: { lat: number | null; lon: number | null } | undefined): i is { lat: number; lon: number } => !!i && i.lat !== null && i.lon !== null && !(i.lat === 0 && i.lon === 0)
+
+/** skip: suggestions another check makes instead, as "photo|tag" (No country or state tag owns country and state tags, #303). */
+export function detectMissingTags(db: Database.Database, skip: Set<string> = new Set()): MissingResult {
   const set = missingSettings()
   const level = levelFromSettings()
   const names = new Map<number, { name: string; display: string; count: number }>()
@@ -52,6 +65,8 @@ export function detectMissingTags(db: Database.Database): MissingResult {
   const has = (pid: string, t: number): boolean => (tagsOf.get(pid) ?? []).includes(t)
   const hints = new Map<string, Map<number, number>>()     // photo -> tag -> which clues agree (bit flags)
   const because = new Map<number, Map<number, number>>()   // tag -> the tag it usually comes with -> photos (for the evidence line)
+  const paired = new Map<string, Set<number>>()             // photo -> tags it misses from a pair used together both ways (#304)
+  const partner = new Map<number, Map<number, number>>()    // tag -> its pair partner -> photos (for the evidence line)
   const mark = (pid: string, t: number, bit: number): void => {
     let m = hints.get(pid); if (!m) { m = new Map(); hints.set(pid, m) }
     m.set(t, (m.get(t) ?? 0) | bit)
@@ -65,8 +80,13 @@ export function detectMissingTags(db: Database.Database): MissingResult {
     for (const pid of pids) for (const b of tagsOf.get(pid) ?? []) if (b !== a && (names.get(b)?.count ?? 0) >= MIN_TAG_PHOTOS) together.set(b, (together.get(b) ?? 0) + 1)
     for (const [b, c] of together) {
       if (c / pids.length < set.implication / 100) continue
+      const both = c / (photosWith.get(b)?.length ?? Infinity) >= set.implication / 100   // and b's photos nearly all have a: a pair
       for (const pid of pids) if (!has(pid, b)) {
         mark(pid, b, SIGNAL.implication)
+        if (both) {
+          let s = paired.get(pid); if (!s) { s = new Set(); paired.set(pid, s) } s.add(b)
+          let m = partner.get(b); if (!m) { m = new Map(); partner.set(b, m) } m.set(a, (m.get(a) ?? 0) + 1)
+        }
         let m = because.get(b); if (!m) { m = new Map(); because.set(b, m) }
         m.set(a, (m.get(a) ?? 0) + 1)
       }
@@ -125,14 +145,40 @@ export function detectMissingTags(db: Database.Database): MissingResult {
     }
   }
 
+  // Where each one-area tag's photos are (worked out only for tags about to be suggested)
+  const areas = new Map<number, { lat: number; lon: number; spread: number } | null>()
+  const areaOf = (t: number): { lat: number; lon: number; spread: number } | null => {
+    if (areas.has(t)) return areas.get(t)!
+    const pts = (photosWith.get(t) ?? []).flatMap(pid => { const i = infos.get(pid); return pinned(i) ? [{ lat: i.lat, lon: i.lon }] : [] })
+    let area: { lat: number; lon: number; spread: number } | null = null
+    if (pts.length >= AREA_MIN_PINS) {
+      const mid = (xs: number[]): number => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)] }
+      const lat = mid(pts.map(p => p.lat)), lon = mid(pts.map(p => p.lon))
+      const d = pts.map(p => kmBetween(lat, lon, p.lat, p.lon)).sort((a, b) => a - b)
+      const spread = d[Math.min(d.length - 1, Math.floor(d.length * 0.9))]
+      if (spread <= AREA_KM) area = { lat, lon, spread }
+    }
+    areas.set(t, area)
+    return area
+  }
+  const outside = (pid: string, t: number): boolean => {
+    const i = infos.get(pid)
+    if (!pinned(i)) return false
+    const a = areaOf(t)
+    return !!a && kmBetween(a.lat, a.lon, i.lat, i.lon) > Math.max(AREA_TIMES * a.spread, AREA_MIN_KM)
+  }
+
   // Keep the pairs where enough clues agree, and group them by tag
   const bits = (x: number): number => { let c = 0; for (let b = 0; b < CLUES; b++) c += (x >> b) & 1; return c }
-  const byTag = new Map<number, { pids: string[]; clues: number[]; strong: number }>()
+  const byTag = new Map<number, { pids: string[]; clues: number[]; strong: number; pairs: number }>()
   for (const [pid, m] of hints) for (const [t, flags] of m) {
     const k = bits(flags)
-    if (k < set.agree) continue
-    let g = byTag.get(t); if (!g) { g = { pids: [], clues: [0, 0, 0, 0, 0], strong: 0 }; byTag.set(t, g) }
+    const pair = paired.get(pid)?.has(t) ?? false
+    if (k < set.agree && !pair) continue
+    if (skip.has(`${pid}|${names.get(t)!.name}`) || outside(pid, t)) continue
+    let g = byTag.get(t); if (!g) { g = { pids: [], clues: [0, 0, 0, 0, 0], strong: 0, pairs: 0 }; byTag.set(t, g) }
     g.pids.push(pid)
+    if (pair) g.pairs++
     for (let b = 0; b < CLUES; b++) if ((flags >> b) & 1) g.clues[b]++
     if (k >= 3) g.strong++
   }
@@ -143,6 +189,7 @@ export function detectMissingTags(db: Database.Database): MissingResult {
     const info = names.get(t)!
     suggestions += g.pids.length
     const why = [
+      g.pairs ? `used together ${n(g.pairs)}${topBecause(partner.get(t), names)}` : '',
       g.clues[0] ? `tag habit ${n(g.clues[0])}${topBecause(because.get(t), names)}` : '',
       g.clues[1] ? `album ${n(g.clues[1])}` : '',
       g.clues[2] ? `title place ${n(g.clues[2])}` : '',
@@ -153,8 +200,8 @@ export function detectMissingTags(db: Database.Database): MissingResult {
       category: 'missing', tag: info.name, display: info.display, count: g.pids.length,
       confidence: g.strong >= g.pids.length / 2 ? 'high' : 'medium',
       replacement: '', evidence: `On ${countOf(info.count, 'photo')}. Clues: ${why.join(' · ')}`, spellings: [],
-      clues: ([['habit', g.clues[0]], ['album', g.clues[1]], ['titlePlace', g.clues[2]], ['near', g.clues[3]], ['titleName', g.clues[4]]] as const)
-        .filter(([, c]) => c).map(([key, c]) => ({ key, n: c, ...(key === 'habit' ? { top: topName(because.get(t), names) } : {}) }))
+      clues: ([['pair', g.pairs], ['habit', g.clues[0]], ['album', g.clues[1]], ['titlePlace', g.clues[2]], ['near', g.clues[3]], ['titleName', g.clues[4]]] as const)
+        .filter(([, c]) => c).map(([key, c]) => ({ key, n: c, ...(key === 'habit' ? { top: topName(because.get(t), names) } : key === 'pair' ? { top: topName(partner.get(t), names) } : {}) }))
     })
     photoIds.set(info.name, g.pids)
   }

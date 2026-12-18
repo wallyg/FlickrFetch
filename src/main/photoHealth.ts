@@ -1,5 +1,5 @@
 import { clearFineReason } from './fineReasons'
-import { setPlanned, noteHealthFixes } from './fixRecord'
+import { setPlanned, noteHealthFixes, observe } from './fixRecord'
 import { hintFor, hintStats, titleFarIds, titleFarKey } from './locationHints'
 import { ipcMain } from 'electron'
 import type { BrowserWindow } from 'electron'
@@ -51,6 +51,7 @@ function healthDb(): Database.Database {
       );
       CREATE TEMP TABLE IF NOT EXISTS health_far (photo_id TEXT PRIMARY KEY);
       CREATE TEMP TABLE IF NOT EXISTS health_titlefar (photo_id TEXT PRIMARY KEY);
+      CREATE TEMP TABLE IF NOT EXISTS health_private (photo_id TEXT PRIMARY KEY, strong INTEGER NOT NULL, tag TEXT NOT NULL, share INTEGER NOT NULL, album INTEGER NOT NULL);
     `)
     // Lower-case and accent-free, so the title filter finds "Québec" when you type "quebec" (SQLite's own LIKE only ignores case for plain English letters)
     db.function('ff_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? foldAccents(t).toLowerCase() : ''))
@@ -58,7 +59,7 @@ function healthDb(): Database.Database {
     db.function('ff_garbled_title', { deterministic: true }, (t: unknown) => (typeof t === 'string' && titleProblem(t) ? 1 : 0))
     db.function('ff_misspelled_title', (t: unknown) => (typeof t === 'string' && misspelled.has(t) ? 1 : 0))
     addPhotoMetaColumns(db)
-    farKey = ''; titleFarStamp = ''   // the temporary tables above start empty on a new connection
+    farKey = ''; titleFarStamp = ''; privateKey = ''   // the temporary tables above start empty on a new connection
     ready = db
   }
   return db
@@ -68,7 +69,25 @@ function healthDb(): Database.Database {
 const PLACEHOLDER_DAYS = "'1970-01-01', '1904-01-01', '1980-01-01', '2000-01-01', '1900-01-01'"
 // A guessed or placeholder date taken: Flickr marks it unknown, it is one of those fallback days, or it is before 1900. The Placeholder date check and the
 // library dashboard both use this, so their counts always agree. `p` is the photo_meta alias.
-export const GUESSED_DATE_SQL = `(p.date_unknown = 1 OR (p.date_taken <> '' AND (substr(p.date_taken, 1, 10) IN (${PLACEHOLDER_DAYS}) OR substr(p.date_taken, 1, 4) < '1900')))`
+// Three reasons (#368), each shown on the row and in the Reason menu:
+// - Default date: one of the fallback days, or before 1900
+// - Clock reset: 20 or more photos dated January 1 of one year, the first within an hour after midnight and nearly none with a location: a
+//   scanner or camera counting up from a reset clock (scanned slides). A New Year's party has later times or carries locations. Only photos with no location are listed.
+// - Date unknown: Flickr marks it unknown, or the date taken is the upload time to the second, give or take a time zone (whole or half hours)
+const DEFAULT_DAY_SQL = `(p.date_taken <> '' AND (substr(p.date_taken, 1, 10) IN (${PLACEHOLDER_DAYS}) OR substr(p.date_taken, 1, 4) < '1900'))`
+const CLOCK_RESET_SQL = `(p.has_location = 0 AND substr(p.date_taken, 6, 5) = '01-01' AND substr(p.date_taken, 1, 10) IN (SELECT substr(date_taken, 1, 10) FROM photo_meta WHERE substr(date_taken, 6, 5) = '01-01' AND length(date_taken) >= 19 GROUP BY 1 HAVING COUNT(*) >= 20 AND MIN(substr(date_taken, 12, 8)) BETWEEN '00:00:01' AND '01:00:00' AND SUM(has_location) * 10 <= COUNT(*)))`
+const UPLOAD_TIME_SQL = "(p.date_upload IS NOT NULL AND length(p.date_taken) >= 19 AND abs(strftime('%s', p.date_taken) - p.date_upload) <= 54000 AND (strftime('%s', p.date_taken) - p.date_upload) % 1800 = 0)"
+export const DATE_REASON_SQL: Record<'default' | 'reset' | 'unknown', string> = {
+  default: DEFAULT_DAY_SQL,
+  reset: `(${CLOCK_RESET_SQL} AND NOT ${DEFAULT_DAY_SQL})`,
+  unknown: `((p.date_unknown = 1 OR ${UPLOAD_TIME_SQL}) AND NOT ${DEFAULT_DAY_SQL} AND NOT ${CLOCK_RESET_SQL})`
+}
+export const GUESSED_DATE_SQL = `(p.date_unknown = 1 OR ${DEFAULT_DAY_SQL} OR ${CLOCK_RESET_SQL} OR ${UPLOAD_TIME_SQL})`
+// The Reason menu's choices for the checks that have one: the SQL each adds, and the row label
+const REASONS: Partial<Record<HealthCondition, Record<string, { sql: string; label: string }>>> = {
+  title: { none: { sql: "p.title = ''", label: 'No title' }, camera: { sql: "p.title <> ''", label: 'Camera-file title' } },
+  datePlaceholder: { unknown: { sql: DATE_REASON_SQL.unknown, label: 'Date unknown' }, default: { sql: DATE_REASON_SQL.default, label: 'Default date' }, reset: { sql: DATE_REASON_SQL.reset, label: 'Clock reset' } }
+}
 
 // Photos with this many tags or more are flagged by "Too many tags" (Flickr stops at 75)
 function tagLimit(): number {
@@ -178,8 +197,8 @@ function conditionSql(db: Database.Database, c: HealthCondition): string {
     case 'tagsOne': return '(p.has_tags = 1 AND (SELECT COUNT(*) FROM tag_photo tp WHERE tp.photo_id = p.photo_id) = 1)'
     case 'location': return 'p.has_location = 0'
     case 'dateFuture': return "(p.date_taken <> '' AND substr(p.date_taken, 1, 10) > date('now', 'localtime'))"
-    // Compared by day, so time zones cannot cause a false alarm
-    case 'dateAfterUpload': return "(p.date_upload IS NOT NULL AND p.date_taken <> '' AND substr(p.date_taken, 1, 10) > date(p.date_upload, 'unixepoch', 'localtime'))"
+    // More than 14 hours after the upload: the widest time-zone gap, since the date taken is local and the upload isn't (3.35 review: 7 of 37 were time zones)
+    case 'dateAfterUpload': return "(p.date_upload IS NOT NULL AND p.date_taken <> '' AND strftime('%s', p.date_taken) - p.date_upload > 50400)"
     case 'datePlaceholder': return GUESSED_DATE_SQL
     case 'descLink': return `(p.desc_flags & ${DESC_ONLY_LINK}) <> 0`
     case 'descCopy': return `(p.desc_flags & ${DESC_COPIES_TITLE}) <> 0`
@@ -191,6 +210,7 @@ function conditionSql(db: Database.Database, c: HealthCondition): string {
     case 'locVague': return '(p.has_location = 1 AND p.geo_accuracy BETWEEN 1 AND 10)'
     case 'locFar': refreshFar(db); return 'p.photo_id IN (SELECT photo_id FROM health_far)'
     case 'locTitle': refreshTitleFar(db); return 'p.photo_id IN (SELECT photo_id FROM health_titlefar)'
+    case 'mayBePrivate': refreshPrivate(db); return 'p.photo_id IN (SELECT photo_id FROM health_private)'
     case 'duplicates': return `(p.date_upload IS NOT NULL AND p.date_taken IN ${dupGroupsSql()})`
     case 'tagsMany': return `(SELECT COUNT(*) FROM tag_photo tp WHERE tp.photo_id = p.photo_id) >= ${tagLimit()}`
   }
@@ -207,6 +227,36 @@ function km(aLat: number, aLon: number, bLat: number, bLon: number): number {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * r) * Math.cos(bLat * r) * Math.sin(dLon / 2) ** 2
   return 12742 * Math.asin(Math.min(1, Math.sqrt(h)))
 }
+const MADE_UP_RUN = 8, SAME_SPOT_S = 120
+/** The far photos among located, timed photos sorted by time (#551):
+ *  - a run of 8 or more photos each dated a second or less after the one before is a made-up time set in a batch (a whole event can't happen in
+ *    seconds), so it is left out, as neighbors and as finds;
+ *  - a photo pinned at exactly the same spot within 2 minutes is the same moment, not a neighbor, so the next photo along is used instead. */
+export function farFromNeighbors(all: { id: string; t: number; lat: number; lon: number }[]): string[] {
+  const skip = new Set<number>()
+  let start = 0
+  for (let i = 1; i <= all.length; i++) {
+    if (i < all.length && all[i].t - all[i - 1].t >= 0 && all[i].t - all[i - 1].t <= 1) continue
+    if (i - start >= MADE_UP_RUN) for (let k = start; k < i; k++) skip.add(k)
+    start = i
+  }
+  const rows = all.filter((_, i) => !skip.has(i))
+  const sameSpot = (x: typeof rows[number], y: typeof rows[number]): boolean => Math.abs(x.t - y.t) <= SAME_SPOT_S && x.lat === y.lat && x.lon === y.lon
+  const neighbor = (m: number, step: number): number | null => {
+    for (let j = m + step; j >= 0 && j < rows.length; j += step) if (!sameSpot(rows[j], rows[m])) return j
+    return null
+  }
+  const far: string[] = []
+  for (let i = 0; i < rows.length; i++) {
+    const ai = neighbor(i, -1), bi = neighbor(i, 1)
+    if (ai === null || bi === null) continue
+    const a = rows[ai], m = rows[i], b = rows[bi]
+    if (m.t - a.t > FAR_WINDOW_S || b.t - m.t > FAR_WINDOW_S) continue
+    if (km(a.lat, a.lon, b.lat, b.lon) > AGREE_KM) continue
+    if (km(m.lat, m.lon, a.lat, a.lon) > FAR_KM && km(m.lat, m.lon, b.lat, b.lon) > FAR_KM) far.push(m.id)
+  }
+  return far
+}
 let farKey = ''
 function refreshFar(db: Database.Database): void {
   const meta = db.prepare("SELECT value FROM tag_index_meta WHERE key = 'last_scan_at'").get() as { value: string } | undefined
@@ -214,17 +264,66 @@ function refreshFar(db: Database.Database): void {
   if (key === farKey) return
   const rows = db.prepare("SELECT photo_id AS id, date_taken AS d, latitude AS lat, longitude AS lon FROM photo_meta WHERE has_location = 1 AND latitude IS NOT NULL AND length(date_taken) >= 19 AND substr(date_taken, 12, 5) <> '00:00' ORDER BY date_taken, photo_id").all() as { id: string; d: string; lat: number; lon: number }[]
   const at = (d: string): number => new Date(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)), Number(d.slice(11, 13)), Number(d.slice(14, 16)), Number(d.slice(17, 19))).getTime() / 1000
-  const times = rows.map(r => at(r.d))
-  const far: string[] = []
-  for (let i = 1; i < rows.length - 1; i++) {
-    const a = rows[i - 1], m = rows[i], b = rows[i + 1]
-    if (times[i] - times[i - 1] > FAR_WINDOW_S || times[i + 1] - times[i] > FAR_WINDOW_S) continue
-    if (km(a.lat, a.lon, b.lat, b.lon) > AGREE_KM) continue
-    if (km(m.lat, m.lon, a.lat, a.lon) > FAR_KM && km(m.lat, m.lon, b.lat, b.lon) > FAR_KM) far.push(m.id)
-  }
+  const far = farFromNeighbors(rows.map(r => ({ id: r.id, t: at(r.d), lat: r.lat, lon: r.lon })))
   const insert = db.prepare('INSERT OR IGNORE INTO health_far (photo_id) VALUES (?)')
   db.transaction(() => { db.exec('DELETE FROM health_far'); for (const id of far) insert.run(id) })()
   farKey = key
+}
+
+// ── May not be meant to be public (#373) ─────────────────────────────────
+// Learned from your own library, nothing to set up: a tag on 100 or more photos where 98% or more of them aren't public is one you usually keep
+// private (a person's name, a school, family events). A public photo with such a tag is listed. It's Very likely when it has two such tags, or
+// it's also in an album of 10 or more photos that is 95% or more not public. Tags you said are fine to be public are left out. Works only once
+// the library list has saved who can see each photo. Worked out on this Mac; nothing is sent to Flickr.
+const PRIVATE_TAG_MIN = 100, PRIVATE_TAG_SHARE = 98, PRIVATE_ALBUM_MIN = 10, PRIVATE_ALBUM_SHARE = 95
+const publicOkKey = (name: string): string => `publicok:${name}`
+/** The tags you said are fine to be public (clean names). */
+export function publicOkTags(db: Database.Database): string[] {
+  return (db.prepare("SELECT key FROM tag_index_meta WHERE key LIKE 'publicok:%' ORDER BY key").all() as { key: string }[]).map(r => r.key.slice('publicok:'.length))
+}
+export function setPublicOk(db: Database.Database, name: string, ok: boolean): void {
+  if (ok) db.prepare("INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES (?, '1')").run(publicOkKey(name))
+  else db.prepare('DELETE FROM tag_index_meta WHERE key = ?').run(publicOkKey(name))
+  privateKey = ''
+}
+let privateKey = ''
+function refreshPrivate(db: Database.Database): void {
+  const meta = (k: string): string => (db.prepare('SELECT value FROM tag_index_meta WHERE key = ?').get(k) as { value: string } | undefined)?.value ?? ''
+  const ok = publicOkTags(db)
+  const key = `${meta('last_scan_at')}|${meta('albums_scanned_at')}|${meta('has_catalog_v2')}|${ok.join(',')}`
+  if (key === privateKey) return
+  const found = new Map<string, { strong: number; tag: string; share: number; album: number }>()
+  if (meta('has_catalog_v2') === '1') {
+    const skip = new Set(ok)
+    const learned = (db.prepare(`SELECT t.id, t.name, COALESCE(t.display, t.name) AS display, COUNT(*) AS n, SUM(p.privacy <> 0) AS np FROM tag_photo tp JOIN tag_names t ON t.id = tp.tag_id JOIN photo_meta p ON p.photo_id = tp.photo_id
+      WHERE t.name NOT LIKE '%:%' GROUP BY t.id HAVING n >= ${PRIVATE_TAG_MIN} AND np * 100 >= ${PRIVATE_TAG_SHARE} * n`).all() as { id: number; name: string; display: string; n: number; np: number }[]).filter(t => !skip.has(t.name))
+    const byId = new Map(learned.map(t => [t.id, t]))
+    let privateAlbums = new Set<string>()
+    try {
+      privateAlbums = new Set((db.prepare(`SELECT ap.album_id AS id FROM album_photo ap JOIN photo_meta p ON p.photo_id = ap.photo_id GROUP BY ap.album_id HAVING COUNT(*) >= ${PRIVATE_ALBUM_MIN} AND SUM(p.privacy <> 0) * 100 >= ${PRIVATE_ALBUM_SHARE} * COUNT(*)`).all() as { id: string }[]).map(r => r.id))
+    } catch { /* no album list yet */ }
+    const hits = new Map<string, number[]>()
+    if (byId.size) {
+      for (const r of db.prepare(`SELECT tp.photo_id AS pid, tp.tag_id AS tid FROM tag_photo tp JOIN photo_meta p ON p.photo_id = tp.photo_id WHERE p.privacy = 0 AND tp.tag_id IN (${[...byId.keys()].join(',')})`).all() as { pid: string; tid: number }[]) {
+        const a = hits.get(r.pid); if (a) a.push(r.tid); else hits.set(r.pid, [r.tid])
+      }
+    }
+    const inPrivateAlbum = new Set<string>()
+    if (privateAlbums.size && hits.size) {
+      try {
+        const q = db.prepare('SELECT album_id FROM album_photo WHERE photo_id = ?')
+        for (const pid of hits.keys()) if ((q.all(pid) as { album_id: string }[]).some(a => privateAlbums.has(a.album_id))) inPrivateAlbum.add(pid)
+      } catch { /* no album list yet */ }
+    }
+    for (const [pid, tids] of hits) {
+      const tags = tids.map(t => byId.get(t)!).sort((a, b) => b.np / b.n - a.np / a.n)
+      const album = inPrivateAlbum.has(pid) ? 1 : 0
+      found.set(pid, { strong: tags.length >= 2 || album ? 1 : 0, tag: tags.map(t => t.display).join('\u0000'), share: Math.floor((tags[0].np / tags[0].n) * 100), album })
+    }
+  }
+  const insert = db.prepare('INSERT OR IGNORE INTO health_private (photo_id, strong, tag, share, album) VALUES (?, ?, ?, ?, ?)')
+  db.transaction(() => { db.exec('DELETE FROM health_private'); for (const [id, f] of found) insert.run(id, f.strong, f.tag, f.share, f.album) })()
+  privateKey = key
 }
 
 // Geotags far from the place their title names, worked out in locationHints.ts and kept in a temporary table
@@ -239,6 +338,18 @@ function refreshTitleFar(db: Database.Database): void {
 }
 
 const asStatus = (s: string | null): PlanStatus => (s === 'fine' || s === 'plan' ? s : 'open')
+
+/** A planned photo you fixed leaves the plan as soon as its In plan list opens, not only after the next Update (#502): when the check no longer
+ *  flags it and the photo itself changed since it was planned (FlickrFetch's list already has your edit), that is the fix, recorded as usual.
+ *  One that the check stopped flagging for another reason (a setting, a nearby photo) stays, labeled No longer flagged. */
+export function settlePlan(condition: HealthCondition): void {
+  const db = healthDb()
+  if (condition === 'titleSpelling' && !spellingKnown(db)) return
+  try {
+    const stale = db.prepare(`SELECT 1 FROM photo_meta p JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? AND s.status = 'plan' WHERE NOT (${whereFor(db, condition)}) LIMIT 1`).get(condition)
+    if (stale) observe(db, [{ check: `photos:${condition}`, keys: photoFlagged(condition) }])
+  } catch (err) { logError('Failed to settle the plan', err) }
+}
 
 /** Every photo a check finds, whatever videos and privacy it is set to look at, less those marked fine: what the fix record watches (#344). */
 export function photoFlagged(condition: HealthCondition): string[] {
@@ -320,7 +431,7 @@ function listBase(db: Database.Database, q: HealthExportQuery): { base: string; 
   const search = (q.search ?? '').trim()
   // In plan lists what you parked; it leaves the plan only when an Update shows it fixed
   const which = q.status === 'plan' ? "s.status = 'plan'" : `${whereFor(db, q.condition)} AND ${q.status === 'fine' ? "s.status = 'fine'" : 's.status IS NULL'}`
-  const filter = `${which}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}${q.year ? ' AND substr(p.date_taken, 1, 4) = ?' : ''}${q.condition === 'title' && q.reason === 'none' ? " AND p.title = ''" : q.condition === 'title' && q.reason === 'camera' ? " AND p.title <> ''" : ''}`
+  const filter = `${which}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}${q.year ? ' AND substr(p.date_taken, 1, 4) = ?' : ''}${q.reason && REASONS[q.condition]?.[q.reason] ? ` AND ${REASONS[q.condition]![q.reason].sql}` : ''}`
   const base = `FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${filter}`
   const params: (string | number)[] = [q.condition]
   if (search) params.push(`%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%`)
@@ -336,22 +447,36 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
   // In plan: which of these the check would not list now. Misspelled title is only judged once every word has been asked about.
   const judge = q.status === 'plan' && (q.condition !== 'titleSpelling' || spellingKnown(db))
   const unflagged = judge ? `, CASE WHEN ${whereFor(db, q.condition)} THEN 0 ELSE 1 END AS unflagged` : ''
-  const raw = db.prepare(`SELECT p.photo_id, p.title, p.thumb_url, p.date_taken, p.latitude, p.longitude, s.status${tagCount}${unflagged} ${base} ORDER BY ${HEALTH_ORDER[q.sort ?? 'newest']} LIMIT ? OFFSET ?`)
+  // May not be meant to be public: Very likely rows first (#373)
+  const first = q.condition === 'mayBePrivate' ? 'COALESCE((SELECT strong FROM health_private h WHERE h.photo_id = p.photo_id), 0) DESC, ' : ''
+  const raw = db.prepare(`SELECT p.photo_id, p.title, p.thumb_url, p.date_taken, p.latitude, p.longitude, s.status${tagCount}${unflagged} ${base} ORDER BY ${first}${HEALTH_ORDER[q.sort ?? 'newest']} LIMIT ? OFFSET ?`)
     .all(...params, limit, offset) as Row[]
   const owner = ownerNsid()
   const kind = ruleById(`photos:${q.condition}`)?.kind ?? ''
   // No title or camera-file title: how many rows of each kind, so the Reason menu can show them
   let reasons: HealthListPage['reasons']
-  if (q.condition === 'title') {
+  const menu = REASONS[q.condition]
+  if (menu) {
     const b = listBase(db, { ...q, reason: undefined })
-    const n = (extra: string): number => (db.prepare(`SELECT COUNT(*) AS n ${b.base}${extra}`).get(...b.params) as { n: number }).n
-    reasons = { none: n(" AND p.title = ''"), camera: n(" AND p.title <> ''") }
+    const n = (sql: string): number => (db.prepare(`SELECT COUNT(*) AS n ${b.base} AND ${sql}`).get(...b.params) as { n: number }).n
+    reasons = Object.fromEntries(Object.entries(menu).map(([k, v]) => [k, n(v.sql)]))
   }
+  // May not be meant to be public: why each row is listed (#373)
+  const priv = q.condition === 'mayBePrivate' && raw.length
+    ? new Map((db.prepare(`SELECT photo_id, strong, tag, share, album FROM health_private WHERE photo_id IN (${raw.map(() => '?').join(',')})`).all(...raw.map(r => r.photo_id)) as { photo_id: string; strong: number; tag: string; share: number; album: number }[]).map(r => [r.photo_id, r]))
+    : null
+  // Unknown or default date: which reason each row has (#368)
+  const dateKind = q.condition === 'datePlaceholder' && raw.length
+    ? new Map((db.prepare(`SELECT p.photo_id AS id, CASE WHEN ${DATE_REASON_SQL.default} THEN 'Default date' WHEN ${DATE_REASON_SQL.reset} THEN 'Clock reset' ELSE 'Date unknown' END AS k FROM photo_meta p WHERE p.photo_id IN (${raw.map(() => '?').join(',')})`).all(...raw.map(r => r.photo_id)) as { id: string; k: string }[]).map(r => [r.id, r.k]))
+    : null
   return {
     ...(reasons ? { reasons } : {}),
     total,
     rows: raw.map(r => {
       const hint = hintFor(db, q.condition, r.photo_id, r.date_taken, r.latitude !== null && r.longitude !== null ? { lat: r.latitude, lon: r.longitude } : null)
+      const pv = priv?.get(r.photo_id)
+      const pvTags = pv ? pv.tag.split('\u0000') : []
+      const pvHint = pv ? `Most of your photos tagged ${pvTags.map(t => `"${t}"`).join(' and ')} aren't public (${pv.share}%${pvTags.length > 1 ? ' or more' : ''}).${pv.album ? ' It\'s also in an album where almost no photos are public.' : ''}` : undefined
       const garbled = q.condition === 'titleGarbled' ? titleProblem(r.title) : null
       const spelling = q.condition === 'titleSpelling' ? spellingFix(db, r.title) : null
       const fixed = spelling?.shouldRead ?? garbled?.shouldRead
@@ -359,14 +484,14 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
       const shouldRead = fixed ? `Should read: ${fixed}${why ? ` · ${why}` : ''}` : undefined
       return {
       ...(fixed ? { shouldRead: fixed } : {}), ...(why ? { why } : {}),
-      hint: shouldRead ?? hint?.text, hintMapUrl: hint?.mapUrl, hintGeo: hint?.geo ?? ownPlace(q.condition, r.latitude, r.longitude),
+      hint: shouldRead ?? pvHint ?? hint?.text, ...(pv ? { publicTags: pvTags } : {}), hintMapUrl: hint?.mapUrl, hintGeo: hint?.geo ?? ownPlace(q.condition, r.latitude, r.longitude),
       photoId: r.photo_id,
       title: r.title,
       thumbUrl: r.thumb_url,
       dateTaken: r.date_taken,
       ...(r.tags === undefined ? {} : { tags: r.tags }),
       ...(r.unflagged ? { unflagged: true } : {}),
-      kind: spelling ? 'Spelling' : garbled ? garbled.kind : q.condition === 'title' ? (r.title.trim() === '' ? 'No title' : 'Camera-file title') : kind,
+      kind: pv ? (pv.strong ? 'Very likely' : 'Possible') : spelling ? 'Spelling' : garbled ? garbled.kind : q.condition === 'title' ? (r.title.trim() === '' ? 'No title' : 'Camera-file title') : dateKind?.get(r.photo_id) ?? kind,
       flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/${r.photo_id}` : `https://www.flickr.com/photo.gne?id=${r.photo_id}`,
       status: asStatus(r.status)
     } })
@@ -374,6 +499,7 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
 }
 
 export function healthList(q: HealthListQuery): HealthListPage {
+  if (q.status === 'plan' && q.offset === 0) settlePlan(q.condition)
   return queryRows(q, Math.min(Math.max(q.limit, 1), 500), Math.max(q.offset, 0))
 }
 
@@ -473,6 +599,14 @@ export function registerHealthIpc(getWindow: () => BrowserWindow | null): void {
   const soon = (): Promise<void> => spellingSoon(() => getWindow()?.webContents.send('health:spelling'))
   ipcMain.handle('health:summary', async () => { await soon(); noteHealthFixes(); return healthSummary() })
   ipcMain.handle('health:hintStats', () => hintStats(healthDb()))
+  // May not be meant to be public: a tag you say is fine to be public, taken back, and the list of them (#373)
+  ipcMain.handle('health:publicOk', (_event, tag: unknown, ok: unknown) => {
+    if (typeof tag !== 'string' || !tag.trim()) return
+    const db = healthDb()
+    const name = (db.prepare('SELECT name FROM tag_names WHERE display = ? OR name = ? LIMIT 1').get(tag, tag) as { name: string } | undefined)?.name ?? tag.toLowerCase()
+    setPublicOk(db, name, ok === true)
+  })
+  ipcMain.handle('health:publicOkList', () => { const db = healthDb(); return publicOkTags(db).map(name => ({ name, display: (db.prepare('SELECT COALESCE(display, name) AS d FROM tag_names WHERE name = ?').get(name) as { d: string } | undefined)?.d ?? name })) })
   ipcMain.handle('health:duplicates', (_event, q: DuplicateQuery) => duplicateGroups(q))
   ipcMain.handle('health:duplicateStats', () => duplicateStats())
   ipcMain.handle('health:photoSizes', (_event, ids: string[]) => {

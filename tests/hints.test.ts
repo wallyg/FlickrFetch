@@ -104,3 +104,14 @@ test('the No location counts leave out videos and other privacy levels when the 
     assert.deepEqual([hintStats(db).noLocation, hintStats(db).locations], [2, 2])              // No location's own choice wins over the switch
   } finally { put(null) }
 })
+
+// #550: a state or country at the start of a title is not a city: "Pennsylvania - Scranton" is judged as Pennsylvania's Scranton, and "Pennsylvania: ..." alone isn't judged
+test('#550: a state first is grouped with the next part, so Scranton is not judged against Valley Forge; a real slip in the same pair is still found', () => {
+  const vf: PhotoRow[] = Array.from({ length: 12 }, (_, i) => ({ id: `v${i}`, title: `Pennsylvania - Valley Forge: Walk ${i}`, taken: '2018-01-01 09:00:00', lat: 40.1 + i * 0.001, lon: -75.44 }))
+  const scranton: PhotoRow = { id: 'scr', title: 'Pennsylvania - Scranton: Station', taken: '2018-01-01 09:00:00', lat: 41.41, lon: -75.66 }
+  const raft: PhotoRow = { id: 'raft', title: 'Pennsylvania: Rafting', taken: '2018-01-01 09:00:00', lat: 41.85, lon: -79.15 }
+  const lost: PhotoRow = { id: 'lost', title: 'Pennsylvania - Valley Forge: Tea', taken: '2018-01-01 09:00:00', lat: 51.5, lon: -0.12 }
+  const db = library([...vf, scranton, raft, lost])
+  assert.deepEqual(titleFarIds(db), ['lost'])
+  assert.match(hintFor(db, 'locTitle', 'lost', '2018-01-01 09:00:00', { lat: 51.5, lon: -0.12 })?.text ?? '', /Pennsylvania - Valley Forge/)
+})

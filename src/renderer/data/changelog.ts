@@ -7,6 +7,16 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.35',
+    date: 'December 2026',
+    highlights: [
+      'New checks in Health Check — No country or state tag: public photos on the map that are missing the place tag you usually add there. May not be meant to be public: public photos with a tag you mostly use on photos that aren\'t public. Two capitals at the start: tags like Pearl HArbor. Each new check shows a New label until you open it or for 30 days, whichever comes first',
+      'Changes to checks — Unknown or default date also finds a camera or scanner clock reset to January 1, and says why it flagged each photo. Photos missing a tag suggests the other half of a pair you always use together, like NY and New York, and skips photos taken far from where you use the tag. Taken after it was uploaded allows for time zones. Typed more than one way starts without tags that differ only in capitals; choose Only capitals differ from its Show menu to see them',
+      'Tune checks has a search box and a Show menu, and checks you turn off move to the end, dimmed. In One-word tags ending in \'s, you can change the words that mark a place or business, like restaurant or bar. Photos you\'ve fixed leave your plan the next time you open it. Right-click offers Copy in every window. My audits opens right away, updates in the background, and ⌘F finds words in it',
+      'Fixed — Roman numerals like XIIIe are no longer called typos, a state at the start of a title is no longer read as a city, and photos whose placeholder dates are a second apart are no longer flagged as far away on the map from photos taken around the same time'
+    ]
+  },
+  {
     version: '3.34',
     date: 'December 2026',
     highlights: [

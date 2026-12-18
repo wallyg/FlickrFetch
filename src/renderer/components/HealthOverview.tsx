@@ -1,3 +1,4 @@
+import { useNewChecks } from '../ui/newChecks'
 import React, { useEffect, useState } from 'react'
 import { countOf } from '../../shared/counts'
 import type { HealthCondition, HealthOverview as Overview } from '../../shared/types'
@@ -16,6 +17,7 @@ const PHRASES = (c: HealthCondition): string => ruleById(`photos:${c}`)?.phrase 
 type Metric = 'anyGap' | HealthCondition
 
 export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey: number; onOpenList: (condition: HealthCondition, year?: string) => void }): React.JSX.Element {
+  const isNew = useNewChecks()
   const [data, setData] = useState<Overview | null>(null)
   const [metric, setMetric] = useState<Metric>('anyGap')
   const [hot, setHot] = useState<number | null>(null)   // the ring part under the mouse
@@ -40,14 +42,14 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
     ({ n, color, short, fraction: frac(n), title: `${countOf(n, 'photo')} (${pct(n, data.photos)} of your library): ${legend.toLowerCase()}` })
   const fineN = Math.max(0, data.photos - data.withGap - data.warnOnly)
   const ringParts: RingPart[] = [
-    mk(data.withGap, COLORS.open, 'issue', 'An Issue gap'),
-    mk(data.warnOnly, COLORS.warn, 'warning', 'Only a Warning gap'),
+    mk(data.withGap, COLORS.open, 'issue', 'With an Issue'),
+    mk(data.warnOnly, COLORS.warn, 'warning', 'Only a Warning'),
     mk(fineN, COLORS.fine, 'no problems', 'No problems')
   ]
   const legend: StatusRow[] = [
-    { color: COLORS.open, label: 'Issue', photos: data.withGap, share: pct(data.withGap, data.photos), tip: data.twoOrMore > 0 ? `${fmt(data.twoOrMore)} of these are missing more than one thing` : 'Photos with a gap from a check set to Issue' },
-    { color: COLORS.warn, label: 'Warning', photos: data.warnOnly, share: pct(data.warnOnly, data.photos), tip: 'Photos with no Issue, only a gap from a check set to Warning. Warnings never lower the score' },
-    { color: COLORS.fine, label: 'No problems', photos: fineN, share: pct(fineN, data.photos), tip: 'Nothing missing' }
+    { color: COLORS.open, label: 'Issue', photos: data.withGap, share: pct(data.withGap, data.photos), tip: data.twoOrMore > 0 ? `${fmt(data.twoOrMore)} of these have more than one problem` : 'Photos with a problem from a check set to Issue' },
+    { color: COLORS.warn, label: 'Warning', photos: data.warnOnly, share: pct(data.warnOnly, data.photos), tip: 'Photos with no Issue, only a problem from a check set to Warning. Warnings aren\'t counted in the percentage' },
+    { color: COLORS.fine, label: 'No problems', photos: fineN, share: pct(fineN, data.photos), tip: 'No problems found' }
   ]
   const stacked = metric === 'anyGap'   // All gaps: red = photos with an Issue gap, amber = photos with only a Warning gap
   const checkColor = (c: HealthCondition): string => (data.byType.find(t => t.condition === c)?.state === 'on' ? COLORS.open : COLORS.warn)   // one check: red when it is an Issue, amber when a Warning
@@ -68,9 +70,9 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
   return (
     <div style={dash.wrap}>
       <div style={dash.card}>
-        <h3 style={dash.cardTitle}>How complete is your library?</h3>
+        <h3 style={dash.cardTitle}>How healthy are your photos?</h3>
         <div style={dash.ringWrap}>
-          <RingParts label={pctLabel(data.photos > 0 ? data.complete / data.photos : 1)} parts={ringParts} active={hot} onActive={setHot} />
+          <RingParts label={pctLabel(data.photos > 0 ? data.complete / data.photos : 1)} sub="without an Issue" parts={ringParts} active={hot} onActive={setHot} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={dash.big}><b style={{ ...dash.bigNum, display: 'inline', marginRight: 6 }}>{fmt(data.photos)}</b>photos in your library</div>
             <StatusLegend rows={legend} withTags={false} />
@@ -83,7 +85,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
         <h3 style={dash.cardTitle}>Issues by type</h3>
         {sortedTypes.length === 0 && <span style={dash.muted}>No check is set to Issue (see Tune checks).</span>}
         {sortedTypes.map(t => (
-          <BarRow key={t.condition} name={NAMES(t.condition)} max={maxType} squeeze number={<Counts photos={t.open} />} onClick={() => onOpenList(t.condition)}
+          <BarRow key={t.condition} isNew={isNew(`photos:${t.condition}`)} name={NAMES(t.condition)} max={maxType} squeeze number={<Counts photos={t.open} />} onClick={() => onOpenList(t.condition)}
             parts={[{ value: t.open, color: COLORS.open, title: countOf(t.open, 'photo') }]} />
         ))}
         {sortedTypes.length > 1 && <div style={{ ...dash.muted, marginTop: 8 }}>
@@ -93,9 +95,9 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
 
       {optionalTypes.length > 0 && (
         <div style={{ ...dash.card, marginTop: 12 }}>
-          <h3 style={dash.cardTitle}>Warnings by type <span style={dash.hint}>(never lowers the score)</span></h3>
+          <h3 style={dash.cardTitle}>Warnings by type <span style={dash.hint}>(not counted in the percentage)</span></h3>
           {optionalTypes.map(t => (
-            <BarRow key={t.condition} name={NAMES(t.condition)} max={maxOptionalType} squeeze number={<Counts photos={t.open} />} onClick={() => onOpenList(t.condition)}
+            <BarRow key={t.condition} isNew={isNew(`photos:${t.condition}`)} name={NAMES(t.condition)} max={maxOptionalType} squeeze number={<Counts photos={t.open} />} onClick={() => onOpenList(t.condition)}
               parts={[{ value: t.open, color: COLORS.warn, title: countOf(t.open, 'photo') }]} />
           ))}
         </div>
@@ -103,9 +105,9 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
 
       <div style={dash.grid}>
         <div style={dash.card}>
-          <h3 style={dash.cardTitle}>Gaps by year taken <span style={dash.hint}>(share of that year's photos; years under 100 photos left out)</span></h3>
+          <h3 style={dash.cardTitle}>Problems by year taken <span style={dash.hint}>(share of that year's photos; years under 100 photos left out)</span></h3>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
-            <button style={{ ...styles.chip, ...(metric === 'anyGap' ? styles.chipOn : {}) }} onClick={() => setMetric('anyGap')}>All gaps</button>
+            <button style={{ ...styles.chip, ...(metric === 'anyGap' ? styles.chipOn : {}) }} onClick={() => setMetric('anyGap')}>All problems</button>
             {quick.map(c => (
               <button key={c} style={{ ...styles.chip, ...(metric === c ? styles.chipOn : {}) }} onClick={() => setMetric(c)}>{NAMES(c)}</button>
             ))}
@@ -117,7 +119,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
               </select>
             )}
           </div>
-          <div style={styles.years} role="img" aria-label="Bars by year showing the share of photos with the chosen gap">
+          <div style={styles.years} role="img" aria-label="Bars by year showing the share of photos with the chosen problem">
             {reliable.map(e => {
               const tall = Math.max(2, (share(e) / topShare) * 100)
               if (!stacked) {
@@ -129,7 +131,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
               const parts = e.anyGap + e.warnOnly || 1
               return (
                 <div key={e.year} style={{ ...styles.bar, ...styles.stack, height: `${tall}%` }}
-                  title={`${e.year}: ${Math.round(share(e) * 100)}% have a gap (${fmt(e.anyGap)} with an Issue, ${fmt(e.warnOnly)} with only a Warning, of ${countOf(e.total, 'photo')})`}>
+                  title={`${e.year}: ${Math.round(share(e) * 100)}% have a problem (${fmt(e.anyGap)} with an Issue, ${fmt(e.warnOnly)} with only a Warning, out of ${countOf(e.total, 'photo')})`}>
                   <i style={{ flex: `${(e.warnOnly / parts) * 100} 0 0`, background: COLORS.warn, display: 'block' }} />
                   <i style={{ flex: `${(e.anyGap / parts) * 100} 0 0`, background: COLORS.open, display: 'block' }} />
                 </div>
@@ -149,7 +151,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
           </div>
         </div>
         <div style={dash.card}>
-          <h3 style={dash.cardTitle}>Years that stand out <span style={dash.hint}>(a gap unusually common in one year)</span></h3>
+          <h3 style={dash.cardTitle}>Years that stand out <span style={dash.hint}>(a problem much more common in one year than the others)</span></h3>
           {data.clusters.length === 0 && <span style={dash.muted}>No year stands out.</span>}
           {clusters.map(c => (
             <div key={`${c.condition}|${c.year}`} style={dash.item} {...asButton(() => onOpenList(c.condition, c.year))}>

@@ -131,7 +131,7 @@ test('every Health Check list ticks rows the same way, into one tray at the bott
     assert.ok(at > list, `${f}: the tray comes after the list, not above it`)
   }
   const audit = readFileSync('src/renderer/components/AuditPanel.tsx', 'utf8')
-  assert.match(audit, /\{category !== 'missing' && <SelectBar unit="tag"/, 'Photos missing a tag keeps its own photo ticks')
+  assert.match(audit, /\{category !== 'missing' && category !== 'placetag' && <SelectBar unit="tag"/, 'Photos missing a tag keeps its own photo ticks')
   assert.match(audit, /useEffect\(\(\) => \{ setTicked\(new Set\(\)\) \}, \[category, status, typed, reason\]\)/, 'ticks clear when the list changes, not on a sort')
   assert.match(readFileSync('src/renderer/components/FineReasonHost.tsx', 'utf8'), /var\(--ff-tray-lift, 0px\)/, 'the Why? bar sits above the tray')
   assert.match(readFileSync('src/renderer/components/OnThisDayCard.tsx', 'utf8'), /var\(--ff-tray-lift, 0px\)/, 'so does the On This Day card')

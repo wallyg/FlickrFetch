@@ -26,6 +26,7 @@ import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerPlanIpc } from './healthPlan'
 import { registerMyAuditsIpc } from './myAudits'
+import { registerContextMenus } from './contextMenu'
 import { registerVideoSaverIpc, saveWindowBusy } from './videoSaver'
 import { watchStart } from './startWatch'
 import { registerVideoIpc } from './videoDetails'
@@ -486,6 +487,7 @@ registerAuditIpc(() => mainWindow)
 registerHealthIpc(() => mainWindow)
 registerPlanIpc(() => mainWindow)
 registerMyAuditsIpc()
+registerContextMenus()   // the right-click menu with Copy in every window (#590)
 registerVideoSaverIpc(() => mainWindow)
 registerVideoIpc(getDb, loadToken, flickrCall, () => mainWindow)   // every video's details for Backup › Video originals (#424)
 registerFineIpc(() => mainWindow)

@@ -31,7 +31,7 @@ function Band({ title, whole, counts, empty, onOpen, hint }: { title: string; wh
     <div style={styles.card} title={hint} {...asButton(onOpen)} data-row-link="" data-card="">
       <h3 style={dash.cardTitle}>{title} <span style={dash.hint}>{fmt(whole)}</span></h3>
       <div style={styles.body}>
-        <RingParts size={92} label={pctLabel(1 - share(counts.issue))} sub="no Issue" parts={parts} active={hot} onActive={setHot} />
+        <RingParts size={92} label={pctLabel(1 - share(counts.issue))} sub="without an Issue" parts={parts} active={hot} onActive={setHot} />
         <div style={styles.rows}>
           {rows.map(r => (
             <div key={r.label} style={styles.row}>

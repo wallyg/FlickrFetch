@@ -1,3 +1,4 @@
+import { NewLabel } from '../ui/newChecks'
 import React from 'react'
 import { segGroup, segBtn as segBtnBase, selectedOn, headingCard } from '../ui/kit'
 import { asButton } from '../ui/a11y'
@@ -8,13 +9,13 @@ export interface BarPart { value: number; color: string; title?: string }
 
 // One labelled row: name, a bar made of coloured parts (scaled against `max`), and the figures. `squeeze` draws the bar on a square-root
 // scale, so a small row still shows next to a huge one; the figures carry the exact counts (#220).
-export function BarRow({ name, parts, max, number, onClick, squeeze, title }: { name: string; parts: BarPart[]; max: number; number: React.ReactNode; onClick?: () => void; squeeze?: boolean; title?: string }): React.JSX.Element {
+export function BarRow({ name, parts, max, number, onClick, squeeze, title, isNew }: { name: string; parts: BarPart[]; max: number; number: React.ReactNode; onClick?: () => void; squeeze?: boolean; title?: string; isNew?: boolean }): React.JSX.Element {
   const total = parts.reduce((n, p) => n + p.value, 0)
   const share = max > 0 ? total / max : 0
   const width = max > 0 ? Math.max(total > 0 ? 1.5 : 0, (squeeze ? Math.sqrt(share) : share) * 100) : 0
   return (
     <div style={{ ...styles.row, cursor: onClick ? 'pointer' : 'default' }} title={title} {...(onClick ? { ...asButton(onClick), 'data-row-link': '' } : {})}>
-      <div style={styles.rowName}>{name}</div>
+      <div style={styles.rowName}>{name}{isNew && <NewLabel />}</div>
       <div style={styles.barTrack}>
         <div style={{ display: 'flex', width: `${width}%`, height: '100%' }}>
           {parts.filter(p => p.value > 0).map((p, i) => (

@@ -30,7 +30,7 @@ import { titleChanges } from '../../shared/titleDiff'
 import { backgroundSaves, markOf, useTextNews } from '../ui/textBus'
 import { textFieldOf } from '../../shared/textEdit'
 import { appended, nextUnsaved, withSaved, type Held } from '../../shared/textWalk'
-import { doThisBtn } from '../ui/kit'
+import { doThisBtn, putAsideBtn } from '../ui/kit'
 import { useFineReasons, reasonLine } from '../ui/useFineReasons'
 
 // The Health view of the Tags tab: photos with missing or weak metadata, by problem, as a to-do list
@@ -52,6 +52,7 @@ const PHOTO_GROUPS: { title: string; ids: string[] }[] = [
   { title: 'Titles and descriptions', ids: ['title', 'titleGarbled', 'titleSpelling', 'description', 'descLink', 'descCopy', 'descMarkup', 'descTags'].map(c => `photos:${c}`) },
   { title: 'Tags', ids: ['tags', 'tagsOne', 'tagsMany'].map(c => `photos:${c}`) },
   { title: 'Dates', ids: ['dateFuture', 'dateAfterUpload', 'datePlaceholder'].map(c => `photos:${c}`) },
+  { title: 'Who can see it', ids: ['mayBePrivate'].map(c => `photos:${c}`) },
   { title: 'Locations', ids: ['location', 'locNull', 'locVague', 'locFar', 'locTitle'].map(c => `photos:${c}`) },
   { title: 'Duplicates', ids: ['duplicates'].map(c => `photos:${c}`) }
 ]
@@ -74,8 +75,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const [status, setStatus] = useState<PlanStatus>('open')
   const [planTick, setPlanTick] = useState(0)   // goes up when the Plan box changes the plan
   const [sort, setSort] = useState<HealthSort>('newest')
-  const [reason, setReason] = useState<'' | 'none' | 'camera'>('')   // No title or camera-file title: show only one kind
-  const [reasons, setReasons] = useState<{ none: number; camera: number } | undefined>(undefined)
+  const [reason, setReason] = useState('')   // No title or camera-file title, Unknown or default date: show only one kind
+  const [reasons, setReasons] = useState<Record<string, number> | undefined>(undefined)
   const [dupSort, setDupSort] = useState<DuplicateSort>('gap')   // Possible duplicates is ordered its own way
   const [rows, setRows] = useState<HealthPhoto[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())   // photos ticked for the batch editor
@@ -86,6 +87,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
+  const [publicNote, setPublicNote] = useState<{ tag: string; left: number } | null>(null)   // May not be meant to be public: a tag just said to be fine, with Undo (#373)
   const requestRef = useRef(0)
   const filterRef = useRef<HTMLInputElement | null>(null)
   const { showList, peekNode } = useTagPeek()   // Open in FlickrFetch: the viewer over this list, stepping through its rows
@@ -141,7 +143,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     const key = [condition, status, year, typed, sort, reason].join('|')
     const limit = offset === 0 && loaded.current.key === key ? Math.min(500, Math.max(PAGE, loaded.current.count)) : PAGE
     try {
-      const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: condition === 'title' && reason ? reason : undefined, offset, limit })
+      const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined, offset, limit })
       if (req !== requestRef.current) return
       loaded.current.key = key
       setRows(prev => (offset === 0 ? page.rows : appended(prev, page.rows)))
@@ -153,7 +155,15 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
       setFailed(true); setLoading(false)
     }
   }, [condition, status, year, typed, sort, reason])
-  useEffect(() => { setReason('') }, [condition, status])
+  // A tag said to be fine to be public: its photos leave the list at once, with a line saying how many and an Undo (#373)
+  const publicOk = async (tag: string): Promise<void> => {
+    const before = total
+    await window.flickrAPI.setPublicOk(tag, true)
+    const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, offset: 0, limit: 1 })
+    setPublicNote({ tag, left: Math.max(0, before - page.total) })
+    await Promise.all([loadRows(0), loadSummary()])
+  }
+  useEffect(() => { setReason(''); setPublicNote(null) }, [condition, status])
 
   useEffect(() => {
     if (summary && !summary.hasData) return
@@ -230,7 +240,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
         const removed = leftList.current
         const offset = rowsRef.current.length
         if (offset >= totalRef.current) return null
-        const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: condition === 'title' && reason ? reason : undefined, offset, limit: PAGE })
+        const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined, offset, limit: PAGE })
         if (leftList.current !== removed) { list = withSaved(rowsRef.current, keptRef.current); continue }
         const more = appended(rowsRef.current, page.rows)
         if (more.length === rowsRef.current.length) return null
@@ -307,10 +317,10 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           <RailHead first>Show</RailHead>
           {STATUSES.map(st => <RailRow key={st.key} selected={status === st.key} label={st.label} count={year && st.key === status ? total : row ? row[st.key] : 0} onSelect={() => setStatus(st.key)} />)}
           <RailHead>This list</RailHead>
-          <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save every photo in this list as a spreadsheet" onClick={async () => { setSaved(await window.flickrAPI.saveHealthCsv({ condition, status, search, sort, year: year || undefined, reason: condition === 'title' && reason ? reason : undefined })) }}>Export this list</button>
+          <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save every photo in this list as a spreadsheet" onClick={async () => { setSaved(await window.flickrAPI.saveHealthCsv({ condition, status, search, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined })) }}>Export this list</button>
           <div style={{ marginTop: 6 }}>
             <BatchEditButton key={`${condition}|${status}|${search}|${year}`} style={{ ...styles.secondaryBtn, width: '100%' }}
-              getIds={() => window.flickrAPI.getHealthPhotoIds({ condition, status, search, sort, year: year || undefined, reason: condition === 'title' && reason ? reason : undefined })} />
+              getIds={() => window.flickrAPI.getHealthPhotoIds({ condition, status, search, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined })} />
           </div>
           {saved && <div style={{ ...styles.muted, padding: '6px 8px 2px' }}>Saved to {saved.split('/').pop()} <button style={styles.linkBtn} onClick={() => window.flickrAPI.showInFinder(saved)}>Show in Finder</button></div>}
         </div>
@@ -324,13 +334,12 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             </div>
           )}
           {year && <div style={styles.statusRow}><button style={styles.statusChip} title="Show every year again" onClick={() => setYear('')}>Taken in {year} <Icon name="close" /></button></div>}
-          <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />} sort={condition === 'title' && reasons ? (
+          <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />} sort={REASON_MENU[condition] && reasons ? (
             <span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
               <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ff-text-secondary)' }}>Reason
-                <select style={{ border: '1px solid var(--ff-border)', borderRadius: 6, padding: '4px 8px', fontSize: 13, background: 'var(--ff-surface)', color: 'var(--ff-text)' }} value={reason} aria-label="Show only one kind of title problem" onChange={e => setReason(e.target.value as '' | 'none' | 'camera')}>
-                  <option value="">All ({(reasons.none + reasons.camera).toLocaleString()})</option>
-                  <option value="none">No title ({reasons.none.toLocaleString()})</option>
-                  <option value="camera">Camera-file title ({reasons.camera.toLocaleString()})</option>
+                <select style={{ border: '1px solid var(--ff-border)', borderRadius: 6, padding: '4px 8px', fontSize: 13, background: 'var(--ff-surface)', color: 'var(--ff-text)' }} value={reason} aria-label={REASON_MENU[condition]!.aria} onChange={e => setReason(e.target.value)}>
+                  <option value="">All ({Object.values(reasons).reduce((a, b) => a + b, 0).toLocaleString()})</option>
+                  {REASON_MENU[condition]!.options.map(([k, label]) => <option key={k} value={k}>{label} ({(reasons[k] ?? 0).toLocaleString()})</option>)}
                 </select>
               </label>
               <SortBox<HealthSort> value={sort} onChange={setSort} options={[
@@ -345,6 +354,12 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             selectAll={condition === 'duplicates' ? undefined : { ticked: selected.size, shown: shown.length, onAll: () => setSelected(new Set(shown.map(r => r.photoId))), onNone: () => setSelected(new Set()) }}>{INFO(condition).blurb}</ListHead>
 
           {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
+          {publicNote && condition === 'mayBePrivate' && (
+            <div role="status" style={{ ...styles.muted, display: 'flex', gap: 12, alignItems: 'baseline', margin: '0 0 8px' }}>
+              <span>"{publicNote.tag}" is fine to be public. {publicNote.left === 1 ? '1 photo' : `${publicNote.left.toLocaleString()} photos`} left this list.</span>
+              <button style={putAsideBtn} onClick={() => { const t = publicNote.tag; setPublicNote(null); void window.flickrAPI.setPublicOk(t, false).then(() => Promise.all([loadRows(0), loadSummary()])) }}>Undo</button>
+            </div>
+          )}
           {condition !== 'duplicates' && <div style={styles.list}>
             {failed && shown.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : loading && shown.length === 0 ? <div style={styles.muted}>Checking your photos…</div>
@@ -371,6 +386,11 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                     <div style={styles.muted}>{p.dateTaken ? `Taken ${p.dateTaken.slice(0, 10)}` : 'No date taken'}{p.tags === undefined ? '' : ` · ${p.tags} tag${p.tags === 1 ? '' : 's'}`}</div>
                     {p.shouldRead && !done && titleChanges(p.title, p.shouldRead).length > 0 ? <div style={{ marginTop: 2 }}><SuggestedChange from={p.title} to={p.shouldRead} />{p.why && <div style={styles.muted}>{p.why}</div>}</div>
                       : p.hint && !done && <div style={{ ...styles.muted, marginTop: 2 }}>{p.hint}</div>}
+                    {p.publicTags && status === 'open' && !done && (
+                      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 2 }}>
+                        {p.publicTags.map(t => <button key={t} style={putAsideBtn} title={`Every photo listed only because of "${t}" leaves this list. You can take it back in Tune checks.`} onClick={() => void publicOk(t)}>"{t}" is fine to be public</button>)}
+                      </div>
+                    )}
                     {!done && p.unflagged && <NotFlagged />}
                     {status === 'fine' && reasonLine(fineWhy[p.photoId]) && <div style={{ ...styles.muted, marginTop: 2 }}>{reasonLine(fineWhy[p.photoId])}</div>}
                     </div>
@@ -395,6 +415,12 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
       )}
     </div>
   )
+}
+
+// The checks with a Reason menu: its choices, as the main process names them (#368)
+const REASON_MENU: Partial<Record<HealthCondition, { aria: string; options: [string, string][] }>> = {
+  title: { aria: 'Show only one kind of title problem', options: [['none', 'No title'], ['camera', 'Camera-file title']] },
+  datePlaceholder: { aria: 'Show only one kind of date problem', options: [['unknown', 'Date unknown'], ['default', 'Default date (like January 1, 1970)'], ['reset', 'Camera clock reset (January 1)']] }
 }
 
 const styles: Record<string, React.CSSProperties> = {

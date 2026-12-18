@@ -1,5 +1,7 @@
 import type Database from 'better-sqlite3'
 import type { AuditConfidence } from '../shared/types'
+import { loadSettings } from './settings'
+import { venueShare, venueWords } from '../shared/possessive'
 
 // Possessive tags (3.8): a one-word possessive on its own (Cliff's, Deno's) is usually a mistake. It should be the plain name (Cliff), or it
 // is missing the second word (Cliff's Amusement Park). Not flagged: possessives of two or more words (Del Frisco's, St. John's), and any
@@ -7,15 +9,15 @@ import type { AuditConfidence } from '../shared/types'
 // Suggestions only: the fix is made on Flickr.
 
 const POSSESSIVE = /['’]s$/i
-const VENUE_SHARE = 0.3   // a tag is the name of a place when at least this share of its photos carry a venue-type tag
-const VENUE_WORDS = new Set(`restaurant restaurants bar bars pub pubs cafe cafes coffee coffeeshop diner diners deli delis bakery bakeries pizzeria pizza steakhouse steak grill grille tavern bbq barbecue brewery breweries store stores shop shops market markets mall hotel hotels inn motel hostel theater theatre cinema museum nightclub club lounge burger burgers hamburger fastfood food foodporn dining eatery bistro brasserie gallery bookstore bookshop shopping departmentstore supermarket retail bodega cocktail cocktails wine winebar brunch lunch dinner breakfast sandwich sandwiches sushi ramen noodles icecream dessert candy chocolate donut donuts bagel bagels cheesecake dive divebar sportsbar`.split(/\s+/))
+// The venue words and the share come from Tune checks (#498); a tag is the name of a place when at least that share of its photos carry a venue word
 
 export interface PossessiveDraft {
   category: 'possessive'; tag: string; display: string; count: number; confidence: AuditConfidence
   replacement: string; evidence: string; spellings: string[]
 }
 
-export function detectPossessives(db: Database.Database): PossessiveDraft[] {
+export function detectPossessives(db: Database.Database, set = loadSettings()): PossessiveDraft[] {
+  const VENUE_WORDS = venueWords(set.possessiveVenueWords), VENUE_SHARE = venueShare(set.possessiveVenueShare)
   const rows = db.prepare('SELECT id, name, display, photo_count FROM tag_names WHERE photo_count > 0').all() as { id: number; name: string; display: string | null; photo_count: number }[]
   const byName = new Map(rows.map(r => [r.name, r]))
   const venueIds = new Set(rows.filter(r => VENUE_WORDS.has(r.name)).map(r => r.id))

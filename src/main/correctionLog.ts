@@ -5,7 +5,7 @@ import { getDb } from './database'
 import { csvCell, saveCsvFile } from './csv'
 import { ruleById } from '../shared/cleanupRules'
 import { cleanTag } from '../shared/tags'
-import { fixCount, fixRows } from './fixRecord'
+import { fixCount, fixRows, goneCount } from './fixRecord'
 
 // A permanent log of tag corrections (#322), kept to calibrate the tag checks later. "This one is fine" shows where a check was wrong; a
 // correction shows where it was right, and what you did instead of what it suggested. A correction is noticed when a tag a check had flagged
@@ -148,6 +148,6 @@ export function correctionRows(db: Database.Database = corrDb()): string[][] {
 }
 
 export function registerCorrectionIpc(getWindow: () => BrowserWindow | null): void {
-  ipcMain.handle('corrections:count', () => correctionCount())
+  ipcMain.handle('corrections:count', () => ({ fixes: correctionCount(), gone: goneCount(corrDb()) }))   // photos that left the library are counted apart (#517)
   ipcMain.handle('corrections:saveCsv', () => saveCsvFile(getWindow, 'health-check-fixes.csv', ['Date', 'Check', 'Item', 'Suggested, or what was there', 'What you used, or what changed', 'How it was fixed', 'Photos', 'Check id'], allCorrectionRows()))
 }

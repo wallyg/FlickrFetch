@@ -3,7 +3,9 @@ import { countOf } from '../shared/counts'
 import { loadSettings } from './settings'
 import { onDatabaseChange } from './database'
 import { normalizeScope, scopeSql } from '../shared/healthScope'
-import { titlePlace, cityText, placeText } from '../shared/titlePlace'
+import { titlePlace, cityText, placeText, plain } from '../shared/titlePlace'
+import countriesTopo from '../renderer/assets/countries-50m.json'
+import statesTopo from '../renderer/assets/states-us.json'
 import { isCameraTitle } from '../shared/cameraNames'
 import type { LocationHintSettings, LocationHintStats } from '../shared/types'
 
@@ -15,6 +17,16 @@ import type { LocationHintSettings, LocationHintStats } from '../shared/types'
 export const HINT_DEFAULTS: LocationHintSettings = { minutes: 10, meters: 300 }
 const MIN_NEIGHBOURS = 2        // photos beside it needed before a hint is made
 const TITLE_AGREE = 0.8         // share of those that must start their title the same way
+// A title that starts with a state, country or US postal code names a region, not a city (#550): "Pennsylvania - Scranton" is grouped as
+// that pair, and a region alone ("Pennsylvania: Rafting") isn't judged, because a region's photos don't sit in one spot
+const POSTAL = 'al ak az ar ca co ct de dc fl ga hi id il in ia ks ky la me md ma mi mn ms mo mt ne nv nh nj nm ny nc nd oh ok or pa ri sc sd tn tx ut vt va wa wv wi wy pr'.split(' ')
+let broad: Set<string> | null = null
+function broadNames(): Set<string> {
+  if (broad) return broad
+  const names = (topo: unknown, key: string): string[] => ((topo as { objects: Record<string, { geometries: { properties?: { name?: string } }[] }> }).objects[key]?.geometries ?? []).map(g => g.properties?.name ?? '').filter(Boolean)
+  broad = new Set([...names(countriesTopo, 'countries'), ...names(statesTopo, 'states'), 'usa', 'us', 'united states', 'uk', 'england', 'scotland', 'wales'].map(plain).concat(POSTAL))
+  return broad
+}
 const MIN_CITY_PHOTOS = 10      // a city needs this many geotagged photos before a geotag can be called far from it
 const FAR_TIMES = 5             // far = this many times the city's usual spread (90th percentile)...
 const FAR_MIN_KM = 100          // ...and at least this far (a region such as a state or the Poconos spreads over tens of km on its own)
@@ -66,7 +78,7 @@ function index(db: Database.Database): Index {
   const titledShare = rows.length ? rows.filter(r => titlePlace(r.title)).length / rows.length : 0
   const titlesOn = (typeof albumFit.titleMode === 'number' ? albumFit.titleMode : 1) >= 1 && titledShare >= (typeof albumFit.titleAutoMin === 'number' ? albumFit.titleAutoMin : 30) / 100
   const located: Located[] = [], titled: Titled[] = [], noLocation: { id: string; ts: number }[] = [], needTitle: { id: string; ts: number }[] = []
-  const cities = new Map<string, { id: string; lat: number; lon: number; title: string }[]>()
+  const cities = new Map<string, { id: string; lat: number; lon: number; title: string; region: boolean }[]>()
   let noLocationAll = 0
   for (const r of rows) {
     if (r.has_location === 0 && r.in_scope === 1) noLocationAll++
@@ -81,7 +93,9 @@ function index(db: Database.Database): Index {
     const place = titlePlace(r.title)
     if (!place) continue
     if (ts !== null && place.length === 2) titled.push({ ts, id: r.photo_id, key: place.join('|'), text: placeText(r.title) })
-    if (geo) { const l = cities.get(place[0]); const e = { id: r.photo_id, lat: r.latitude as number, lon: r.longitude as number, title: r.title }; if (l) l.push(e); else cities.set(place[0], [e]) }
+    const region = broadNames().has(place[0])
+    const city = region ? (place.length === 2 ? place.join('|') : null) : place[0]
+    if (geo && city) { const l = cities.get(city); const e = { id: r.photo_id, lat: r.latitude as number, lon: r.longitude as number, title: r.title, region }; if (l) l.push(e); else cities.set(city, [e]) }
   }
   located.sort((a, b) => a.ts - b.ts); titled.sort((a, b) => a.ts - b.ts)
   const far = new Map<string, { km: number; city: string }>()
@@ -90,7 +104,7 @@ function index(db: Database.Database): Index {
     const cLat = median(list.map(e => e.lat)), cLon = median(list.map(e => e.lon))
     const d = list.map(e => km(cLat, cLon, e.lat, e.lon))
     const p90 = [...d].sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * 0.9))]
-    list.forEach((e, i) => { if (d[i] > Math.max(FAR_TIMES * p90, FAR_MIN_KM)) far.set(e.id, { km: d[i], city: cityText(e.title) }) })
+    list.forEach((e, i) => { if (d[i] > Math.max(FAR_TIMES * p90, FAR_MIN_KM)) far.set(e.id, { km: d[i], city: e.region ? placeText(e.title) : cityText(e.title) }) })
   }
   cached = { key, located, titled, far, noLocation, noLocationAll, needTitle }
   return cached

@@ -1,3 +1,4 @@
+import { useNewChecks } from '../ui/newChecks'
 import { ruleById } from '../../shared/cleanupRules'
 import { countOf } from '../../shared/counts'
 import React, { useEffect, useState } from 'react'
@@ -13,6 +14,7 @@ import type { RingPart, StatusRow } from './DashboardParts'
 const nameOf = (c: AuditCategory): string => ruleById(`tags:${c}`)?.name ?? c
 
 export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: number; onOpenList: (category: AuditCategory) => void }): React.JSX.Element {
+  const isNew = useNewChecks()
   const [data, setData] = useState<Overview | null>(null)
   const [hot, setHot] = useState<number | null>(null)
   const [failed, setFailed] = useState(false)
@@ -45,7 +47,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
   ]
   const legend: StatusRow[] = [
     { color: COLORS.open, label: 'Issue', tags: issue, photos: issueP, share: pct(issue, data.totalTags), tip: data.plan > 0 ? `${fmt(data.plan)} of these tags are already in your plan` : 'Tags that need attention' },
-    { color: COLORS.warn, label: 'Warning', tags: warn, photos: warnP, share: pct(warn, data.totalTags), tip: 'Warnings never lower the score' },
+    { color: COLORS.warn, label: 'Warning', tags: warn, photos: warnP, share: pct(warn, data.totalTags), tip: 'Warnings aren\'t counted in the percentage' },
     { color: COLORS.fine, label: 'No problems', tags: fineN, photos: fineP, share: pct(fineN, data.totalTags), tip: data.fine > 0 ? `Includes ${countOf(data.fine, 'tag')} you marked fine` : 'No problem found' }
   ]
   const maxOn = Math.max(1, ...onRows.map(tagsOf))
@@ -56,11 +58,11 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
       <div style={dash.card}>
         <h3 style={dash.cardTitle}>How clean is your tag list?</h3>
         <div style={dash.ringWrap}>
-          <RingParts label={pctLabel(1 - share(issue))} parts={ringParts} active={hot} onActive={setHot} />
+          <RingParts label={pctLabel(1 - share(issue))} sub="without an Issue" parts={ringParts} active={hot} onActive={setHot} />
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={dash.big}><b style={{ ...dash.bigNum, display: 'inline', marginRight: 6 }}>{fmt(data.totalTags)}</b>tags in your library</div>
             <StatusLegend rows={legend} withTags />
-            <div style={{ ...dash.muted, marginTop: 8 }}>Each photo is counted once, under its worst.{data.fine > 0 ? ` "No problems" includes ${countOf(data.fine, 'tag')} you marked fine.` : ''}</div>
+            <div style={{ ...dash.muted, marginTop: 8 }}>Each photo is counted once, under its worst problem.{data.fine > 0 ? ` "No problems" includes ${countOf(data.fine, 'tag')} you marked fine.` : ''}</div>
           </div>
         </div>
       </div>
@@ -69,7 +71,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
         <h3 style={dash.cardTitle}>Issues by type</h3>
         {onRows.length === 0 && <span style={dash.muted}>No check is set to Issue, or nothing was found (see Tune checks).</span>}
         {onRows.map(r => (
-          <BarRow key={r.category} name={nameOf(r.category)} max={maxOn} squeeze number={<Counts tags={tagsOf(r)} photos={r.photos} />} onClick={() => onOpenList(r.category)}
+          <BarRow key={r.category} isNew={isNew(`tags:${r.category}`)} name={nameOf(r.category)} max={maxOn} squeeze number={<Counts tags={tagsOf(r)} photos={r.photos} />} onClick={() => onOpenList(r.category)}
             parts={[{ value: tagsOf(r), color: COLORS.open, title: `${fmt(tagsOf(r))} tag${tagsOf(r) === 1 ? '' : 's'}` }]} />
         ))}
         {onRows.length > 1 && <div style={{ ...dash.muted, marginTop: 8 }}>Bar length is tags, on a squeezed scale so small rows stay visible. Compare the numbers, not the bars.</div>}
@@ -77,9 +79,9 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
 
       {optionalRows.length > 0 && (
         <div style={{ ...dash.card, marginTop: 12 }}>
-          <h3 style={dash.cardTitle}>Warnings by type <span style={dash.hint}>(never lowers the score)</span></h3>
+          <h3 style={dash.cardTitle}>Warnings by type <span style={dash.hint}>(not counted in the percentage)</span></h3>
           {optionalRows.map(r => (
-            <BarRow key={r.category} name={nameOf(r.category)} max={maxOptional} squeeze number={<Counts tags={tagsOf(r)} photos={r.photos} />} onClick={() => onOpenList(r.category)}
+            <BarRow key={r.category} isNew={isNew(`tags:${r.category}`)} name={nameOf(r.category)} max={maxOptional} squeeze number={<Counts tags={tagsOf(r)} photos={r.photos} />} onClick={() => onOpenList(r.category)}
               parts={[{ value: tagsOf(r), color: COLORS.warn, title: `${fmt(tagsOf(r))} tag${tagsOf(r) === 1 ? '' : 's'}` }]} />
           ))}
         </div>

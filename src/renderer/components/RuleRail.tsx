@@ -1,4 +1,5 @@
-import React, { useState } from 'react'
+import { NewLabel, openedCheck, useNewChecks } from '../ui/newChecks'
+import React, { useEffect, useState } from 'react'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import { asButton } from '../ui/a11y'
 import { railItem, railSel, linkBtn, headingCard } from '../ui/kit'
@@ -51,7 +52,7 @@ export function ListHead({ children, sort, tip, count, selectAll, filter }: { ch
       </div>
       <div data-list-bar style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '12px 0 8px', minHeight: 28, flexWrap: 'wrap' }}>
         {selectAll && selectAll.shown > 0 && <SelectAllBox {...selectAll} />}
-        <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: 'var(--ff-text)' }} aria-live="polite">{count ?? ''}</span>
+        <span style={{ flex: '1 0 auto', fontSize: 13, fontWeight: 700, color: 'var(--ff-text)', whiteSpace: 'nowrap' }} aria-live="polite">{count ?? ''}</span>
         {filter}
         {sort}
       </div>
@@ -84,10 +85,10 @@ export function SortBox<T extends string>({ value, onChange, options }: { value:
   )
 }
 
-export function RailRow({ selected, dim, label, count, pending, pendingTip, onSelect, dot }: { selected: boolean; dim?: boolean; label: string; count: number; pending?: boolean; pendingTip?: string; onSelect: () => void; dot?: string }): React.JSX.Element {
+export function RailRow({ selected, dim, label, count, pending, pendingTip, onSelect, dot, isNew }: { selected: boolean; dim?: boolean; label: string; count: number; pending?: boolean; pendingTip?: string; onSelect: () => void; dot?: string; isNew?: boolean }): React.JSX.Element {
   return (
     <div style={{ ...railItem, ...(selected ? railSel : {}), opacity: dim && !selected ? 0.55 : 1 }} {...asButton(onSelect)} aria-current={selected ? 'true' : undefined}>
-      <span style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>{dot && <i aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: dot, flex: 'none', display: 'inline-block' }} />}{label}</span>
+      <span style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>{dot && <i aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: dot, flex: 'none', display: 'inline-block' }} />}<span>{label}{isNew && <NewLabel />}</span></span>
       {pending ? <b style={{ fontWeight: 700 }} title={pendingTip ?? 'This check needs a Rebuild before it can count'}>–</b> : <b style={{ fontWeight: 700 }}>{count.toLocaleString()}</b>}
     </div>
   )
@@ -102,6 +103,9 @@ export default function RuleRail({ rules, stateOf, selectedId, onSelect, offText
   groups?: { title: string; ids: string[] }[]   // when given, the checks are grouped by what they are about (Issues first inside each group, marked by a dot) instead of under Issues and Warnings
 }): React.JSX.Element {
   let shown = 0
+  const isNew = useNewChecks()
+  // Opening a new check's list takes its New label away (3.35)
+  useEffect(() => { openedCheck(selectedId) }, [selectedId])
   // A check that no group names still gets drawn, under a last group, so it can never go missing from the column
   const named = new Set((groups ?? []).flatMap(g => g.ids))
   const spare = rules.filter(r => !named.has(r.id))
@@ -114,7 +118,7 @@ export default function RuleRail({ rules, stateOf, selectedId, onSelect, offText
         return (
           <React.Fragment key={g.title}>
             <RailHead first={shown++ === 0}>{g.title}</RailHead>
-            {list.map(r => <RailRow key={r.id} selected={r.id === selectedId} dim={r.count === 0 || r.pending} label={r.name} count={r.count} pending={r.pending} dot={stateOf(r.id) === 'on' ? 'var(--ff-error)' : 'var(--ff-warning)'} onSelect={() => onSelect(r.id)} />)}
+            {list.map(r => <RailRow key={r.id} selected={r.id === selectedId} dim={r.count === 0 || r.pending} label={r.name} isNew={isNew(r.id)} count={r.count} pending={r.pending} dot={stateOf(r.id) === 'on' ? 'var(--ff-error)' : 'var(--ff-warning)'} onSelect={() => onSelect(r.id)} />)}
           </React.Fragment>
         )
       })}
@@ -124,7 +128,7 @@ export default function RuleRail({ rules, stateOf, selectedId, onSelect, offText
         return (
           <React.Fragment key={st}>
             <RailHead first={st === 'on'}>{heading}</RailHead>
-            {list.map(r => <RailRow key={r.id} selected={r.id === selectedId} dim={r.count === 0 || r.pending} label={r.name} count={r.count} pending={r.pending} onSelect={() => onSelect(r.id)} />)}
+            {list.map(r => <RailRow key={r.id} selected={r.id === selectedId} dim={r.count === 0 || r.pending} label={r.name} isNew={isNew(r.id)} count={r.count} pending={r.pending} onSelect={() => onSelect(r.id)} />)}
           </React.Fragment>
         )
       })}
