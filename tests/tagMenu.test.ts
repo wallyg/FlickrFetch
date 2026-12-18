@@ -147,22 +147,22 @@ test('only tags with a kept symbol open from the library list; ordinary tags sti
   assert.equal(hasKeptSymbol('New York'), false)
   assert.equal(hasKeptSymbol('Québec'), false)           // an accent is a letter; Flickr's search copes with it (by trying it without)
   assert.equal(hasKeptSymbol("St. Mary's"), false)
-  assert.deepEqual(listNames('YaxcabÃ¡'), ['yaxcabã', 'yaxcabã¡'])   // the library holds it under the second
+  assert.deepEqual(listNames('YaxcabÃ¡'), ['yaxcabÃ¡', 'yaxcabã¡', 'yaxcabã'])   // most exact first (3.36); the library holds it under the second
 })
 test('every way to view the photos of a tag opens a kept-symbol tag from the library list: the tag menu, the Tags screen bar and the viewer tag name', () => {
   const menu = src('src/renderer/components/TagMenu.tsx')
-  assert.match(menu, /onClick: hasKeptSymbol\(tag\) \? showHere : onShow/)
+  assert.match(menu, /onClick: searchMisses\(tag\) \? showHere : onShow/)
   assert.match(menu, /libraryPhotoIds\(\[listNames\(tag\)\], 'any'\)/)       // the organizer reads every name the tag can have
   assert.match(menu, /getIds=\{libraryIds\}/)
   const hook = src('src/renderer/components/useTagPeek.tsx')
-  assert.match(hook, /names\.map\(n => window\.flickrAPI\.getAuditPhotoIds\(n\)\)/)
+  assert.match(hook, /for \(const n of names\) \{ const ids = await window\.flickrAPI\.getAuditPhotoIds\(n\); if \(ids\.length\) return new Set\(ids\) \}/)   // the first name with photos (3.36)
   assert.match(hook, /mode === 'all' \? \[\.\.\.perTag\[0\]\]\.filter\(id => perTag\.every/)   // all-mode keeps only photos that have every tag
   const panel = src('src/renderer/components/TagsPanel.tsx')
-  assert.match(panel, /tags\.some\(hasKeptSymbol\)\) showInViewer\(\[\.\.\.selected\.keys\(\)\]\.map\(k => \[k\]\), selectMode/)
+  assert.match(panel, /tags\.some\(searchMisses\)\) showInViewer\(\[\.\.\.selected\.keys\(\)\]\.map\(k => \[k\]\), selectMode/)
   assert.match(panel, /onClick=\{viewTicked\}>Open in FlickrFetch/)
   assert.match(panel, /\{peekNode\}/)
   const viewer = src('src/renderer/components/PhotoDetail.tsx')
-  assert.match(viewer, /if \(hasKeptSymbol\(tag\)\) showInViewer\(\[listNames\(tag\)\], 'any'/)
+  assert.match(viewer, /if \(searchMisses\(tag\)\) showInViewer\(\[listNames\(tag\)\], 'any'/)
   assert.match(viewer, /onClick=\{showTag\}>\{tag\}/)
   assert.match(src('src/main/photoCards.ts'), /media: \(found\.get\(id\)!\.media === 'video'/)   // a video in the list still plays
 })

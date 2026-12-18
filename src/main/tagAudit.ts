@@ -10,10 +10,12 @@ import { tagPageUrl, tagSearchUrl } from '../shared/tagLink'
 import { realWords } from './wordList'
 import { csvCell, saveCsvFile } from './csv'
 import { cleanTag, flickrForm, foldLatinAccents, hasKeptSymbol, GLUE_BOUNDARY_SOURCE, CASE_ONLY_KIND } from '../shared/tags'
+import { searchFold, straightTag, hasCurlyApostrophe, hasCurlyQuote, hasLongDash, hasSeparateAccent, hasHidden } from '../shared/straighten'
+import { doubledWord, withoutRepeat } from '../shared/titleSpelling'
 import { planLine, NOT_FLAGGED } from '../shared/planLine'
 import { decodeEntities } from '../shared/description'
 import { isGarbled, repairWhole } from '../shared/garbled'
-import { oddReason, splitSpellings, reasonMatches } from '../shared/oddTags'
+import { oddReason, LOOKALIKE_REASONS, splitSpellings, reasonMatches } from '../shared/oddTags'
 import { oddTable, oddPhotos, readSpellings } from './oddCounts'
 import { flickrCall, onScanFinished } from './tagIndex'
 import { AUTO_ODD_MAX } from '../shared/oddTags'
@@ -29,7 +31,7 @@ import { askSpelling, availableSpellLanguages, spellKey, spellLanguages, type Sp
 import { acceptTitleWord, titleTypoWords, unacceptTitleWord } from './titleSpelling'
 import { respelled, titleWords, wordKey } from '../shared/titleSpelling'
 import { clearFineReason } from './fineReasons'
-import { isCameraTag } from '../shared/cameraNames'
+import { isCameraTag, isWebAddressTag } from '../shared/cameraNames'
 import type {
   AuditCategory, AuditConfidence, AuditOdd, AuditSort, AuditExportQuery, AuditFinding, AuditListPage, AuditListQuery, AuditPlanRow,
   AuditOverview, AuditSetRequest, AuditStatus, AuditSummary, MissingTagStats, OddCountStatus, OddProgress
@@ -55,7 +57,7 @@ export function looksLikeName(display: string): boolean {
   const long = (display.match(/\p{L}+/gu) ?? []).filter(w => w.length > 3)
   return long.length >= 3 && long.filter(w => w[0] !== w[0].toLowerCase()).length / long.length >= 0.6
 }
-export const AUDIT_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'notwin', 'noaccent', 'junk', 'runon', 'sentence', 'spelling', 'usedonce', 'generic', 'numbers', 'filename', 'missing', 'placetag', 'plural', 'possessive', 'twocaps']
+export const AUDIT_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'notwin', 'noaccent', 'junk', 'pairs', 'lookalike', 'runon', 'sentence', 'spelling', 'usedonce', 'generic', 'numbers', 'filename', 'missing', 'placetag', 'plural', 'possessive', 'twocaps']
 
 // ── Detection ────────────────────────────────────────────────────────────────
 
@@ -67,7 +69,7 @@ const TWO_CAPS = /^[A-Z][A-Z][a-z]{2,}$/
 // Only capitals count, because "de", "le", "mix" and "di" read as numerals too.
 const ROMAN = /^(?=[MDCLXVI])M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})(e|er|re|ème|eme)?$/
 export const romanInCaps = (t: TagRecord, word: string): boolean =>
-  rawsOf(t).some(r => r.split(/\s+/).some(w => cleanTag(w) === word && ROMAN.test(w) && /^[MDCLXVI]{2,}/.test(w)))
+  rawsOf(t).some(r => r.split(/\s+/).some(w => cleanTag(w) === word && ROMAN.test(w) && (/^[MDCLXVI]{2,}/.test(w) || /^[MDCLXVI](e|er|re|ème|eme)$/.test(w))))   // one letter with an ending too: Xe, Ve (#591)
 const lettersOnly = (s: string): boolean => /^\p{L}+$/u.test(s)
 const alnumOnly = (s: string): boolean => /^[\p{L}\p{N}]+$/u.test(s)
 const sameCase = (orig: string, lower: string): string =>
@@ -94,7 +96,8 @@ function dl1(a: string, b: string): boolean {
 interface TypoLimits { rare: number; popular: number; bad: number; good: number }   // photos on the odd tag and on the popular one (at least 8 times as many); tags using the odd word and the right one
 const TYPO_USUAL: TypoLimits = { rare: 2, popular: 10, bad: 2, good: 5 }
 const TYPO_WIDER: TypoLimits = { rare: 6, popular: 4, bad: 6, good: 2 }
-const TYPO_ONE_WIDER: TypoLimits[] = (['rare', 'popular', 'bad', 'good'] as const).map(k => ({ ...TYPO_USUAL, [k]: TYPO_WIDER[k] }))
+// A slip copied across a batch is on many photos (#591, 3.36: Pennsylania on 102): any number, as long as the right spelling is on 8 times as many; listed as Less certain
+const TYPO_ONE_WIDER: TypoLimits[] = [...(['rare', 'popular', 'bad', 'good'] as const).map(k => ({ ...TYPO_USUAL, [k]: TYPO_WIDER[k] })), { ...TYPO_USUAL, rare: Number.MAX_SAFE_INTEGER }]
 type TypoUse = TypoLimits
 interface TypoMatch { tag: TagRecord; bad: string; use: TypoUse }
 const typoFits = (u: TypoUse, l: TypoLimits): boolean => u.rare <= l.rare && u.popular >= Math.max(l.popular, 8 * u.rare) && u.bad <= l.bad && u.good >= l.good
@@ -129,7 +132,22 @@ function tidyJunk(raw: string): string {
   t = repairWhole(t) ?? t
   t = t.replace(/["“”`]/g, '').replace(/^#+|#+$/g, '').trim()
   t = t.replace(/^[^\p{L}\p{N}([¿¡]+/u, '').replace(/[:;,\-–—/\\]+$/, '').trim()
-  return t
+  return straightTag(t)   // lookalike characters become what FlickrFetch saves anyway (3.36): straight marks, hyphens, one-piece accents
+}
+
+/** The reason on a Same words in two tags row: what each side has, and how many photos (#605). */
+function pairEvidence(t: TagRecord, target: TagRecord, fix: string): string {
+  const d = t.display || t.name
+  const many = (re: RegExp): boolean => (d.match(re) ?? []).length > 1
+  const [odd, plain] = hasCurlyApostrophe(d) ? (many(/[\u2018\u2019\u201a\u201b]/g) ? ['curly apostrophes', 'straight ones'] : ['a curly apostrophe', 'a straight one'])
+    : hasCurlyQuote(d) ? ['curly quote marks', 'straight ones']
+    : hasLongDash(d) ? (many(/[\u2010-\u2015\u2212]/g) ? ['long dashes', 'hyphens'] : ['a long dash', 'a hyphen'])
+    : hasSeparateAccent(d) ? ['an accent stored apart from its letter', 'it joined'] : hasHidden(d) ? ['a hidden character', 'none']
+    : ['a lookalike character', 'the usual one']
+  // Name the other tag unless it is this one straightened: Star Tours – The Adventures Continue beside Star Tours: The Adventures Continue
+  const typed = target.display && target.display !== target.name ? target.display : ''
+  const other = !typed || typed.toLowerCase() === fix.toLowerCase() ? `one with ${plain}` : `\u201c${typed}\u201d`
+  return `Two tags on Flickr: this one, with ${odd} (${countOf(t.count, 'photo')}), and ${other} (${countOf(target.count, 'photo')})`
 }
 
 const GLUE_PIECE_MIN_PHOTOS = 20   // names stuck together: each piece must be a tag used on at least this many photos
@@ -231,7 +249,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
   for (const t of pop) { put(t.name, t); for (const d of deletes(t.name)) put(d, t) }
   const wordsOfTag = (t: TagRecord): string[] => rawsOf(t)[0].split(/\s+/).map(cleanTag).filter(Boolean)
   for (const t of tags) {
-    if (t.count > TYPO_WIDER.rare || t.name.length < 6 || !lettersOnly(t.name) || isMachine(t)) continue
+    if (t.name.length < 6 || !lettersOnly(t.name) || isMachine(t)) continue
     const s = t.name
     const cands = new Map<number, TagRecord>()
     for (const key of [s, ...deletes(s)]) for (const p of delIndex.get(key) ?? []) cands.set(p.id, p)
@@ -264,13 +282,53 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
     }
   }
 
-  // 4. Accents: keep both spellings (accented AND plain), and accent every word that needs it
+  // 3a. A word typed twice in a row (#596, 3.36): "Brooklyn Bridge Bridge" is nearly always a slip. Left alone: a number (Route 66 66), a word joined by a
+  // hyphen (Miami Miami-Dade), short words (Goo Goo), and a repeat that is part of a name you use as its own tag (Luna Luna beside Luna Luna Restaurant).
+  const ownTags = new Set(tags.map(t => t.name))
   for (const t of tags) {
     if (isMachine(t)) continue
+    const raw = rawsOf(t)[0]
+    const twice = doubledWord(raw)   // the same rule as Misspelled title's
+    if (!twice) continue
+    const repeated = cleanTag(`${twice.word}${twice.word}`)
+    // A name you use in more than one tag: Luna Luna beside Luna Luna Restaurant, Guilo Guilo beside Guilo Guilo Hitoshina
+    if (tags.filter(o => !isMachine(o) && cleanTag(o.name).includes(repeated)).length >= 2) continue
+    // A species name, a capital then the same word in lower case: Bison bison, Caretta caretta (UAT 3.36)
+    const ws = raw.trim().split(/\s+/)
+    if (ws.length === 2 && /^\p{Lu}/u.test(ws[0]) && ws[1] === ws[1].toLowerCase()) continue
+    // Possible only when the tag without the repeat is one of your tags (Brooklyn Bridge); otherwise it may be a name (Dance Dance Revolution, Yo Gabba Gabba)
+    const shorter = withoutRepeat(raw)
+    const why = `\u201c${twice.word}\u201d is typed twice in a row`
+    if (ownTags.has(cleanTag(shorter))) add(t, 'typo', shorter, why, 'medium')
+    else add(t, 'typo', shorter, `${why}. The fix makes a new tag: you don't have \u201c${shorter}\u201d yet`, 'low')
+  }
+
+  // 3b. Same words in two tags (#605, 3.36): two tags that read the same but are two tags on Flickr, because one has a lookalike character (a curly
+  // apostrophe or quote, a long dash), an accent stored apart from its letter, or an invisible character. The photos are split between them. Read from
+  // Flickr's own tag names, not the typed text (UAT 3.36): a tag pairs only with the tag whose name is its own name straightened, and its fix is its own
+  // typing straightened, so the photos join that tag without taking another tag's spelling (Ayres–Ayres becomes Ayres-Ayres, beside Ayres & Ayres).
+  // Left out: two tags that differ only by an accented capital Flickr kept in its name (Ελλάδα beside ελλάδα). The typed text is the same, so an edit
+  // can't tell their photos apart, and Flickr has made no such names since 2008.
+  const paired = new Set<string>()
+  for (const t of tags) {
+    if (isMachine(t)) continue
+    const own = straightTag(t.name)
+    if (own === t.name) continue
+    const target = byName.get(flickrForm(own))
+    if (!target || target === t || isMachine(target)) continue
+    const fix = straightTag(t.display || t.name).replace(/\s{2,}/g, ' ').trim()
+    if (!fix) continue
+    add(t, 'pairs', fix, pairEvidence(t, target, fix), 'high')
+    paired.add(t.name)
+  }
+
+  // 4. Accents: keep both spellings (accented AND plain), and accent every word that needs it
+  for (const t of tags) {
+    if (isMachine(t) || paired.has(t.name)) continue
     const plain = foldLatinAccents(t.name)
     if (plain !== t.name && !byName.has(plain)) {
       const plainDisplay = foldLatinAccents(t.display)
-      add(t, 'notwin', `${t.display}, ${plainDisplay}`, `there is no tag "${plain}"; Flickr search cannot find accented tags`, t.count >= 20 ? 'high' : 'medium')
+      add(t, 'notwin', `${t.display}, ${plainDisplay}`, `Flickr's tag search finds ${t.display} only on photos that are also tagged ${plainDisplay}, and none are`, t.count >= 20 ? 'high' : 'medium')   // tested 3.36 (#592)
     }
   }
   const variants = new Map<string, Map<string, number>>()   // plain letter run -> { spelling: how many tags use it }
@@ -302,14 +360,14 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
 
   // 5. Odd characters
   for (const t of tags) {
-    if (isMachine(t)) continue
+    if (isMachine(t) || paired.has(t.name)) continue
     for (const r of rawsOf(t)) {
       const reason = oddReason(r)
       if (!reason) continue
       const s = r.trim()
       const tidy = tidyJunk(r)
       // shown under the offending spelling itself, so the plan line reads: Replace "MoMA:" with MoMA
-      add(t, 'junk', tidy && tidy !== s ? tidy : t.display, reason, 'medium', s)
+      add(t, LOOKALIKE_REASONS.includes(reason) ? 'lookalike' : 'junk', tidy && tidy !== s ? tidy : t.display, reason, 'medium', s)   // lookalikes are a list of their own (3.36 UAT)
       break
     }
   }
@@ -357,7 +415,8 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
       add(t, 'sentence', '', name ? 'Mostly capitalized, so it may be a name or a list of names' : 'Reads like a sentence', name ? 'low' : t.name.length >= sentenceStrong ? 'high' : 'medium')
     }
     if (/^\d+$/.test(t.name) && !/^(?:19|20)\d\d$/.test(t.name)) add(t, 'numbers', '', 'digits only, not a year', 'medium')
-    if (isCameraTag(t.name) || rawsOf(t).some(isCameraTag)) add(t, 'filename', '', 'looks like a camera file name', 'high')
+    if (isCameraTag(t.name) || rawsOf(t).some(isCameraTag)) add(t, 'filename', '', 'Looks like a camera file name', 'high')
+    else if (rawsOf(t).some(isWebAddressTag)) add(t, 'filename', '', 'Looks like a web address', 'high')   // #597
   }
 
   // Strongest suspicion first; for stuck-together names the rarest come first (a slip is rarely repeated)
@@ -580,6 +639,18 @@ export function withSpelling<F extends { category: AuditCategory; word?: string;
   })
 }
 
+/** Saved rows (marked fine, in the plan) of tags now listed under Lookalike characters move there from Odd characters. */
+function movedLookalikes(db: Database.Database, states: Map<string, StateRow>, tags: ReadonlySet<string>): void {
+  const move = db.prepare("UPDATE tag_audit_state SET category = 'lookalike' WHERE tag_name = ? AND category = 'junk'")
+  for (const tag of tags) {
+    const s = states.get(`${tag}|junk`)
+    if (!s || states.has(`${tag}|lookalike`)) continue
+    move.run(tag)
+    states.delete(`${tag}|junk`)
+    states.set(`${tag}|lookalike`, { ...s, category: 'lookalike' })
+  }
+}
+
 function currentFindings(db: Database.Database): Finding[] | null {
   const stamp = indexStamp(db)
   if (stamp === null) return null
@@ -601,6 +672,8 @@ function currentFindings(db: Database.Database): Finding[] | null {
     const answeredRunons = new Set([...states.values()].filter(s => s.category === 'runon').map(s => s.tag_name))
     baseCache = { stamp, words: wordsKey, records, drafts: [...dropBothTagged(db, detectFindings(records, genericWords, answeredRunons, sentenceMin), records), ...detectSeveral(db, records), ...detectPlurals(db), ...detectPossessives(db)] }
   }
+  // Lookalike characters left Odd characters in 3.36: a row marked fine or planned there moves with it (once; the saved row is renamed)
+  movedLookalikes(db, states, new Set(baseCache.drafts.filter(d => d.category === 'lookalike').map(d => d.tag)))
   // No country or state tag first: Photos missing a tag leaves the country and state tags it suggests to it (3.35 review of every check)
   if (!placeCache || placeCache.stamp !== stamp || placeCache.key !== placeKey) { placeCache = { stamp, key: placeKey, result: detectPlaceTags(db) }; missingCache = null }
   const places = placeCache.result
@@ -612,7 +685,7 @@ function currentFindings(db: Database.Database): Finding[] | null {
   const pairFine = (d: { category: AuditCategory; tag: string; replacement: string }): boolean => d.category === 'plural' && finePairs.has(pairKey(d.tag, d.replacement))
   const findings: Finding[] = withSpelling([...drafts, ...titleTypoTags(records, drafts, fromTitles), ...missing.drafts, ...places.drafts].map(d => {
     const s = states.get(`${d.tag}|${d.category}`)
-    return { ...d, status: (s ? s.status : fineTwins.has(twinKey(d.category, d.tag)) || pairFine(d) ? 'fine' : 'open') as AuditStatus, replacement: s?.replacement || d.replacement }
+    return { ...d, status: (s ? s.status : fineTwins.has(twinKey(d.category, d.tag)) || pairFine(d) ? 'fine' : 'open') as AuditStatus, replacement: (d.category === 'pairs' ? '' : s?.replacement) || d.replacement }   // a pair's fix is always its own spelling straightened: one saved by the first 3.36 build may be a squashed name (UAT 3.36)
   }), spellingVerdicts(db, drafts))
   // A plan item whose problem no longer shows up is done, so it drops off the plan (nothing is counted as fixed)
   const live = new Set(findings.map(f => `${f.tag}|${f.category}`))
@@ -829,18 +902,18 @@ export function sortFindings<T extends { display: string; count: number; confide
 function matchingRows(q: AuditExportQuery): Finding[] {
   const db = auditDb()
   const findings = shownFindings(db) ?? []
-  const needle = (q.search ?? '').trim().toLowerCase()
+  const needle = searchFold((q.search ?? '').trim())   // d'orsay finds Musée d’Orsay (3.36)
   const match = (f: { display: string; replacement: string; evidence?: string }): boolean =>
-    !needle || f.display.toLowerCase().includes(needle) || f.replacement.toLowerCase().includes(needle) || (f.evidence ?? '').toLowerCase().includes(needle)
+    !needle || searchFold(f.display).includes(needle) || searchFold(f.replacement).includes(needle) || searchFold(f.evidence ?? '').includes(needle)
   let rows: Finding[]
   rows = findings.filter(f => f.category === q.category && f.status === q.status && match(f))
-  if (q.reason && q.category === 'junk') rows = rows.filter(f => reasonMatches(f.evidence, q.reason!))   // Odd characters, one kind of problem or one group of kinds (#455)
+  if (q.reason && (q.category === 'junk' || q.category === 'lookalike')) rows = rows.filter(f => reasonMatches(f.evidence, q.reason!))   // Odd characters, one kind of problem or one group of kinds (#455)
   if (q.category === 'spelling' && q.reason !== 'all') rows = rows.filter(f => isCapsOnly(f) === (q.reason === 'caps'))   // Typed more than one way: capitals-only rows only when asked for (3.35 review)
   return sortFindings(rows.map(f => narrowOdd(db, f).finding), q.sort)
 }
 
 // Every check can be On, Optional or Off (Tune checks), including the cosmetic spelling check, which is Optional by default
-const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'several', 'junk', 'runon', 'sentence', 'spelling', 'twocaps', 'plural', 'possessive', 'missing', 'placetag', 'generic', 'numbers', 'filename', 'usedonce']
+const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'several', 'junk', 'pairs', 'lookalike', 'runon', 'sentence', 'spelling', 'twocaps', 'plural', 'possessive', 'missing', 'placetag', 'generic', 'numbers', 'filename', 'usedonce']
 
 // The numbers behind the dashboard: how many tags and photos are affected, and how the work is going
 export function auditOverview(): AuditOverview {
@@ -927,7 +1000,7 @@ export function auditList(q: AuditListQuery): AuditListPage {
   const all = matchingRows({ ...q, reason: q.category === 'spelling' ? 'all' : undefined })
   // Odd characters has seven kinds of problem; the menu shows how many rows each has and can show just one
   let reasons: Record<string, number> | undefined
-  if (q.category === 'junk') { reasons = {}; for (const f of all) reasons[f.evidence] = (reasons[f.evidence] ?? 0) + 1 }
+  if (q.category === 'junk' || q.category === 'lookalike') { reasons = {}; for (const f of all) reasons[f.evidence] = (reasons[f.evidence] ?? 0) + 1 }
   if (q.category === 'spelling') { const caps = all.filter(isCapsOnly).length; reasons = { other: all.length - caps, caps } }
   const rows = q.reason || q.category === 'spelling' ? matchingRows(q) : all
   const offset = Math.max(q.offset, 0)

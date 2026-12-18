@@ -45,8 +45,24 @@ export function spellLanguages(): string[] {
   const list = Array.isArray(chosen) ? chosen.filter(l => typeof l === 'string' && /^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(l)) : SPELL_DEFAULT
   return ['en', ...list.filter(l => l !== 'en')]
 }
-/** A word that keys the answers already given: a change of languages means asking again. */
-export const spellKey = (): string => spellLanguages().join(',')
+/** A word that keys the answers already given: a change of languages means asking again. "own script" marks answers given since a language is asked only
+ *  about words in its own alphabet (3.36), so answers from before are asked again. */
+export const spellKey = (): string => `${spellLanguages().join(',')}|own script`
+
+// Languages written in another alphabet. The Mac's checker for one of them accepts any word in ours (3.36 UAT: "pennsylania is a word in Greek"), so each
+// is asked only about words that have letters of its own alphabet.
+const CYRILLIC = /\p{Script=Cyrillic}/u, ARABIC = /\p{Script=Arabic}/u, DEVANAGARI = /\p{Script=Devanagari}/u
+const OWN_SCRIPT: Record<string, RegExp> = {
+  el: /\p{Script=Greek}/u, ru: CYRILLIC, uk: CYRILLIC, bg: CYRILLIC, mk: CYRILLIC, be: CYRILLIC, kk: CYRILLIC, sr: CYRILLIC,
+  he: /\p{Script=Hebrew}/u, yi: /\p{Script=Hebrew}/u, ar: ARABIC, fa: ARABIC, ur: ARABIC, hi: DEVANAGARI, mr: DEVANAGARI, ne: DEVANAGARI,
+  bn: /\p{Script=Bengali}/u, ta: /\p{Script=Tamil}/u, te: /\p{Script=Telugu}/u, gu: /\p{Script=Gujarati}/u, pa: /\p{Script=Gurmukhi}/u,
+  th: /\p{Script=Thai}/u, ko: /\p{Script=Hangul}/u, ja: /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u, zh: /\p{Script=Han}/u,
+  hy: /\p{Script=Armenian}/u, ka: /\p{Script=Georgian}/u,
+}
+/** The languages to ask about one word: those written in Latin letters, and any other only when the word has letters of its alphabet. */
+export function languagesFor(word: string, languages: readonly string[]): string[] {
+  return languages.filter(l => { const own = OWN_SCRIPT[l.split('_')[0]]; return !own || own.test(word) })
+}
 
 const TIME_LIMIT_MS = 60_000
 
@@ -71,8 +87,15 @@ let runner: SpellRunner = macRunner
 const verdictOf = (a: SpellVerdict | boolean | undefined): SpellVerdict => (typeof a === 'boolean' || a === undefined ? { lang: a ? 'en' : null, name: false } : a)
 /** Asks about words in your spelling languages: what the Mac said about each. */
 export async function askSpelling(words: string[]): Promise<Map<string, SpellVerdict>> {
-  const answers = await runner(words, spellLanguages())
-  return new Map(words.map(w => [w, verdictOf(answers.get(w))]))
+  const all = spellLanguages()
+  const groups = new Map<string, string[]>()   // the words to ask, by the languages to ask them in
+  for (const w of words) { const k = languagesFor(w, all).join(','); const g = groups.get(k); if (g) g.push(w); else groups.set(k, [w]) }
+  const out = new Map<string, SpellVerdict>()
+  for (const [k, ws] of groups) {
+    const answers = await runner(ws, k.split(','))
+    for (const w of ws) out.set(w, verdictOf(answers.get(w)))
+  }
+  return new Map(words.map(w => [w, out.get(w) ?? verdictOf(undefined)]))
 }
 /** Whether the Mac knows each word in one of your spelling languages, as a plain word (a name counts as known: Misspelled title lets it be). */
 export const askSpellChecker = async (words: string[]): Promise<Map<string, boolean>> => new Map([...(await askSpelling(words))].map(([w, v]) => [w, v.lang !== null]))

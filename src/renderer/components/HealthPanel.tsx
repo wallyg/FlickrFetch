@@ -49,7 +49,7 @@ interface HealthPanelProps {
 
 // The left column groups the checks by what they are about (Issues first inside each group)
 const PHOTO_GROUPS: { title: string; ids: string[] }[] = [
-  { title: 'Titles and descriptions', ids: ['title', 'titleGarbled', 'titleSpelling', 'description', 'descLink', 'descCopy', 'descMarkup', 'descTags'].map(c => `photos:${c}`) },
+  { title: 'Titles and descriptions', ids: ['title', 'titleGarbled', 'titleSpelling', 'titleCurly', 'description', 'descLink', 'descCopy', 'descMarkup', 'descTags'].map(c => `photos:${c}`) },
   { title: 'Tags', ids: ['tags', 'tagsOne', 'tagsMany'].map(c => `photos:${c}`) },
   { title: 'Dates', ids: ['dateFuture', 'dateAfterUpload', 'datePlaceholder'].map(c => `photos:${c}`) },
   { title: 'Who can see it', ids: ['mayBePrivate'].map(c => `photos:${c}`) },

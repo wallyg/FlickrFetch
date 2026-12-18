@@ -28,7 +28,7 @@ import { logError } from './logSafe'
 const two = (n: number): string => String(n).padStart(2, '0')
 const today = (d = new Date()): string => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`
 const clock = (d = new Date()): string => `${two(d.getHours())}-${two(d.getMinutes())}-${two(d.getSeconds())}`
-const safe = (s: string): string => s.replace(/[/\\:*?"<>|]/g, '_').trim().slice(0, 60) || 'account'
+const safe = (s: string): string => s.normalize('NFC').replace(/[/\\:*?"<>|]/g, '_').trim().slice(0, 60) || 'account'
 
 /** Every table a restore writes into, made with the app's own definitions (never ones from the file). */
 export function ensureAllTables(db: Database.Database): void {

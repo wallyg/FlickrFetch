@@ -271,7 +271,7 @@ test('the finished screen offers those photos in the organizer, and main can lis
 import { sameTag, listNames, flickrForm } from '../src/shared/tags'
 
 test('a tag with a symbol in it is found in the library list under the name it is kept by, as well as its clean form', () => {
-  assert.deepEqual(listNames('musã©e'), ['musãe', 'musã©e'])
+  assert.deepEqual(listNames('musã©e'), ['musã©e', 'musãe'])   // most exact first (3.36): a screen reads the first that has photos
   assert.deepEqual(listNames('New York'), ['newyork'])
   assert.equal(flickrForm('Musã©e'), 'musã©e')
 })

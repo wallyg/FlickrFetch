@@ -30,7 +30,7 @@ test('Save and next goes to the next photo not saved yet, and copes with one tha
 
 test('the title and description checks, and only those, are fixed with Edit', () => {
   const by = (field: string | null): string[] => HEALTH_CONDITIONS.filter(c => textFieldOf(c) === field)
-  assert.deepEqual(by('title'), ['title', 'titleGarbled', 'titleSpelling'])
+  assert.deepEqual(by('title'), ['title', 'titleGarbled', 'titleSpelling', 'titleCurly'])   // #606 (3.36)
   assert.deepEqual(by('description'), ['description', 'descLink', 'descCopy', 'descMarkup', 'descTags'])
   assert.equal(textFieldOf('locTitle'), null)
   const panel = readFileSync(join(process.cwd(), 'src/renderer/components/HealthPanel.tsx'), 'utf8')

@@ -63,6 +63,11 @@ export function healthJob(check: string, title: string, album = '', count = 0): 
   const name = `"${cutLong(title.trim() || '(no title)')}"`
   if (check === 'albums:misfit') return `Check whether ${name} belongs in the album "${album}"`
   if (check === 'albums:missing' && count === 0) return `Look for photos to add to the album ${name}`   // parked, and nothing is suggested for it now
+  // Curly quotes or apostrophes in title (#606): says which, like the row's pill
+  if (check === 'photos:titleCurly') {
+    const apostrophe = /[\u2018\u2019\u201A\u201B]/.test(title), quote = /[\u201C\u201D\u201E\u201F]/.test(title)
+    return `Make the ${apostrophe && quote ? 'apostrophe and quote marks' : apostrophe ? 'apostrophe' : 'quote marks'} straight in the title of ${name}`
+  }
   if (check === 'albums:missing') return `Add the ${count.toLocaleString('en-US')} suggested photo${count === 1 ? '' : 's'} to the album ${name}, if they belong`
   return (JOBS[check] ?? ((n: string) => `Fix ${n}`))(name)
 }

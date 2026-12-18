@@ -7,6 +7,18 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.36',
+    date: 'December 2026',
+    highlights: [
+      'New checks in Health Check — Same words in two tags: pairs like Musée d\'Orsay and Musée d’Orsay that Flickr keeps as two tags, so people searching for one miss the other\'s photos. Edit tag… puts all their photos under one tag. Curly quotes or apostrophes in title: titles like Macy’s, fixed by saving them in Edit title. Lookalike characters: tags with a curly apostrophe, a long dash, an accent separate from its letter or an invisible character, which Flickr treats as separate tags',
+      'Straight marks when you save — tags, titles and descriptions you save in FlickrFetch get straight apostrophes and quote marks, and accents joined to their letters. Tags also get hyphens in place of long dashes. A gray note under the box tells you when this happens. Downloaded file and folder names join accents too, so they match on other computers and drives',
+      'Accented tags — clicking Open in FlickrFetch on a tag like cemitérios now shows every photo with it. Flickr\'s search finds such tags only on photos that also have the plain spelling. When Flickr\'s search finds no photos with a tag, the Photostream offers the ones in your library list. The list filters find d’Orsay when you type d\'Orsay',
+      'Spelling checks — Possible typos now finds a misspelling even when it\'s on many photos, like Pennsylania. Possible typos and Misspelled title both find a word typed twice, like "the the". File-name tags is now called File names and web addresses, and it also lists tags like www.example.org',
+      'Fixed — Edit tag… now works on tags with an accented capital, like École Militaire. A tag\'s photo list no longer mixes in photos from a tag that looks almost the same, like Cafe and Café. Possible typos no longer labels a misspelled word as Greek. A photo on your plan to make private now counts as fixed for May not be meant to be public',
+      'Easier to see — Issue dots in Health Check are now filled and Warning dots are rings, so you can tell them apart without relying on color. Photo strips show bigger, sharper photos in three checks: Photos missing a tag, No country or state tag, and May be missing from an album. When a check\'s details are long, the box now scrolls instead of running off the window'
+    ]
+  },
+  {
     version: '3.35',
     date: 'December 2026',
     highlights: [

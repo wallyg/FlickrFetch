@@ -15,8 +15,8 @@ test('only photos the search still lists count as leftovers, each with the tags 
 })
 
 test('a tag with a symbol in it, or with no letter or number, is never put to the search', async () => {
-  for (const t of ['musã©e', '♥', '!!!', 'new york ©']) assert.equal(canSearchFor(t), false, t)
-  for (const t of ['new york', "o'brien", 'café', 'route66']) assert.equal(canSearchFor(t), true, t)
+  for (const t of ['musã©e', '♥', '!!!', 'new york ©', 'café']) assert.equal(canSearchFor(t), false, t)   // an accent too (3.36): the search would answer for "cafe"
+  for (const t of ['new york', "o'brien", 'route66']) assert.equal(canSearchFor(t), true, t)
   const asked: string[] = []
   const found = await findLeftovers(['♥', 'one'], ['1'], async tag => { asked.push(tag); return new Set(['1']) })
   assert.deepEqual(asked, ['one'])

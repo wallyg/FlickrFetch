@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3'
 import { clearFineReason } from './fineReasons'
 import { askSpellChecker, spellKey } from './spellChecker'
-import { oneEdit, respelled, startPlace, suspectPlaces, suspectWords, titleWords, wordKey, withPlace, type PlaceSuspect, type Suspect } from '../shared/titleSpelling'
+import { doubledWord, repeatedInTags, withoutRepeat, oneEdit, respelled, startPlace, suspectPlaces, suspectWords, titleWords, wordKey, withPlace, type PlaceSuspect, type Suspect } from '../shared/titleSpelling'
 import { logError } from './logSafe'
 
 // Health Check > Photos > Misspelled title (#347): the suspected words of your titles, less those the Mac's spell checker knows, and the places at
@@ -18,6 +18,7 @@ interface State {
   flagged: Map<string, Flagged>   // by key: suspected, and unknown to the spell checker
   titles: Set<string>             // every title holding a flagged word
   pending: string[]               // suspected words the checker has not been asked about
+  named: Set<string>              // words your tags repeat (Luna Luna): in a title, part of a name rather than typed twice
 }
 
 let on: Database.Database | null = null
@@ -57,6 +58,7 @@ function settle(db: Database.Database, s: State, counts: { title: string; n: num
     if (!v) s.pending.push(w.word)
     else if (!v.known) s.flagged.set(w.key, { ...w, photos: 0, used: 0 })
   }
+  for (const { title } of counts) if (doubledWord(title, s.named)) s.titles.add(title)   // a word typed twice (#596): no spell checker needed
   if (s.flagged.size === 0 && s.places.size === 0) return
   for (const { title, n } of counts) {
     const keys = new Set(titleWords(title).map(wordKey))
@@ -70,9 +72,14 @@ const placeIn = (s: State, title: string): PlaceSuspect | undefined => { const a
 /** Everything flagged in one title, as the names "This spelling is fine" keeps: a word by itself, a place with "place:" in front. */
 function flaggedIn(s: State, title: string): string[] {
   const place = placeIn(s, title)
-  return [...titleWords(title).map(wordKey).filter(k => s.flagged.has(k)), ...(place ? [`place:${place.key}`] : [])]
+  const twice = doubledWord(title, s.named)
+  return [...titleWords(title).map(wordKey).filter(k => s.flagged.has(k)), ...(place ? [`place:${place.key}`] : []), ...(twice ? [`twice:${wordKey(twice.word)}`] : [])]
 }
 
+// Your tags as typed: the ones that repeat a word name something (Luna Luna), so a title repeating it is left alone
+const tagNames = (db: Database.Database): string[] => {
+  try { return (db.prepare("SELECT COALESCE(NULLIF(display, ''), name) AS d FROM tag_names WHERE photo_count > 0").all() as { d: string }[]).map(r => r.d) } catch { return [] }
+}
 const titleCounts = (db: Database.Database): { title: string; n: number }[] => db.prepare("SELECT title, COUNT(*) AS n FROM photo_meta WHERE title <> '' GROUP BY title").all() as { title: string; n: number }[]
 
 /** The words flagged for the library as it is now. Works from what the spell checker has already answered: it never waits. */
@@ -82,7 +89,7 @@ export function spellingNow(db: Database.Database): State {
   const stamp = `${stampOf(db)}|${spellKey()}`
   if (state && state.stamp === stamp) return state
   const counts = titleCounts(db)
-  state = { stamp, suspects: suspectWords(counts.map(c => c.title)), places: new Map(suspectPlaces(counts).map(p => [p.key, p])), flagged: new Map(), titles: new Set(), pending: [] }
+  state = { stamp, suspects: suspectWords(counts.map(c => c.title)), places: new Map(suspectPlaces(counts).map(p => [p.key, p])), flagged: new Map(), titles: new Set(), pending: [], named: repeatedInTags(tagNames(db)) }
   settle(db, state, counts)
   syncAccepted(db, state)
   return state
@@ -171,15 +178,16 @@ export function spellingFix(db: Database.Database, title: string): TitleSpelling
   const s = spellingNow(db)
   if (!s.titles.has(title)) return null
   const place = placeIn(s, title)
-  const corrected = place ? withPlace(title, place.suggestion) : title
+  const twice = doubledWord(title, s.named)
+  const corrected = withoutRepeat(place ? withPlace(title, place.suggestion) : title, s.named)
   // A word the new place already puts right is not said twice
   const left = new Set(titleWords(corrected).map(wordKey))
   const words = [...new Set(titleWords(title).map(wordKey))].filter(k => !place || left.has(k)).map(k => s.flagged.get(k)).filter((f): f is Flagged => !!f)
-  if (!words.length && !place) return null
+  if (!words.length && !place && !twice) return null
   const alts = new Map(words.map(w => [w.key, tagAlternatives(db, s, w)]))
   const picks = new Map(words.map(w => [w.key, bestSpelling(alts.get(w.key) ?? [], w)]))
   const inTags = [...alts.values()].flat()
-  return { words, ...(place ? { place } : {}), shouldRead: respelled(corrected, new Map(words.map(w => [w.key, picks.get(w.key)?.suggestion ?? w.suggestion]))), why: whyOf(words, place, inTags, picks), ...(inTags.length ? { inTags } : {}) }
+  return { words, ...(place ? { place } : {}), shouldRead: respelled(corrected, new Map(words.map(w => [w.key, picks.get(w.key)?.suggestion ?? w.suggestion]))), why: [whyOf(words, place, inTags, picks), twice ? `\u201c${twice.word}\u201d is typed twice in a row` : ''].filter(Boolean).join(' · '), ...(inTags.length ? { inTags } : {}) }
 }
 
 /** The words Misspelled title flags and you haven't accepted, for Possible typos to look for in your tags (#483). */

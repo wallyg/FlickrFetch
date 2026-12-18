@@ -46,7 +46,8 @@ export function ListHead({ children, sort, tip, count, selectAll, filter }: { ch
         {tip && (
           <div>
             <button style={{ ...linkBtn, fontSize: 13, marginTop: 4 }} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide details' : 'Show details'}</button>
-            {open && <div style={{ marginTop: 6, padding: '8px 12px', borderRadius: 8, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', color: 'var(--ff-text)', lineHeight: 1.5 }}><RichNote text={tip} /></div>}
+            {/* The details scroll inside their own box: the top of a list doesn't scroll, so long details ran off the window (UAT 3.36) */}
+            {open && <div data-list-details style={{ marginTop: 6, padding: '8px 12px', borderRadius: 8, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', color: 'var(--ff-text)', lineHeight: 1.5, maxHeight: '40vh', overflowY: 'auto' }}><RichNote text={tip} /></div>}
           </div>
         )}
       </div>
@@ -85,10 +86,11 @@ export function SortBox<T extends string>({ value, onChange, options }: { value:
   )
 }
 
-export function RailRow({ selected, dim, label, count, pending, pendingTip, onSelect, dot, isNew }: { selected: boolean; dim?: boolean; label: string; count: number; pending?: boolean; pendingTip?: string; onSelect: () => void; dot?: string; isNew?: boolean }): React.JSX.Element {
+// The dot says Issue or Warning by its shape as well as its color, so it reads without color: filled for an Issue, a ring for a Warning (3.36 UAT)
+export function RailRow({ selected, dim, label, count, pending, pendingTip, onSelect, dot, ring, isNew }: { selected: boolean; dim?: boolean; label: string; count: number; pending?: boolean; pendingTip?: string; onSelect: () => void; dot?: string; ring?: boolean; isNew?: boolean }): React.JSX.Element {
   return (
     <div style={{ ...railItem, ...(selected ? railSel : {}), opacity: dim && !selected ? 0.55 : 1 }} {...asButton(onSelect)} aria-current={selected ? 'true' : undefined}>
-      <span style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>{dot && <i aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: dot, flex: 'none', display: 'inline-block' }} />}<span>{label}{isNew && <NewLabel />}</span></span>
+      <span style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>{dot && <i aria-hidden="true" title={ring ? 'Warning' : 'Issue'} style={{ width: 8, height: 8, borderRadius: '50%', boxSizing: 'border-box', ...(ring ? { border: `2px solid ${dot}`, background: 'transparent' } : { background: dot }), flex: 'none', display: 'inline-block' }} />}<span>{label}{isNew && <NewLabel />}</span></span>
       {pending ? <b style={{ fontWeight: 700 }} title={pendingTip ?? 'This check needs a Rebuild before it can count'}>–</b> : <b style={{ fontWeight: 700 }}>{count.toLocaleString()}</b>}
     </div>
   )
@@ -118,7 +120,7 @@ export default function RuleRail({ rules, stateOf, selectedId, onSelect, offText
         return (
           <React.Fragment key={g.title}>
             <RailHead first={shown++ === 0}>{g.title}</RailHead>
-            {list.map(r => <RailRow key={r.id} selected={r.id === selectedId} dim={r.count === 0 || r.pending} label={r.name} isNew={isNew(r.id)} count={r.count} pending={r.pending} dot={stateOf(r.id) === 'on' ? 'var(--ff-error)' : 'var(--ff-warning)'} onSelect={() => onSelect(r.id)} />)}
+            {list.map(r => <RailRow key={r.id} selected={r.id === selectedId} dim={r.count === 0 || r.pending} label={r.name} isNew={isNew(r.id)} count={r.count} pending={r.pending} dot={stateOf(r.id) === 'on' ? 'var(--ff-error)' : 'var(--ff-warning)'} ring={stateOf(r.id) !== 'on'} onSelect={() => onSelect(r.id)} />)}
           </React.Fragment>
         )
       })}

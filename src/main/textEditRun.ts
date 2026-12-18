@@ -1,4 +1,5 @@
 import { StopEdit } from './tagEditRun'
+import { straightDescription, straightTitle } from '../shared/straighten'
 import { CHANGED_SINCE_OPEN, UNDO_LEFT_ALONE, clearsDescription, hasChange } from '../shared/textEdit'
 import { descriptionToPlainText } from '../shared/description'
 import type { PhotoText, TextChange, TextField, TextSaveResult, TextUndoResult } from '../shared/types'
@@ -50,8 +51,9 @@ export async function saveText(log: TextLog, flickr: TextFlickr, ownerNsid: stri
   if (!ownerNsid || read.owner !== ownerNsid) return { ok: false, why: 'failed', message: NOT_YOURS }
   const live = textOf(read)
   const change: TextChange = {}
-  if (req.change.title !== undefined) change.title = req.change.title.trim()
-  if (req.change.description !== undefined) change.description = req.change.description
+  // Saved with straight marks, one-piece accents and no hidden marks (#485, 3.36): the one place every title and description save goes through
+  if (req.change.title !== undefined) change.title = straightTitle(req.change.title).trim()
+  if (req.change.description !== undefined) change.description = straightDescription(req.change.description)
   // What was typed was typed over what the card showed: if Flickr has something else now, the person decides again
   if (fieldsOf(change).some(f => live[f] !== req.opened[f])) return { ok: false, why: 'changed', message: CHANGED_SINCE_OPEN, text: live }
   for (const f of fieldsOf(change)) if (change[f] === live[f]) delete change[f]

@@ -1,5 +1,6 @@
 import { cleanTag } from './tags'
 import { isGarbled, hasWebCode } from './garbled'
+import { hasCurlyApostrophe, hasHidden, hasLongDash, hasSeparateAccent } from './straighten'
 import type { AuditOdd } from './types'
 
 // The tag check Odd characters, and the words for its counts (#338). Flickr ignores most keyboard punctuation, so "MoMA:" and "MoMA" are one tag to it
@@ -12,6 +13,11 @@ export function oddReason(raw: string): string | null {
   if (isGarbled(raw)) return 'garbled characters'
   if (hasWebCode(raw)) return 'web code (HTML) instead of a character'
   if (/["“”`]/.test(raw)) return 'stray quote mark'
+  // Lookalike characters (3.36, #484): to Flickr each makes a tag of its own, which people typing the usual spelling never find
+  if (hasCurlyApostrophe(raw)) return 'curly apostrophe'
+  if (hasLongDash(raw)) return 'long dash'
+  if (hasSeparateAccent(raw)) return 'accent separate from its letter'
+  if (hasHidden(raw)) return 'invisible character'
   if (s.startsWith('#') || s.endsWith('#')) return 'hashtag symbol'
   if (s && !/[\p{L}\p{N}\p{M}]/u.test(s[0]) && !'([¿¡'.includes(s[0])) return 'starts with punctuation'
   if (s && /[:;,\-–—/\\]$/.test(s)) return 'ends with punctuation'
@@ -24,6 +30,8 @@ export const REASON_GROUPS: { key: 'broken' | 'stray'; label: string; reasons: s
   { key: 'broken', label: 'Broken characters', reasons: ['garbled characters', 'web code (HTML) instead of a character', 'no letters or digits'] },
   { key: 'stray', label: 'Stray punctuation', reasons: ['stray quote mark', 'hashtag symbol', 'starts with punctuation', 'ends with punctuation'] },
 ]
+/** Lookalike characters: a list of its own since 3.36 UAT (Flickr makes each a separate tag, where the other odd characters are only how a tag looks) */
+export const LOOKALIKE_REASONS = ['curly apostrophe', 'long dash', 'accent separate from its letter', 'invisible character']
 /** Whether a row's reason fits the filter: one reason, or a whole group ("group:broken") */
 export function reasonMatches(evidence: string, filter: string): boolean {
   if (!filter) return true

@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import { searchFold } from '../shared/straighten'
 import type Database from 'better-sqlite3'
 import { getDb } from './database'
 import { ownerNsid } from './owner'
@@ -21,7 +22,7 @@ function backupDb(): Database.Database {
   if (ready !== db) {
     db.exec(PHOTO_META_DDL)
     addPhotoMetaColumns(db)
-    db.function('ff_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? foldAccents(t).toLowerCase() : ''))
+    db.function('ff_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? searchFold(t) : ''))
     ready = db
   }
   return db
@@ -82,7 +83,7 @@ function query(q: Omit<BackupQuery, 'offset' | 'limit'>, limit: number, offset: 
   const search = (q.search ?? '').trim()
   const where = `${parts.where}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}`
   const params: (string | number)[] = [...parts.params]
-  if (search) params.push(`%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%`)
+  if (search) params.push(`%${searchFold(search).replace(/[\\%_]/g, m => '\\' + m)}%`)
   const total = (db.prepare(`SELECT COUNT(*) AS n FROM ${parts.from} WHERE ${where}`).get(...params) as { n: number }).n
   const rows = db.prepare(`SELECT p.photo_id, p.title, p.thumb_url, p.date_taken, p.privacy, p.media FROM ${parts.from} WHERE ${where} ORDER BY ${BACKUP_ORDER[q.sort ?? 'uploaded']} LIMIT ? OFFSET ?`)
     .all(...params, limit, offset) as Row[]

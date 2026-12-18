@@ -12,7 +12,7 @@ import TagMenu from './TagMenu'
 import { useTagPeek, libraryPhotoIds } from './useTagPeek'
 import BatchEditButton from './BatchEditButton'
 import { tagsAsText, tagCountLine, selectedCountLine, noPhotosLine, COUNTED_ONCE } from '../../shared/tagText'
-import { hasKeptSymbol, sameTag } from '../../shared/tags'
+import { searchMisses, sameTag } from '../../shared/tags'
 import { OPERATOR_LABELS, TAG_SORTS } from './tagListShared'
 
 // The Tags tab: browse every tag you have used, narrow by letter or by typing, pick some,
@@ -90,7 +90,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
   // A tag with a symbol Flickr keeps (a garbled "Yaxcabã¡") cannot be found by Flickr's search, so a ticked set that has one opens from the library list in the viewer
   const viewTicked = (): void => {
     const tags = [...selected.values()]
-    if (tags.some(hasKeptSymbol)) showInViewer([...selected.keys()].map(k => [k]), selectMode, `Tags: ${tags.join(', ')}`, () => onViewPhotos(tags, selectMode))
+    if (tags.some(searchMisses)) showInViewer([...selected.keys()].map(k => [k]), selectMode, `Tags: ${tags.join(', ')}`, () => onViewPhotos(tags, selectMode))
     else onViewPhotos(tags, selectMode)
   }
   const [matchCount, setMatchCount] = useState<number | null>(null)

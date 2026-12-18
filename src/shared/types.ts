@@ -412,7 +412,7 @@ export interface TagLetterGroup {
 }
 
 // ── Tag audit (read-only report of likely tag problems) ──────────────────────
-export type AuditCategory = 'glued' | 'typo' | 'notwin' | 'noaccent' | 'junk' | 'runon' | 'sentence' | 'spelling' | 'usedonce' | 'generic' | 'numbers' | 'filename' | 'missing' | 'plural' | 'possessive' | 'several' | 'placetag' | 'twocaps'   // twocaps: a word typed with two capitals at the start, "Pearl HArbor" (#391). placetag: photos in a country or US state without your tag for it (#303); the row is the place. several: several of your tags typed as one tag (#496). missing: a tag that photos probably lack (the row is the tag to add; its photos are the ones missing it)
+export type AuditCategory = 'glued' | 'typo' | 'notwin' | 'noaccent' | 'junk' | 'lookalike' | 'runon' | 'sentence' | 'spelling' | 'usedonce' | 'generic' | 'numbers' | 'filename' | 'missing' | 'plural' | 'possessive' | 'several' | 'placetag' | 'twocaps' | 'pairs'   // pairs: the same words in two Flickr tags, one with a lookalike character (#605). twocaps: a word typed with two capitals at the start, "Pearl HArbor" (#391). placetag: photos in a country or US state without your tag for it (#303); the row is the place. several: several of your tags typed as one tag (#496). missing: a tag that photos probably lack (the row is the tag to add; its photos are the ones missing it)
 export type AuditStatus = 'open' | 'plan' | 'fine'   // there is no 'fixed': a plan item whose problem is gone drops off the plan (#220)
 export type AuditConfidence = 'high' | 'medium' | 'low'
 
@@ -489,6 +489,7 @@ export type HealthCondition =
   | 'descLink' | 'descCopy' | 'descMarkup' | 'descTags'                        // descriptions that are not real descriptions
   | 'locNull' | 'locVague' | 'locFar' | 'locTitle' | 'duplicates'                                                       // locations that look wrong
   | 'tagsMany'                                                                 // too many tags
+  | 'titleCurly'                                                               // curly apostrophes or quote marks in the title (#606)
   | 'mayBePrivate'                                                             // public, though its tags are almost always on photos that aren't (#373)
 
 export interface HealthSummaryRow { condition: HealthCondition; open: number; fine: number; plan: number }   // plan: parked on your plan (#343), not counted in open

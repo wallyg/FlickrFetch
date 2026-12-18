@@ -23,3 +23,14 @@ export function isCameraTag(tag: string): boolean {
   return isCameraTitle(t) && !AMBIGUOUS_TAG_PREFIX.test(t)
 }
 
+
+/** A tag that is a web address (#597, 3.36): www.example.org, the same with the dots dropped (wwwexampleorg), a full address, or a bare domain like
+ *  example.com. It says nothing about the photo. A name with a dot in it (St. Louis, Washington D.C.) isn't one. */
+const TLD = '(?:com|org|net|edu|gov|info|io|biz|us|co\\.uk|org\\.uk)'
+const TLD_NO_DOTS = '(?:com|org|net|edu|gov|info|io|biz|us|couk|orguk)'
+export function isWebAddressTag(tag: string): boolean {
+  const t = tag.trim().toLowerCase()
+  if (/^https?:\/\//.test(t) || /^www\.[a-z0-9-]+\./.test(t)) return true
+  if (new RegExp(`^[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.${TLD}(?:/\\S*)?$`).test(t)) return true
+  return new RegExp(`^(?:https?)?www[a-z0-9]{3,}${TLD_NO_DOTS}$`).test(t.replace(/[^a-z0-9]/g, ''))
+}

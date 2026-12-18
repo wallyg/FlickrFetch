@@ -116,14 +116,16 @@ export function whatChanged(check: string, was: Facts, now: Facts | null): { bef
     return null
   }
   if (!now) return { before: named(String(was.t)), after: GONE }
-  if (condition === 'title' || condition === 'titleGarbled' || condition === 'titleSpelling') return differs('t') ? { before: named(String(was.t)), after: named(String(now.t)) } : null
+  if (condition === 'title' || condition === 'titleGarbled' || condition === 'titleSpelling' || condition === 'titleCurly') return differs('t') ? { before: named(String(was.t)), after: named(String(now.t)) } : null
   if (condition === 'description') return !was.d && now.d ? { before: 'no description', after: 'description added' } : null
   if (condition.startsWith('desc')) {
     if (differs('d', 'f')) return { before: 'the flagged description', after: now.d ? 'description rewritten' : 'description removed' }
     return condition === 'descCopy' && differs('t') ? { before: named(String(was.t)), after: `title changed to ${named(String(now.t))}` } : null
   }
   // May not be meant to be public: the fix is changing who can see it (code review: it fell through to the date check, so a fix never counted)
-  if (condition === 'mayBePrivate') return was.priv === 0 && typeof now.priv === 'number' && now.priv !== 0 ? { before: 'public', after: 'not public' } : null
+  // The check only ever lists public photos, so one no longer public was made private, even if it was planned before privacy was noted, or its note
+  // was saved again while it waited on the plan (UAT 3.36: six stayed "no longer flagged")
+  if (condition === 'mayBePrivate') return typeof now.priv === 'number' && now.priv !== 0 ? { before: 'public', after: 'not public' } : null
   if (condition.startsWith('tags')) return differs('n') ? { before: count(was.n, 'tag'), after: count(now.n, 'tag') } : null
   if (condition.startsWith('loc')) {
     if (differs('loc')) return { before: String(was.loc) || 'no location', after: String(now.loc) || 'location removed' }

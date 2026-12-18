@@ -253,7 +253,7 @@ export async function downloadPhoto(
   if (!chosen) throw new Error('No downloadable size found')
 
   const ext = resolveExtension(chosen.source)
-  const safeName = photoTitle.replace(/[/\\:*?"<>|]/g, '_').trim() || 'photo'
+  const safeName = photoTitle.normalize('NFC').replace(/[/\\:*?"<>|]/g, '_').trim() || 'photo'   // accents joined (#607)
   const fileTypeName = ['mp4', 'mov', 'avi'].includes(ext) ? 'Video' : 'Image'
 
   const picked = await dialog.showSaveDialog(win, {

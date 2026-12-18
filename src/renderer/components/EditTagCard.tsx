@@ -7,6 +7,7 @@ import { headingDialog, primaryBtn, quietBtn, dangerBtn, linkBtn, chipRemovable,
 import EditingSetup from './EditingSetup'
 import { addTypedTags, parseTypedEntry, photosWord, staysOnPhotos, finishLines, runFraction, stillToDo, replaceOnPhoto, respellTooBig, longRunNotice, isVeryLongRun, leftoverLine, clearOffer, clearedLines, clearedSoFar, isClearing, toPutBack, NOT_COUNTED } from '../../shared/tagEdit'
 import { sameTag } from '../../shared/tags'
+import { straightNote, straightTag } from '../../shared/straighten'
 import type { EditingStatus, KeyStatus, LeftAlone, Leftovers, TagEditPreview, TagEditProgress } from '../../shared/types'
 
 // The Edit tag card (#311): replace a tag with other tags (or delete it, #309), on every photo that has it, or on one photo (the viewer's menu). One card, four steps: choose, preview ("N photos will
@@ -232,7 +233,8 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
         {asOpened && !typed.counted && <span style={styles.hint}>FlickrFetch hasn't counted which photos are spelled {typed.spelled}. To change only those, close this and press Count odd spellings on the list first.</span>}
         {notice && !tooBig && <div style={styles.warn} role="note">{notice}</div>}
         <div style={styles.ba}><span style={styles.label}>Before</span>{chips(fromAll)}</div>
-        <div style={styles.ba}><span style={styles.label}>After</span>{deleting ? <span style={styles.hint}>Deleted. Every other tag stays.</span> : chips(toAll)}</div>
+        <div style={styles.ba}><span style={styles.label}>After</span>{deleting ? <span style={styles.hint}>Deleted. Every other tag stays.</span> : chips(toAll.map(straightTag))}</div>
+        {!deleting && toAll.map(t => straightNote(t, 'tag')).find(Boolean) && <span style={styles.hint}>{toAll.map(t => straightNote(t, 'tag')).find(Boolean)}</span>}   {/* what's saved is straight (#485, 3.36) */}
         <span style={styles.hint}>The counts come from your library list. Each photo is checked on Flickr as it is changed, so the final number can be a little lower.</span>
         {wayNote}
         {message && <div style={styles.error} role="alert">{message}</div>}

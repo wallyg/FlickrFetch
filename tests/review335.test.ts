@@ -22,7 +22,9 @@ test('May not be meant to be public: making the photo private is the fix, record
   assert.deepEqual(whatChanged('photos:mayBePrivate', facts, { ...facts, priv: 3 }), { before: 'public', after: 'not public' })
   assert.equal(whatChanged('photos:mayBePrivate', facts, { ...facts }), null, 'still public: nothing changed')
   const old = { t: 'x', d: 0, f: 0, n: 1, loc: '', taken: '2020-01-01 10:00:00', u: 0 }   // seen before privacy was recorded
-  assert.equal(whatChanged('photos:mayBePrivate', old, { ...old, priv: 3 }), null, 'no record of it being public: not counted')
+  // UAT 3.36: the check only ever lists public photos, so a planned one that is no longer public was made private, whatever was noted before
+  assert.deepEqual(whatChanged('photos:mayBePrivate', old, { ...old, priv: 3 }), { before: 'public', after: 'not public' }, 'planned before privacy was noted: still the fix')
+  assert.deepEqual(whatChanged('photos:mayBePrivate', { ...facts, priv: 3 }, { ...facts, priv: 3 }), { before: 'public', after: 'not public' }, 'its note was re-saved while stuck: still the fix')
 })
 
 test('No country or state tag: an accented tag you confirmed counts, so its photos are not listed', () => {

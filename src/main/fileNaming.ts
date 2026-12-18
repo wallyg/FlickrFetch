@@ -32,7 +32,8 @@ export function truncateBytes(s: string, max: number): string {
 }
 
 /** Characters a file name cannot hold become "_" (this is also what keeps a typed "/" from making a folder, or ".." from leaving one). */
-export const cleanForFileName = (s: string): string => s.replace(/[/\\:*?"<>|\u0000-\u001f]/g, '_')
+// Accents are joined to their letters (#607, 3.36): a name with a two-piece accent can clash with the one-piece name on a network drive or in Windows
+export const cleanForFileName = (s: string): string => s.normalize('NFC').replace(/[/\\:*?"<>|\u0000-\u001f]/g, '_')
 
 export function buildFilename(
   config: FileNamingConfig,

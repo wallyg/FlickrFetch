@@ -1,4 +1,4 @@
-import { cleanTag, editNames, sameTag } from './tags'
+import { cleanTag, editNames, keepCaseForm, sameTag } from './tags'
 import { countOf } from './counts'
 import type { Leftovers, TagEditPreview, TagEditProgress } from './types'
 
@@ -91,7 +91,7 @@ export const endsATag = (text: string): boolean => {
 export const STRAY_QUOTE_NOTE = 'Removed a " mark with no partner. Flickr tags can’t contain it.'
 
 // The checks whose suggestion is always one tag's name, so a comma in it is part of the name ("Washington, D.C."), not a gap between two tags
-const ONE_NAME_CHECKS: ReadonlySet<string> = new Set(['typo', 'junk', 'spelling', 'plural', 'possessive'])
+const ONE_NAME_CHECKS: ReadonlySet<string> = new Set(['typo', 'junk', 'lookalike', 'spelling', 'plural', 'possessive'])
 
 /** The tags a Health Check suggestion (or what was typed over it) stands for, for the Edit tag card. The other checks can suggest several, split at commas. */
 export function fixTags(fix: string, check: string): string[] {
@@ -210,8 +210,9 @@ export function respellTooBig(respell: boolean | undefined, photos: number): str
 
 /** The from tags that are also in the to list (by clean form): they stay on the photos, and the card says so. */
 export function staysOnPhotos(from: readonly string[], to: readonly string[]): string[] {
-  const toClean = new Set(to.map(cleanTag))
-  return from.filter(t => toClean.has(cleanTag(t)))
+  // Compared the way Flickr tells tags apart (3.36): a curly apostrophe, a long dash, a separate accent or an accented capital makes another tag
+  const toKey = new Set(to.map(keepCaseForm))
+  return from.filter(t => toKey.has(keepCaseForm(t)))
 }
 
 /** The names of the tags added by someone else, read back from the notes of the photos a run left alone ("Has tags added by someone else: a, b."). Each name once, at most `max`. */

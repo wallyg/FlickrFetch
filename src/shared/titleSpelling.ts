@@ -199,3 +199,45 @@ export function suspectPlaces(titles: Iterable<{ title: string; n: number }>): P
   }
   return out
 }
+
+// A word typed twice in a row (#596, 3.36): "Palm Palm Beach". Only words of 4 or more letters, never a number or a word joined by a hyphen (Miami
+// Miami-Dade), and never a known name that repeats a word on purpose.
+const DOUBLED_NAMES = new Set(['sing sing', 'bora bora', 'baden baden', 'walla walla', 'pago pago', 'wagga wagga', 'mahi mahi', 'baba', 'mau mau', 'tom tom', 'chop chop', 'night night', 'bye bye', 'sirhan sirhan', 'kuku', 'cous cous', 'lulu', 'dum dum', 'mai mai', 'can can'])
+const NO_NAMES: ReadonlySet<string> = new Set()
+/** The repeated word and where its second copy starts (a word index), or null. names: repeated words (lower case) that are part of a name, such as
+ *  the ones your own tags repeat (Luna Luna, UAT 3.36). */
+export function doubledWord(text: string, names: ReadonlySet<string> = NO_NAMES): { word: string; at: number } | null {
+  const ws = text.split(/\s+/).filter(Boolean)
+  const key = (x: string | undefined): string => (x ?? '').replace(/[:,;.!?]+$/, '').toLowerCase()
+  // Only the repeated word (Mirror Mirror, kava kava, Lisa Lisa Lisa) is nearly always a name, so it is left alone (UAT 3.36)
+  if (ws.length > 1 && ws.every(x => key(x) === key(ws[0]))) return null
+  for (let i = 1; i < ws.length; i++) {
+    const w = ws[i].replace(/[:,;.!?]+$/, '')
+    if (!/^\p{L}{4,}$/u.test(w) || w.toLowerCase() !== ws[i - 1].toLowerCase()) continue
+    // A word typed three or more times in a row is meant (Poke Poke Poke)
+    if (key(ws[i + 1]) === w.toLowerCase() || key(ws[i - 2]) === w.toLowerCase()) continue
+    if (!DOUBLED_NAMES.has(`${w} ${w}`.toLowerCase()) && !names.has(w.toLowerCase())) return { word: ws[i - 1], at: i }
+  }
+  return null
+}
+/** The words your tags repeat (Luna Luna, Guilo Guilo, Bison bison), in lower case: in a title they are part of a name, not a slip. */
+export function repeatedInTags(tags: Iterable<string>): Set<string> {
+  const out = new Set<string>()
+  for (const t of tags) {
+    const ws = t.split(/\s+/).map(x => x.replace(/[:,;.!?]+$/, '').toLowerCase())
+    for (let i = 1; i < ws.length; i++) if (ws[i] === ws[i - 1] && /^\p{L}{4,}$/u.test(ws[i])) out.add(ws[i])
+  }
+  return out
+}
+/** The text without the second copy of a repeated word, keeping any punctuation that followed it. */
+export function withoutRepeat(text: string, names: ReadonlySet<string> = NO_NAMES): string {
+  const d = doubledWord(text, names)
+  if (!d) return text
+  const parts = text.split(/(\s+)/)
+  let seen = -1
+  for (let i = 0; i < parts.length; i++) {
+    if (/^\s*$/.test(parts[i])) continue
+    if (++seen === d.at) { const tail = parts[i].slice(d.word.length); parts[i - 2] += tail; parts.splice(i - 1, 2); break }
+  }
+  return parts.join('')
+}

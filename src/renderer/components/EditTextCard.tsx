@@ -4,6 +4,7 @@ import CloseButton from '../ui/CloseButton'
 import EditingSetup from './EditingSetup'
 import TextUndoLine from './TextUndoLine'
 import SuggestedChange from './SuggestedChange'
+import { straightNote } from '../../shared/straighten'
 import { titleChanges, keptSpelling, keptLabel } from '../../shared/titleDiff'
 import { headingDialog, primaryBtn, quietBtn, putAsideBtn, fieldBox } from '../ui/kit'
 import { backgroundSaves, clearNote, markOf, textNews, useBackgroundSaves, useTextNews } from '../ui/textBus'
@@ -268,6 +269,8 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
               {filledIn && suggestion.kind === 'fix' && titleChanges(loaded.text.title, suggestion.title).length > 0 && <SuggestedChange from={loaded.text.title} to={suggestion.title} note="(filled in above)" />}
               {filledIn && suggestion.kind === 'fix' && titleChanges(loaded.text.title, suggestion.title).length === 0 && <span style={styles.hint}>Suggested title filled in above.</span>}
               {filledIn && suggestion.kind === 'start' && <span style={styles.hint}>Started from the photos taken around it (filled in above).</span>}
+              {/* Save straightens curly marks and joins accents (#485, 3.36): said as soon as the box holds one, or when the straightened title was filled in */}
+              {(straightNote(title, 'title') || (filledIn && suggestion.kind === 'fix' ? straightNote(loaded.text.title, 'title') : '')) && <span style={styles.hint}>{straightNote(title, 'title') || straightNote(loaded.text.title, 'title')}</span>}
               <div style={styles.onFlickr}><span style={styles.onFlickrLabel}>On Flickr now:</span><span style={styles.onFlickrText}>{now}</span></div>
               {suggestion && !filledIn && title === loaded.text.title && <span><button style={putAsideBtn} onClick={() => setTitle(suggestion.title)}>Use the suggestion: {suggestion.title}</button></span>}
               </div>
@@ -277,6 +280,7 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
               <textarea id="ff-edit-description" ref={descriptionRef} style={styles.area} rows={8} value={description} placeholder="No description" disabled={busy}
                 onChange={e => { setDescription(e.target.value); setAsking(null) }} />
               {HAS_CODE.test(description) && <span style={styles.hint}>Shown as Flickr stores it, link code included.</span>}
+              {description !== forEditing(loaded.text.description) && straightNote(description, 'description') && <span style={styles.hint}>{straightNote(description, 'description')}</span>}
             </div>
             {onFlickr !== null && <div style={styles.warn} role="note"><span>The description on Flickr now:</span><span style={styles.quoted}>{onFlickr || '(no description)'}</span></div>}
             <div style={styles.send}>{bareStart && !hasChange(change) ? 'Add the rest of the title, or change it.' : sendLine(change)}</div>

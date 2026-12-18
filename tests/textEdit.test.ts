@@ -304,3 +304,15 @@ test('review 4: a click outside the card asks first when typing would be lost, a
 test('review 5: after a save the card holds what Flickr has, so nothing is left waiting if the next photo cannot be opened', () => {
   assert.match(read('src/renderer/components/EditTextCard.tsx'), /setLoaded\(\{ \.\.\.loaded, text: r\.text \}\); setTitle\(r\.text\.title\); setDescription\(forEditing\(r\.text\.description\)\); setStarted\(\{ title: r\.text\.title, description: forEditing\(r\.text\.description\) \}\)\n\s+if \(goOn && walk\)/)
 })
+
+test('3.36 (#485): a title or description is saved with straight marks and one-piece accents; link code in a description is left as it is', async () => {
+  const s = setup({ title: 'Paris: Macy’s', description: 'It’s <a href="https://x.org/it’s">“here”</a>' })
+  await save(s, { title: 'Paris: Macy’s', description: 'It’s <a href="https://x.org/it’s">“here”</a> again' })
+  assert.deepEqual(s.flickr.writes[0], { title: "Paris: Macy's", description: 'It\'s <a href="https://x.org/it’s">"here"</a> again' })
+})
+
+test('3.36: the title suggestion straightens curly marks, so Edit title opens ready to save and Save is the fix', () => {
+  const db = memoryDb()
+  assert.deepEqual(titleSuggestion(db, 'p1', 'Paris - Marais: C215’s Simone Veil'), { title: "Paris - Marais: C215's Simone Veil", kind: 'fix' })
+  assert.equal(titleSuggestion(db, 'p1', 'Hawaiʻi: Waikiki'), undefined, 'the ʻokina is a letter')
+})

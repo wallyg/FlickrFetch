@@ -1,12 +1,13 @@
 import { ipcMain, type BrowserWindow } from 'electron'
 import type Database from 'better-sqlite3'
+import { straightTag } from '../shared/straighten'
 import { getDb, dbGeneration } from './database'
 import { requireEditing } from './editing'
 import { loadToken } from './auth'
 import { ownerNsid } from './owner'
 import { getTagsForEdit, setPhotoTags, ownPhotoIdsWithTag } from './flickr'
 import { TagEditor, StopEdit, OTHERS_TAGS_NOTE, NOT_CARRIED_NOTE, type EditStore, type EditRow, type EditFlickr, type ClearRow } from './tagEditRun'
-import { cleanTag, editNames } from '../shared/tags'
+import { cleanTag, editNames, keepCaseForm, listNames } from '../shared/tags'
 import { findLeftovers, canSearchFor, type Pick } from './leftoverTags'
 import { previewReplace, previewTyped, needsListUpdate, listUpdateKey, leftAloneTags, respellNeeded, respellTooBig, NOT_COUNTED } from '../shared/tagEdit'
 import { oddPhotoIds, oddSpellingsOf } from './tagAudit'
@@ -145,18 +146,22 @@ function photosCarrying(fromClean: string[]): Map<string, string[]> {
 
 /** True when a to tag is also a from tag but typed in a spelling the library has not seen for it. */
 function needsRespell(from: string[], to: string[]): boolean {
-  const fromClean = new Set(from.map(cleanTag))
+  // Only the same Flickr tag can be respelled: a lookalike character makes another tag, so changing it moves the photos instead (3.36)
+  const fromKey = new Set(from.map(keepCaseForm))
   const d = db()
   return to.some(t => {
-    const c = cleanTag(t)
-    if (!fromClean.has(c)) return false
-    const raws = (d.prepare('SELECT r.raw AS raw FROM tag_raw r JOIN tag_names n ON n.id = r.tag_id WHERE n.name = ?').all(c) as { raw: string }[]).map(r => r.raw)
+    if (!fromKey.has(keepCaseForm(t))) return false
+    const names = listNames(t)
+    const raws = (d.prepare(`SELECT r.raw AS raw FROM tag_raw r JOIN tag_names n ON n.id = r.tag_id WHERE n.name IN (${names.map(() => '?').join(',')})`).all(...names) as { raw: string }[]).map(r => r.raw)
     return respellNeeded(raws, t)
   })
 }
 
 /** The photos an edit of an oddly typed tag is limited to (#338): the ones counted with that spelling. Null when the row has not been counted, or is gone. */
 function typedPhotos(oddTag: string | undefined): string[] | null { return oddTag ? oddPhotoIds(oddTag) : null }
+
+/** The tags an edit puts on photos, as they're saved to Flickr (#485): straight marks, hyphens, one-piece accents, no hidden marks. */
+export const straightTags = (to: readonly string[]): string[] => (Array.isArray(to) ? to : []).map(t => straightTag(String(t))).filter(t => t.trim() !== '')
 
 export function previewEdit(from: string[], to: string[], oddTag?: string): TagEditPreview {
   const typed = typedPhotos(oddTag)
@@ -321,9 +326,11 @@ function goOn(runId: number, getWindow: () => BrowserWindow | null, way: 'run' |
 export const BUSY_MESSAGE = 'Another tag edit is still running. Nothing was changed. Wait for it to finish, then try again.'
 
 export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void {
-  ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string): TagEditPreview => previewEdit(from, to, oddTag))
+  // What's put on Flickr is saved straight (#485, 3.36): the preview and the run both use the straightened tags, so what you see is what's saved
+  ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string): TagEditPreview => previewEdit(from, straightTags(to), oddTag))
   ipcMain.handle('tagEdit:status', (): TagEditProgress | null => { try { return latestProgress() } catch { return null } })
-  ipcMain.handle('tagEdit:start', (_e, from: string[], to: string[], onlyPhotoId?: string, oddTag?: string): Reply => {
+  ipcMain.handle('tagEdit:start', (_e, from: string[], typedTo: string[], onlyPhotoId?: string, oddTag?: string): Reply => {
+    const to = straightTags(typedTo)
     try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
     if (isBusy()) return { ok: false, message: BUSY_MESSAGE }
     // A paused or stopped run is the only place its Resume and Undo are offered, so a new edit never goes on top of it (#349)

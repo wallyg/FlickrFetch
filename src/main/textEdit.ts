@@ -17,6 +17,7 @@ import { descriptionFlags } from '../shared/descriptionFlags'
 import { oneAtATime } from './saveQueue'
 import type { PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, TitleSuggestion } from '../shared/types'
 import { logError } from './logSafe'
+import { straightTitle } from '../shared/straighten'
 
 // Editing one photo's title and description (#337): its own saved log (apart from the tag edit log, so a title save never replaces a tag edit's
 // Undo all), the hookup to Flickr, the suggested title, and putting the new text into the local library list at once. The logic of a save and an
@@ -78,6 +79,13 @@ export function noteText(d: Database.Database, photoId: string, text: PhotoText)
 
 /** The title the card can start from, worked out from the title Flickr has now. Nothing is suggested for a check that is off, or that you marked fine for this photo. */
 export function titleSuggestion(d: Database.Database, photoId: string, title: string): TitleSuggestion | undefined {
+  // Whatever is suggested is saved straight (#485, 3.36); with nothing else to suggest, the straightened title itself is, so Save is the fix (#606)
+  const found = checkSuggestion(d, photoId, title)
+  if (found) return found.kind === 'fix' ? { ...found, title: straightTitle(found.title) } : found
+  const straight = straightTitle(title)
+  return straight !== title ? { title: straight, kind: 'fix' } : undefined
+}
+function checkSuggestion(d: Database.Database, photoId: string, title: string): TitleSuggestion | undefined {
   try {
     const rules = loadSettings().cleanupRules
     const offered = (condition: string): boolean => ruleState(rules, `photos:${condition}`) !== 'off'

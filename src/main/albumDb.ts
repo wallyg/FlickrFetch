@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3'
+import { searchFold } from '../shared/straighten'
 import { getDb } from './database'
 import { foldAccents } from '../shared/tags'
 import { PHOTO_META_DDL, addPhotoMetaColumns } from './tagIndex'
@@ -13,7 +14,7 @@ export function albumsDb(): Database.Database {
     db.exec(PHOTO_META_DDL)
     addPhotoMetaColumns(db)
     db.exec(ALBUMS_DDL)
-    db.function('ff_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? foldAccents(t).toLowerCase() : ''))
+    db.function('ff_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? searchFold(t) : ''))
     ready = db
   }
   return db

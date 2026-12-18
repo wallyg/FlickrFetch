@@ -1,4 +1,6 @@
 import { clearFineReason } from './fineReasons'
+import { searchFold } from '../shared/straighten'
+import { straightTitle, hasCurlyApostrophe, hasCurlyQuote } from '../shared/straighten'
 import { setPlanned, noteHealthFixes, observe } from './fixRecord'
 import { hintFor, hintStats, titleFarIds, titleFarKey } from './locationHints'
 import { ipcMain } from 'electron'
@@ -54,7 +56,7 @@ function healthDb(): Database.Database {
       CREATE TEMP TABLE IF NOT EXISTS health_private (photo_id TEXT PRIMARY KEY, strong INTEGER NOT NULL, tag TEXT NOT NULL, share INTEGER NOT NULL, album INTEGER NOT NULL);
     `)
     // Lower-case and accent-free, so the title filter finds "Québec" when you type "quebec" (SQLite's own LIKE only ignores case for plain English letters)
-    db.function('ff_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? foldAccents(t).toLowerCase() : ''))
+    db.function('ff_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? searchFold(t) : ''))
     db.function('ff_camera_title', { deterministic: true }, (t: unknown) => (typeof t === 'string' && isCameraTitle(t) ? 1 : 0))
     db.function('ff_garbled_title', { deterministic: true }, (t: unknown) => (typeof t === 'string' && titleProblem(t) ? 1 : 0))
     db.function('ff_misspelled_title', (t: unknown) => (typeof t === 'string' && misspelled.has(t) ? 1 : 0))
@@ -66,6 +68,14 @@ function healthDb(): Database.Database {
 }
 
 // The days devices fall back to when their clock is not set (Unix 1970, Mac 1904, DOS 1980, Y2K 2000, 1900)
+// Curly quotes or apostrophes in title (#606): ‘ ’ ‚ ‛ “ ” „ ‟. The Hawaiian ʻokina (U+02BB) is a letter and isn't one of them.
+const CURLY_MARKS = ['\u2018', '\u2019', '\u201A', '\u201B', '\u201C', '\u201D', '\u201E', '\u201F']
+const CURLY_TITLE_SQL = `(${CURLY_MARKS.map(m => `instr(p.title, '${m}') > 0`).join(' OR ')})`
+/** The row's reason: which curly marks the title has. */
+export const curlyKind = (title: string): string => {
+  const apostrophe = hasCurlyApostrophe(title), quote = hasCurlyQuote(title)
+  return apostrophe && quote ? 'Curly apostrophe and quote marks' : apostrophe ? 'Curly apostrophe' : 'Curly quote marks'
+}
 const PLACEHOLDER_DAYS = "'1970-01-01', '1904-01-01', '1980-01-01', '2000-01-01', '1900-01-01'"
 // A guessed or placeholder date taken: Flickr marks it unknown, it is one of those fallback days, or it is before 1900. The Placeholder date check and the
 // library dashboard both use this, so their counts always agree. `p` is the photo_meta alias.
@@ -112,7 +122,7 @@ const dupGroupsSql = (): string => `(SELECT p.date_taken FROM photo_meta p WHERE
 
 interface DupRow { taken: string; n: number; gap: number; fine: number; plan: number; photos?: string[] }   // photos: planned ones the check no longer groups
 function dupGroupRows(db: Database.Database, search: string): DupRow[] {
-  const pattern = search ? `%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%` : null
+  const pattern = search ? `%${searchFold(search).replace(/[\\%_]/g, m => '\\' + m)}%` : null
   const sql = `SELECT p.date_taken AS taken, COUNT(*) AS n, MAX(p.date_upload) - MIN(p.date_upload) AS gap,
       SUM(CASE WHEN s.status = 'fine' THEN 1 ELSE 0 END) AS fine, SUM(CASE WHEN s.status = 'plan' THEN 1 ELSE 0 END) AS plan${pattern ? ", MAX(CASE WHEN ff_fold(p.title) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END) AS hit" : ''}
     FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = 'duplicates'
@@ -122,7 +132,7 @@ function dupGroupRows(db: Database.Database, search: string): DupRow[] {
 
 /** Planned photos that are in no group the check finds now, by date taken. */
 function ungroupedPlanned(db: Database.Database, search: string): DupRow[] {
-  const pattern = search ? `%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%` : null
+  const pattern = search ? `%${searchFold(search).replace(/[\\%_]/g, m => '\\' + m)}%` : null
   const rows = db.prepare(`SELECT p.photo_id AS id, p.date_taken AS taken FROM photo_health_state s JOIN photo_meta p ON p.photo_id = s.photo_id
     WHERE s.condition = 'duplicates' AND s.status = 'plan' AND NOT COALESCE((${dupReal()}) AND p.date_taken IN ${dupGroupsSql()}, 0)${pattern ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}`)
     .all(...(pattern ? [pattern] : [])) as { id: string; taken: string }[]
@@ -192,6 +202,7 @@ function conditionSql(db: Database.Database, c: HealthCondition): string {
     case 'title': return "(p.title = '' OR ff_camera_title(p.title) = 1)"
     case 'titleGarbled': return 'ff_garbled_title(p.title) = 1'
     case 'titleSpelling': misspelled = spellingNow(db).titles; return 'ff_misspelled_title(p.title) = 1'
+    case 'titleCurly': return CURLY_TITLE_SQL
     case 'description': return 'p.has_description = 0'
     case 'tags': return 'p.has_tags = 0'
     case 'tagsOne': return '(p.has_tags = 1 AND (SELECT COUNT(*) FROM tag_photo tp WHERE tp.photo_id = p.photo_id) = 1)'
@@ -434,7 +445,7 @@ function listBase(db: Database.Database, q: HealthExportQuery): { base: string; 
   const filter = `${which}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}${q.year ? ' AND substr(p.date_taken, 1, 4) = ?' : ''}${q.reason && REASONS[q.condition]?.[q.reason] ? ` AND ${REASONS[q.condition]![q.reason].sql}` : ''}`
   const base = `FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${filter}`
   const params: (string | number)[] = [q.condition]
-  if (search) params.push(`%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%`)
+  if (search) params.push(`%${searchFold(search).replace(/[\\%_]/g, m => '\\' + m)}%`)
   if (q.year) params.push(q.year)
   return { base, params }
 }
@@ -479,7 +490,8 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
       const pvHint = pv ? `Most of your photos tagged ${pvTags.map(t => `"${t}"`).join(' and ')} aren't public (${pv.share}%${pvTags.length > 1 ? ' or more' : ''}).${pv.album ? ' It\'s also in an album where almost no photos are public.' : ''}` : undefined
       const garbled = q.condition === 'titleGarbled' ? titleProblem(r.title) : null
       const spelling = q.condition === 'titleSpelling' ? spellingFix(db, r.title) : null
-      const fixed = spelling?.shouldRead ?? garbled?.shouldRead
+      const curly = q.condition === 'titleCurly' ? straightTitle(r.title) : null   // #606: the straight title is the fix, shown as Should read
+      const fixed = spelling?.shouldRead ?? garbled?.shouldRead ?? (curly !== null && curly !== r.title ? curly : undefined)
       const why = spelling?.why
       const shouldRead = fixed ? `Should read: ${fixed}${why ? ` · ${why}` : ''}` : undefined
       return {
@@ -491,7 +503,7 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
       dateTaken: r.date_taken,
       ...(r.tags === undefined ? {} : { tags: r.tags }),
       ...(r.unflagged ? { unflagged: true } : {}),
-      kind: pv ? (pv.strong ? 'Very likely' : 'Possible') : spelling ? 'Spelling' : garbled ? garbled.kind : q.condition === 'title' ? (r.title.trim() === '' ? 'No title' : 'Camera-file title') : dateKind?.get(r.photo_id) ?? kind,
+      kind: pv ? (pv.strong ? 'Very likely' : 'Possible') : spelling ? 'Spelling' : garbled ? garbled.kind : q.condition === 'titleCurly' ? curlyKind(r.title) : q.condition === 'title' ? (r.title.trim() === '' ? 'No title' : 'Camera-file title') : dateKind?.get(r.photo_id) ?? kind,
       flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/${r.photo_id}` : `https://www.flickr.com/photo.gne?id=${r.photo_id}`,
       status: asStatus(r.status)
     } })

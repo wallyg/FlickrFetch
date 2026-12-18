@@ -16,6 +16,8 @@ import { TagQueryBox } from '../ui/TagBox'
 import { useDownloadMarks } from '../hooks/useDownloadMarks'
 import { DownloadDot, DotRoom } from '../ui/DownloadDot'
 import PhotoPeek from './PhotoPeek'
+import { useTagPeek, libraryPhotoIds } from './useTagPeek'
+import { listNames } from '../../shared/tags'
 
 type SortOrder = 'date-posted-desc' | 'date-posted-asc' | 'date-taken-desc' | 'date-taken-asc' | 'interestingness-desc'
 
@@ -42,6 +44,12 @@ interface PhotoGridProps {
   handledDateRequest?: React.MutableRefObject<number>
   onBackToDates?: () => void
   active?: boolean   // this tab is showing (Cmd+F then jumps to the search box)
+}
+
+/** The tags of a tag search as library names (most exact first), for reading their photos from the library list. */
+function librarySearch(search: PhotoSearchParams): { groups: string[][]; mode: TagMode } {
+  const groups = (search.tagQuery ?? '').split(',').map(t => t.trim()).filter(Boolean).map(listNames)
+  return { groups, mode: search.tagMode ?? 'any' }
 }
 
 export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onSortChange, onFilteredPhotosChange, onFiltersActiveChange, tagSearchRequest, onBackToTags, backToTagsLabel, handledTagRequest, dateSearchRequest, handledDateRequest, onBackToDates , active = true}: PhotoGridProps): React.JSX.Element {
@@ -94,6 +102,19 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
   // Committed search (what was actually sent to the API)
   const [activeSearch, setActiveSearch] = useState<PhotoSearchParams>({})
   const activeSearchRef = useRef<PhotoSearchParams>({})
+  // A tag search that Flickr answers with nothing, though the library list has photos with the tag (Flickr's search misses some tags with accents or
+  // unusual characters, 3.36): the empty screen offers those photos, opened from the library list
+  const { show: showFromLibrary, peekNode: libraryPeek } = useTagPeek()
+  const [libraryHas, setLibraryHas] = useState<{ query: string; n: number } | null>(null)
+  const emptyTagSearch = photos.length === 0 && !loading && !!activeSearch.tagQuery && !activeSearch.query && !activeSearch.dateMin && !activeSearch.dateMax
+  useEffect(() => {
+    if (!emptyTagSearch) { setLibraryHas(null); return }
+    let live = true
+    const query = activeSearch.tagQuery ?? ''
+    const { groups, mode } = librarySearch(activeSearch)
+    void libraryPhotoIds(groups, mode).then(ids => { if (live) setLibraryHas({ query, n: ids.length }) }).catch(() => undefined)
+    return () => { live = false }
+  }, [emptyTagSearch, activeSearch])
 
   // Each load gets a number; if a newer search starts while an older one is still in flight,
   // the older answer is thrown away so it can't overwrite the newer results.
@@ -382,6 +403,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
 
   return (
     <div style={styles.wrapper}>
+      {libraryPeek}
       {idPeek && <PhotoPeek notMine={idPeekNotMine} photos={[idPeek]} start={0} sourceName={idPeekNotMine ? `${idPeekOwner ? `${idPeekOwner}’s` : 'Someone else’s'} photo (found by its ID)` : 'Photostream'} onClose={() => setIdPeek(null)} />}
       <style>{`@keyframes ff-pop { 0% { transform: scale(0.5); opacity: 0 } 65% { transform: scale(1.2) } 100% { transform: scale(1); opacity: 1 } } @keyframes ff-shimmer { 0%,100% { opacity: 0.55; } 50% { opacity: 1; } }`}</style>
       {selectMode && hasClientFilter && (
@@ -705,9 +727,16 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
       )}
 
       {photos.length === 0 && hasServerSearch && !loading && (
-        <EmptyState title="No photos match your search" body="Try different words, or remove a filter.">
-          <button style={styles.clearFiltersBtn} onClick={clearAllFilters}>Clear search</button>
-        </EmptyState>
+        libraryHas && libraryHas.n > 0 && libraryHas.query === activeSearch.tagQuery ? (
+          <EmptyState title="Flickr's search found no photos with this tag" body={`Your library list has ${countOf(libraryHas.n, 'photo')} with it. Flickr's search can miss tags with accents or unusual characters.`}>
+            <button style={styles.keepSearchingBtn} onClick={() => { const { groups, mode } = librarySearch(activeSearch); showFromLibrary(groups, mode, `Tags: ${activeSearch.tagQuery ?? ''}`, () => undefined) }}>Show the {countOf(libraryHas.n, 'photo')}</button>
+            <button style={styles.clearFiltersBtn} onClick={clearAllFilters}>Clear search</button>
+          </EmptyState>
+        ) : (
+          <EmptyState title="No photos match your search" body="Try different words, or remove a filter.">
+            <button style={styles.clearFiltersBtn} onClick={clearAllFilters}>Clear search</button>
+          </EmptyState>
+        )
       )}
 
       <div style={loading && photos.length > 0 ? { opacity: 0.45, pointerEvents: 'none', transition: 'opacity 0.15s' } : { transition: 'opacity 0.15s' }}>

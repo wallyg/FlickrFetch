@@ -32,9 +32,9 @@ test('one limit stretched lists the typo as less certain, and says which', () =>
   assert.match(typo(repeated, 'brooklyin')?.evidence ?? '', /the odd word is in 4 of your tags/)
 })
 
-test('two limits stretched at once is not listed, and nor is a tag past the wider limit', () => {
+test('two limits stretched at once is not listed, and nor is a tag on many photos whose usual spelling isn\'t 8 times as common', () => {
   assert.equal(typo([tag('Brooklyn', 9), ...using('Brooklyn', 1), tag('Brooklyin', 1)], 'brooklyin'), undefined)
-  assert.equal(typo([tag('Brooklyn', 90), ...using('Brooklyn', 5), tag('Brooklyin', 7)], 'brooklyin'), undefined)
+  assert.equal(typo([tag('Brooklyn', 50), ...using('Brooklyn', 5), tag('Brooklyin', 7)], 'brooklyin'), undefined)   // 3.36 (#591): any number of photos, if 8 times as common
 })
 
 test('a run-on you have also typed with a space is left alone', () => {

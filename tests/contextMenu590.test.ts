@@ -26,7 +26,7 @@ test('#503: the Spelling languages boxes under the three checks follow each othe
 test('3.35: a new check is New until its list is opened once, or for 30 days', async () => {
   ;(globalThis as { window?: unknown }).window ??= { addEventListener: () => undefined, removeEventListener: () => undefined, dispatchEvent: () => true }
   const { isNewCheck, NEW_CHECK_IDS } = await import('../src/renderer/ui/newChecks')
-  assert.deepEqual(NEW_CHECK_IDS.sort(), ['photos:mayBePrivate', 'tags:placetag', 'tags:twocaps'])
+  for (const id of ['photos:mayBePrivate', 'tags:placetag', 'tags:twocaps', 'tags:pairs']) assert.ok(NEW_CHECK_IDS.includes(id), id)   // every check with an added version (3.36 adds more)
   const day = 86_400_000, now = 100 * day
   assert.equal(isNewCheck('tags:twocaps', { 'tags:twocaps': { first: now - 29 * day } }, now), true)
   assert.equal(isNewCheck('tags:twocaps', { 'tags:twocaps': { first: now - 31 * day } }, now), false, 'after 30 days')

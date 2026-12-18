@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import { countOf } from '../shared/counts'
 import { loadSettings } from './settings'
 import { foldAccents } from '../shared/tags'
+import { isWebAddressTag } from '../shared/cameraNames'
 import { levelFromSettings, loadPhotoInfos, nearbyPhotos, titlePlace, titleRulesOn } from './albumFit'
 import type { AuditClue, AuditConfidence, MissingTagSettings } from '../shared/types'
 
@@ -175,7 +176,7 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
     const k = bits(flags)
     const pair = paired.get(pid)?.has(t) ?? false
     if (k < set.agree && !pair) continue
-    if (skip.has(`${pid}|${names.get(t)!.name}`) || outside(pid, t)) continue
+    if (skip.has(`${pid}|${names.get(t)!.name}`) || outside(pid, t) || isWebAddressTag(names.get(t)!.display)) continue   // a web address is never suggested (#597)
     let g = byTag.get(t); if (!g) { g = { pids: [], clues: [0, 0, 0, 0, 0], strong: 0, pairs: 0 }; byTag.set(t, g) }
     g.pids.push(pid)
     if (pair) g.pairs++

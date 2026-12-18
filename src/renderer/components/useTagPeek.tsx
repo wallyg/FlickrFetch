@@ -7,9 +7,14 @@ import type { AlbumFitPhoto, TagMode } from '../../shared/types'
 // would send such a tag to the Photostream, it opens the photos from the library list in the viewer instead (nothing is fetched from Flickr).
 // Each tag is given as the names it can have in the library list; photos with any (or, in 'all' mode, every) tag are shown, newest first.
 
-/** The photo ids for a set of tags, each given as its possible library names. */
+/** The photo ids for a set of tags, each given as its possible library names, most exact first (listNames). Each tag reads the first name that has
+ *  photos, so two tags Flickr keeps apart (a two-piece "Dalí" and a plain "Dali") never share photos (3.36). */
 export async function libraryPhotoIds(groups: string[][], mode: TagMode): Promise<string[]> {
-  const perTag = await Promise.all(groups.map(async names => new Set((await Promise.all(names.map(n => window.flickrAPI.getAuditPhotoIds(n)))).flat())))
+  const firstWithPhotos = async (names: string[]): Promise<Set<string>> => {
+    for (const n of names) { const ids = await window.flickrAPI.getAuditPhotoIds(n); if (ids.length) return new Set(ids) }
+    return new Set()
+  }
+  const perTag = await Promise.all(groups.map(firstWithPhotos))
   if (perTag.length === 0) return []
   const ids = mode === 'all' ? [...perTag[0]].filter(id => perTag.every(s => s.has(id))) : [...new Set(perTag.flatMap(s => [...s]))]
   return ids.sort((a, b) => Number(b) - Number(a))

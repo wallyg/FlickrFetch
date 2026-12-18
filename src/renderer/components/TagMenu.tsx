@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import MoreMenu, { type MoreItem } from '../ui/MoreMenu'
 import BatchEditButton from './BatchEditButton'
 import { useTagPeek, libraryPhotoIds } from './useTagPeek'
-import { listNames, hasKeptSymbol } from '../../shared/tags'
+import { listNames, hasKeptSymbol, searchMisses } from '../../shared/tags'
 import { tagMenuLines, type TagMenuWhere } from '../../shared/tagMenu'
 import type { EditTagStart } from './EditTagCard'
 
@@ -53,7 +53,7 @@ export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flic
   }
   const note = editingOn ? undefined : 'turns on editing'
   const items: MoreItem[] = [
-    { key: 'show', label: lines[0], onClick: hasKeptSymbol(tag) ? showHere : onShow },
+    { key: 'show', label: lines[0], onClick: searchMisses(tag) ? showHere : onShow },   // Flickr's search misses symbols and accents (3.36)
     { key: 'flickr', label: lines[1], external: true, onClick: openFlickr },
     {
       key: 'org', label: lines[2], onClick: () => undefined,

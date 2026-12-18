@@ -10,7 +10,7 @@ import BatchEditButton from './BatchEditButton'
 import TagMenu from './TagMenu'
 import { useTagPeek } from './useTagPeek'
 import { joinViewers, type ViewerSeat } from '../ui/viewerStack'
-import { hasKeptSymbol, listNames, editNames } from '../../shared/tags'
+import { searchMisses, listNames, editNames } from '../../shared/tags'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
 import EditTextCard from './EditTextCard'
 import TextUndoLine from './TextUndoLine'
@@ -218,7 +218,7 @@ function ViewerTag({ tag, photo, onTagClick, onEdit }: { tag: string; photo: { i
     return () => { live = false }
   }, [tag])
   // A tag with a symbol Flickr keeps (a garbled "Yaxcabã¡") cannot be found by Flickr's search, so its photos open from the library list instead
-  const showTag = (): void => { if (hasKeptSymbol(tag)) showInViewer([listNames(tag)], 'any', `Tag ${tag}`, () => onTagClick(tag)); else onTagClick(tag) }
+  const showTag = (): void => { if (searchMisses(tag)) showInViewer([listNames(tag)], 'any', `Tag ${tag}`, () => onTagClick(tag)); else onTagClick(tag) }
   return (
     <span style={styles.tagCell} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} onContextMenu={e => { e.preventDefault(); setSignal(n => n + 1) }}>
       <button style={styles.tagButton} title={`Show photos tagged "${tag}"`} onClick={showTag}>{tag}</button>

@@ -1,7 +1,7 @@
 import type { PhotoText, TextChange, TextField } from './types'
 
 // The photo checks that are about a title, and about a description: their lists and plan lines offer Edit
-const TITLE_CHECKS: readonly string[] = ['title', 'titleGarbled', 'titleSpelling']
+const TITLE_CHECKS: readonly string[] = ['title', 'titleGarbled', 'titleSpelling', 'titleCurly']
 const DESCRIPTION_CHECKS: readonly string[] = ['description', 'descLink', 'descCopy', 'descMarkup', 'descTags']
 /** Which field a photo check's findings are fixed in, or null when it is neither. */
 export const textFieldOf = (condition: string): TextField | null => (TITLE_CHECKS.includes(condition) ? 'title' : DESCRIPTION_CHECKS.includes(condition) ? 'description' : null)

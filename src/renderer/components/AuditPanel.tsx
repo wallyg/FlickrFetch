@@ -8,13 +8,13 @@ import { listCount, emptyKind } from '../ui/listCount'
 import { forgetOverview } from './LibraryOverview'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
-import { GLUE_BOUNDARY_SOURCE, hasKeptSymbol, listNames } from '../../shared/tags'
+import { GLUE_BOUNDARY_SOURCE, searchMisses, listNames } from '../../shared/tags'
 import { planChanged, usePlanChanged } from '../ui/planBus'
 import { editStart, counted, typedPhotos, nextAfter } from '../ui/tagFinding'
 import { logicOf, ruleById } from '../../shared/cleanupRules'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import type { AlbumFitPhoto, AuditCategory, AuditClue, AuditFinding, AuditOdd, AuditSort, AuditStatus, AuditSummary, OddCountStatus, TagMode } from '../../shared/types'
-import { oddCountLabel, readTime, REASON_GROUPS, AUTO_ODD_MAX } from '../../shared/oddTags'
+import { oddCountLabel, readTime, REASON_GROUPS, LOOKALIKE_REASONS, AUTO_ODD_MAX } from '../../shared/oddTags'
 import { quietBtn, primaryBtn, doThisBtn, selectedOn, filterInput, fieldBox, selectBox, fieldCompact, selectCompact, linkBtn, chip as kitChip, faded } from '../ui/kit'
 import SelectBar, { tickRows } from './SelectBar'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
@@ -52,6 +52,8 @@ const ROW_LABEL: Record<AuditCategory, string> = {
   notwin: 'Keep both',
   noaccent: 'Keep both',
   junk: 'Retype as',
+  lookalike: 'Retype as',
+  pairs: 'Move photos to',
   runon: 'Split into',
   sentence: 'Replace with',
   spelling: 'Use this spelling',
@@ -67,7 +69,7 @@ const ROW_LABEL: Record<AuditCategory, string> = {
 }
 // Only this check says something on a second line (the spellings that were typed); on the others it only repeated what the row already shows.
 // Odd characters shows its reason beside the name (and can be filtered by it), Singular and plural its other form beside the box, Photos missing a tag its clues behind Why?
-const SHOWS_EVIDENCE: AuditCategory[] = ['spelling', 'typo']   // Possible typos says why, including a word in another language or a name (#406)
+const SHOWS_EVIDENCE: AuditCategory[] = ['spelling', 'typo', 'pairs', 'filename']   // Possible typos says why, including a word in another language or a name (#406); File names and web addresses says which (UAT 3.36)
 /** Sentence tags' description with the length the person set in place of the standard 75. */
 export const sentenceBlurb = (blurb: string, min: number): string => blurb.replace(/^(.*?)75 or more letters and digits/, `$1${min.toLocaleString('en-US')} or more letters and digits`)
 const CATEGORY_INFO: Record<AuditCategory, { name: string; blurb: string; label: string }> = Object.fromEntries(
@@ -100,12 +102,12 @@ const CLUE_TEXT: Record<AuditClue['key'], (n: string, top?: string) => string> =
 }
 // The left column groups the checks by what they are about (Issues first inside each group)
 const TAG_GROUPS: { title: string; ids: string[] }[] = [
-  { title: 'Typos and run-together words', ids: ['glued', 'several', 'runon', 'sentence', 'typo', 'junk', 'plural', 'possessive', 'spelling', 'twocaps'].map(c => `tags:${c}`) },
+  { title: 'Typos and run-together words', ids: ['glued', 'several', 'runon', 'sentence', 'typo', 'junk', 'pairs', 'lookalike', 'plural', 'possessive', 'spelling', 'twocaps'].map(c => `tags:${c}`) },
   { title: 'Accents', ids: ['notwin', 'noaccent'].map(c => `tags:${c}`) },
   { title: 'Tags that say nothing', ids: ['generic', 'numbers', 'filename', 'usedonce'].map(c => `tags:${c}`) },
   { title: 'Gaps', ids: ['missing', 'placetag'].map(c => `tags:${c}`) }
 ]
-const ALL_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'junk', 'runon', 'sentence', 'notwin', 'noaccent', 'spelling', 'generic', 'numbers', 'filename', 'usedonce', 'plural', 'possessive', 'missing', 'placetag', 'twocaps']
+const ALL_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'junk', 'pairs', 'lookalike', 'runon', 'sentence', 'notwin', 'noaccent', 'spelling', 'generic', 'numbers', 'filename', 'usedonce', 'plural', 'possessive', 'missing', 'placetag', 'twocaps']
 const STATUS_LABELS: { key: AuditStatus; label: string }[] = [
   { key: 'open', label: 'Open' }, { key: 'plan', label: 'In plan' }, { key: 'fine', label: 'Marked fine' }
 ]
@@ -123,6 +125,16 @@ function GluedName({ text }: { text: string }): React.JSX.Element {
     )
   })
   return <>{parts}</>
+}
+
+// Lookalike characters (3.36): a curly apostrophe or a long dash is easy to miss, so it's marked in the tag's name; an accent stored apart from its letter,
+// or an invisible character, can't be seen at all, so those rows say so
+const LOOKS_SAME = ['accent separate from its letter', 'invisible character']
+const LOOKALIKE_MARK = /([\u2018\u2019\u201A\u201B\u201C\u201D\u2010-\u2015\u2212])/
+function MarkedName({ text }: { text: string }): React.JSX.Element {
+  const parts = text.split(LOOKALIKE_MARK)
+  if (parts.length === 1) return <>{text}</>
+  return <>{parts.map((p, i) => (i % 2 === 1 ? <mark key={i} style={styles.lookalike} title="A lookalike character: Flickr treats it as different from the usual one">{p}</mark> : p))}</>
 }
 
 const CAPS_EDIT_MAX = RESPELL_MAX_PHOTOS   // Edit tag fixes capitals only by reading every photo of the tag, up to this many (#391)
@@ -274,7 +286,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
     if (again) setUpdating(true)
     setFailed(false)
     try {
-      const page = await window.flickrAPI.listAuditFindings({ category, status, search: typed, sort: sortNow, reason: (category === 'junk' || category === 'spelling') && reason ? reason : undefined, offset, limit: again ? Math.max(PAGE, shown.current) : PAGE })
+      const page = await window.flickrAPI.listAuditFindings({ category, status, search: typed, sort: sortNow, reason: (category === 'junk' || category === 'lookalike' || category === 'spelling') && reason ? reason : undefined, offset, limit: again ? Math.max(PAGE, shown.current) : PAGE })
       if (req !== requestRef.current) return
       setRows(prev => (offset === 0 ? page.rows : [...prev, ...page.rows]))
       setTotal(page.total)
@@ -339,7 +351,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
   // Open in FlickrFetch on a Photos missing a tag row, as a tag's menu does it: a tag with a kept symbol opens from the library list
   const tagPeek = useTagPeek()
   const showTag = (display: string): void => {
-    if (hasKeptSymbol(display)) tagPeek.show([listNames(display)], 'any', `Tag ${display}`, () => onViewPhotos([display], 'any'))
+    if (searchMisses(display)) tagPeek.show([listNames(display)], 'any', `Tag ${display}`, () => onViewPhotos([display], 'any'))
     else onViewPhotos([display], 'any')
   }
   const keyOf = (f: AuditFinding): string => `${f.category}|${f.tag}`
@@ -458,6 +470,17 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                   )
                 })}
                 {Object.entries(reasons).filter(([k]) => !REASON_GROUPS.some(g => g.reasons.includes(k))).map(([k, n]) => <option key={k} value={k}>{k.charAt(0).toUpperCase() + k.slice(1)} ({n.toLocaleString()})</option>)}
+                {/* The choice in force always shows, at 0 if need be, so the menu never says All over a narrowed list (Clara, 3.36 UAT) */}
+                {reason && !(reason in reasons) && !(reason.startsWith('group:') && REASON_GROUPS.some(g => `group:${g.key}` === reason && g.reasons.some(r => r in reasons))) && <option value={reason}>{reason.startsWith('group:') ? `All ${REASON_GROUPS.find(g => `group:${g.key}` === reason)?.label.toLowerCase() ?? ''}` : reason.charAt(0).toUpperCase() + reason.slice(1)} (0)</option>}
+              </select>
+            </label>
+          )}{category === 'lookalike' && reasons && (
+            <label style={styles.reasonBox}>Reason
+              <select style={styles.reasonSelect} value={reason} aria-label="Show only one kind of lookalike character" onChange={e => setReason(e.target.value)}>
+                <option value="">All ({Object.values(reasons).reduce((n, x) => n + x, 0).toLocaleString()})</option>
+                {/* One level: the four kinds, most rows first (3.36 UAT: a heading that isn't a choice was hard to read) */}
+                {/* All four always show, a 0 dimmed, so the menu keeps its shape; the one chosen stays choosable (Clara, 3.36 UAT) */}
+                {LOOKALIKE_REASONS.map(k => [k, reasons[k] ?? 0] as const).sort((a, b) => b[1] - a[1]).map(([k, n]) => <option key={k} value={k} disabled={n === 0 && k !== reason}>{k.charAt(0).toUpperCase() + k.slice(1)} ({n.toLocaleString()})</option>)}
               </select>
             </label>
           )}<SortBox<AuditSort> value={sortNow} onChange={setSort} options={[
@@ -483,12 +506,13 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                     <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={faded(f.status)}>
                     <div style={styles.l1}>
-                      <span style={styles.tagName}>{category === 'glued' ? <GluedName text={f.display} /> : f.display}</span>
+                      <span style={styles.tagName}>{category === 'glued' ? <GluedName text={f.display} /> : category === 'junk' || category === 'pairs' || category === 'lookalike' ? <MarkedName text={f.display} /> : f.display}</span>
                       {!f.unflagged && CONF_VARIES.includes(category) && <span title={confHint(category, f.confidence)} style={{ ...styles.pill, ...(f.confidence === 'high' ? styles.confVery : f.confidence === 'low' ? styles.pillLow : styles.confPossible) }}>{confLabel(category, f.confidence)}</span>}
-                      {category === 'junk' && <span style={styles.reasonLabel}>{f.evidence}</span>}
+                      {(category === 'junk' || category === 'lookalike') && <span style={styles.reasonLabel}>{f.evidence}</span>}
                       {category === 'sentence' && <span style={styles.reasonLabel} title="Counted the way Flickr stores a tag: spaces and punctuation don’t count. You can change the length in Settings › Health Check › Tune checks.">{f.tag.length.toLocaleString()} letters and digits</span>}
                       <span style={f.odd ? styles.countLong : styles.count}>{f.odd ? oddCountLabel(f.odd) : `${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</span>
                     </div>
+                    {category === 'lookalike' && LOOKS_SAME.includes(f.evidence) && <div style={styles.muted}>Looks the same, but Flickr sees a different tag.</div>}
                     <div style={styles.l2}>
                       <label style={styles.muted}>{info.label}</label>
                       <input
@@ -569,6 +593,7 @@ const styles: Record<string, React.CSSProperties> = {
   dim: { opacity: 0.5 },
   asIs: { display: 'contents' },
   secondaryBtn: { ...quietBtn },
+  lookalike: { background: 'var(--ff-warning-bg)', color: 'inherit', borderRadius: 4, padding: '0 2px' },
   confirm: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8, padding: '8px 12px', borderRadius: 8, background: 'var(--ff-tint)', fontSize: 13 },
   viewBtn: { ...linkBtn, whiteSpace: 'nowrap', marginLeft: 'auto' },
   moreBtn: { width: '100%', padding: 8, background: 'none', border: '1px dashed var(--ff-line-strong)', borderRadius: 8, color: 'var(--ff-text-secondary)', fontSize: 13, cursor: 'pointer', marginBottom: 12 },

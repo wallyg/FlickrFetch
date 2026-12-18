@@ -1,4 +1,5 @@
 import { ipcMain } from 'electron'
+import { searchFold } from '../shared/straighten'
 import type { BrowserWindow } from 'electron'
 import type Database from 'better-sqlite3'
 import { albumsDb } from './albumDb'
@@ -112,7 +113,7 @@ function query(q: AlbumExportQuery, limit: number, offset: number): AlbumListPag
   const db = albumsDb()
   const owner = ownerNsid()
   const search = (q.search ?? '').trim()
-  const like = search ? `%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%` : ''
+  const like = search ? `%${searchFold(search).replace(/[\\%_]/g, m => '\\' + m)}%` : ''
   const statusSql = q.status === 'fine' ? "s.status = 'fine'" : q.status === 'plan' ? "s.status = 'plan'" : 's.status IS NULL'
   // In plan lists what you parked, whether or not the check still finds it
   const found = (test: string): string => (q.status === 'plan' ? '1 = 1' : test)
@@ -181,7 +182,7 @@ export function albumPhotoIds(q: AlbumExportQuery): string[] {
   if (q.condition !== NO_ALBUM) return []
   const db = albumsDb()
   const search = (q.search ?? '').trim()
-  const like = search ? `%${foldAccents(search).toLowerCase().replace(/[\\%_]/g, m => '\\' + m)}%` : ''
+  const like = search ? `%${searchFold(search).replace(/[\\%_]/g, m => '\\' + m)}%` : ''
   const sql = `SELECT p.photo_id FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ?
     WHERE ${q.status === 'plan' ? "s.status = 'plan'" : `${PHOTO_WHERE} AND ${q.status === 'fine' ? "s.status = 'fine'" : 's.status IS NULL'}`}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''} ORDER BY ${PHOTO_ORDER[q.sort ?? 'newest']}`
   return (db.prepare(sql).all(q.condition, ...(search ? [like] : [])) as { photo_id: string }[]).map(r => r.photo_id)
