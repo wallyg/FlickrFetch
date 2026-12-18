@@ -62,8 +62,8 @@ const named = (title: string): string => title.trim() || '(no title)'
 export function reader(db: Database.Database): (check: string, key: string) => Looked | null {
   const cache = new Map<string, Database.Statement>()
   const q = (sql: string): Database.Statement => { let s = cache.get(sql); if (!s) { s = db.prepare(sql); cache.set(sql, s) } return s }
-  const photo = (id: string): { title: string; has_description: number; desc_flags: number; latitude: number | null; longitude: number | null; geo_accuracy: number; has_location: number; date_taken: string; date_unknown: number } | undefined =>
-    q('SELECT title, has_description, desc_flags, latitude, longitude, geo_accuracy, has_location, date_taken, date_unknown FROM photo_meta WHERE photo_id = ?').get(id) as ReturnType<typeof photo>
+  const photo = (id: string): { title: string; has_description: number; desc_flags: number; latitude: number | null; longitude: number | null; geo_accuracy: number; has_location: number; date_taken: string; date_unknown: number; privacy: number } | undefined =>
+    q('SELECT title, has_description, desc_flags, latitude, longitude, geo_accuracy, has_location, date_taken, date_unknown, privacy FROM photo_meta WHERE photo_id = ?').get(id) as ReturnType<typeof photo>
   const album = (id: string): { title: string; description: string; photo_count: number; in_collection: number } | undefined =>
     q('SELECT title, description, photo_count, in_collection FROM album WHERE id = ?').get(id) as ReturnType<typeof album>
   return (check: string, key: string): Looked | null => {
@@ -84,7 +84,7 @@ export function reader(db: Database.Database): (check: string, key: string) => L
       }
       const tags = (q('SELECT COUNT(*) AS n FROM tag_photo WHERE photo_id = ?').get(key) as { n: number }).n
       const place = p.has_location || p.geo_accuracy > 0 ? `${p.latitude ?? 0}, ${p.longitude ?? 0} (accuracy ${p.geo_accuracy})` : ''
-      return { label: named(p.title), facts: { t: p.title, d: p.has_description, f: p.desc_flags, n: tags, loc: place, taken: p.date_taken, u: p.date_unknown } }
+      return { label: named(p.title), facts: { t: p.title, d: p.has_description, f: p.desc_flags, n: tags, loc: place, taken: p.date_taken, u: p.date_unknown, priv: p.privacy } }
     }
     const a = album(key)
     if (!a) return null
@@ -122,6 +122,8 @@ export function whatChanged(check: string, was: Facts, now: Facts | null): { bef
     if (differs('d', 'f')) return { before: 'the flagged description', after: now.d ? 'description rewritten' : 'description removed' }
     return condition === 'descCopy' && differs('t') ? { before: named(String(was.t)), after: `title changed to ${named(String(now.t))}` } : null
   }
+  // May not be meant to be public: the fix is changing who can see it (code review: it fell through to the date check, so a fix never counted)
+  if (condition === 'mayBePrivate') return was.priv === 0 && typeof now.priv === 'number' && now.priv !== 0 ? { before: 'public', after: 'not public' } : null
   if (condition.startsWith('tags')) return differs('n') ? { before: count(was.n, 'tag'), after: count(now.n, 'tag') } : null
   if (condition.startsWith('loc')) {
     if (differs('loc')) return { before: String(was.loc) || 'no location', after: String(now.loc) || 'location removed' }

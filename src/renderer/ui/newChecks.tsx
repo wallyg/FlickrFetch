@@ -33,10 +33,12 @@ export const isNewCheck = (id: string, s: Seen | null = seen, now = Date.now()):
 
 /** Says a new check's list was opened, so its New label goes away everywhere. */
 export function openedCheck(id: string): void {
-  if (!seen || !isNewCheck(id)) return
-  seen = { ...seen, [id]: { ...seen[id], opened: true } }
-  void window.flickrAPI.setSettings({ newChecks: seen })
-  window.dispatchEvent(new Event(CHANGED))
+  void load().then(() => {   // waits for the saved labels, so a list opened right after the app starts counts too (3.35 code review)
+    if (!seen || !isNewCheck(id)) return
+    seen = { ...seen, [id]: { ...seen[id], opened: true } }
+    void window.flickrAPI.setSettings({ newChecks: seen })
+    window.dispatchEvent(new Event(CHANGED))
+  })
 }
 
 /** Re-renders when the New labels change; answers whether a check is new. */

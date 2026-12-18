@@ -159,7 +159,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const publicOk = async (tag: string): Promise<void> => {
     const before = total
     await window.flickrAPI.setPublicOk(tag, true)
-    const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, offset: 0, limit: 1 })
+    const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined, offset: 0, limit: 1 })   // the same filters as the list, so the count is right (code review)
     setPublicNote({ tag, left: Math.max(0, before - page.total) })
     await Promise.all([loadRows(0), loadSummary()])
   }

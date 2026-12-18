@@ -623,7 +623,7 @@ function currentFindings(db: Database.Database): Finding[] | null {
   for (const s of states.values()) {
     if (s.status !== 'plan' || live.has(`${s.tag_name}|${s.category}`)) continue
     if (RULE_DEPENDENT.has(s.category) && names.has(s.tag_name)) continue
-    if (s.category === 'missing' && plannedUnderOtherNumbers(db, s.tag_name)) continue   // the numbers changed since it was parked: its absence proves nothing
+    if (PARKED.has(s.category) && plannedUnderOtherNumbers(db, s.tag_name, s.category)) continue   // the numbers (or the place check's privacy choice) changed since it was parked: its absence proves nothing
     drop.run(s.tag_name, s.category)
     dropped.push(s)
   }
@@ -944,11 +944,14 @@ function allRows(q: AuditExportQuery): AuditFinding[] {
 
 // A missing-tag finding also disappears when the numbers behind the check change, so a parked one remembers the numbers it was parked under
 const missingNumbers = (): string => `${missingSettings().key}|${JSON.stringify(loadSettings().albumFit ?? {})}`
-const parkedKey = (tag: string): string => `missing_plan:${tag}`
+// No country or state tag the same way (3.35 code review): a planned place also disappears when you switch its photos to Public only
+const PARKED = new Set<AuditCategory>(['missing', 'placetag'])
+const parkedNumbers = (category: AuditCategory): string => (category === 'placetag' ? `privacy:${placePrivacy()}` : missingNumbers())
+const parkedKey = (tag: string): string => `missing_plan:${tag}`   // a place row's key (place-state-…) can't be a tag name, so the two never meet
 const titleOkKey = (tag: string): string => `title_ok_from:${tag}`
-function plannedUnderOtherNumbers(db: Database.Database, tag: string): boolean {
+function plannedUnderOtherNumbers(db: Database.Database, tag: string, category: AuditCategory): boolean {
   const parked = (db.prepare('SELECT value FROM tag_index_meta WHERE key = ?').get(parkedKey(tag)) as { value: string } | undefined)?.value
-  return parked !== undefined && parked !== missingNumbers()
+  return parked !== undefined && parked !== parkedNumbers(category)
 }
 
 /** Saves a mark on a finding. Returns the other findings the same mark covered (accent twins), so the screen can take them off the list too. */
@@ -995,7 +998,7 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
     ON CONFLICT(tag_name, category) DO UPDATE SET status = excluded.status, replacement = excluded.replacement,
       display = excluded.display, photo_count = excluded.photo_count, updated_at = excluded.updated_at
   `).run(req.tag, req.category, req.status, replacement, finding.display, finding.count, Date.now())
-  if (req.category === 'missing' && req.status === 'plan') db.prepare('INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES (?, ?)').run(parkedKey(req.tag), missingNumbers())
+  if (PARKED.has(req.category) && req.status === 'plan') db.prepare('INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES (?, ?)').run(parkedKey(req.tag), parkedNumbers(req.category))
   finding.status = req.status
   finding.replacement = replacement
   if (req.status === 'fine') for (const f of twins) if (f.status === 'open') move(f, 'fine')

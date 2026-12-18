@@ -101,7 +101,7 @@ export function detectPlaceTags(db: Database.Database, privacy: PlacePrivacy = p
     const name = place.split(':')[1]
     const full = new Set([clean(SHORT[name] ?? name), clean(name), ...(name === 'District of Columbia' ? ['washingtondc'] : [])])
     const own = new Set([...full, ...(POSTAL[name] ? [POSTAL[name].toLowerCase()] : []), ...(COUNTRY_SHORT[name] ?? [])])
-    const named = inside.filter(([t]) => own.has(names.get(t)!.name))
+    const named = inside.filter(([t]) => own.has(clean(names.get(t)!.name)))   // Flickr's names keep accents (méxico); compare them without (code review)
     const common = inside.filter(([, n]) => n / ids.length >= COVERS)
     let tags: [number, number][]
     if (named.length) {
@@ -110,7 +110,7 @@ export function detectPlaceTags(db: Database.Database, privacy: PlacePrivacy = p
       if (!common.length) continue
       tags = common.filter(([, n]) => n >= common[0][1] - NAME_NEAR * ids.length)   // no name: the most used tag (and any as common), to confirm
     }
-    const chosen = named.find(([t]) => full.has(names.get(t)!.name)) ?? tags[0]   // the full name first, then the postal code or the most used
+    const chosen = named.find(([t]) => full.has(clean(names.get(t)!.name))) ?? tags[0]   // the full name first, then the postal code or the most used
     learned.set(place, { tags: tags.map(([t]) => t), chosen: chosen[0], share: chosen[1] / ids.length })
   }
   // A photo carrying another place's tag (a border, an outline that is off by a little) is left alone
@@ -122,7 +122,7 @@ export function detectPlaceTags(db: Database.Database, privacy: PlacePrivacy = p
   const photoIds = new Map<string, string[]>()
   const owned = new Set<string>()
   const idsByName = new Map<string, number[]>()
-  for (const [id, t] of names) { const a = idsByName.get(t.name); if (a) a.push(id); else idsByName.set(t.name, [id]) }
+  for (const [id, t] of names) { const k = clean(t.name); const a = idsByName.get(k); if (a) a.push(id); else idsByName.set(k, [id]) }   // by the accent-free name, as a typed tag is looked up (code review)
   for (const [place, l] of learned) {
     const confirmed = confirmedTag(db, place)
     const mine = new Set([...l.tags, ...(confirmed ? idsByName.get(clean(confirmed)) ?? [] : [])])   // a tag you typed for the place counts too

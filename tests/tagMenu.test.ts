@@ -278,8 +278,10 @@ test('previews match a tag with a kept symbol the way the run does: exactly', ()
 
 test('a parked missing tag stays on the plan when the numbers behind the check change, and the tag menu reads the editing state each time it opens', () => {
   const audit = src('src/main/tagAudit.ts')
-  assert.match(audit, /s\.category === 'missing' && plannedUnderOtherNumbers\(db, s\.tag_name\)\) continue/)
-  assert.match(audit, /req\.category === 'missing' && req\.status === 'plan'/)
+  // No country or state tag too (3.35 code review): a planned place stays when its privacy choice changes
+  assert.match(audit, /PARKED\.has\(s\.category\) && plannedUnderOtherNumbers\(db, s\.tag_name, s\.category\)\) continue/)
+  assert.match(audit, /PARKED\.has\(req\.category\) && req\.status === 'plan'/)
+  assert.match(audit, /const PARKED = new Set<AuditCategory>\(\['missing', 'placetag'\]\)/)
   assert.match(src('src/renderer/components/TagMenu.tsx'), /<MoreMenu onOpen=\{readEditing\}/)
   assert.match(src('src/renderer/ui/MoreMenu.tsx'), /if \(open\) onOpen\?\.\(\)/)
 })

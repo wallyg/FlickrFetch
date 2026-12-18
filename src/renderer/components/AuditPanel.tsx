@@ -133,6 +133,8 @@ function MissingRow({ f, onChange, onShow, onConfirm }: { f: AuditFinding; onCha
   const [open, setOpen] = useState(false)
   const [photos, setPhotos] = useState<AlbumFitPhoto[] | null>(null)
   const [ticked, setTicked] = useState<Set<string>>(new Set())
+  // A confirmed or changed tag changes which photos need it: read them again, so Add never sends ones that already have it (3.35 code review)
+  useEffect(() => { setPhotos(null); setTicked(new Set()) }, [f.display, f.count])
   useEffect(() => {
     if (!open || photos) return
     let alive = true
