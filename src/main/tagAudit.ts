@@ -159,7 +159,9 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
   const add = (t: TagRecord, category: AuditCategory, replacement: string, evidence: string, confidence: AuditConfidence, display?: string): void => {
     out.push({ category, tag: t.name, display: display ?? t.display, count: t.count, confidence, replacement, evidence, spellings: t.raws.slice(0, 6) })
   }
-  const byName = new Map(tags.map(t => [t.name, t]))
+  // A name Flickr made long ago may keep a final ς where today's form (and cleanTag) has σ: either finds the tag (code review 3.36)
+  const sigma = (n: string): string => n.replace(/ς/g, 'σ')
+  const byName = new Map(tags.flatMap(t => (sigma(t.name) === t.name ? [[t.name, t]] : [[t.name, t], [sigma(t.name), t]]) as [string, TagRecord][]))
   const words = realWords()
 
   // Frequencies of whole words and of letter runs across every spelling
@@ -284,7 +286,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
 
   // 3a. A word typed twice in a row (#596, 3.36): "Brooklyn Bridge Bridge" is nearly always a slip. Left alone: a number (Route 66 66), a word joined by a
   // hyphen (Miami Miami-Dade), short words (Goo Goo), and a repeat that is part of a name you use as its own tag (Luna Luna beside Luna Luna Restaurant).
-  const ownTags = new Set(tags.map(t => t.name))
+  const ownTags = new Set(tags.flatMap(t => [t.name, sigma(t.name)]))
   for (const t of tags) {
     if (isMachine(t)) continue
     const raw = rawsOf(t)[0]

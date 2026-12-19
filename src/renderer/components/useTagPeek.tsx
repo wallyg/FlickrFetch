@@ -10,8 +10,17 @@ import type { AlbumFitPhoto, TagMode } from '../../shared/types'
 /** The photo ids for a set of tags, each given as its possible library names, most exact first (listNames). Each tag reads the first name that has
  *  photos, so two tags Flickr keeps apart (a two-piece "Dalí" and a plain "Dali") never share photos (3.36). */
 export async function libraryPhotoIds(groups: string[][], mode: TagMode): Promise<string[]> {
+  // Names that differ only in capitals or a final sigma are one tag Flickr stored two ways long ago (Ελλάδα beside ελλάδα): their photos are joined
+  // (code review 3.36). A separate accent or a symbol makes a different tag, so those never join.
+  const sameTagKey = (n: string): string => n.toLowerCase().replace(/ς/g, 'σ')
   const firstWithPhotos = async (names: string[]): Promise<Set<string>> => {
-    for (const n of names) { const ids = await window.flickrAPI.getAuditPhotoIds(n); if (ids.length) return new Set(ids) }
+    for (const n of names) {
+      const ids = await window.flickrAPI.getAuditPhotoIds(n)
+      if (!ids.length) continue
+      const out = new Set(ids)
+      for (const other of names) if (other !== n && sameTagKey(other) === sameTagKey(n)) for (const id of await window.flickrAPI.getAuditPhotoIds(other)) out.add(id)
+      return out
+    }
     return new Set()
   }
   const perTag = await Promise.all(groups.map(firstWithPhotos))

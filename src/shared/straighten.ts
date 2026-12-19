@@ -11,8 +11,9 @@ const LONG_DASH = /[\u2010-\u2015\u2212]/g                   // hyphen, no-break
 // Hidden marks with no job in a tag or a title: zero-width space, left-to-right and right-to-left marks and embeddings, word joiner, byte order mark,
 // soft hyphen. The joiners that build emoji (U+200D) and some scripts (U+200C) stay.
 const HIDDEN = /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/g
-// The emoji marker (U+FE0F) belongs after a symbol (❤️); after a letter or digit, or at the start, it's a slip
-const STRAY_MARKER = /(^|(?<=[\p{L}\p{N}]))\uFE0F/gu
+// The emoji marker (U+FE0F) belongs after a symbol (❤️), a keycap digit (3️⃣) or a letter-like emoji (ℹ️); after a plain letter or digit, or at the start,
+// it's a slip (code review 3.36: keycaps were being broken)
+const STRAY_MARKER = /(?:^|(?<=[\p{L}\p{N}])(?<!\p{Emoji}))\uFE0F(?!\u20E3)/gu
 
 function straightBase(s: string): string {
   return s.normalize('NFC').replace(CURLY_SINGLE, "'").replace(CURLY_DOUBLE, '"').replace(HIDDEN, '').replace(STRAY_MARKER, '')
@@ -30,7 +31,7 @@ export const hasCurlyApostrophe = (s: string): boolean => /[\u2018\u2019\u201A\u
 export const hasCurlyQuote = (s: string): boolean => /[\u201C\u201D\u201E\u201F]/.test(s)
 export const hasLongDash = (s: string): boolean => /[\u2010-\u2015\u2212]/.test(s)
 export const hasSeparateAccent = (s: string): boolean => s.normalize('NFC') !== s
-export const hasHidden = (s: string): boolean => /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/.test(s) || /(^|[\p{L}\p{N}])\uFE0F/u.test(s)
+export const hasHidden = (s: string): boolean => /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/.test(s) || /(?:^|(?<=[\p{L}\p{N}])(?<!\p{Emoji}))\uFE0F(?!\u20E3)/u.test(s)
 
 /** Text as the list filters compare it (3.36): lowercase, accents off, and lookalike marks as their plain ones, so typing d'orsay finds Musée d’Orsay. */
 export const searchFold = (s: string): string => foldAccents(straightTag(s)).toLowerCase()

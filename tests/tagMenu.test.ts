@@ -155,7 +155,7 @@ test('every way to view the photos of a tag opens a kept-symbol tag from the lib
   assert.match(menu, /libraryPhotoIds\(\[listNames\(tag\)\], 'any'\)/)       // the organizer reads every name the tag can have
   assert.match(menu, /getIds=\{libraryIds\}/)
   const hook = src('src/renderer/components/useTagPeek.tsx')
-  assert.match(hook, /for \(const n of names\) \{ const ids = await window\.flickrAPI\.getAuditPhotoIds\(n\); if \(ids\.length\) return new Set\(ids\) \}/)   // the first name with photos (3.36)
+  assert.match(hook, /const ids = await window\.flickrAPI\.getAuditPhotoIds\(n\)\s+if \(!ids\.length\) continue/)   // the first name with photos (3.36), plus its capital or ς twin (code review 3.36; behavior in review336.test.ts)
   assert.match(hook, /mode === 'all' \? \[\.\.\.perTag\[0\]\]\.filter\(id => perTag\.every/)   // all-mode keeps only photos that have every tag
   const panel = src('src/renderer/components/TagsPanel.tsx')
   assert.match(panel, /tags\.some\(searchMisses\)\) showInViewer\(\[\.\.\.selected\.keys\(\)\]\.map\(k => \[k\]\), selectMode/)

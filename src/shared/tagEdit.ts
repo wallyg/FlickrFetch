@@ -91,7 +91,7 @@ export const endsATag = (text: string): boolean => {
 export const STRAY_QUOTE_NOTE = 'Removed a " mark with no partner. Flickr tags can’t contain it.'
 
 // The checks whose suggestion is always one tag's name, so a comma in it is part of the name ("Washington, D.C."), not a gap between two tags
-const ONE_NAME_CHECKS: ReadonlySet<string> = new Set(['typo', 'junk', 'lookalike', 'spelling', 'plural', 'possessive'])
+const ONE_NAME_CHECKS: ReadonlySet<string> = new Set(['typo', 'junk', 'lookalike', 'pairs', 'spelling', 'plural', 'possessive'])
 
 /** The tags a Health Check suggestion (or what was typed over it) stands for, for the Edit tag card. The other checks can suggest several, split at commas. */
 export function fixTags(fix: string, check: string): string[] {
