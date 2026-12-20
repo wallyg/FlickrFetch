@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import Icon from '../ui/Icon'
 import type { FlickrAlbum } from '../../shared/types'
-import { GridIcon, ListIcon, NameSearch, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize } from './PhotoGridShared'
+import { GridIcon, ListIcon, NameSearch, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize, sharedStyles } from './PhotoGridShared'
 import BackToTop from '../ui/BackToTop'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { toolbarBtn } from '../ui/kit'
@@ -142,7 +142,8 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
           </span>
           <div style={styles.segGroupDensity}>
             <button
-              style={{ ...styles.densityBtn, ...(viewMode === 'list' ? styles.densityBtnActive : {}) }}
+              style={{ ...styles.densityBtn, ...(viewMode === 'list' ? sharedStyles.densityBtnActive : {}) }}
+              aria-pressed={viewMode === 'list'} aria-label="List view"
               onClick={() => setAndSaveViewMode('list')}
               title="List view"
             >
@@ -151,7 +152,8 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
             {(['small', 'medium', 'large'] as GridSize[]).map(v => (
               <button
                 key={v}
-                style={{ ...styles.densityBtn, ...(viewMode === v ? styles.densityBtnActive : {}) }}
+                style={{ ...styles.densityBtn, ...(viewMode === v ? sharedStyles.densityBtnActive : {}) }}
+                aria-pressed={viewMode === v} aria-label={v === 'small' ? 'Small grid' : v === 'medium' ? 'Medium grid' : 'Large grid'}
                 onClick={() => setAndSaveViewMode(v)}
                 title={v === 'small' ? 'Small grid' : v === 'medium' ? 'Medium grid' : 'Large grid'}
               >
@@ -312,7 +314,6 @@ const styles: Record<string, React.CSSProperties> = {
   },
   segGroupDensity: { display: 'flex', gap: '2px' },
   densityBtn: { background: 'none', border: 'none', padding: '4px 4px', cursor: 'pointer', borderRadius: '6px', display: 'flex', alignItems: 'center', color: 'var(--ff-text-secondary)' },
-  densityBtnActive: { backgroundColor: 'var(--ff-border)', color: 'var(--ff-text)' },
   grid: {
     display: 'grid',
     gap: '16px',

@@ -2,7 +2,7 @@ import { useNewChecks } from '../ui/newChecks'
 import React, { useEffect, useState } from 'react'
 import { countOf } from '../../shared/counts'
 import type { HealthCondition, HealthOverview as Overview } from '../../shared/types'
-import { BarRow, Counts, RingParts, StatusLegend, COLORS, dash, pctLabel } from './DashboardParts'
+import { BarRow, Counts, RingParts, StatusLegend, COLORS, dash, pctLabel, statusFill } from './DashboardParts'
 import { percent } from '../../shared/dashboardInsights'
 import type { RingPart, StatusRow } from './DashboardParts'
 import { asButton } from '../ui/a11y'
@@ -33,7 +33,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
   useEffect(() => window.flickrAPI.onSpellingChecked(() => setAttempt(n => n + 1)), [])   // a slow spell check finished
 
   if (!data) return <div style={dash.wrap}><span style={dash.muted}>{failed ? <>Couldn't load this. <button style={{ background: 'none', border: 'none', color: 'var(--ff-blue)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline', padding: 0 }} onClick={() => setAttempt(n => n + 1)}>Try again</button></> : 'Checking your photos…'}</span></div>
-  if (!data.hasData) return <div style={dash.wrap}><span style={dash.muted}>Build your library list first (the Updated button, top right).</span></div>
+  if (!data.hasData) return <div style={dash.wrap}><span style={dash.muted}>Build your library list first: press the Library button at the top.</span></div>
 
   const fmt = (n: number): string => n.toLocaleString()
   const pct = percent   // the same wording everywhere (UAT 3.30)
@@ -125,15 +125,15 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
               if (!stacked) {
                 return (
                   <div key={e.year} title={`${e.year}: ${Math.round(share(e) * 100)}% (${fmt(e.by[metric])} of ${fmt(e.total)})`}
-                    style={{ ...styles.bar, height: `${tall}%`, background: checkColor(metric as HealthCondition) }} />
+                    style={{ ...styles.bar, height: `${tall}%`, ...statusFill(checkColor(metric as HealthCondition)) }} />
                 )
               }
               const parts = e.anyGap + e.warnOnly || 1
               return (
                 <div key={e.year} style={{ ...styles.bar, ...styles.stack, height: `${tall}%` }}
                   title={`${e.year}: ${Math.round(share(e) * 100)}% have a problem (${fmt(e.anyGap)} with an Issue, ${fmt(e.warnOnly)} with only a Warning, out of ${countOf(e.total, 'photo')})`}>
-                  <i style={{ flex: `${(e.warnOnly / parts) * 100} 0 0`, background: COLORS.warn, display: 'block' }} />
-                  <i style={{ flex: `${(e.anyGap / parts) * 100} 0 0`, background: COLORS.open, display: 'block' }} />
+                  <i style={{ flex: `${(e.warnOnly / parts) * 100} 0 0`, ...statusFill(COLORS.warn), display: 'block' }} />
+                  <i style={{ flex: `${(e.anyGap / parts) * 100} 0 0`, ...statusFill(COLORS.open), display: 'block' }} />
                 </div>
               )
             })}
@@ -144,6 +144,7 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
               <span style={{ ...swatch(COLORS.warn), marginLeft: 12 }} /> Only a Warning
             </div>
           )}
+          {!stacked && <div style={styles.key}>This check is set to {data.byType.find(t => t.condition === metric)?.state === 'on' ? 'Issue' : 'Warning'} in Tune checks.</div>}
           <div style={styles.axis}>
             <span>{reliable[0]?.year}</span>
             <span>{reliable[Math.floor(reliable.length / 2)]?.year}</span>
@@ -169,12 +170,12 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
   )
 }
 
-const swatch = (c: string): React.CSSProperties => ({ width: 10, height: 10, borderRadius: 4, background: c, display: 'inline-block' })
+const swatch = (c: string): React.CSSProperties => ({ width: 10, height: 10, borderRadius: 4, ...statusFill(c), display: 'inline-block' })
 
 const styles: Record<string, React.CSSProperties> = {
   years: { display: 'flex', alignItems: 'flex-end', gap: 2, height: 130 },
   bar: { flex: 1, minWidth: 4, borderRadius: '3px 3px 0 0' },
-  stack: { display: 'flex', flexDirection: 'column', overflow: 'hidden' },
+  stack: { display: 'flex', flexDirection: 'column', gap: 2, overflow: 'hidden' },   // the white gap between Issue and Warning (brand guide)
   key: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ff-text-secondary)', marginTop: 8 },
   axis: { display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--ff-text-secondary)', marginTop: 4 },
   chip: { ...chipBase, fontSize: 12, padding: '2px 8px' },

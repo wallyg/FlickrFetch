@@ -1,3 +1,4 @@
+import { SR_ONLY } from '../ui/StatusDot'
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { countOf } from '../../shared/counts'
 import ErrorBoundary from '../ui/ErrorBoundary'
@@ -41,13 +42,16 @@ import SignOutDialog, { OPEN_REMOVE_DATA } from '../components/SignOutDialog'
 import { BackupDialog, RestoreDialog, OPEN_BACKUP, OPEN_RESTORE } from '../components/DataBackupDialogs'
 
 
-function IconBtn({ label, onClick, children, badge, showLabel }: { label: string; onClick: () => void; children: React.ReactNode; badge?: boolean; showLabel?: boolean }) {
+// A dot on the button says something is waiting; its words go into the button's name and hover text, so the dot isn't the only sign (Clara C10, 3.37)
+function IconBtn({ label, onClick, children, badge, badgeNote, showLabel }: { label: string; onClick: () => void; children: React.ReactNode; badge?: boolean; badgeNote?: string; showLabel?: boolean }) {
   const [hovered, setHovered] = React.useState(false)
+  const named = badge && badgeNote ? `${label} · ${badgeNote}` : label
   return (
     <div style={{ position: 'relative' }}>
       <button
         style={{ ...styles.iconButton, ...(showLabel ? styles.iconButtonLabeled : {}) }}
-        aria-label={label}
+        aria-label={named}
+        title={showLabel && badge && badgeNote ? named : undefined}
         onClick={onClick}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
@@ -57,7 +61,7 @@ function IconBtn({ label, onClick, children, badge, showLabel }: { label: string
       </button>
       {badge && <span style={styles.updateBadge} />}
       {hovered && !showLabel && (
-        <div style={styles.iconTooltip}>{label}</div>
+        <div style={styles.iconTooltip}>{named}</div>
       )}
     </div>
   )
@@ -282,6 +286,25 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   useEffect(() => {
     const unsubscribe = window.flickrAPI.onOpenHistory(() => setShowHistory(true))
     return unsubscribe
+  }, [])
+
+  // Edit › Find… and ⌘F (3.37, #91): the screen that's showing answers with its own search box (useFindShortcut). A screen with none does nothing:
+  // ⌘F never takes you to another tab (3.37 UAT: jumping from Health Check, On This Day or Timeline to the Photostream was jarring). The menu
+  // item asks the screen the same way the key does. Nothing happens while a box is open on top.
+  useEffect(() => {
+    let lastFind = 0
+    const find = (): void => {
+      if (Date.now() - lastFind < 400) return   // the menu and the key itself can both arrive for one press
+      lastFind = Date.now()
+      if (document.querySelector('[data-dialog]')) return
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', metaKey: true, ctrlKey: !navigator.platform.startsWith('Mac'), cancelable: true }))
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f' && e.isTrusted) lastFind = Date.now()
+    }
+    window.addEventListener('keydown', onKey)
+    const off = window.flickrAPI.onMenuFind(find)
+    return () => { window.removeEventListener('keydown', onKey); off() }
   }, [])
 
   useEffect(() => {
@@ -705,11 +728,11 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           <IconBtn label="History" onClick={() => setShowHistory(true)} showLabel={!compactHeader}>
             <Icon name="clock" size={18} />
           </IconBtn>
-          <IconBtn label="Settings" onClick={() => openSettings()} badge={!!updateVersion} showLabel={!compactHeader}>
+          <IconBtn label="Settings" onClick={() => openSettings()} badge={!!updateVersion} badgeNote={updateVersion ? `FlickrFetch ${updateVersion} is available` : undefined} showLabel={!compactHeader}>
             <Icon name="cog" size={18} />
           </IconBtn>
           <div style={{ position: 'relative' }}>
-            <button style={styles.avatarBtn} onClick={() => setShowAvatarPopover(o => !o)} aria-label={`Account menu for ${displayName}`} aria-haspopup="menu" aria-expanded={showAvatarPopover}>
+            <button style={styles.avatarBtn} onClick={() => setShowAvatarPopover(o => !o)} aria-label={`Account menu for ${displayName}${upkeepNote ? ' · App health has a note' : ''}`} aria-haspopup="menu" aria-expanded={showAvatarPopover}>
               {upkeepNote && <span style={styles.upkeepDot} title="App health has a note" />}
               <img
                 src={user.avatarUrl}
@@ -750,7 +773,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                     <button
                       style={styles.avatarPopoverItem}
                       onClick={() => { setShowAvatarPopover(false); setShowAppHealth(true) }}
-                    >App health{upkeepNote && <span style={styles.upkeepDotInline} aria-label="has a note" />}</button>
+                    >App health{upkeepNote && <><span style={styles.upkeepDotInline} aria-hidden="true" /><span style={SR_ONLY}> has a note</span></>}</button>
                   )}
                   <button
                     style={styles.avatarPopoverSignOut}
@@ -767,50 +790,50 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       {appMode === 'you' && <div style={styles.tabBar}>
         <div style={styles.tabGroup}>
           <button
-            style={{ ...tabStyle, ...(view === 'photostream' ? styles.tabActive : {}) }}
+            aria-current={view === 'photostream' ? 'page' : undefined} style={{ ...tabStyle, ...(view === 'photostream' ? styles.tabActive : {}) }}
             onClick={() => { if (view !== 'photostream') { setDateSearchRequest(null); setTagSearchRequest(null) } setView('photostream') }}   // a visit of its own: no Back link from an earlier trip (#351)
           >
             Photostream
           </button>
           <button
-            style={{ ...tabStyle, ...(view === 'albums' || view === 'album-detail' && albumDetailOrigin === 'albums' ? styles.tabActive : {}) }}
+            aria-current={view === 'albums' || view === 'album-detail' && albumDetailOrigin === 'albums' ? 'page' : undefined} style={{ ...tabStyle, ...(view === 'albums' || view === 'album-detail' && albumDetailOrigin === 'albums' ? styles.tabActive : {}) }}
             onClick={() => { setAlbumsVisited(true); setSelectedAlbum(null); setView('albums') }}
           >
             Albums
           </button>
           <button
-            style={{ ...tabStyle, ...(view === 'collections' || view === 'collection-detail' || view === 'album-detail' && albumDetailOrigin === 'collections' ? styles.tabActive : {}) }}
+            aria-current={view === 'collections' || view === 'collection-detail' || view === 'album-detail' && albumDetailOrigin === 'collections' ? 'page' : undefined} style={{ ...tabStyle, ...(view === 'collections' || view === 'collection-detail' || view === 'album-detail' && albumDetailOrigin === 'collections' ? styles.tabActive : {}) }}
             onClick={() => { setCollectionsVisited(true); setCollectionPath([]); setSelectedAlbum(null); setView('collections') }}
           >
             Collections
           </button>
           <button
-            style={{ ...tabStyle, ...(view === 'tags' ? styles.tabActive : {}) }}
+            aria-current={view === 'tags' ? 'page' : undefined} style={{ ...tabStyle, ...(view === 'tags' ? styles.tabActive : {}) }}
             onClick={() => { setTagsVisited(true); setView('tags') }}
           >
             Tags
           </button>
           <button
-            style={{ ...tabStyle, ...(view === 'timeline' ? styles.tabActive : {}) }}
+            aria-current={view === 'timeline' ? 'page' : undefined} style={{ ...tabStyle, ...(view === 'timeline' ? styles.tabActive : {}) }}
             onClick={() => { setTimelineVisited(true); setView('timeline') }}
           >
             Timeline
           </button>
           <button
-            style={{ ...tabStyle, ...(view === 'onthisday' ? styles.tabActive : {}) }}
+            aria-current={view === 'onthisday' ? 'page' : undefined} style={{ ...tabStyle, ...(view === 'onthisday' ? styles.tabActive : {}) }}
             onClick={() => { setOnThisDayVisited(true); setView('onthisday') }}
           >
             On This Day
           </button>
           <button
-            style={{ ...tabStyle, ...(view === 'map' ? styles.tabActive : {}) }}
+            aria-current={view === 'map' ? 'page' : undefined} style={{ ...tabStyle, ...(view === 'map' ? styles.tabActive : {}) }}
             onClick={() => { setMapVisited(true); setView('map') }}
           >
             Map
           </button>
           <span style={styles.tabDivider} aria-hidden="true" />   {/* views on the left, tools on the right */}
           <button
-            style={{ ...tabStyle, ...(view === 'cleanup' || view === 'album-detail' && albumDetailOrigin === 'cleanup' ? styles.tabActive : {}) }}
+            aria-current={view === 'cleanup' || view === 'album-detail' && albumDetailOrigin === 'cleanup' ? 'page' : undefined} style={{ ...tabStyle, ...(view === 'cleanup' || view === 'album-detail' && albumDetailOrigin === 'cleanup' ? styles.tabActive : {}) }}
             onClick={() => { setCleanupVisited(true); setView('cleanup') }}
           >
             Health Check

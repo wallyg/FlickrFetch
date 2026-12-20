@@ -8,7 +8,7 @@ import EditingSetup from './EditingSetup'
 import { addTypedTags, parseTypedEntry, photosWord, staysOnPhotos, finishLines, runFraction, stillToDo, replaceOnPhoto, respellTooBig, longRunNotice, isVeryLongRun, leftoverLine, clearOffer, clearedLines, clearedSoFar, isClearing, toPutBack, NOT_COUNTED } from '../../shared/tagEdit'
 import { sameTag } from '../../shared/tags'
 import { straightNote, straightTag } from '../../shared/straighten'
-import type { EditingStatus, KeyStatus, LeftAlone, Leftovers, TagEditPreview, TagEditProgress } from '../../shared/types'
+import type { AuditCategory, EditingStatus, KeyStatus, LeftAlone, Leftovers, TagEditPreview, TagEditProgress } from '../../shared/types'
 
 // The Edit tag card (#311): replace a tag with other tags (or delete it, #309), on every photo that has it, or on one photo (the viewer's menu). One card, four steps: choose, preview ("N photos will
 // change", Before and After), run (paced, can pause and pick up again), done (with Undo all). The first time it also holds the steps that turn
@@ -25,7 +25,7 @@ const withDraft = (tags: string[], draft: string): string[] => addTypedTags(tags
 /** What the card can be opened with: tags to replace, tags to put in their place (a Health Check suggestion), whether it opens on Delete, and one photo to limit it to (id and its tags as the viewer shows them). */
 export interface EditTagStart { from?: string[]; to?: string[]; deleting?: boolean; photo?: { id: string; tags: string[] }; typed?: TypedTag }
 /** An oddly typed tag from Health Check that is also typed normally (#338). Once its photos are counted, the edit is limited to the ones typed that way. */
-export interface TypedTag { tag: string; spelled: string; counted: boolean }
+export interface TypedTag { tag: string; spelled: string; counted: boolean; category?: AuditCategory }   // category: which check's spelling (Odd characters or Two capitals)
 
 /** The next finding in the list the card was opened from: the button's words, and what opens it (#408). */
 export interface NextFinding { label: string; go: () => void }
@@ -99,7 +99,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     if (fromAll.length === 0) { setCount(null); dropCountWarning(); return }
     if (scope) { setCount(scope.tags.some(t => fromAll.some(f => sameTag(t, f))) ? 1 : 0); dropCountWarning(); return }
     let alive = true
-    const timer = setTimeout(() => { void window.flickrAPI.previewTagEdit(fromAll, toAll, limit).then(p => { if (alive) { setCount(p.needsCount ? null : p.photos); if (p.needsCount) setMessage(NOT_COUNTED); else dropCountWarning() } }).catch(() => { if (alive) setCount(null) }) }, 250)
+    const timer = setTimeout(() => { void window.flickrAPI.previewTagEdit(fromAll, toAll, limit, limit ? typed?.category : undefined).then(p => { if (alive) { setCount(p.needsCount ? null : p.photos); if (p.needsCount) setMessage(NOT_COUNTED); else dropCountWarning() } }).catch(() => { if (alive) setCount(null) }) }, 250)
     return () => { alive = false; clearTimeout(timer) }
   }, [step, scope, limit, fromAll.join('\u0000'), toAll.join('\u0000')])
 
@@ -111,7 +111,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
       return
     }
     setBusy(true); setMessage('')
-    void window.flickrAPI.previewTagEdit(fromAll, toAll, limit).then(p => { if (p.needsCount) { setMessage(NOT_COUNTED); return } setPreview(p); setStep('preview') }).catch(() => setMessage("Couldn't work out what would change. Nothing was changed.")).finally(() => setBusy(false))
+    void window.flickrAPI.previewTagEdit(fromAll, toAll, limit, limit ? typed?.category : undefined).then(p => { if (p.needsCount) { setMessage(NOT_COUNTED); return } setPreview(p); setStep('preview') }).catch(() => setMessage("Couldn't work out what would change. Nothing was changed.")).finally(() => setBusy(false))
   }
   // A finding with its fix filled in has nothing left to choose: show what will change. Back still reaches the choice.
   useEffect(() => {
@@ -122,7 +122,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   }, [step])
   const begin = (): void => {
     setBusy(true); setMessage('')
-    void window.flickrAPI.startTagEdit(fromAll, toAll, scope?.id, limit).then(async r => {
+    void window.flickrAPI.startTagEdit(fromAll, toAll, scope?.id, limit, limit ? typed?.category : undefined).then(async r => {
       if (!r.ok) { setMessage(r.message); return }
       setStartedHere(true); setPeeking(null)
       setProgress(await window.flickrAPI.getTagEditStatus())
@@ -200,7 +200,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
           <span style={styles.hint}>{scope
             ? (count === 0 ? 'This photo does not have this tag.' : 'This photo has it.')
             : limit ? (count === 0 ? `No photos are spelled ${typed?.spelled}.` : `${photosWord(count)} ${count === 1 ? 'is' : 'are'} spelled ${typed?.spelled}.`)
-            : count === 0 ? 'No photos in your library list have this tag. To refresh it, close this, click Updated at the top of Tags, choose Update now and try again.' : `${photosWord(count)} in your library list ${count === 1 ? 'has' : 'have'} ${fromAll.length === 1 ? 'it' : 'one of them'}.`}</span>
+            : count === 0 ? 'No photos in your library list have this tag. To refresh it, close this, press the Library button at the top of Tags, choose Update now and try again.' : `${photosWord(count)} in your library list ${count === 1 ? 'has' : 'have'} ${fromAll.length === 1 ? 'it' : 'one of them'}.`}</span>
         )}
         {!deleting && (
           <>
@@ -275,13 +275,13 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
             <div><BatchEditButton label={`Open ${p.clearing.stuckIds.length === 1 ? 'it' : 'them'} in Flickr's organizer`} style={styles.organizerBtn} getIds={async () => p.clearing?.stuckIds ?? []} /></div>
           )}
           {leftAlone && leftAlone.tags.length > 0 && <span style={styles.hint}>Added by someone else: {leftAlone.tags.join(', ')}.</span>}
-          {(p.changed > 0 || p.undone > 0 || (p.clearing?.cleared ?? 0) > 0) && <span style={styles.hint}>Your library list updates from Flickr by itself in a moment, so the change shows there. If it does not, close this, click the Updated button at the top of Tags and choose Update now.</span>}
+          {(p.changed > 0 || p.undone > 0 || (p.clearing?.cleared ?? 0) > 0) && <span style={styles.hint}>Your library list updates from Flickr by itself in a moment, so the change shows there. If it does not, close this, press the Library button at the top of Tags and choose Update now.</span>}
         </>
       )
       // With clearing offered, that is the main thing to do here, so Close is quiet
       const retry = p.state === 'undone' && toPutBack(p) > 0   // some photos could not be put back (#349)
       const nextHere = !!next && p.state === 'done' && !earlier && startedHere   // the next finding, only after a change made from this card (#408, #488)
-      foot = <>{p.state === 'done' && toPutBack(p) > 0 && <button style={quietBtn} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Undo all</button>}{retry && <button style={quietBtn} disabled={busy} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Try Undo again</button>}<button style={asAsked ? primaryBtn : quietBtn} onClick={newEdit}>{asAsked ? `Go on to ${initialFrom?.join(', ')}` : 'Edit another tag'}</button><button style={offer > 0 || nextHere || asAsked ? quietBtn : primaryBtn} onClick={close}>Close</button>{nextHere && <button style={offer > 0 ? quietBtn : primaryBtn} disabled={busy} onClick={fixNext}>{next.label}</button>}</>
+      foot = <>{p.state === 'done' && toPutBack(p) > 0 && <button style={quietBtn} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Undo all</button>}{retry && <button style={quietBtn} disabled={busy} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Try Undo again</button>}<button style={{ ...(asAsked ? primaryBtn : quietBtn), ...styles.cutBtn }} title={asAsked ? `Go on to ${initialFrom?.join(', ')}` : undefined} onClick={newEdit}><span style={styles.cutLabel}>{asAsked ? `Go on to ${initialFrom?.join(', ')}` : 'Edit another tag'}</span></button><button style={offer > 0 || nextHere || asAsked ? quietBtn : primaryBtn} onClick={close}>Close</button>{nextHere && <button style={offer > 0 ? quietBtn : primaryBtn} disabled={busy} onClick={fixNext}>{next.label}</button>}</>
     } else if (clearing && p.clearing) {
       const midway = p.clearing.midway
       const canGiveUp = midway === (p.clearing.blocked ?? 0)   // no photo is midway, or a Resume has already failed on the one that is
@@ -317,7 +317,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     if (message) body = <>{body}<div style={styles.error} role="alert">{message}</div></>
     // Opened with a fix of its own, the card says this edit is a different one (#488), and Back returns to the fix
     if (!startedHere && !earlier && initialFrom?.length && !finished) body = <><div style={styles.warn} role="status">{going ? `Still editing ${tagsOf(p)}. You can edit ${initialFrom.join(', ')} when this one finishes.` : `An earlier edit, of ${tagsOf(p)}, is ${p.state === 'stopped' ? 'stopped' : 'paused'}. Resume it, finish it here, or discard it before you start another.`}</div>{body}</>
-    if (peeking && !finished) foot = <><button style={quietBtn} onClick={() => { setStep(peeking); setPeeking(null) }}>Back to {initialFrom?.join(', ')}</button>{foot}</>
+    if (peeking && !finished) foot = <><button style={{ ...quietBtn, ...styles.cutBtn }} title={`Back to ${initialFrom?.join(', ')}`} onClick={() => { setStep(peeking); setPeeking(null) }}><span style={styles.cutLabel}>Back to {initialFrom?.join(', ')}</span></button>{foot}</>
   }
 
   // A click outside, or Esc, never throws away typed tags or an offered Undo all (3.30 review): Esc first clears a half-typed tag; Close and Cancel still close
@@ -337,7 +337,10 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
 const styles: Record<string, React.CSSProperties> = {
   head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 24px 8px' },
   bodyBox: { display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 24px 16px', fontSize: 13, color: 'var(--ff-text)', overflowY: 'auto', minHeight: 0 },
-  foot: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, padding: '12px 24px', borderTop: '1px solid var(--ff-border)' },
+  // Buttons keep to one line; only a button carrying a tag name (cutLabel) gets shorter, with … (3.37 UAT: a long name wrapped Undo all onto two lines)
+  foot: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, padding: '12px 24px', borderTop: '1px solid var(--ff-border)', whiteSpace: 'nowrap' },
+  cutBtn: { minWidth: 0, flexShrink: 1, overflow: 'hidden' },
+  cutLabel: { display: 'block', overflow: 'hidden', textOverflow: 'ellipsis' },
   grow: { flex: 1, fontSize: 12, color: 'var(--ff-text-secondary)' },
   line: { display: 'flex', alignItems: 'flex-start', gap: 8 },
   word: { minWidth: 56, paddingTop: 4, fontWeight: 700, color: 'var(--ff-navy)' },

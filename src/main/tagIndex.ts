@@ -41,6 +41,7 @@ interface RawPhoto {
   ispublic?: number | string; isfriend?: number | string; isfamily?: number | string
   media?: string; dateupload?: string | number
   accuracy?: string | number; datetakenunknown?: string | number
+  license?: string | number
 }
 
 // One row per photo with what the Health report needs (also created by photoHealth.ts, so it lives here once)
@@ -80,6 +81,9 @@ export function addPhotoMetaColumns(db: Database.Database): void {
   if (!have.has('date_unknown')) db.exec('ALTER TABLE photo_meta ADD COLUMN date_unknown INTEGER NOT NULL DEFAULT 0')
   // 3.7: 1 once a photo that looked untagged has been asked for on its own (Flickr's photo list can leave out the tags of a photo that has them)
   if (!have.has('tags_verified')) db.exec('ALTER TABLE photo_meta ADD COLUMN tags_verified INTEGER NOT NULL DEFAULT 0')
+  // Search (3.37): the description itself and the license, so title and description searches run on this Mac
+  if (!have.has('description')) db.exec("ALTER TABLE photo_meta ADD COLUMN description TEXT NOT NULL DEFAULT ''")
+  if (!have.has('license')) db.exec('ALTER TABLE photo_meta ADD COLUMN license TEXT')
 }
 
 // 0 public, 1 friends, 2 family, 3 friends and family, 4 private
@@ -91,7 +95,7 @@ function privacyOf(p: RawPhoto): number {
 }
 
 // What each scan asks Flickr to include with every photo
-const SCAN_EXTRAS = 'tags,last_update,description,geo,url_q,date_taken,ispublic,isfriend,isfamily,media,date_upload'
+const SCAN_EXTRAS = 'tags,last_update,description,geo,url_q,date_taken,ispublic,isfriend,isfamily,media,date_upload,license'
 
 // ── Schema and small helpers ─────────────────────────────────────────────────
 
@@ -153,6 +157,11 @@ function metaNumber(db: Database.Database, key: string): number | null {
   return v === null ? null : Number(v)
 }
 
+/** What search can read from the library list (3.37): titles once any full read is done; descriptions and licenses once a Rebuild since 3.37. */
+export function searchReadiness(db: Database.Database): { titles: boolean; descriptions: boolean; at: number | null } {
+  try { return { titles: metaNumber(db, 'has_photo_meta') === 1, descriptions: metaNumber(db, 'has_search_37') === 1, at: metaNumber(db, 'last_scan_at') } } catch { return { titles: false, descriptions: false, at: null } }
+}
+
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
 
 // ── Flickr calls (read-only, signed with the user's stored sign-in) ──────────
@@ -197,12 +206,12 @@ function indexPhotos(db: Database.Database, photos: RawPhoto[], scanId: number, 
   `)
   const insertLink = db.prepare('INSERT OR IGNORE INTO tag_photo (photo_id, tag_id) VALUES (?, ?)')
   const upsertMeta = db.prepare(`
-    INSERT INTO photo_meta (photo_id, title, has_description, has_tags, has_location, thumb_url, date_taken, privacy, latitude, longitude, media, date_upload, desc_flags, geo_accuracy, date_unknown, tags_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+    INSERT INTO photo_meta (photo_id, title, has_description, has_tags, has_location, thumb_url, date_taken, privacy, latitude, longitude, media, date_upload, desc_flags, geo_accuracy, date_unknown, description, license, tags_verified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
     ON CONFLICT(photo_id) DO UPDATE SET title = excluded.title, has_description = excluded.has_description, has_tags = excluded.has_tags,
       has_location = excluded.has_location, thumb_url = excluded.thumb_url, date_taken = excluded.date_taken,
       privacy = excluded.privacy, latitude = excluded.latitude, longitude = excluded.longitude,
       media = excluded.media, date_upload = excluded.date_upload, desc_flags = excluded.desc_flags,
-      geo_accuracy = excluded.geo_accuracy, date_unknown = excluded.date_unknown, tags_verified = 0
+      geo_accuracy = excluded.geo_accuracy, date_unknown = excluded.date_unknown, description = excluded.description, license = excluded.license, tags_verified = 0
   `)
 
   db.transaction(() => {
@@ -217,7 +226,8 @@ function indexPhotos(db: Database.Database, photos: RawPhoto[], scanId: number, 
         privacyOf(photo), hasLocation ? Number(photo.latitude) : null, hasLocation ? Number(photo.longitude) : null,
         photo.media === 'video' ? 'video' : 'photo', Number(photo.dateupload) > 0 ? Number(photo.dateupload) : null,
         descriptionFlags(description, photo.title ?? '', names),
-        Math.max(0, Number(photo.accuracy) || 0), Number(photo.datetakenunknown) === 1 ? 1 : 0)
+        Math.max(0, Number(photo.accuracy) || 0), Number(photo.datetakenunknown) === 1 ? 1 : 0,
+        description, photo.license === undefined || photo.license === null ? null : String(photo.license))
       for (const name of names) {
         let id = tagIds.get(name)
         if (id === undefined) {
@@ -468,6 +478,7 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
   setMeta(db, 'has_photo_meta', 1)
   setMeta(db, 'has_catalog_v2', 1)   // privacy and coordinates are saved too (3.5)
   setMeta(db, 'has_scan_36', 1)   // media type, upload date, geotag accuracy and description flags are saved too (3.6)
+  setMeta(db, 'has_search_37', 1)   // descriptions and licenses are saved too, for search on this Mac (3.37)
   setMeta(db, 'flickr_total', total)
   clearTagSearchMemory()
   // Which photo is in which album (3.7). The photo and tag data above is already saved, so a failure or a cancel here keeps it.

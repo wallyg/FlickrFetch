@@ -127,3 +127,18 @@ test('code review: nested settings come back only in this version\'s shape, neve
   assert.ok(k.refreshed_at !== null && Date.now() - k.refreshed_at > 86400000, 'older than a day, so opening the tab refreshes it')
   assert.match(readFileSync(join(process.cwd(), 'src/main/backup.ts'), 'utf8'), /This backup is too big for FlickrFetch to restore\./)
 })
+
+test('3.37 security D1: the backup box says the file holds titles and descriptions, private photos too, whatever the places choice', () => {
+  const r = readFileSync(join(process.cwd(), 'src/renderer/components/DataBackupDialogs.tsx'), 'utf8')
+  assert.match(r, /It never holds your photos, your sign-in or the Flickr key you added in Settings\. It does hold your titles and descriptions, including those on private photos, so keep the file somewhere only you can open\.<\/p>/)
+})
+
+test('guard: text that sends people to the library list button names it Library list (it has not been called Updated since before 3.36)', () => {
+  const root = join(process.cwd(), 'src/renderer')
+  const files: string[] = []
+  const walk = (d: string): void => { for (const e of readdirSync(d, { withFileTypes: true })) { const f = join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.tsx?$/.test(e.name) && !f.endsWith('changelog.ts')) files.push(f) } }
+  walk(root)
+  const stale = /(click|press|choose) (the )?Updated\b|the Updated (button|menu)|Updated menu/i
+  const hits = files.filter(f => stale.test(readFileSync(f, 'utf8'))).map(f => f.slice(root.length + 1))
+  assert.deepEqual(hits, [])
+})

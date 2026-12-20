@@ -12,6 +12,7 @@ const PATHS: Record<string, React.JSX.Element> = {
   close: <P d="M4 4l8 8M12 4l-8 8" />,
   more: <P d="M3.5 8v.1M8 8v.1M12.5 8v.1" />,
   check: <P d="M3.5 8.5l3 3 6-6.5" />,
+  minus: <P d="M4 8h8" />,
   arrowDown: <P d="M8 2.5v10.5M4 9l4 4 4-4" />,
   arrowUp: <P d="M8 13.5V3M4 7l4-4 4 4" />,
   arrowRight: <P d="M2.5 8h11M9.5 4l4 4-4 4" />,

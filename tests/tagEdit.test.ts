@@ -134,7 +134,9 @@ test('every place that filters by tags uses the chip tag box, not a plain text b
       assert.ok(/<TagQueryBox/.test(line), `${file} filters by tags with a plain text box; use TagQueryBox from ui/TagBox`)
     }
   }
-  assert.ok(found >= 5, 'the tag filters (Photostream, Albums, Map, Discover people, Discover groups) were found')
+  assert.ok(found >= 3, 'the tag filters (the shared Tags box, Map, Discover groups) were found')
+  // Photostream, an album's photos and someone else's photos use the shared Tags box beside search (3.37)
+  for (const f of ['PhotoGrid.tsx', 'AlbumPhotoGrid.tsx', 'DiscoverPeople.tsx']) assert.match(readSrc(joinPath(dir, 'components', f), 'utf-8'), /<TagsSearchBox/, f)
 })
 
 // ── Words for the Edit tag card ──
@@ -211,7 +213,7 @@ test('the card offers Delete, never lets a replace run with an empty box, and pa
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
   assert.match(card, /disabled=\{!fromAll\.length \|\| \(!deleting && !toAll\.length\) \|\| busy\}/)
   assert.match(card, /const toAll = deleting \? \[\] : withDraft\(to, toDraft\)/)
-  assert.match(card, /startTagEdit\(fromAll, toAll, scope\?\.id, limit\)/)
+  assert.match(card, /startTagEdit\(fromAll, toAll, scope\?\.id, limit, limit \? typed\?\.category : undefined\)/)
   const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
   assert.match(main, /onlyPhotoId \? \[onlyPhotoId\]/)
 })
@@ -393,5 +395,5 @@ test('a paused or stopped run that changed photos offers Finish here between Und
   assert.match(card, />Undo all<\/button>\}\{changedSome && finishHere\}[\s\S]*?>Resume<\/button>\}<button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
   assert.match(card, /const canGiveUp = midway === \(p\.clearing\.blocked \?\? 0\)/)
   assert.match(card, /\{canGiveUp && finishHere\}<button[\s\S]{0,200}>Resume<\/button><button style=\{quietBtn\} onClick=\{close\}>Close/)
-  assert.match(card, /\{retry && <button[\s\S]{0,160}>Try Undo again<\/button>\}<button style=\{asAsked \? primaryBtn : quietBtn\} onClick=\{newEdit\}>\{asAsked \? `Go on to/)
+  assert.match(card, /\{retry && <button[\s\S]{0,160}>Try Undo again<\/button>\}<button style=\{\{ \.\.\.\(asAsked \? primaryBtn : quietBtn\), \.\.\.styles\.cutBtn \}\}[^>]*onClick=\{newEdit\}><span style=\{styles\.cutLabel\}>\{asAsked \? `Go on to/)
 })

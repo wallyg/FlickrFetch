@@ -1,7 +1,10 @@
 import React, { useState } from 'react'
 import Icon from '../ui/Icon'
 import { segGroup as kitSegGroup, segBtn as kitSegBtn, selectedOn as kitSelectedOn, fieldCompact, selectBox, linkBtn, quietBtn, smallBtn } from '../ui/kit'
-import type { FlickrPhoto, LicenseFilter, PhotoSearchParams } from '../../shared/types'
+import type { FlickrPhoto, LicenseFilter, PhotoSearchParams, SearchOperator, TagMode } from '../../shared/types'
+import { SEARCH_CHOICES, searchChoice } from '../../shared/titleSearch'
+import { TagQueryBox } from '../ui/TagBox'
+import InfoTip from '../ui/InfoTip'
 import { privacyLevelOf, PRIVACY_WORDS, type PrivacyLevel } from '../../shared/privacy'
 import { DownloadDot } from '../ui/DownloadDot'
 import type { DownloadMark } from '../hooks/useDownloadMarks'
@@ -25,6 +28,15 @@ export const GRID_COLUMNS: Record<GridSize, string> = {
 }
 
 // ── Shared utilities ──────────────────────────────────────────────────────────
+/** A photo list with each photo once. Flickr can send the same photo twice (on one page or across pages); a repeat confused the grid, which left
+ *  stray tiles on screen that stayed through later searches (Tess, 3.37 UAT). Every photo list goes through here. */
+export function oncePerPhoto<T extends { id: string }>(list: readonly T[], more: readonly T[] = []): T[] {
+  const seen = new Set<string>()
+  const out: T[] = []
+  for (const p of [...list, ...more]) if (!seen.has(p.id)) { seen.add(p.id); out.push(p) }
+  return out
+}
+
 export function getPrivacyLevel(photo: FlickrPhoto): PrivacyLevel {
   return privacyLevelOf(photo)   // the same rule the album download uses (src/shared/privacy.ts)
 }
@@ -208,7 +220,7 @@ export function PhotoListRow({ photo, isDownloaded, isSelected, selectMode, onCl
         <span style={{ fontSize: '11px', color: 'var(--ff-text-secondary)', background: 'var(--ff-grey-100)', borderRadius: '4px', padding: '2px 6px', flexShrink: 0 }}>Video</span>
       )}
       {privacyLevel !== 'public' && (
-        <span style={{ flexShrink: 0 }}><PrivacyIcon level={privacyLevel} /></span>
+        <span style={{ flexShrink: 0 }}><PrivacyIcon level={privacyLevel} ink="var(--ff-text-secondary)" /></span>
       )}
       <span style={{ flexShrink: 0, width: 16, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
         {isDownloaded && <DownloadDot mark={isDownloaded === 'part' ? 'part' : 'full'} onTile={false} />}
@@ -282,24 +294,25 @@ export function GridIcon({ size }: { size?: GridSize }): React.JSX.Element {
 }
 
 // Named for screen readers and with hover words, the same words as the viewer's badge (Paige, 3.32 copy review)
-export function PrivacyIcon({ level }: { level: PrivacyLevel }): React.JSX.Element | null {
+// White on a tile's dark badge; a List view row has no badge, so it draws in gray there (Clara C8, 3.37: white on a white row hid it)
+export function PrivacyIcon({ level, ink = 'white' }: { level: PrivacyLevel; ink?: string }): React.JSX.Element | null {
   if (level === 'public') return null
-  return <span role="img" aria-label={PRIVACY_WORDS[level]} title={PRIVACY_WORDS[level]} style={{ display: 'inline-flex' }}><PrivacyGlyph level={level} /></span>
+  return <span role="img" aria-label={PRIVACY_WORDS[level]} title={PRIVACY_WORDS[level]} style={{ display: 'inline-flex' }}><PrivacyGlyph level={level} ink={ink} /></span>
 }
-function PrivacyGlyph({ level }: { level: PrivacyLevel }): React.JSX.Element {
+function PrivacyGlyph({ level, ink }: { level: PrivacyLevel; ink: string }): React.JSX.Element {
   if (level === 'private') return (
-    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round">
+    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={ink} strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round">
       <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
     </svg>
   )
   if (level === 'family' || level === 'friendsFamily') return (
-    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round">
+    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={ink} strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round">
       <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>
       <path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
     </svg>
   )
   return (
-    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round">
+    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke={ink} strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round">
       <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>
     </svg>
   )
@@ -429,6 +442,106 @@ export function TilePrivacyBadge({ photo }: { photo: FlickrPhoto }): React.JSX.E
   return <div style={sharedStyles.privacyBadge}><PrivacyIcon level={level} /></div>
 }
 
+// ── Photo search (3.37, #610) ─────────────────────────────────────────────────
+// One search box and one Tags box for every photo screen (your Photostream, an album's photos, someone else's photos), so the menu says the same
+// thing everywhere. A screen can't build its own: a guard test checks that the menu lines come from SEARCH_CHOICES only.
+export type SearchMenuValue = SearchOperator | 'id'
+
+const MagnifierIcon = (): React.JSX.Element => (
+  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.77" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+  </svg>
+)
+const TagIcon = (): React.JSX.Element => (
+  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="7.5" r="1.5"/>
+  </svg>
+)
+
+/** The search box: magnifier, the Search by menu, the text box and its clear button. Return searches at once; Esc clears the text, and with the box
+ *  already empty, leaves it. withId adds Photo ID… (the box then takes an ID, and `trailing` holds its Open button). */
+export function TitleSearchBox({ op, onOp, value, onChange, onSubmit, onClear, inputRef, withId = false, trailing }: {
+  op: SearchMenuValue; onOp: (v: SearchMenuValue) => void; value: string; onChange: (v: string) => void; onSubmit: () => void; onClear: () => void
+  inputRef?: React.Ref<HTMLInputElement>; withId?: boolean; trailing?: React.ReactNode
+}): React.JSX.Element {
+  const choice = op === 'id' ? null : searchChoice(op)
+  const titles = SEARCH_CHOICES.filter(c => c.value !== 'desc')
+  const desc = SEARCH_CHOICES.find(c => c.value === 'desc')
+  return (
+    <div className="ff-search" style={sharedStyles.searchBox}>
+      <span style={sharedStyles.searchIcon}><MagnifierIcon /></span>
+      <select style={sharedStyles.operatorSelect} value={op} aria-label="Search by" onChange={e => onOp(e.target.value as SearchMenuValue)}>
+        {titles.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+        <option disabled>──────────</option>
+        {desc && <option value={desc.value}>{desc.label}</option>}
+        {withId && <option disabled>──────────</option>}
+        {withId && <option value="id">Photo ID…</option>}
+      </select>
+      <input
+        ref={inputRef}
+        style={{ ...sharedStyles.searchInput, flex: 1, minWidth: 0 }}
+        type="text"
+        placeholder={choice ? choice.placeholder : 'Enter photo ID…'}
+        aria-label={choice ? choice.name : 'Photo ID'}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        onKeyDown={e => {
+          if (e.key === 'Enter') onSubmit()
+          else if (e.key === 'Escape') { if (value) { e.stopPropagation(); onClear() } else e.currentTarget.blur() }
+        }}
+      />
+      {trailing}
+      {value && <button style={sharedStyles.searchClearBtn} aria-label="Clear search" title="Clear search" onClick={onClear}><Icon name="close" /></button>}
+    </div>
+  )
+}
+
+/** How many tags a Tags box holds (a comma ends each one). */
+export const tagCount = (value: string): number => value.split(',').map(t => t.trim()).filter(Boolean).length
+
+/** The Tags box on the Find line (3.37 UAT, layout C): it takes the width the search box leaves, keeps its tags inside on one line (extra ones scroll
+ *  sideways), and counts a tag once it becomes a chip, never the half-typed word, the same on every screen. Any/All shows from the second tag,
+ *  and the word Tags steps aside for it (Clara F5). */
+export function TagsSearchBox({ value, onChange, onSubmit, onClear, mode, onMode }: {
+  value: string; onChange: (v: string) => void; onSubmit: () => void; onClear: () => void; mode: TagMode; onMode: (m: TagMode) => void
+}): React.JSX.Element {
+  const many = tagCount(value) >= 2
+  return (
+    <div className="ff-search" style={sharedStyles.tagsBox}>
+      {many && (
+        <select style={sharedStyles.operatorSelect} value={mode} aria-label="Match any or all tags" onChange={e => onMode(e.target.value as TagMode)}>
+          <option value="any">Any of these tags</option>
+          <option value="all">All of these tags</option>
+        </select>
+      )}
+      <span style={sharedStyles.searchIcon}><TagIcon /></span>
+      {!many && <span style={sharedStyles.tagsWord} aria-hidden="true">Tags</span>}
+      <TagQueryBox value={value} onChange={onChange} onSubmit={onSubmit} placeholder="paris, travel…" ariaLabel="Tags" minWidth={90} bare oneLine chipsOnly style={{ flex: 1, minWidth: 0 }} />
+      {value && <button style={sharedStyles.searchClearBtn} aria-label="Clear tags" title="Clear tags" onClick={onClear}><Icon name="close" /></button>}
+      <span style={{ paddingRight: 6, display: 'inline-flex' }}><InfoTip text="Type a tag, then a comma or Return. Add as many as you like." /></span>
+    </div>
+  )
+}
+
+/** The row under the last photo on every photo grid (#552, 3.37): Load more, or, when a page wouldn't load, a line that says so (announced) and Try
+ *  again. The grid above stays as it is, scrolled where it was; Try again asks for the same page. */
+export function LoadMoreRow({ failed, loading, left, onLoad }: { failed: boolean; loading: boolean; left?: number; onLoad: () => void }): React.JSX.Element {
+  const rest = left !== undefined && left > 0 ? ` (${left.toLocaleString('en-US')} left)` : ''
+  return (
+    <div style={sharedStyles.loadMoreRow}>
+      {failed && <p role="status" style={sharedStyles.loadMoreError}>Couldn't load more photos. Check your internet connection, then press Try again.</p>}
+      <button style={{ ...sharedStyles.loadMoreButton, ...(loading ? { opacity: 0.6, cursor: 'default' } : {}) }} onClick={onLoad} disabled={loading}>
+        {loading ? 'Loading…' : `${failed ? 'Try again' : 'Load more'}${rest}`}
+      </button>
+    </div>
+  )
+}
+
+/** The tag chip: "Any of these tags: paris, travel". */
+export function tagChip(mode: TagMode | undefined, tags: string): string {
+  return `${mode === 'all' ? 'All' : 'Any'} of these tags: ${tags}`
+}
+
 // One search bar for album and collection names, the same on My Flickr and in Discover (3.32 UAT): the same words, the same size,
 // and a name for screen readers. inputRef lets Cmd+F jump to it
 export type NameOp = 'contains' | 'starts' | 'ends' | 'exact'
@@ -462,6 +575,19 @@ export const sharedStyles: Record<string, React.CSSProperties> = {
   operatorSelect: { background: 'var(--ff-grey-100)', border: 'none', borderRight: '1px solid var(--ff-line-strong)', padding: '4px 6px', fontSize: '11px', color: 'var(--ff-text-secondary)', cursor: 'pointer', outline: 'none' },
   searchInput: { border: 'none', outline: 'none', padding: '4px 8px', fontSize: '12px', color: 'var(--ff-text)', minWidth: '160px', background: 'transparent' },
   searchClearBtn: { background: 'none', border: 'none', padding: '0 6px', fontSize: '11px', color: 'var(--ff-text-secondary)', cursor: 'pointer' },
+  // The search box grows to fill free room, from about 220 to 420 points, and the Tags box sits right after it (3.37). When the row runs out of room
+  // the right-hand controls (Filters, view, Sort) drop to a second line together, and on a very narrow window each box takes a line of its own
+  // The Find line (3.37 UAT, layout C): search stops at 360; Tags takes the rest, and drops to a line of its own below 300 rather than squeeze
+  searchBox: { display: 'flex', alignItems: 'center', border: '1px solid var(--ff-line-strong)', borderRadius: '6px', overflow: 'hidden', backgroundColor: 'var(--ff-surface)', flex: '1 1 240px', minWidth: 220, maxWidth: 360 },
+  tagsBox: { display: 'flex', alignItems: 'center', border: '1px solid var(--ff-line-strong)', borderRadius: '6px', overflow: 'visible', backgroundColor: 'var(--ff-surface)', flex: '3 1 300px', minWidth: 300, height: 30, boxSizing: 'border-box' as const },
+  showRow: { display: 'flex', alignItems: 'center', gap: '6px 8px', flexWrap: 'wrap' as const, padding: '8px 16px 0' },
+  findRow: { display: 'flex', alignItems: 'center', gap: '6px 8px', flexWrap: 'wrap' as const, padding: '6px 16px 8px' },
+  countRight: { marginLeft: 'auto', fontSize: '12px', color: 'var(--ff-text-secondary)', whiteSpace: 'nowrap' as const },
+  tagsWord: { fontSize: '12px', color: 'var(--ff-text-secondary)', paddingRight: 2, flexShrink: 0 },
+  loadMoreRow: { display: 'flex', flexDirection: 'column' as const, alignItems: 'center', gap: '8px', padding: '24px 16px' },
+  loadMoreButton: { ...quietBtn, padding: '8px 24px', fontSize: '14px' },
+  loadMoreError: { margin: 0, fontSize: '13px', color: 'var(--ff-text-secondary)', textAlign: 'center' as const },
+  toolbarRight: { display: 'flex', alignItems: 'center', gap: '6px', marginLeft: 'auto', flexWrap: 'wrap' as const },
   idStatus: { fontSize: '11px', color: 'var(--ff-text-muted)', padding: '0 6px', flexShrink: 0 },
   idStatusErr: { fontSize: '11px', color: 'var(--ff-error-ink)', padding: '0 6px', flexShrink: 0 },
   idOpenDetailBtn: { ...linkBtn, fontSize: '11px', flexShrink: 0, padding: '0 6px' } as React.CSSProperties,   // room on the left so it never sits on the field's edge (#418)
@@ -471,7 +597,9 @@ export const sharedStyles: Record<string, React.CSSProperties> = {
   sortSelect: { fontSize: '12px', color: 'var(--ff-text-secondary)', border: '1px solid var(--ff-line-strong)', borderRadius: '6px', padding: '4px 8px', background: 'none', cursor: 'pointer' },
   segGroupDensity: { display: 'flex', alignItems: 'center', gap: '2px', marginLeft: 'auto' },
   densityBtn: { background: 'none', border: 'none', padding: '4px 4px', cursor: 'pointer', borderRadius: '6px', display: 'flex', alignItems: 'center', color: 'var(--ff-text-secondary)' },
-  densityBtnActive: { backgroundColor: 'var(--ff-border)', color: 'var(--ff-text)' },
+  // The chosen view button: the standard selected look, pink tint with a pink edge, so it shows by an outline and not by a faint fill alone (Clara C7, 3.37).
+  // The one place it's defined: every view switch uses this one (guard test)
+  densityBtnActive: { ...kitSelectedOn },
   rowHeightSlider: { width: '72px', height: '3px', cursor: 'pointer', accentColor: 'var(--ff-blue)', margin: '0 4px' },
   moreFiltersBtn: { display: 'flex', alignItems: 'center', gap: '4px', background: 'var(--ff-surface)', border: '1px solid var(--ff-line-strong)', borderRadius: '6px', padding: '4px 8px', fontSize: '12px', color: 'var(--ff-text)', cursor: 'pointer' },
   moreFiltersBtnActive: { ...kitSelectedOn },

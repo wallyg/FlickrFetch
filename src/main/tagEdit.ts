@@ -12,7 +12,7 @@ import { findLeftovers, canSearchFor, type Pick } from './leftoverTags'
 import { previewReplace, previewTyped, needsListUpdate, listUpdateKey, leftAloneTags, respellNeeded, respellTooBig, NOT_COUNTED } from '../shared/tagEdit'
 import { oddPhotoIds, oddSpellingsOf } from './tagAudit'
 import { refreshAfterChange } from './tagIndex'
-import type { TagEditPreview, TagEditProgress, TagEditState, LeftAlone, Leftovers } from '../shared/types'
+import type { AuditCategory, TagEditPreview, TagEditProgress, TagEditState, LeftAlone, Leftovers } from '../shared/types'
 import { logError } from './logSafe'
 
 // Tag edits (#311): the saved log of each run (what every photo's tags were, and became), the preview from the local tag list, and the
@@ -158,14 +158,16 @@ function needsRespell(from: string[], to: string[]): boolean {
 }
 
 /** The photos an edit of an oddly typed tag is limited to (#338): the ones counted with that spelling. Null when the row has not been counted, or is gone. */
-function typedPhotos(oddTag: string | undefined): string[] | null { return oddTag ? oddPhotoIds(oddTag) : null }
+function typedPhotos(oddTag: string | undefined, category?: AuditCategory): string[] | null { return oddTag ? oddPhotoIds(oddTag, category) : null }
+// Only the two checks that count spellings; anything else from the window is ignored (3.37 code review)
+const oddCheck = (c: unknown): AuditCategory | undefined => (c === 'junk' || c === 'twocaps' ? c : undefined)
 
 /** The tags an edit puts on photos, as they're saved to Flickr (#485): straight marks, hyphens, one-piece accents, no hidden marks. */
 export const straightTags = (to: readonly string[]): string[] => (Array.isArray(to) ? to : []).map(t => straightTag(String(t))).filter(t => t.trim() !== '')
 
-export function previewEdit(from: string[], to: string[], oddTag?: string): TagEditPreview {
-  const typed = typedPhotos(oddTag)
-  if (oddTag) return typed ? previewTyped(typed.length, oddSpellingsOf(oddTag), to) : { photos: 0, willChange: 0, alreadyHave: 0, needsCount: true }
+export function previewEdit(from: string[], to: string[], oddTag?: string, oddCategory?: AuditCategory): TagEditPreview {
+  const typed = typedPhotos(oddTag, oddCategory)
+  if (oddTag) return typed ? previewTyped(typed.length, oddSpellingsOf(oddTag, oddCategory), to) : { photos: 0, willChange: 0, alreadyHave: 0, needsCount: true }
   return previewReplace(photosCarrying(from.flatMap(editNames)).values(), from, to, needsRespell(from, to))
 }
 
@@ -327,16 +329,16 @@ export const BUSY_MESSAGE = 'Another tag edit is still running. Nothing was chan
 
 export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void {
   // What's put on Flickr is saved straight (#485, 3.36): the preview and the run both use the straightened tags, so what you see is what's saved
-  ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string): TagEditPreview => previewEdit(from, straightTags(to), oddTag))
+  ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string, oddCategory?: unknown): TagEditPreview => previewEdit(from, straightTags(to), oddTag, oddCheck(oddCategory)))
   ipcMain.handle('tagEdit:status', (): TagEditProgress | null => { try { return latestProgress() } catch { return null } })
-  ipcMain.handle('tagEdit:start', (_e, from: string[], typedTo: string[], onlyPhotoId?: string, oddTag?: string): Reply => {
+  ipcMain.handle('tagEdit:start', (_e, from: string[], typedTo: string[], onlyPhotoId?: string, oddTag?: string, oddCategory?: unknown): Reply => {
     const to = straightTags(typedTo)
     try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
     if (isBusy()) return { ok: false, message: BUSY_MESSAGE }
     // A paused or stopped run is the only place its Resume and Undo are offered, so a new edit never goes on top of it (#349)
     if (['paused', 'stopped'].includes(latestProgress()?.state ?? '')) return { ok: false, message: 'An earlier tag edit is paused. Nothing was changed. Close this and open Edit tag again to resume or undo it first.' }
     // One photo (the viewer's "on this photo"): just that photo, whether or not the local list has it yet; the run reads its real tags first
-    const typed = onlyPhotoId ? null : typedPhotos(oddTag)
+    const typed = onlyPhotoId ? null : typedPhotos(oddTag, oddCheck(oddCategory))
     if (!onlyPhotoId && oddTag && !typed) return { ok: false, message: NOT_COUNTED }   // never widen a limited edit to the whole tag
     const ids = onlyPhotoId ? [onlyPhotoId] : typed ?? [...photosCarrying(from.flatMap(editNames)).keys()]
     if (ids.length === 0) return { ok: false, message: 'No photos have that tag in your library list.' }

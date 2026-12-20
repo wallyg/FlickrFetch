@@ -1,7 +1,7 @@
 import { chipLabel } from '../ui/kit'
 import React, { useState } from 'react'
 import type { FlickrCollection, FlickrSet } from '../../shared/types'
-import { GridIcon, ListIcon, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize } from './PhotoGridShared'
+import { GridIcon, ListIcon, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize, sharedStyles } from './PhotoGridShared'
 import BackToTop from '../ui/BackToTop'
 import EmptyState from './EmptyState'
 
@@ -44,7 +44,8 @@ export default function CollectionDetail({ collection, onCollectionSelect, onSet
             {hasSubCollections && <p style={{ ...styles.sectionLabel, margin: 0 }}>Albums</p>}
             <div style={styles.sizerGroup}>
               <button
-                style={{ ...styles.densityBtn, ...(viewMode === 'list' ? styles.densityBtnActive : {}) }}
+                style={{ ...styles.densityBtn, ...(viewMode === 'list' ? sharedStyles.densityBtnActive : {}) }}
+                aria-pressed={viewMode === 'list'} aria-label="List view"
                 onClick={() => setAndSaveViewMode('list')}
                 title="List view"
               >
@@ -53,7 +54,8 @@ export default function CollectionDetail({ collection, onCollectionSelect, onSet
               {(['small', 'medium', 'large'] as GridSize[]).map(v => (
                 <button
                   key={v}
-                  style={{ ...styles.densityBtn, ...(viewMode === v ? styles.densityBtnActive : {}) }}
+                  style={{ ...styles.densityBtn, ...(viewMode === v ? sharedStyles.densityBtnActive : {}) }}
+                  aria-pressed={viewMode === v} aria-label={v === 'small' ? 'Small grid' : v === 'medium' ? 'Medium grid' : 'Large grid'}
                   onClick={() => setAndSaveViewMode(v)}
                   title={v === 'small' ? 'Small grid' : v === 'medium' ? 'Medium grid' : 'Large grid'}
                 >
@@ -265,10 +267,6 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     alignItems: 'center',
     color: 'var(--ff-text-secondary)',
-  },
-  densityBtnActive: {
-    backgroundColor: 'var(--ff-border)',
-    color: 'var(--ff-text)',
   },
   albumGrid: {
     display: 'grid',

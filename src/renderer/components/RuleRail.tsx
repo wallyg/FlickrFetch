@@ -1,3 +1,4 @@
+import StatusDot from '../ui/StatusDot'
 import { NewLabel, openedCheck, useNewChecks } from '../ui/newChecks'
 import React, { useEffect, useState } from 'react'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
@@ -90,7 +91,7 @@ export function SortBox<T extends string>({ value, onChange, options }: { value:
 export function RailRow({ selected, dim, label, count, pending, pendingTip, onSelect, dot, ring, isNew }: { selected: boolean; dim?: boolean; label: string; count: number; pending?: boolean; pendingTip?: string; onSelect: () => void; dot?: string; ring?: boolean; isNew?: boolean }): React.JSX.Element {
   return (
     <div style={{ ...railItem, ...(selected ? railSel : {}), opacity: dim && !selected ? 0.55 : 1 }} {...asButton(onSelect)} aria-current={selected ? 'true' : undefined}>
-      <span style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>{dot && <i aria-hidden="true" title={ring ? 'Warning' : 'Issue'} style={{ width: 8, height: 8, borderRadius: '50%', boxSizing: 'border-box', ...(ring ? { border: `2px solid ${dot}`, background: 'transparent' } : { background: dot }), flex: 'none', display: 'inline-block' }} />}<span>{label}{isNew && <NewLabel />}</span></span>
+      <span style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>{dot && <StatusDot issue={!ring} />}<span>{label}{isNew && <NewLabel />}</span></span>
       {pending ? <b style={{ fontWeight: 700 }} title={pendingTip ?? 'This check needs a Rebuild before it can count'}>–</b> : <b style={{ fontWeight: 700 }}>{count.toLocaleString()}</b>}
     </div>
   )
@@ -120,7 +121,7 @@ export default function RuleRail({ rules, stateOf, selectedId, onSelect, offText
         return (
           <React.Fragment key={g.title}>
             <RailHead first={shown++ === 0}>{g.title}</RailHead>
-            {list.map(r => <RailRow key={r.id} selected={r.id === selectedId} dim={r.count === 0 || r.pending} label={r.name} isNew={isNew(r.id)} count={r.count} pending={r.pending} dot={stateOf(r.id) === 'on' ? 'var(--ff-error)' : 'var(--ff-warning)'} ring={stateOf(r.id) !== 'on'} onSelect={() => onSelect(r.id)} />)}
+            {list.map(r => <RailRow key={r.id} selected={r.id === selectedId} dim={r.count === 0 || r.pending} label={r.name} isNew={isNew(r.id)} count={r.count} pending={r.pending} dot={stateOf(r.id) === 'on' ? 'issue' : 'warning'} ring={stateOf(r.id) !== 'on'} onSelect={() => onSelect(r.id)} />)}
           </React.Fragment>
         )
       })}

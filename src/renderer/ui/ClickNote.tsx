@@ -8,7 +8,7 @@ import HoverCard from './HoverCard'
 
 const inCard = (t: EventTarget | null): boolean => t instanceof Element && t.closest('[data-hover-card]') !== null
 
-export default function ClickNote({ text, children, style, ariaLabel }: { text: string; children: React.ReactNode; style?: React.CSSProperties; ariaLabel: string }): React.JSX.Element {
+export default function ClickNote({ text, children, style, ariaLabel, title }: { text: string; children: React.ReactNode; style?: React.CSSProperties; ariaLabel: string; title?: string }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLSpanElement | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
@@ -26,7 +26,7 @@ export default function ClickNote({ text, children, style, ariaLabel }: { text: 
   return (
     <span ref={wrap} style={{ display: 'inline-block' }}
       onBlur={e => { if (!wrap.current?.contains(e.relatedTarget as Node | null) && !inCard(e.relatedTarget)) setOpen(false) }}>
-      <button ref={buttonRef} style={style} aria-label={ariaLabel} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(o => !o)}>{children}</button>
+      <button ref={buttonRef} style={style} aria-label={ariaLabel} title={title} aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => setOpen(o => !o)}>{children}</button>
       {open && buttonRef.current && <HoverCard anchorEl={buttonRef.current} text={text} interactive id={id} label={ariaLabel} />}
     </span>
   )

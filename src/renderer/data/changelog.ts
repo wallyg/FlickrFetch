@@ -7,6 +7,21 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.37',
+    date: 'December 2026',
+    highlights: [
+      'Search — the search box now looks at titles only. To search descriptions too, choose Title or description in the menu beside the search box. On your own Photostream it finds every match at once, from your library list',
+      'Rebuild once — after installing, rebuild your library list once so Title or description can search every description: in Health Check, press Library, then choose Rebuild from scratch. Nothing on Flickr changes',
+      'Photo toolbar — two lines: how you see your photos on the first, and Filters, search and tags on the second. A tag you type filters the list once you press Return or type a comma. When your tags don\'t all fit, "+3" says how many more there are; press it to see them all. ⌘F or Edit › Find… goes to the search box. On a single photo it finds words on the page, like a browser',
+      'Your plan — the Plan count shows only what\'s left to do. Fixes, photos deleted from Flickr and items the checks no longer flag wait in a Done group at the bottom, each with the reason, until you press Clear done. Clear done can be undone for a few seconds',
+      'Health Check — the buttons at the top stay on one row when there\'s room; when there isn\'t, My audits, Tune checks, the Library button and Plan move together to a second row. The How it works button is now an icon, and the Library button shows when your library list was last updated ("Library · 6 h ago"). In a narrow window some buttons show only their icons',
+      'Reason menus — every Health Check list has the same Reason menu. You can pick any line, including group headings. Lines keep their order, and a reason with nothing in it is dimmed. An empty list says which filter emptied it, and Export this list saves only the rows shown. On Typed more than one way the menu is called Spellings',
+      'Two capitals at the start — Count odd spellings now counts these tags too, so each row\'s number covers only the photos typed with the slip, not every photo with the tag. The numbers on this list may go down after counting',
+      'Easier to tell apart without color — Health Check charts draw Issues in bright red and Warnings in pale amber, so the two differ in lightness as well as color. The Library button turns amber with a warning icon once your library list is more than a week old; press it and choose Update now. Download history marks each download with a check, a warning sign, a cross or a dash. The view button you\'re using (List, Grid or Rows) has an outline. Privacy icons show in List view, and in the Lookalike characters list the lookalike characters are bold and underlined',
+      'Fixed — when a page of photos won\'t load, the photos you\'ve scrolled through stay on screen and Try again loads the rest. An album that won\'t open now has Try again. Someone else\'s photos no longer say "No public photos" when your search simply found nothing. A photo Flickr sends twice no longer leaves extra photos stuck at the top of the grid. The Typed more than one way check no longer shows "0 photos". Edit tag buttons stay on one line with a long tag name. The backup box says plainly what the file holds, including titles and descriptions of private photos'
+    ]
+  },
+  {
     version: '3.36',
     date: 'December 2026',
     highlights: [

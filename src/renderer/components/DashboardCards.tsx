@@ -2,7 +2,7 @@ import React from 'react'
 import { countOf } from '../../shared/counts'
 import type { HealthCondition, LibraryStats, Named } from '../../shared/types'
 import type { PrivacyFilter } from './PhotoGridShared'
-import { BarRow, COLORS, dash } from './DashboardParts'
+import { BarRow, COLORS, dash, statusFill } from './DashboardParts'
 import { asButton } from '../ui/a11y'
 import InfoTip from '../ui/InfoTip'
 import { ruleById } from '../../shared/cleanupRules'
@@ -84,7 +84,7 @@ const BLUE_3 = 'color-mix(in srgb, var(--ff-blue) 35%, white)'
 function Segments({ items, total }: { items: { color: string; n: number; label: string }[]; total: number }): React.JSX.Element {
   return (
     <div style={styles.stack} role="img" aria-label={items.map(i => `${i.label} ${percent(i.n, total)}`).join(', ')}>
-      {items.map(i => <i key={i.label} title={`${i.label} ${percent(i.n, total)}`} style={{ display: 'block', height: '100%', width: `${Math.max(0.5, (i.n / Math.max(1, total)) * 100)}%`, background: i.color }} />)}
+      {items.map(i => <i key={i.label} title={`${i.label} ${percent(i.n, total)}`} style={{ display: 'block', height: '100%', width: `${Math.max(0.5, (i.n / Math.max(1, total)) * 100)}%`, ...statusFill(i.color) }} />)}
     </div>
   )
 }
@@ -92,7 +92,7 @@ function Segments({ items, total }: { items: { color: string; n: number; label: 
 function Figure({ color, label, n, total, onClick, title, bar }: { color?: string; label: string; n: number; total: number; onClick?: () => void; title?: string; bar?: boolean }): React.JSX.Element {
   return (
     <div style={styles.figure} title={title} {...(onClick ? { ...asButton(onClick), 'data-row-link': '' } : {})}>
-      {color ? <i style={{ ...styles.swatch, background: color }} /> : null}
+      {color ? <i style={{ ...styles.swatch, ...statusFill(color) }} /> : null}
       <span style={styles.figureBody}>
         <span style={dash.muted}>{label}</span>
         <span><b style={styles.figureValue}>{percent(n, total)}</b><span style={dash.muted}> · {fmt(n)}</span></span>

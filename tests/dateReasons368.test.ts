@@ -35,5 +35,5 @@ test('each photo has one reason; a default day wins over the others', () => {
   assert.deepEqual(hits(rows, DATE_REASON_SQL.default), ['def'])
   assert.equal(hits(rows, DATE_REASON_SQL.reset).length, 25)
   assert.equal(hits(rows, DATE_REASON_SQL.unknown).length, 0)
-  assert.match(readFileSync('src/renderer/components/HealthPanel.tsx', 'utf8'), /datePlaceholder: \{ aria: 'Show only one kind of date problem', options: \[\['unknown', 'Date unknown'\], \['default', 'Default date \(like January 1, 1970\)'\], \['reset', 'Camera clock reset \(January 1\)'\]\] \}/)
+  assert.match(readFileSync('src/renderer/components/HealthPanel.tsx', 'utf8'), /datePlaceholder: \{ options: \[\['unknown', 'Date unknown'\], \['default', 'Default date \(like January 1, 1970\)'\], \['reset', 'Camera clock reset \(January 1\)'\]\] \}/)
 })

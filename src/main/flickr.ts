@@ -10,6 +10,7 @@ import { cleanTag, foldAccents } from '../shared/tags'
 import { parseDiscoverQuery } from '../shared/discoverQuery'
 import { privacyFlagsFrom } from '../shared/privacy'
 import { decodeEntities } from '../shared/description'
+import { titleMatcher, checksTitles } from '../shared/titleSearch'
 import { RequestLog, MAX_SLOW_DOWN_RETRIES, slowDownWaitMs, isSlowDown } from './requestLog'
 import type { SignInCheck, FlickrTokenData, FlickrUser, FlickrPhoto, PhotoPage, PhotoSize, PhotoInfo, FlickrAlbum, AlbumPage, FlickrCollection, FlickrSet, CameraExif, PhotoSearchParams, DiscoverUser, DiscoverContact, DiscoverGroup } from '../shared/types'
 
@@ -61,8 +62,36 @@ http.interceptors.response.use(undefined, async (err: unknown) => {
   return http(retry)
 })
 
-// A title search that needs the title itself (starts with, ends with, exact) reads up to this many pages of 100 results
+// A title search that Flickr can't answer by itself (its text search also matches tags and descriptions) reads up to this many pages of 100 results,
+// keeping only the photos whose title (or description) really has the words (3.37)
 const OPERATOR_SEARCH_PAGES = 10
+
+const descriptionOf = (r: Record<string, unknown>): string => {
+  const d = r.description as { _content?: string } | string | undefined
+  return decodeEntities(typeof d === 'string' ? d : d?._content ?? '')
+}
+
+/** Keeps the records whose title (and, for Title or description, description) match the search; every record when there's no title search. */
+function keepTitleMatches<T extends Record<string, unknown>>(records: T[], search: PhotoSearchParams | undefined): T[] {
+  if (!checksTitles(search?.query)) return records
+  const matches = titleMatcher(search?.operator, search?.query ?? '')
+  return records.filter(r => matches(String(r.title ?? ''), descriptionOf(r)))
+}
+
+/** Reads pages of a title search until the end or OPERATOR_SEARCH_PAGES, and returns every match as one page that says how far it got. */
+async function collectTitleMatches(read: (page: number) => Promise<{ photos: FlickrPhoto[]; pages: number; checked: number }>): Promise<PhotoPage> {
+  const matches: FlickrPhoto[] = []
+  const seen = new Set<string>()
+  let pg = 1, pages = 1, checked = 0
+  do {
+    const r = await read(pg)
+    pages = r.pages
+    checked += r.checked
+    for (const p of r.photos) if (!seen.has(p.id)) { seen.add(p.id); matches.push(p) }
+    pg++
+  } while (pg <= Math.min(pages, OPERATOR_SEARCH_PAGES))
+  return { photos: matches, page: 1, pages: 1, total: matches.length, checked, capped: pages > OPERATOR_SEARCH_PAGES }
+}
 
 const FLICKR_API_BASE = 'https://www.flickr.com/services/rest/'
 const FLICKR_API_BASE_URL = FLICKR_API_BASE
@@ -505,7 +534,7 @@ export async function getPublicAlbumPhotos(albumId: string, ownerNsid: string, t
     `&api_key=${encodeURIComponent(apiKey())}` +
     `&photoset_id=${encodeURIComponent(albumId)}` +
     `&user_id=${encodeURIComponent(ownerNsid)}` +
-    `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,tags,license')}` +
+    `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,tags,license,description')}` +
     `&per_page=100` +
     `&page=${page}` +
     `&format=json` +
@@ -533,6 +562,7 @@ export async function getPublicAlbumPhotos(albumId: string, ownerNsid: string, t
     tags: p.tags ? (p.tags as string).split(' ').filter(Boolean) : [],
     lastUpdate: p.lastupdate ? Number(p.lastupdate) : undefined,
     license: p.license,
+    description: descriptionOf(p),   // for Title or description, searched within the album (3.37)
     ...privacyFlagsFrom(p),   // who can see it, as Flickr says (#505)
   }))
 
@@ -547,7 +577,7 @@ export async function getAlbumPhotos(albumId: string, tokenData: FlickrTokenData
     `&api_key=${encodeURIComponent(apiKey())}` +
     `&photoset_id=${encodeURIComponent(albumId)}` +
     `&user_id=${encodeURIComponent(tokenData.nsid)}` +
-    `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,tags,license')}` +
+    `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,tags,license,description')}` +
     `&per_page=100` +
     `&page=${page}` +
     `${mediaParam}` +
@@ -580,6 +610,7 @@ export async function getAlbumPhotos(albumId: string, tokenData: FlickrTokenData
     tags: p.tags ? (p.tags as string).split(' ').filter(Boolean) : [],
     lastUpdate: p.lastupdate ? Number(p.lastupdate) : undefined,
     license: p.license,
+    description: descriptionOf(p),   // for Title or description, searched within the album (3.37)
   }))
 
   return {
@@ -810,6 +841,12 @@ export async function withEarlyMorning(
 }
 
 export async function getPhotos(tokenData: FlickrTokenData, page: number = 1, sort: string = 'date-posted-desc', search?: PhotoSearchParams): Promise<PhotoPage> {
+  if (!checksTitles(search?.query)) return readOwnPage(tokenData, page, sort, search)
+  return collectTitleMatches(pg => readOwnPage(tokenData, pg, sort, search).then(r => ({ photos: r.photos, pages: r.pages, checked: r.checked ?? r.photos.length })))
+}
+
+// One page of your own photos from Flickr; a title search keeps only its matches and says how many results it looked at (`checked`)
+async function readOwnPage(tokenData: FlickrTokenData, page: number, sort: string, search?: PhotoSearchParams): Promise<PhotoPage> {
   // Flickr's plain "my photos" call cannot rank by interestingness; its search call can
   const useSearch = !!(search?.query || search?.tagQuery || search?.dateMin || search?.dateMax) || sort.startsWith('interestingness')
 
@@ -821,7 +858,7 @@ export async function getPhotos(tokenData: FlickrTokenData, page: number = 1, so
         `?method=flickr.photos.search` +
         `&api_key=${encodeURIComponent(apiKey())}` +
         `&user_id=${encodeURIComponent(tokenData.nsid)}` +
-        `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,license' + (withTags ? ',tags' : ''))}` +
+        `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,license' + (withTags ? ',tags' : '') + (search?.operator === 'desc' ? ',description' : ''))}` +
         `&sort=${encodeURIComponent(sort)}` +
         `&per_page=${edge ? EDGE_PER_PAGE : 100}` +
         `&page=${edge ? 1 : page}` +
@@ -890,22 +927,10 @@ export async function getPhotos(tokenData: FlickrTokenData, page: number = 1, so
     lastUpdate: p.lastupdate ? Number(p.lastupdate) : undefined,
     license: p.license,
   })
-  let photos: FlickrPhoto[] = trimmed.records.map(toPhoto)
+  const photos: FlickrPhoto[] = keepTitleMatches(trimmed.records, search).map(toPhoto)
 
-  // Client-side title operator filtering (starts/ends/exact send broader server query, then narrow by title)
-  if (search?.query && search.operator && search.operator !== 'contains') {
-    const q = search.query.toLowerCase()
-    photos = photos.filter(p => {
-      const t = p.title.toLowerCase()
-      if (search.operator === 'starts') return t.startsWith(q)
-      if (search.operator === 'ends') return t.endsWith(q)
-      if (search.operator === 'exact') return t === q
-      return true
-    })
-  }
-
-  const result: PhotoPage = { photos, page: Number(data.page), pages: Number(data.pages), total: trimmed.total }
-  if (search?.query && search.operator && search.operator !== 'contains') return result   // title-filtered pages: left as they are
+  const result: PhotoPage = { photos, page: Number(data.page), pages: Number(data.pages), total: trimmed.total, checked: trimmed.records.length }
+  if (checksTitles(search?.query)) return result   // title-checked pages: collected by getPhotos
   return withEarlyMorning(tokenData.nsid, search, sort, page, result, async () => {
     const edge = await searchWithTagFallback(tokenData, tokenData.nsid, search?.tagQuery, (t, w) => buildUrl(t, w, true))
     if (edge.response.data.stat !== 'ok') return []
@@ -1075,7 +1100,7 @@ export async function getPublicPhotos(nsid: string, tokenData: FlickrTokenData, 
     let url = `${FLICKR_API_BASE}?method=${plainStream ? 'flickr.people.getPhotos' : 'flickr.photos.search'}` +
       `&api_key=${encodeURIComponent(apiKey())}` +
       `&user_id=${encodeURIComponent(nsid)}` +
-      `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,license' + (withTags ? ',tags' : ''))}` +
+      `&extras=${encodeURIComponent('url_q,url_m,date_taken,date_upload,last_update,media,ispublic,isfriend,isfamily,license' + (withTags ? ',tags' : '') + (search?.operator === 'desc' ? ',description' : ''))}` +
       `&sort=${encodeURIComponent(sort)}` +
       `&per_page=${edge ? EDGE_PER_PAGE : 100}&page=${edge ? 1 : pg}&format=json&nojsoncallback=1`
 
@@ -1095,12 +1120,13 @@ export async function getPublicPhotos(nsid: string, tokenData: FlickrTokenData, 
   }
 
   // One page of results, with the tag trimming applied
-  const readPage = async (pg: number): Promise<{ photos: FlickrPhoto[]; page: number; pages: number; total: number }> => {
+  const readPage = async (pg: number): Promise<PhotoPage> => {
     const { response, folded } = await searchWithTagFallback(tokenData, nsid, search?.tagQuery, (t, w) => buildUrl(t, w, pg))
     if (response.data.stat !== 'ok') throw new Error(response.data.message ?? 'unknown error')
     const data = response.data.photos
     const trimmed = trimToRequestedTags(data.photo as Record<string, string>[], search, sort, pg, Number(data.total), folded)
-    const base = { photos: mapPublicPhotos(trimmed.records), page: Number(data.page), pages: Number(data.pages), total: trimmed.total }
+    const base = { photos: mapPublicPhotos(keepTitleMatches(trimmed.records, search)), page: Number(data.page), pages: Number(data.pages), total: trimmed.total, checked: trimmed.records.length }
+    if (checksTitles(search?.query)) return base
     return withEarlyMorning(nsid, search, sort, pg, base, async () => {
       const edge = await searchWithTagFallback(tokenData, nsid, search?.tagQuery, (t, w) => buildUrl(t, w, 1, true))
       if (edge.response.data.stat !== 'ok') return []
@@ -1109,25 +1135,10 @@ export async function getPublicPhotos(nsid: string, tokenData: FlickrTokenData, 
     })
   }
 
-  const operatorFiltered = !!(search?.query && search.operator && search.operator !== 'contains')
-  if (!operatorFiltered) return readPage(page)
-
-  // Starts with, ends with and exact are decided on the title here, after Flickr's broader text search, so several pages of results are read
+  // A title search is decided on the title (and description) here, after Flickr's broader text search, so several pages of results are read
   // (up to OPERATOR_SEARCH_PAGES) and the matches from all of them are returned together
-  const q = (search?.query ?? '').toLowerCase()
-  const matches: FlickrPhoto[] = []
-  let pg = 1
-  let pages = 1
-  do {
-    const r = await readPage(pg)
-    pages = r.pages
-    for (const p of r.photos) {
-      const t = p.title.toLowerCase()
-      if ((search?.operator === 'starts' && t.startsWith(q)) || (search?.operator === 'ends' && t.endsWith(q)) || (search?.operator === 'exact' && t === q)) matches.push(p)
-    }
-    pg++
-  } while (pg <= Math.min(pages, OPERATOR_SEARCH_PAGES))
-  return { photos: matches, page: 1, pages: 1, total: matches.length }
+  if (!checksTitles(search?.query)) return readPage(page)
+  return collectTitleMatches(pg => readPage(pg).then(r => ({ photos: r.photos, pages: r.pages, checked: r.checked ?? r.photos.length })))
 }
 
 export async function getUserPublicAlbums(nsid: string, tokenData: FlickrTokenData, page: number = 1): Promise<AlbumPage> {

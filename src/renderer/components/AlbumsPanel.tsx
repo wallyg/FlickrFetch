@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { countOf as countWith } from '../../shared/counts'
 import { createPortal } from 'react-dom'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
@@ -7,9 +7,11 @@ import SelectBar, { tickRows } from './SelectBar'
 import { planChanged, usePlanChanged } from '../ui/planBus'
 import { forgetOverview } from './LibraryOverview'
 import { askFineReason } from '../ui/fineReason'
+import ReasonMenu, { filteredLine, reasonChosen, type ReasonLine } from '../ui/ReasonMenu'
+import StatusDot from '../ui/StatusDot'
 import { ALBUM_CONDITIONS } from '../../shared/healthChecks'
 import type { AlbumCondition, AlbumItem, AlbumKind, AlbumListPage, AlbumSort, AlbumSummary, MisfitReason, PlanStatus } from '../../shared/types'
-import { dash, SectionSwitch, RingParts, pctLabel, COLORS } from './DashboardParts'
+import { dash, SectionSwitch, RingParts, pctLabel, COLORS, statusFill } from './DashboardParts'
 import type { RingPart } from './DashboardParts'
 import { MissingRow, JudgedBy } from './AlbumFitRows'
 import RowActions, { type RowPlace } from './RowActions'
@@ -42,7 +44,8 @@ const STATUSES: { key: PlanStatus; label: string }[] = [{ key: 'open', label: 'O
 // The checks in the two groups of the summary and the rail
 const ALBUM_GROUP_ALBUMS: AlbumCondition[] = ['empty', 'noCollection', 'oneItem', 'noDesc', 'dupTitle']
 const ALBUM_GROUP_PHOTOS: AlbumCondition[] = ['noAlbum', 'misfit', 'missing']
-const REASONS: [MisfitReason, string][] = [['date', 'Date'], ['place', 'Distance'], ['tag', 'Tag'], ['wrong', "Another place's album"], ['double', 'Two places']]
+// The same names as the (i) note (Paige, 3.37)
+const REASONS: [MisfitReason, string][] = [['date', 'Time'], ['place', 'Distance'], ['tag', 'Subject'], ['wrong', 'Wrong place'], ['double', 'Two places']]
 const INFO = (c: AlbumCondition): { name: string; blurb: string } => {
   const r = ruleById(`albums:${c}`)
   return { name: r?.name ?? c, blurb: r?.blurb ?? '' }
@@ -65,6 +68,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const lastTick = useRef<string | null>(null)
   const fineWhy = useFineReasons(`albums:${condition}`, rows.map(r => r.id), status === 'fine')   // UX review 24
   useEffect(() => { setReason('') }, [condition, status])
+  const misfitLines = useMemo((): ReasonLine[] => reasons ? [{ value: '', label: 'All', count: reasons.all }, ...REASONS.map(([k, label]) => ({ value: k, label, count: reasons[k] }))] : [], [reasons])
   const photoIdOf = (item: AlbumItem): string => item.id.split('|')[0]
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -167,14 +171,15 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   // The summary and the rail count photos for the two fit checks (a photo flagged twice counts once); the list has one row per album or per photo in an album
   // May not fit lists a photo once for each album it may not fit, so its rows can outnumber the photos the summary counts (UAT 3.30)
   const countLine = (): string => {
-    const plain = listCount(total, rows[0]?.isPhoto ? 'photo' : 'album', status)
+    // A reason picked in the menu is named, as on the other lists (3.37 UAT)
+    const chosen = condition === 'misfit' && reason && total > 0 ? ` · Reason: ${reasonChosen(misfitLines, reason)}` : ''
+    const plain = listCount(total, rows[0]?.isPhoto ? 'photo' : 'album', status) + chosen
     const photos = summary?.rows.find(x => x.condition === 'misfit')?.photos
     if (condition !== 'misfit' || status !== 'open' || search || reason || photos === undefined || photos >= total) return plain
     return `${listCount(photos, 'photo', 'open')} (${total.toLocaleString('en-US')} rows: a photo in more than one album it may not fit shows once for each)`
   }
   const countShown = (c: AlbumCondition): number => { const r = summary?.rows.find(x => x.condition === c); return (c === 'misfit' || c === 'missing') && r?.photos !== undefined ? r.photos : r?.open ?? 0 }   // the rail: what is open, outside the plan
   const unitOf = (c: AlbumCondition): string => (c === 'noAlbum' || c === 'misfit' || c === 'missing' ? 'photos' : 'albums')
-  const stateDot = (c: AlbumCondition): string => (stateOf(`albums:${c}`) === 'on' ? COLORS.open : COLORS.warn)
 
   return (
     <div style={styles.wrap}>
@@ -191,10 +196,11 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
               ].map((grp, gi) => {
                 const fineCount = Math.max(0, grp.g.total - grp.g.issue - grp.g.warning)
                 const share = (n: number): number => (grp.g.total > 0 ? n / grp.g.total : 0)
+                // Issue, Warning, No problems: the same order as the key and every other ring (Clara C3, 3.37)
                 const parts: RingPart[] = [
-                  { fraction: share(fineCount), color: COLORS.fine, n: fineCount, short: 'no problems', title: `${fineCount.toLocaleString()} ${grp.unit} have no problems` },
+                  { fraction: share(grp.g.issue), color: COLORS.open, n: grp.g.issue, short: 'issue', title: `${grp.g.issue.toLocaleString()} ${grp.unit} have an Issue` },
                   { fraction: share(grp.g.warning), color: COLORS.warn, n: grp.g.warning, short: 'warning', title: `${grp.g.warning.toLocaleString()} ${grp.unit} have a Warning` },
-                  { fraction: share(grp.g.issue), color: COLORS.open, n: grp.g.issue, short: 'issue', title: `${grp.g.issue.toLocaleString()} ${grp.unit} have an Issue` }
+                  { fraction: share(fineCount), color: COLORS.fine, n: fineCount, short: 'no problems', title: `${fineCount.toLocaleString()} ${grp.unit} have no problems` }
                 ]
                 const live = grp.checks.filter(c => stateOf(`albums:${c}`) !== 'off').sort((x, y) => (stateOf(`albums:${x}`) === 'on' ? 0 : 1) - (stateOf(`albums:${y}`) === 'on' ? 0 : 1))
                 const valueOf = (c: AlbumCondition): string => {
@@ -209,13 +215,13 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                       <RingParts label={pctLabel(1 - share(grp.g.issue))} parts={parts} active={gi === 0 ? hot : null} onActive={i => setHot(gi === 0 ? i : null)} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={styles.legendRow}>
-                          <span><i style={{ ...styles.swatch, background: COLORS.open }} /><b>{grp.g.issue.toLocaleString()}</b> Issue</span>
-                          <span><i style={{ ...styles.swatch, background: COLORS.warn }} /><b>{grp.g.warning.toLocaleString()}</b> Warning</span>
-                          <span><i style={{ ...styles.swatch, background: COLORS.fine }} /><b>{fineCount.toLocaleString()}</b> No problems</span>
+                          <span><i style={{ ...styles.swatch, ...statusFill(COLORS.open) }} /><b>{grp.g.issue.toLocaleString()}</b> Issue</span>
+                          <span><i style={{ ...styles.swatch, ...statusFill(COLORS.warn) }} /><b>{grp.g.warning.toLocaleString()}</b> Warning</span>
+                          <span><i style={{ ...styles.swatch, ...statusFill(COLORS.fine) }} /><b>{fineCount.toLocaleString()}</b> No problems</span>
                         </div>
                         {live.length === 0 ? <div style={dash.muted}>Every check in this group is switched off (Tune checks).</div> : live.map(c => (
                           <div key={c} style={styles.checkRow} {...asButton(() => open(c))} title="Open this list">
-                            <span style={{ ...styles.dot, background: stateDot(c) }} />
+                            <StatusDot issue={stateOf(`albums:${c}`) === 'on'} />
                             <span style={{ flex: 1, minWidth: 0 }}>{INFO(c).name}</span>
                             <span style={dash.muted}>{valueOf(c)}</span>
                           </div>
@@ -256,7 +262,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
               <RailHead first>Show</RailHead>
               {STATUSES.map(st => <RailRow key={st.key} selected={status === st.key} label={st.label} count={row ? row[st.key] : 0} onSelect={() => setStatus(st.key)} />)}
               <RailHead>This list</RailHead>
-              <button style={{ ...quietBtn, width: '100%' }} title="Save every row of this list as a spreadsheet" onClick={async () => { setSaved(await window.flickrAPI.saveAlbumCsv({ condition, status, search, sort })) }}>Export this list</button>
+              <button style={{ ...quietBtn, width: '100%' }} title="Save the rows shown as a spreadsheet" onClick={async () => { setSaved(await window.flickrAPI.saveAlbumCsv({ condition, status, search, sort, ...(condition === 'misfit' && reason ? { reason } : {}) })) }}>Export this list</button>
               {condition === 'noAlbum' && (
                 <div style={{ marginTop: 6 }}>
                   <BatchEditButton key={`${status}|${search}`} style={{ ...quietBtn, width: '100%' }}
@@ -269,12 +275,8 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
 
           <div style={styles.main}>
             <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />} sort={<span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>{condition === 'misfit' && reasons && (
-              <label style={styles.reasonBox}>Reason
-                <select style={styles.reasonSelect} value={reason} aria-label="Show only one kind of reason" onChange={e => setReason(e.target.value as MisfitReason | '')}>
-                  <option value="">All ({reasons.all.toLocaleString()})</option>
-                  {REASONS.map(([k, label]) => <option key={k} value={k}>{label} ({reasons[k].toLocaleString()})</option>)}
-                </select>
-              </label>
+              <ReasonMenu value={reason} onChange={v => setReason(v as MisfitReason | '')} lines={misfitLines}
+                note="Each count is the number of rows on this list flagged for that reason. A row flagged for two reasons counts under each." />
             )}<SortBox<AlbumSort> value={sort} onChange={setSort} options={[
               { value: 'newest', label: condition === 'noAlbum' ? 'Newest taken first' : 'Newest first' },
               { value: 'oldest', label: condition === 'noAlbum' ? 'Oldest taken first' : 'Oldest first' },
@@ -284,8 +286,8 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             <div style={styles.list}>
               {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
                 : loading && rows.length === 0 ? <div style={styles.muted}>Checking your albums…</div>
-                : rows.length === 0 ? ((k => k === 'clear' ? <EmptyList clear title="Nothing left to fix">{ALL_CLEAR_LINE}</EmptyList>
-                : <EmptyList>{k === 'filtered' ? 'Nothing on this list matches the filter.' : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!(condition === 'misfit' && reason))))
+                : rows.length === 0 ? ((k => k === 'clear' ? <EmptyList clear title="Nothing left to review">{ALL_CLEAR_LINE}</EmptyList>
+                : <EmptyList>{k === 'filtered' ? filteredLine({ search, reason: !!(condition === 'misfit' && reason) }) : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!(condition === 'misfit' && reason))))
                 : rows.map(item => condition === 'missing' ? (
                   <MissingRow key={item.id} item={item} ticked={selected.has(item.id)} onTick={on => tick(item.id, on)} onStatus={next => void mark(item, next)} onKind={kind => void changeKind(item.albumId, kind)} here={albumHere(item)} />
                 ) : (

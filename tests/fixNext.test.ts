@@ -43,7 +43,7 @@ test('a second edit while one runs or waits keeps your fix on screen, with Chang
   assert.match(card, /is \$\{inWay\.state === 'stopped' \? 'stopped' : 'paused'\}\. Resume it, finish it or discard it before you start this one\./, 'a paused edit is named too')
   assert.match(card, /disabled=\{preview\.willChange === 0 \|\| busy \|\| !!tooBig \|\| !!inWay\}/)
   assert.match(card, />Show it<\/button>/)
-  assert.match(card, />Back to \{initialFrom\?\.join\(', '\)\}<\/button>/, 'from the other edit, Back returns to your fix')
+  assert.match(card, />Back to \{initialFrom\?\.join\(', '\)\}<\/span><\/button>/, 'from the other edit, Back returns to your fix')
   assert.match(card, /const nextHere = !!next && p\.state === 'done' && !earlier && startedHere/, 'the next finding is offered only after an edit started from this card')
   assert.match(card, /setStartedHere\(true\)/)
 })

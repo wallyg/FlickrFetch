@@ -36,13 +36,13 @@ export function BackupDialog({ onClose }: { onClose: () => void }): React.JSX.El
         </>
       ) : (
         <>
-          <p style={styles.body}>Saves one file with your library list, plus things FlickrFetch can&rsquo;t get back from Flickr: your Health Check marks and reasons, spelling words, edit history, download record, library history and My audits rule files. You can restore it on this Mac or another one.</p>
-          <p style={styles.body}>It never holds your sign-in, your Flickr key or your photos.</p>
+          <p style={styles.body}>Saves one file you can restore on this Mac or another one. It holds your library list: FlickrFetch&rsquo;s copy of the titles, descriptions, tags, dates, albums and places for every photo in your Flickr account. It also holds things FlickrFetch can&rsquo;t get back from Flickr: your Health Check marks and reasons, spelling words, edit history, download record, library history and the rules you wrote in My audits.</p>
+          <p style={styles.body}>It never holds your photos, your sign-in or the Flickr key you added in Settings. It does hold your titles and descriptions, including those on private photos, so keep the file somewhere only you can open.</p>
           <label style={styles.check}>
             <input type="checkbox" checked={withLocation} onChange={e => setWithLocation(e.target.checked)} />
             Include where my photos were taken
           </label>
-          <p style={{ ...styles.body, marginTop: -8 }}>Leave this off if you&rsquo;ll keep the file where others could see it: it shows where your photos were taken, including private ones. If you leave it off and later restore this backup, click Rebuild from scratch to get the places back from Flickr.</p>
+          <p style={{ ...styles.body, marginTop: -8 }}>This adds where each photo was taken, including private ones, which can show where you live or work. If you leave it off and later restore this backup, press the Library button at the top of Health Check, then choose Rebuild from scratch to get the places back from Flickr.</p>
           {error && <p style={styles.error} role="alert">{error}</p>}
           <div style={styles.actions}>
             <span style={styles.spacer} />
@@ -93,8 +93,8 @@ export function RestoreDialog({ onClose }: { onClose: () => void }): React.JSX.E
       {done ? (
         <>
           <p style={styles.body}>Your FlickrFetch data is restored from the backup made on {info ? day(info.backup.createdAt) : 'that day'}. What was here before is saved as {done.savedCurrent.split('/').pop()}. <button style={styles.inlineLink} onClick={() => window.flickrAPI.showInFinder(done.savedCurrent)}>Show in Finder</button></p>
-          {done.auditsFolder && <p style={styles.body}>Your My audits rule files are in a new folder, so nothing was written over. <button style={styles.inlineLink} onClick={() => window.flickrAPI.showInFinder(done.auditsFolder!)}>Show in Finder</button></p>}
-          <p style={styles.body}>To pick up anything that changed on Flickr since the backup was made, click Rebuild from scratch&hellip; in the Updated menu at the top right of Health Check.</p>
+          {done.auditsFolder && <p style={styles.body}>The rules you wrote in My audits are in a new folder, so nothing was written over. <button style={styles.inlineLink} onClick={() => window.flickrAPI.showInFinder(done.auditsFolder!)}>Show in Finder</button></p>}
+          <p style={styles.body}>To pick up anything that changed on Flickr since the backup was made, press the Library button at the top of Health Check and choose Rebuild from scratch.</p>
           <div style={styles.actions}><span style={styles.spacer} /><button style={primaryBtn} onClick={() => window.location.reload()}>Done</button></div>
         </>
       ) : b && c ? (

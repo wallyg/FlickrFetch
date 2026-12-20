@@ -4,13 +4,13 @@ import Icon from '../ui/Icon'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedEffect } from '../ui/useDebounce'
 import type { FlickrPhoto, PhotoPage, SearchOperator, DateRangeField, TagMode, LicenseFilter } from '../../shared/types'
+import { TitleSearchBox, TagsSearchBox, tagCount, LoadMoreRow, oncePerPhoto } from './PhotoGridShared'
+import { searchChip, titleMatcher } from '../../shared/titleSearch'
 import { MediaFilter, DownloadFilter, PrivacyFilter, PrivacyLevel, PRIVACY_OPTIONS, PRIVACY_LABELS, JustifiedIcon, GridIcon, ListIcon, PrivacyIcon, Chip, PhotoListRow, tileKeys, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, LICENSE_FILTER_LABEL, getPrivacyLevel, sharedStyles, DateMode, getPresetDates, formatDateChip, loadRowHeight, saveRowHeight, computeJustifiedRows, DOWNLOAD_FILTER_LABEL } from './PhotoGridShared'
-import InfoTip from '../ui/InfoTip'
 import { cleanTag } from '../../shared/tags'
 import EmptyState from './EmptyState'
 import BackToTop from '../ui/BackToTop'
 import DateInput from '../ui/DateInput'
-import { TagQueryBox } from '../ui/TagBox'
 import { useDownloadMarks } from '../hooks/useDownloadMarks'
 import { DownloadDot, DotRoom } from '../ui/DownloadDot'
 
@@ -63,6 +63,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
   const [error, setError] = useState<string | null>(null)
   // A page that would not load: the filters' auto-loading stops there (instead of asking again in a loop) until "Load more" is pressed
   const [moreError, setMoreError] = useState<string | null>(null)
+  const [openTry, setOpenTry] = useState(0)   // Try again on an album that wouldn't open (Clara H4)
   const albumReq = useRef(0)   // each album opened (and each page asked for) gets a number, so a slow answer for an album you left is ignored
   const [hoveredId, setHoveredId] = useState<string | null>(null)
 
@@ -112,7 +113,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
     loadPage(1)
       .then((data) => {
         if (req !== albumReq.current) return
-        setPhotos(data.photos)
+        setPhotos(oncePerPhoto(data.photos))
         setPageInfo({ page: data.page, pages: data.pages, total: data.total })
         onPhotosLoaded?.(data.photos)
         onPageInfo?.(data.page, data.pages)
@@ -120,7 +121,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
       })
       .catch((err: unknown) => { if (req === albumReq.current) setError(err instanceof Error ? err.message : 'Couldn\'t load photos.') })
       .finally(() => { if (req === albumReq.current) setLoading(false) })
-  }, [loadPage])
+  }, [loadPage, openTry])
 
   const handleLoadMore = useCallback(async (): Promise<void> => {
     if (!pageInfo || pageInfo.page >= pageInfo.pages) return
@@ -131,7 +132,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
       const data = await loadPage(pageInfo.page + 1)
       if (req !== albumReq.current) return
       setPhotos(prev => {
-        const updated = [...prev, ...data.photos]
+        const updated = oncePerPhoto(prev, data.photos)
         onPhotosLoaded?.(updated)
         return updated
       })
@@ -226,16 +227,9 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
   const filteredPhotos = useMemo(() => {
     // Flickr's own tag form (lower case, no spaces or punctuation), so "New York" matches "newyork"
     const tagList = activeTagQuery ? activeTagQuery.split(',').map(cleanTag).filter(Boolean) : []
+    const titleMatches = titleMatcher(activeTitleOperator, activeTitleQuery)   // titles only, or titles and descriptions; curly marks and accents fold (3.37)
     let result = sortedPhotos
-      .filter(p => {
-        if (!activeTitleQuery) return true
-        const t = p.title.toLowerCase()
-        const q = activeTitleQuery.toLowerCase()
-        if (activeTitleOperator === 'starts') return t.startsWith(q)
-        if (activeTitleOperator === 'ends') return t.endsWith(q)
-        if (activeTitleOperator === 'exact') return t === q
-        return t.includes(q)
-      })
+      .filter(p => titleMatches(p.title, p.description))
       .filter(p => {
         if (!tagList.length) return true
         const photoTags = (p.tags ?? []).map(cleanTag)
@@ -301,14 +295,14 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
   }, [filteredPhotos, containerWidth, rowHeight, viewMode])
 
   const hasAnyFilter = mediaFilter !== 'all' || privacyFilter !== 'all' || downloadFilter !== 'all' || licenseFilter !== 'all' || !!activeTitleQuery || !!activeTagQuery || !!activeDateMin || !!activeDateMax
-  const drawerBadgeCount = (privacyFilter !== 'all' ? 1 : 0) + (activeTagQuery ? 1 : 0) + ((activeDateMin || activeDateMax) ? 1 : 0) + (downloadFilter !== 'all' ? 1 : 0) + (licenseFilter !== 'all' ? 1 : 0)
+  const drawerBadgeCount = (privacyFilter !== 'all' ? 1 : 0) + ((activeDateMin || activeDateMax) ? 1 : 0) + (downloadFilter !== 'all' ? 1 : 0) + (licenseFilter !== 'all' ? 1 : 0)
   const extraFiltersActive = downloadFilter !== 'all' || licenseFilter !== 'all' || !!activeTitleQuery || !!activeTagQuery || !!activeDateMin || !!activeDateMax
   useEffect(() => { onExtraFiltersChange?.(extraFiltersActive) }, [extraFiltersActive, onExtraFiltersChange])
   const showDateInputs = dateMode === 'since' || dateMode === 'between'
   const hasMore = pageInfo ? pageInfo.page < pageInfo.pages : false
 
   if (loading) return <div style={styles.centered}><p style={styles.mutedText}>Loading photos…</p></div>
-  if (error) return <div style={styles.centered}><p style={styles.mutedText}>{error}</p></div>
+  if (error) return <div style={styles.centered}><p style={styles.mutedText}>{error}</p><button style={styles.clearFiltersBtn} onClick={() => setOpenTry(n => n + 1)}>Try again</button></div>
   if (photos.length === 0) return <EmptyState title="This album is empty" body="Photos added to it on Flickr will show up here." />
 
   return (
@@ -323,66 +317,24 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
       {!selectMode && (
         <div style={styles.toolbarWrap}>
 
-          {/* ── Main row ── */}
-          <div style={styles.toolbar}>
-
-            <div style={styles.segGroup}>
+          {/* Two lines, as on the Photostream (3.37 UAT, layout C): Show, then Find with Filters above its drawer */}
+          <div style={styles.showRow}>
+            <div style={styles.segGroup} role="group" aria-label="Photos or videos">
               {(['all', 'photo', 'video'] as MediaFilter[]).map(v => (
-                <button key={v} style={{ ...styles.seg, ...(mediaFilter === v ? styles.segActive : {}) }} onClick={() => setMediaFilter(v)}>
+                <button key={v} aria-pressed={mediaFilter === v} style={{ ...styles.seg, ...(mediaFilter === v ? styles.segActive : {}) }} onClick={() => setMediaFilter(v)}>
                   {v === 'all' ? 'All' : v === 'photo' ? 'Photos' : 'Videos'}
                 </button>
               ))}
             </div>
-
-            <div className="ff-search" style={styles.searchGroup}>
-              <span style={styles.searchIcon}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.77" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-                </svg>
-              </span>
-              <select
-                style={styles.operatorSelect}
-                value={titleOperator}
-                onChange={e => setTitleOperator(e.target.value as SearchOperator)}
-              >
-                <option value="contains">Title contains</option>
-                <option value="starts">Starts with</option>
-                <option value="ends">Ends with</option>
-                <option value="exact">Exact match</option>
-              </select>
-              <input
-                ref={searchRef}
-                style={styles.searchInput}
-                type="text"
-                placeholder="Search…"
-                value={titleQuery}
-                onChange={e => setTitleQuery(e.target.value)}
-                onKeyDown={e => e.key === 'Enter' && applyTitleSearch()}
-              />
-              {titleQuery && (
-                <button style={styles.searchClearBtn} onClick={() => { if (activeTitleQuery) dismissTitleSearch(); else setTitleQuery('') }}><Icon name="close" /></button>
-              )}
-            </div>
-
-            <button
-              style={{ ...styles.moreFiltersBtn, ...(drawerOpen ? styles.moreFiltersBtnActive : {}) }}
-              onClick={() => setDrawerOpen(o => !o)}
-            >
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" style={{ flexShrink: 0 }}><path d="M1 2h10L7 6v4l-2-1V6L1 2z"/></svg>
-              Filters
-              {drawerBadgeCount > 0 && !drawerOpen && (
-                <span style={styles.drawerBadge}>{drawerBadgeCount}</span>
-              )}
-            </button>
-
-            <div style={styles.segGroupDensity}>
-              <button style={{ ...styles.densityBtn, ...(viewMode === 'list' ? styles.densityBtnActive : {}) }} onClick={() => { const m: AlbumPhotoViewMode = 'list'; setViewMode(m); saveAlbumPhotoViewMode(m) }}>
+            <div style={styles.toolbarRight}>
+            <div style={{ ...styles.segGroupDensity, marginLeft: 0 }} role="group" aria-label="View">
+              <button aria-label="List" title="List" aria-pressed={viewMode === 'list'} style={{ ...styles.densityBtn, ...(viewMode === 'list' ? styles.densityBtnActive : {}) }} onClick={() => { const m: AlbumPhotoViewMode = 'list'; setViewMode(m); saveAlbumPhotoViewMode(m) }}>
                 <ListIcon />
               </button>
-              <button style={{ ...styles.densityBtn, ...(viewMode === 'grid' ? styles.densityBtnActive : {}) }} onClick={() => { const m: AlbumPhotoViewMode = 'grid'; setViewMode(m); saveAlbumPhotoViewMode(m) }}>
+              <button aria-label="Grid" title="Grid" aria-pressed={viewMode === 'grid'} style={{ ...styles.densityBtn, ...(viewMode === 'grid' ? styles.densityBtnActive : {}) }} onClick={() => { const m: AlbumPhotoViewMode = 'grid'; setViewMode(m); saveAlbumPhotoViewMode(m) }}>
                 <GridIcon size="medium" />
               </button>
-              <button style={{ ...styles.densityBtn, ...(viewMode === 'justified' ? styles.densityBtnActive : {}) }} onClick={() => { const m: AlbumPhotoViewMode = 'justified'; setViewMode(m); saveAlbumPhotoViewMode(m) }}>
+              <button aria-label="Rows" title="Rows" aria-pressed={viewMode === 'justified'} style={{ ...styles.densityBtn, ...(viewMode === 'justified' ? styles.densityBtnActive : {}) }} onClick={() => { const m: AlbumPhotoViewMode = 'justified'; setViewMode(m); saveAlbumPhotoViewMode(m) }}>
                 <JustifiedIcon />
               </button>
               {viewMode !== 'list' && (
@@ -391,19 +343,44 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
                   value={rowHeight}
                   onChange={e => { const v = Number(e.target.value); setRowHeight(v); saveRowHeight(v) }}
                   style={styles.rowHeightSlider}
+                  aria-label="Photo size"
                   title={viewMode === 'justified' ? `Row height: ${rowHeight}px` : `Tile size: ${rowHeight}px`}
                 />
               )}
             </div>
-
-            <select style={styles.sortSelect} value={sort} onChange={e => setSort(e.target.value as SortOrder)}>
+            <select style={styles.sortSelect} value={sort} aria-label="Sort" onChange={e => setSort(e.target.value as SortOrder)}>
               <option value="album-order">Default album order</option>
               <option value="newest-posted">Date uploaded (newest)</option>
               <option value="oldest-posted">Date uploaded (oldest)</option>
               <option value="date-desc">Date taken (newest)</option>
               <option value="date-asc">Date taken (oldest)</option>
             </select>
-
+            </div>
+          </div>
+          <div style={styles.findRow}>
+            <button
+              style={{ ...styles.moreFiltersBtn, ...(drawerOpen ? styles.moreFiltersBtnActive : {}) }}
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen(o => !o)}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" style={{ flexShrink: 0 }}><path d="M1 2h10L7 6v4l-2-1V6L1 2z"/></svg>
+              Filters
+              <span aria-hidden="true" style={{ display: 'inline-flex', transform: drawerOpen ? 'rotate(180deg)' : 'none' }}><Icon name="chevronDown" /></span>
+              {drawerBadgeCount > 0 && (   /* pink means open, the badge always counts the filters on (Clara, 3.37 UAT) */
+                <span style={styles.drawerBadge}>{drawerBadgeCount}</span>
+              )}
+            </button>
+            <TitleSearchBox
+              op={titleOperator} onOp={v => { if (v !== 'id') setTitleOperator(v) }}
+              inputRef={searchRef}
+              value={titleQuery} onChange={setTitleQuery} onSubmit={applyTitleSearch}
+              onClear={() => { if (activeTitleQuery) dismissTitleSearch(); else setTitleQuery('') }}
+            />
+            <TagsSearchBox
+              value={tagQuery} onChange={setTagQuery} onSubmit={applyTagSearch}
+              onClear={() => { if (activeTagQuery) dismissTagSearch(); else setTagQuery('') }}
+              mode={tagMode} onMode={setTagMode}
+            />
           </div>
 
           {/* ── More filters drawer ── */}
@@ -430,24 +407,6 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
                     </button>
                   ))}
                 </div>
-              </div>
-
-              <div style={styles.drawerRow}>
-                <span style={styles.drawerLabel}>Tags</span>
-                <div className="ff-search" style={styles.searchGroup}>
-                  <TagQueryBox value={tagQuery} onChange={setTagQuery} onSubmit={applyTagSearch} placeholder="paris, travel…" />
-                  {tagQuery && (
-                    <button style={styles.searchClearBtn} onClick={() => { if (activeTagQuery) dismissTagSearch(); else setTagQuery('') }}><Icon name="close" /></button>
-                  )}
-                </div>
-                <div style={styles.segGroup}>
-                  {(['any', 'all'] as TagMode[]).map(v => (
-                    <button key={v} style={{ ...styles.seg, ...(tagMode === v ? styles.segActive : {}) }} onClick={() => setTagMode(v)}>
-                      {v}
-                    </button>
-                  ))}
-                </div>
-                <InfoTip text={"Separate multiple tags with commas.\n\nAny: photos with at least one of the tags.\nAll: photos with every tag."} />
               </div>
 
               <div style={styles.drawerRow}>
@@ -486,22 +445,15 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
             </div>
           )}
 
-          {/* ── Active filter chips ── */}
-          {hasAnyFilter && (
-            <div style={styles.chipRow}>
+          {/* ── Active filter chips, with the count at the right end. Tags show in the Tags box, not here; "N in this album" said what the count
+              says, so it went (3.37 UAT, layout C) ── */}
+          <div style={styles.chipRow}>
               {activeTitleQuery && (
-                <Chip label={`"${activeTitleQuery}"`} onDismiss={dismissTitleSearch} />
+                <Chip label={searchChip(activeTitleOperator, activeTitleQuery)} onDismiss={dismissTitleSearch} />
               )}
-              {activeTagQuery && (
-                <>
-                  <Chip
-                    label={`Tags (${activeTagMode}): ${activeTagQuery} · in this album (${filteredPhotos.length.toLocaleString()}${hasMore ? '+' : ''})`}
-                    onDismiss={dismissTagSearch}
-                  />
-                  {onSearchWholePhotostream && (
-                    <button style={styles.clearFiltersLink} onClick={() => onSearchWholePhotostream(activeTagQuery)}>Search whole photostream</button>
-                  )}
-                </>
+              {activeTagQuery && onSearchWholePhotostream && (
+                // A quiet button of its own, set apart from Clear all so the two don't read as one link (3.37 UAT)
+                <button style={{ ...styles.clearFiltersBtn, marginRight: 8 }} onClick={() => onSearchWholePhotostream(activeTagQuery)}>Search the whole Photostream for {tagCount(activeTagQuery) === 1 ? 'this tag' : 'these tags'}</button>
               )}
               {(activeDateMin || activeDateMax) && (
                 <Chip label={formatDateChip(activeDateMin, activeDateMax, activeDateField)} onDismiss={dismissDateFilter} />
@@ -518,16 +470,14 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
               {licenseFilter !== 'all' && (
                 <Chip label={LICENSE_FILTER_LABEL[licenseFilter]} onDismiss={() => setLicenseFilter('all')} />
               )}
-              <button style={styles.clearFiltersLink} onClick={clearAllFilters}>Clear all</button>
-            </div>
-          )}
-
-          <p style={styles.countLabel}>
-            {hasAnyFilter
-              ? `${filteredPhotos.length.toLocaleString()} matching · ${photos.length.toLocaleString()} of ${pageInfo?.total.toLocaleString() ?? '?'} photos loaded${hasMore ? (loadingMore ? ' · loading…' : ' · Scroll for more') : ''}`
-              : `${photos.length.toLocaleString()} of ${pageInfo?.total.toLocaleString() ?? '?'} photos loaded${hasMore ? ' · Scroll for more' : ''}`
-            }
-          </p>
+              {hasAnyFilter && <button style={styles.clearFiltersLink} onClick={clearAllFilters}>Clear all</button>}
+              {photos.length > 0 && <span style={styles.countRight} role="status">
+                {hasAnyFilter
+                  ? `${filteredPhotos.length.toLocaleString()} matching · ${photos.length.toLocaleString()} of ${pageInfo?.total.toLocaleString() ?? '?'} photos loaded${hasMore ? (loadingMore ? ' · loading…' : ' · Load more at the bottom') : ''}`
+                  : `${photos.length.toLocaleString()} of ${pageInfo?.total.toLocaleString() ?? '?'} photos loaded${hasMore ? ' · Load more at the bottom' : ''}`
+                }
+              </span>}
+          </div>
 
         </div>
       )}
@@ -689,12 +639,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
       )}
 
       {hasMore && (
-        <div style={styles.loadMore}>
-          {moreError && <p style={styles.mutedText}>Couldn't load the next page ({moreError}). Press the button to try again.</p>}
-          <button style={styles.loadMoreBtn} onClick={handleLoadMore} disabled={loadingMore}>
-            {loadingMore ? 'Loading…' : `${moreError ? 'Try again' : 'Load more'} (${(pageInfo!.total - photos.length).toLocaleString()} remaining)`}
-          </button>
-        </div>
+        <LoadMoreRow failed={!!moreError} loading={loadingMore} left={(pageInfo?.total ?? 0) - photos.length} onLoad={() => void handleLoadMore()} />
       )}
     </div>
   )

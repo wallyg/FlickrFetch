@@ -72,8 +72,8 @@ export function lastEdit(d: Database.Database, photoId: string): TextLastEdit | 
 export function noteText(d: Database.Database, photoId: string, text: PhotoText): void {
   try {
     const tags = (d.prepare('SELECT n.name AS name FROM tag_photo tp JOIN tag_names n ON n.id = tp.tag_id WHERE tp.photo_id = ?').all(photoId) as { name: string }[]).map(r => r.name)
-    d.prepare('UPDATE photo_meta SET title = ?, has_description = ?, desc_flags = ? WHERE photo_id = ?')
-      .run(text.title, text.description.trim() ? 1 : 0, descriptionFlags(text.description, text.title, tags), photoId)
+    d.prepare('UPDATE photo_meta SET title = ?, has_description = ?, desc_flags = ?, description = ? WHERE photo_id = ?')
+      .run(text.title, text.description.trim() ? 1 : 0, descriptionFlags(text.description, text.title, tags), text.description, photoId)
   } catch (err) { logError("Could not note the new text in the library list", err) }   // no library list yet: the next scan brings it
 }
 

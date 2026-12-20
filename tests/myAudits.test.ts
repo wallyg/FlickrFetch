@@ -89,6 +89,9 @@ test('My audits is a button like its neighbors, and where it shows they turn to 
   assert.match(link, /button: \{ \.\.\.quietBtn/)
   assert.doesNotMatch(link, /linkBtn/)
   const panel = read('src/renderer/components/CleanupPanel.tsx')
-  assert.match(panel, /const narrow = width < \(myAudits \? 1260 : 1080\)/)
-  assert.match(panel, /\{myAudits && <MyAuditsLink narrow=\{width < 1080\} \/>\}/)
+  // 3.37 UAT: decided by whether the row really wraps, not by a fixed width, so Plan keeps its place whatever the button words
+  assert.match(panel, /const needed = tools\.getBoundingClientRect\(\)\.width/)
+  assert.match(panel, /if \(needed > w \+ 1\) \{ neededRef\.current = Math\.ceil\(needed\)/)
+  assert.match(panel, /useLayoutEffect\(fit\)/)
+  assert.match(panel, /\{myAudits && <MyAuditsLink narrow=\{narrow\} \/>\}/)
 })

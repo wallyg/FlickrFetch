@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
 import { createPortal } from 'react-dom'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
@@ -20,6 +20,7 @@ import SelectBar, { tickRows } from './SelectBar'
 import { planChanged, usePlanChanged } from '../ui/planBus'
 import DuplicatesList from './DuplicatesList'
 import { askFineReason } from '../ui/fineReason'
+import ReasonMenu, { reasonLines, reasonChosen, filteredLine } from '../ui/ReasonMenu'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
 import { HEALTH_CONDITIONS } from '../../shared/healthChecks'
@@ -164,6 +165,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     await Promise.all([loadRows(0), loadSummary()])
   }
   useEffect(() => { setReason(''); setPublicNote(null) }, [condition, status])
+  const reasonMenuLines = useMemo(() => REASON_MENU[condition] && reasons
+    ? reasonLines(reasons, { reasons: REASON_MENU[condition]!.options.map(([k]) => k), labels: Object.fromEntries(REASON_MENU[condition]!.options) }) : [], [condition, reasons])
 
   useEffect(() => {
     if (summary && !summary.hasData) return
@@ -317,7 +320,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           <RailHead first>Show</RailHead>
           {STATUSES.map(st => <RailRow key={st.key} selected={status === st.key} label={st.label} count={year && st.key === status ? total : row ? row[st.key] : 0} onSelect={() => setStatus(st.key)} />)}
           <RailHead>This list</RailHead>
-          <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save every photo in this list as a spreadsheet" onClick={async () => { setSaved(await window.flickrAPI.saveHealthCsv({ condition, status, search, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined })) }}>Export this list</button>
+          <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save the rows shown as a spreadsheet" onClick={async () => { setSaved(await window.flickrAPI.saveHealthCsv({ condition, status, search, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined })) }}>Export this list</button>
           <div style={{ marginTop: 6 }}>
             <BatchEditButton key={`${condition}|${status}|${search}|${year}`} style={{ ...styles.secondaryBtn, width: '100%' }}
               getIds={() => window.flickrAPI.getHealthPhotoIds({ condition, status, search, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined })} />
@@ -336,12 +339,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           {year && <div style={styles.statusRow}><button style={styles.statusChip} title="Show every year again" onClick={() => setYear('')}>Taken in {year} <Icon name="close" /></button></div>}
           <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />} sort={REASON_MENU[condition] && reasons ? (
             <span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ff-text-secondary)' }}>Reason
-                <select style={{ border: '1px solid var(--ff-border)', borderRadius: 6, padding: '4px 8px', fontSize: 13, background: 'var(--ff-surface)', color: 'var(--ff-text)' }} value={reason} aria-label={REASON_MENU[condition]!.aria} onChange={e => setReason(e.target.value)}>
-                  <option value="">All ({Object.values(reasons).reduce((a, b) => a + b, 0).toLocaleString()})</option>
-                  {REASON_MENU[condition]!.options.map(([k, label]) => <option key={k} value={k}>{label} ({(reasons[k] ?? 0).toLocaleString()})</option>)}
-                </select>
-              </label>
+              <ReasonMenu value={reason} onChange={setReason} lines={reasonMenuLines} />
               <SortBox<HealthSort> value={sort} onChange={setSort} options={[
                 { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' },
                 { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />
@@ -350,7 +348,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             ? <SortBox<DuplicateSort> value={dupSort} onChange={setDupSort} options={[{ value: 'gap', label: 'Biggest gap between uploads' }, { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' }]} />
             : <SortBox<HealthSort> value={sort} onChange={setSort} options={[
             { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' },
-            { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)} count={condition === 'duplicates' || (loading && shown.length === 0) ? '' : listCount(total, 'photo', status)}
+            { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)} count={condition === 'duplicates' || (loading && shown.length === 0) ? '' : `${listCount(total, 'photo', status)}${reason && total > 0 ? ` · Reason: ${reasonChosen(reasonMenuLines, reason)}` : ''}`}
             selectAll={condition === 'duplicates' ? undefined : { ticked: selected.size, shown: shown.length, onAll: () => setSelected(new Set(shown.map(r => r.photoId))), onNone: () => setSelected(new Set()) }}>{INFO(condition).blurb}</ListHead>
 
           {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
@@ -366,8 +364,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
               : shown.length === 0 ? (condition === 'titleSpelling' && summary?.spelling === 'unavailable' ? <EmptyList>Couldn't reach your Mac's spell checker, so this list isn't complete. It tries again in a few minutes.</EmptyList>
                 : condition === 'titleSpelling' && summary?.spelling === 'checking' ? <EmptyList>Still checking spelling. The list fills in when it's done.</EmptyList>
                 : needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? <EmptyList>This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.</EmptyList>
-                : (k => k === 'clear' ? <EmptyList clear title="Nothing left to fix">{ALL_CLEAR_LINE}</EmptyList>
-                : <EmptyList>{k === 'filtered' ? 'Nothing on this list matches the filter.' : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!year || !!(condition === 'title' && reason))))
+                : (k => k === 'clear' ? <EmptyList clear title="Nothing left to review">{ALL_CLEAR_LINE}</EmptyList>
+                : <EmptyList>{k === 'filtered' ? filteredLine({ search, year, reason: !!(REASON_MENU[condition] && reason) }) : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!year || !!(REASON_MENU[condition] && reason))))
               : shown.map(p => {
                 // Saved here since you came to this list (#337): the row says so and offers Undo, instead of what the check said about the old text
                 const held = kept.has(p.photoId)
@@ -418,9 +416,9 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
 }
 
 // The checks with a Reason menu: its choices, as the main process names them (#368)
-const REASON_MENU: Partial<Record<HealthCondition, { aria: string; options: [string, string][] }>> = {
-  title: { aria: 'Show only one kind of title problem', options: [['none', 'No title'], ['camera', 'Camera-file title']] },
-  datePlaceholder: { aria: 'Show only one kind of date problem', options: [['unknown', 'Date unknown'], ['default', 'Default date (like January 1, 1970)'], ['reset', 'Camera clock reset (January 1)']] }
+const REASON_MENU: Partial<Record<HealthCondition, { options: [string, string][] }>> = {
+  title: { options: [['none', 'No title'], ['camera', 'Camera-file title']] },
+  datePlaceholder: { options: [['unknown', 'Date unknown'], ['default', 'Default date (like January 1, 1970)'], ['reset', 'Camera clock reset (January 1)']] }
 }
 
 const styles: Record<string, React.CSSProperties> = {

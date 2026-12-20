@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import type { AlbumSummary, AuditOverview, HealthOverview } from '../../shared/types'
-import { RingParts, COLORS, dash, pctLabel } from './DashboardParts'
+import { RingParts, COLORS, dash, pctLabel, statusFill } from './DashboardParts'
 import type { RingPart } from './DashboardParts'
 import { asButton } from '../ui/a11y'
 import { percent } from '../../shared/dashboardInsights'
@@ -35,7 +35,7 @@ function Band({ title, whole, counts, empty, onOpen, hint }: { title: string; wh
         <div style={styles.rows}>
           {rows.map(r => (
             <div key={r.label} style={styles.row}>
-              <i style={{ ...dash.legendSwatch, background: r.color }} />
+              <i style={{ ...dash.legendSwatch, ...statusFill(r.color) }} />
               <span>{r.label}</span>
               <span style={{ flex: 1 }} />
               <b style={styles.num}>{fmt(r.n)}</b>

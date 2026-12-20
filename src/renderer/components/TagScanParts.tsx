@@ -63,9 +63,12 @@ export function LibraryDataChip({ status: given, onUpdate, onRebuild, compact }:
   const old = !status.lastScanAt || Date.now() - status.lastScanAt > 7 * 24 * 3600 * 1000
   const days = status.lastScanAt ? Math.floor((Date.now() - status.lastScanAt) / 86400000) : null
   const dotNote = !status.lastScanAt ? 'Your library list has not been read yet. Open this menu to build it.'
-    : old ? `Out of date: your library list was last read ${countOf(days ?? 0, 'day')} ago. Open this menu and choose Update now.`
-    : 'Green: updated in the last 7 days. Amber: not updated for more than 7 days. Click to update it.'
-  const label = compact ? `List updated ${formatWhen(status.lastScanAt, true)}` : `Library list updated ${formatWhen(status.lastScanAt)}`   // the short form names the list too
+    : old ? `Your library list was last updated ${countOf(days ?? 0, 'day')} ago, so search and Health Check may miss recent changes. Press here and choose Update now.`
+    : `FlickrFetch's saved list of all your Flickr photos, used for search and Health Check. Last updated ${formatWhen(status.lastScanAt)}. Press here to update it or see what changed today.`   // Paige, 3.37 cold read
+  // Out of date is said in words and with the warning icon, not by color alone (Clara C5, 3.37)
+  const label = old && status.lastScanAt
+    ? `Library · ${formatWhen(status.lastScanAt, true)}`   // out of date: the warning icon and amber say so (a shape, not only a color); the words stay short (3.37 UAT)
+    : `Library · ${formatWhen(status.lastScanAt, true)}`   // "Library": the name the app's instructions use, without the extra width of "Library list" (3.37 UAT)
   const news = todayNews(status)
   const updatedToday = !!status.lastScanAt && calendarDaysAgo(status.lastScanAt) === 0
   const time = (t: number): string => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
@@ -81,10 +84,11 @@ export function LibraryDataChip({ status: given, onUpdate, onRebuild, compact }:
         ref={button}
         style={{ ...quietBtn, display: 'inline-flex', alignItems: 'center', gap: 8, padding: '4px 12px', ...(old ? { border: '1px solid var(--ff-warning)', background: 'var(--ff-warning-bg)' } : {}) }}
         onClick={() => { setOpen(o => !o); setFresh(null) }} aria-expanded={open} aria-haspopup="dialog"
-        aria-label={`${label}. Opens your library list: what changed today, Update now and Rebuild.`}
+        aria-label={`Library, last updated ${formatWhen(status.lastScanAt)}${old && status.lastScanAt ? ', out of date' : ''}. Opens a menu: What changed today, Update now and Rebuild from scratch.`}
         title={[dotNote, news.length ? `Changes found today: ${news.join(', ')}` : ''].filter(Boolean).join('\n')}
       >
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: old ? 'var(--ff-warning)' : 'var(--ff-success)' }} />
+        {/* Quiet when all is well: only an out-of-date list gets a mark, the warning icon on the left (3.37 UAT: the green dot added nothing) */}
+        {old && <Icon name="warning" size={16} style={{ color: 'var(--ff-warning)' }} />}
         {label}
         <Icon name="chevronDown" size={10} style={{ opacity: 0.6 }} />
       </button>

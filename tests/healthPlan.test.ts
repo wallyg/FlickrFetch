@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { openDatabase, getDb } from '../src/main/database'
 import { duplicateGroups, healthIds, healthList, healthOverview, healthSet, healthSummary } from '../src/main/photoHealth'
 import { albumList, albumSet, albumSummary } from '../src/main/albumChecks'
-import { fullPlanCsvRows, fullPlanText, healthPlan, lookForFixes, planItems, planPhotoIds, removePlanGroup } from '../src/main/healthPlan'
+import { fullPlanCsvRows, fullPlanText, healthPlan, lookForFixes, planItems, planPhotoIds, removePlanGroup, clearPlanDone } from '../src/main/healthPlan'
 import { observe, whatChanged } from '../src/main/fixRecord'
 import { allCorrectionRows, correctionCount } from '../src/main/correctionLog'
 import { HEALTH_CONDITIONS, ALBUM_CONDITIONS } from '../src/shared/healthChecks'
@@ -166,5 +166,6 @@ test('a group of possible duplicates is in one list at a time: In plan when any 
 
 test('with only tags planned, the checklist reads as it always has', () => {
   removePlanGroup('photos', 'title')
+  clearPlanDone()   // earlier tests' fixes wait under Done until cleared (3.37), and the checklist lists them
   assert.equal(fullPlanText(), 'No tag fixes planned.')
 })

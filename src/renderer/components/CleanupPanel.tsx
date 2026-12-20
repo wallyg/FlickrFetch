@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useRememberScroll } from '../hooks/useRememberScroll'
 import type { AuditCategory, HealthCondition, TagMode } from '../../shared/types'
 import { CLEANUP_RULES } from '../../shared/cleanupRules'
@@ -54,20 +54,37 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
   // Slots in the toolbar where the report's own controls (Overview | Lists, PDF) are placed, so everything shares one row
   const [leftSlot, setLeftSlot] = useState<HTMLElement | null>(null)
   const [rightSlot, setRightSlot] = useState<HTMLElement | null>(null)
-  // When the window is narrow the toolbar keeps to one row: Tune checks becomes just the gear and the data chip drops the word Updated
+  // The tools line keeps to one row: when it doesn't fit, Tune checks and My audits turn to icons and the data chip shortens to "Library · …"
   const toolbarRef = useRef<HTMLDivElement | null>(null)
   const wrapRef = useRef<HTMLDivElement | null>(null)
   useRememberScroll(wrapRef, `${view}|${scan.scanning}`)   // Overview, Photos, Albums, Tags and Backup each keep their place, also after a scan
-  const [width, setWidth] = useState(10000)
-  // My audits, where there is one, needs room of its own: its neighbors turn to icons a little sooner, so Plan stays on the row
+  // One line when it all fits; when it doesn't, the tools and Plan move down together as one group, so Plan is never on a line of its own (3.37 UAT:
+  // a fixed second line wasted room on Overview). Names turn to icons only when the tools group alone is wider than the row: it measures the room the
+  // names need, and goes back to names once the row is that wide again, so a moment's squeeze while the page opens can't leave it stuck on icons.
   const myAudits = useMyAudits()
-  const narrow = width < (myAudits ? 1260 : 1080)
+  const rowRef = useRef<HTMLDivElement | null>(null)
+  const [narrow, setNarrow] = useState(false)
+  const narrowRef = useRef(false)
+  const neededRef = useRef(0)
+  const fit = (): void => {
+    const row = rowRef.current, tools = toolbarRef.current
+    if (!row || !tools) return
+    const css = getComputedStyle(row)
+    const w = row.clientWidth - (parseFloat(css.paddingLeft) || 0) - (parseFloat(css.paddingRight) || 0)
+    if (narrowRef.current) {
+      if (w >= neededRef.current) { narrowRef.current = false; setNarrow(false) }
+      return
+    }
+    const needed = tools.getBoundingClientRect().width   // the group never squeezes its buttons (flex: none), so this is the room the names need
+    if (needed > w + 1) { neededRef.current = Math.ceil(needed); narrowRef.current = true; setNarrow(true) }
+  }
+  useLayoutEffect(fit)   // after every render too, since the button's words change without the window changing
+  // A different view or library label needs a different width: measure again with the labels showing, rather than keep the old width (3.37 code review)
+  useLayoutEffect(() => { if (narrowRef.current) { narrowRef.current = false; setNarrow(false) } }, [view, scan.status?.lastScanAt])
   useEffect(() => {
-    const el = toolbarRef.current
+    const el = rowRef.current
     if (!el) return
-    const watch = (): void => setWidth(el.clientWidth)
-    watch()
-    const ro = new ResizeObserver(watch)
+    const ro = new ResizeObserver(fit)
     ro.observe(el)
     return () => ro.disconnect()
   }, [scan.status !== null])
@@ -114,21 +131,23 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
     <>
     {scan.scanning && <ScanProgressCard progress={scan.progress} />}
     <div ref={wrapRef} style={{ ...styles.wrap, ...(scan.scanning ? { display: 'none' } : {}) }}>
-      <div ref={toolbarRef} style={styles.toolbar}>
+      <div ref={rowRef} style={styles.toolbar}>
         <div style={styles.segGroup}>
           {([['overview', 'Overview'], ['photos', 'Photos'], ['albums', 'Albums'], ['tags', 'Tags'], ['backup', 'Backup']] as const).map(([v, label]) => (
             <button key={v} style={{ ...styles.seg, ...(view === v ? styles.segActive : {}) }} onClick={() => { setTagReq(null); setPhotoReq(null); goTo(v) }}>{label}</button>
           ))}
         </div>
         <span ref={setLeftSlot} style={styles.slot} />
-        <div style={{ flex: 1 }} />
-        {myAudits && <MyAuditsLink narrow={width < 1080} />}
+        {/* Even with icons, a very narrow window may not fit the group on one line: then it wraps within itself, right-aligned, never off the edge (Clara, 3.37 UAT) */}
+        <div ref={toolbarRef} className="ff-tools" style={narrow ? { ...styles.tools, ...styles.toolsNarrow } : styles.tools}>
+        {myAudits && <MyAuditsLink narrow={narrow} />}
         <button style={quietBtn} onClick={onOpenSettings} aria-label="Tune checks" title="Tune checks: choose which checks are an Issue, a Warning or Off (opens Settings)"><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="switches" size={narrow ? 20 : 17} />{narrow ? '' : 'Tune checks'}</span></button>
-        <ClickNote text={info} style={quietBtn} ariaLabel="How Health Check works"><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="pulse" size={narrow ? 20 : 17} />{narrow ? '' : 'How it works'}</span></ClickNote>
+        <ClickNote text={info} style={quietBtn} ariaLabel="How Health Check works" title="How Health Check works"><span style={{ display: 'inline-flex', alignItems: 'center' }}><Icon name="pulse" size={20} /></span></ClickNote>
         <TagEditPill />
         <LibraryDataChip status={scan.status} compact={narrow} onUpdate={() => void scan.startScan('refresh')} onRebuild={rebuild} />
         <span ref={setRightSlot} style={styles.slot} />
         <PlanBox active={view === 'tags' || view === 'photos' || view === 'albums'} refreshKey={refreshKey} onViewPhotos={onViewPhotos} />
+        </div>
       </div>
       <ScanNotices status={scan.status} scanError={scan.scanError} onRebuild={rebuild} />
       {view === 'overview' && (
@@ -175,6 +194,8 @@ const styles: Record<string, React.CSSProperties> = {
   pane: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 },
   paneHidden: { display: 'none' },
   toolbar: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px 12px', padding: '8px 24px 6px' },
+  tools: { display: 'flex', alignItems: 'center', gap: 12, flex: 'none', marginLeft: 'auto' },   // moves to the next line as one group
+  toolsNarrow: { flex: '0 1 auto', minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', rowGap: 8 },
   slot: { display: 'inline-flex', alignItems: 'center' },
   muted: { color: 'var(--ff-text-secondary)', fontSize: '13px' },
   error: { color: 'var(--ff-error)', fontSize: '13px', maxWidth: '420px' },

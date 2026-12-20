@@ -728,11 +728,19 @@ function linkOut(db: Database.Database, tag: string, display: string, page: stri
 // ── Odd characters on a tag that is also typed normally (#338) ───────────────
 // Applied as findings are read, not kept in the cache, so counts follow the photos as they are read. `ids` are the photos found with an odd spelling.
 interface Narrowed { finding: Finding & { odd?: AuditOdd }; ids: string[]; unread: string[] }
+// Two capitals at the start counts the same way (3.37, #613): Flickr folds capitals, so "Pearl HArbor" and "Pearl Harbor" are one tag and its count
+// covers both. A row whose two-capital spelling is the only way the tag is typed is exact already, and isn't read (Clara T1).
+const COUNTED: ReadonlySet<AuditCategory> = new Set(['junk', 'twocaps'])
+const hasTwoCaps = (raw: string): boolean => raw.split(/\s+/).some(w => TWO_CAPS.test(w))
+function spellingsFor(category: AuditCategory, raws: readonly string[]): { odd: string[]; normal: string[] } {
+  if (category !== 'twocaps') return splitSpellings(raws)
+  return { odd: raws.filter(hasTwoCaps), normal: raws.filter(r => !hasTwoCaps(r)) }
+}
 function narrowOdd(db: Database.Database, f: Finding): Narrowed {
   const whole: Narrowed = { finding: f, ids: [], unread: [] }
-  if (f.category !== 'junk') return whole
+  if (!COUNTED.has(f.category)) return whole
   const tagId = cache?.ids.get(f.tag)
-  const { odd, normal } = splitSpellings(cache?.raws.get(f.tag) ?? [])
+  const { odd, normal } = spellingsFor(f.category, cache?.raws.get(f.tag) ?? [])
   if (tagId === undefined || odd.length === 0 || normal.length === 0) return whole   // every spelling is odd: the tag's count is right
   const { ids, unread } = oddPhotos(db, tagId, odd)
   const tagCount = (f as Narrowed['finding']).odd?.tagCount ?? f.count   // a row can pass through here twice (sorting, then linking)
@@ -740,14 +748,21 @@ function narrowOdd(db: Database.Database, f: Finding): Narrowed {
   return { finding: { ...f, odd: info, count: unread.length === 0 ? ids.length : tagCount }, ids, unread }
 }
 /** The photos found with the odd spelling, once all the tag's photos are read; null when the row is about the whole tag, or not yet counted. */
-export function oddPhotoIds(tag: string): string[] | null {
+export function oddPhotoIds(tag: string, category?: AuditCategory): string[] | null {
   const db = auditDb()
-  const f = currentFindings(db)?.find(x => x.category === 'junk' && x.tag === tag)
+  // The row's own check: a tag can have both an Odd characters row and a Two capitals row, each with its own photos (3.37 code review)
+  const pick = (c: AuditCategory): Finding | undefined => currentFindings(db)?.find(x => x.category === c && x.tag === tag)
+  const f = category && COUNTED.has(category) ? pick(category) : pick('junk') ?? pick('twocaps')
   if (!f) return null
   const n = narrowOdd(db, f)
   return n.finding.odd && n.unread.length === 0 ? n.ids : null
 }
-export const oddSpellingsOf = (tag: string): string[] => splitSpellings(cache?.raws.get(tag) ?? []).odd
+export const oddSpellingsOf = (tag: string, category?: AuditCategory): string[] => {
+  const raws = cache?.raws.get(tag) ?? []
+  if (category === 'junk' || category === 'twocaps') return spellingsFor(category, raws).odd
+  const junk = splitSpellings(raws).odd
+  return junk.length ? junk : spellingsFor('twocaps', raws).odd
+}
 // A counted row links to the newest photo typed that way: Flickr's tag page cannot tell the spellings apart
 const photoUrl = (id: string): string => { const owner = ownerNsid(); return owner ? `https://www.flickr.com/photos/${owner}/${id}` : `https://www.flickr.com/photo.gne?id=${id}` }
 function linked(db: Database.Database, f: Finding): AuditFinding {
@@ -761,7 +776,7 @@ function oddWork(): { rows: number; ids: string[] } {
   const ids = new Set<string>()
   let rows = 0
   for (const f of currentFindings(db) ?? []) {
-    if (f.category !== 'junk' || f.status === 'fine') continue
+    if (!COUNTED.has(f.category) || f.status === 'fine') continue
     const { unread } = narrowOdd(db, f)
     if (unread.length) { rows++; unread.forEach(i => ids.add(i)) }
   }
@@ -818,13 +833,13 @@ export function startOddCount(getWindow: () => BrowserWindow | null): { ok: true
 
 /** Odd characters rows still open and not fully counted, with the odd spelling each is about ('girl) */
 function uncountedOddRows(db: Database.Database): { tag: string; spelling: string }[] {
-  return (currentFindings(db) ?? []).filter(f => f.category === 'junk' && f.status === 'open')
+  return (currentFindings(db) ?? []).filter(f => COUNTED.has(f.category) && f.status === 'open')
     .map(f => narrowOdd(db, f)).filter(n => n.finding.odd && n.unread.length > 0)
     .map(n => ({ tag: n.finding.tag, spelling: n.finding.odd!.spellings[0] ?? n.finding.display }))
 }
 /** Counted, and no photo carries the odd spelling: the row leaves the list by itself */
-function leftNothing(db: Database.Database, tag: string): boolean {
-  const f = (currentFindings(db) ?? []).find(x => x.category === 'junk' && x.tag === tag)
+function leftNothing(db: Database.Database, tag: string, category?: AuditCategory): boolean {
+  const f = (currentFindings(db) ?? []).find(x => (category ? x.category === category : COUNTED.has(x.category)) && x.tag === tag)
   if (!f) return false
   const n = narrowOdd(db, f)
   return !!n.finding.odd && n.unread.length === 0 && n.ids.length === 0
@@ -1088,7 +1103,7 @@ export function auditPhotoIds(tag: string, category?: AuditCategory): string[] {
   const db = auditDb()
   if (category === 'missing') { currentFindings(db); return cache?.missingIds.get(tag) ?? [] }
   if (category === 'placetag') { currentFindings(db); return cache?.placeIds.get(tag) ?? [] }
-  if (category === 'junk') { const odd = oddPhotoIds(tag); if (odd) return odd }
+  if (category === 'junk' || category === 'twocaps') { const odd = oddPhotoIds(tag, category); if (odd) return odd }
   return (db.prepare('SELECT tp.photo_id FROM tag_photo tp JOIN tag_names n ON n.id = tp.tag_id WHERE n.name = ? ORDER BY tp.photo_id DESC').all(tag) as { photo_id: string }[]).map(r => r.photo_id)
 }
 
@@ -1102,11 +1117,11 @@ export function missingStats(): MissingTagStats {
 export function auditPlan(): AuditPlanRow[] {
   const db = auditDb()
   const findings = shownFindings(db) ?? []   // also makes sure items whose problem is gone have dropped off
-  const live = new Map(findings.filter(f => f.category === 'junk').map(f => [f.tag, f]))
+  const live = new Map(findings.filter(f => COUNTED.has(f.category)).map(f => [`${f.tag}|${f.category}`, f]))
   const rows = db.prepare("SELECT * FROM tag_audit_state WHERE status = 'plan' ORDER BY category, photo_count DESC").all() as StateRow[]
   const gone = new Set(findings.filter(f => f.unflagged).map(f => `${f.tag}|${f.category}`))
   return rows.map(s => {
-    const f = s.category === 'junk' ? live.get(s.tag_name) : undefined
+    const f = live.get(`${s.tag_name}|${s.category}`)
     const now = f ? linked(db, f) : undefined   // an oddly typed tag shows what has been counted since it was parked
     const display = s.display ?? s.tag_name, count = now?.count ?? s.photo_count ?? 0
     return {
@@ -1120,7 +1135,7 @@ export function auditPlan(): AuditPlanRow[] {
 
 // The plan as it leaves the app, with links that work outside it
 function planForExport(): AuditPlanRow[] {
-  const rows = auditPlan()
+  const rows = auditPlan().filter(r => !r.unflagged)   // to-dos only: lines no longer flagged are in the plan's Done section (3.37)
   const db = auditDb()
   return rows.map(r => ({ ...r, flickrUrl: r.odd && r.odd.unread === 0 && r.odd.found > 0 ? r.flickrUrl : linkOut(db, r.tag, r.display, r.flickrUrl) }))
 }
@@ -1155,7 +1170,7 @@ export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('audit:overview', () => auditOverview())
   ipcMain.handle('audit:list', (_event, q: AuditListQuery) => auditList(q))
   ipcMain.handle('audit:set', (_event, req: AuditSetRequest) => auditSet(req))
-  ipcMain.handle('audit:photoIds', (_event, tag: string, category?: AuditCategory) => (typeof tag === 'string' ? auditPhotoIds(tag, category === 'missing' || category === 'junk' || category === 'placetag' ? category : undefined) : []))
+  ipcMain.handle('audit:photoIds', (_event, tag: string, category?: AuditCategory) => (typeof tag === 'string' ? auditPhotoIds(tag, category === 'missing' || category === 'junk' || category === 'placetag' || category === 'twocaps' ? category : undefined) : []))
   // No country or state tag: confirm the tag for a place (or forget it, so the row asks again), and list the confirmed ones (#303)
   ipcMain.handle('audit:confirmPlaceTag', (_event, place: unknown, tag: unknown) => { if (typeof place !== 'string' || !/^(country|state):/.test(place) || (tag !== null && typeof tag !== 'string')) return; confirmPlaceTag(auditDb(), place, typeof tag === 'string' ? tag.slice(0, 200) : null); cache = null })
   ipcMain.handle('audit:placeTags', () => confirmedPlaceTags(auditDb()))

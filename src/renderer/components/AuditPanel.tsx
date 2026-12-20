@@ -1,10 +1,11 @@
 import { RESPELL_MAX_PHOTOS } from '../../shared/tagEdit'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import AuditOverview from './AuditOverview'
 import { dash, SectionSwitch } from './DashboardParts'
 import RuleRail, { RailHead, RailRow, ListHead, SortBox, EmptyList, ALL_CLEAR_LINE } from './RuleRail'
 import { listCount, emptyKind } from '../ui/listCount'
+import ReasonMenu, { reasonLines, reasonChosen, filteredLine, type ReasonLine } from '../ui/ReasonMenu'
 import { forgetOverview } from './LibraryOverview'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
@@ -297,6 +298,21 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
       setFailed(true); setLoading(false); setUpdating(false)
     }
   }, [category, status, sortNow, typed, reason])
+  // One Reason menu on every list (3.37, #611): Odd characters and Lookalike characters say Reason; Typed more than one way says Spellings and still
+  // opens on Spacing or punctuation differs (its All is first, but not the default)
+  const menu = useMemo((): { label: string; lines: ReasonLine[]; allValue: string } | null => {
+    if (!reasons) return null
+    if (category === 'junk') return { label: 'Reason', allValue: '', lines: reasonLines(reasons, { groups: REASON_GROUPS, reasons: Object.keys(reasons).sort() }) }
+    if (category === 'lookalike') return { label: 'Reason', allValue: '', lines: reasonLines(reasons, { reasons: LOOKALIKE_REASONS }) }
+    if (category === 'spelling') return { label: 'Spellings', allValue: 'all', lines: [
+      { value: 'all', label: 'All', count: (reasons.other ?? 0) + (reasons.caps ?? 0) },
+      { value: '', label: 'Spacing or punctuation differs', count: reasons.other ?? 0 },
+      { value: 'caps', label: 'Only capitals differ', count: reasons.caps ?? 0 },
+    ] }
+    return null
+  }, [reasons, category])
+  const narrowed = !!menu && reason !== menu.allValue
+  const chosen = menu && narrowed ? reasonChosen(menu.lines, reason, menu.allValue) : ''
   useEffect(() => { setReason('') }, [category, status])
 
 
@@ -312,8 +328,9 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
   const [oddCount, setOddCount] = useState<OddCountStatus | null>(null)
   const [oddNote, setOddNote] = useState('')
   const [typedView, setTypedView] = useState<{ photos: AlbumFitPhoto[]; name: string } | null>(null)   // only the photos spelled the odd way
+  const counts = category === 'junk' || category === 'twocaps'   // the two lists that count the photos typed the odd way, with one job (3.37, #613)
   useEffect(() => {
-    if (category !== 'junk') return
+    if (!counts) return
     let alive = true
     void window.flickrAPI.getOddCountStatus().then(s => { if (alive) setOddCount(s) }).catch(() => undefined)
     return () => { alive = false }
@@ -322,15 +339,15 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
   afterRead.current = s => {
     setOddCount(s)
     if (!s.running) { forgetOverview(); void loadSummary() }
-    if (category === 'junk' && (!s.running || (s.done % 20 === 0 && rows.length === 0))) void loadRows(0, true)   // rows stay put while counting runs (#436); an empty list fills in as photos are read
+    if (counts && (!s.running || (s.done % 20 === 0 && rows.length === 0))) void loadRows(0, true)   // rows stay put while counting runs (#436); an empty list fills in as photos are read
   }
   useEffect(() => window.flickrAPI.onOddCountProgress(s => afterRead.current(s)), [])
   const startCount = (): void => {
     setOddNote('')
     void window.flickrAPI.startOddCount().then(r => { if (!r.ok) setOddNote(r.message) }).catch(() => setOddNote("Couldn't start counting. Try again."))
   }
-  const showTyped = (tag: string, odd: AuditOdd): void => { void typedPhotos(tag, odd).then(v => { if (v.photos.length) setTypedView(v) }).catch(() => undefined) }
-  const countBar = category === 'junk' && status !== 'fine' && oddCount && (oddCount.running || oddCount.toRead > 0 || oddCount.message || oddNote) ? (
+  const showTyped = (tag: string, odd: AuditOdd, category?: AuditCategory): void => { void typedPhotos(tag, odd, category).then(v => { if (v.photos.length) setTypedView(v) }).catch(() => undefined) }
+  const countBar = counts && status !== 'fine' && oddCount && (oddCount.running || oddCount.toRead > 0 || oddCount.message || oddNote) ? (
     <div style={styles.countBar}>
       <span style={{ flex: '1 1 320px', minWidth: 0 }}>
         {oddCount.running ? `Counting odd spellings: ${oddCount.done.toLocaleString()} of ${oddCount.total.toLocaleString()} photos. You can keep working.`
@@ -408,7 +425,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
 
   const sectionSwitch = <SectionSwitch section={section} onChange={setSection} />
   if (summary && !summary.hasIndex) {
-    return <div style={styles.empty}>Build your library list first (the Updated button, top right).</div>
+    return <div style={styles.empty}>Build your library list first: press the Library button at the top.</div>
   }
 
   return (
@@ -440,52 +457,15 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
           <RailHead first>Show</RailHead>
           {STATUS_LABELS.map(st => <RailRow key={st.key} selected={status === st.key} label={st.label} count={row ? row[st.key] : 0} onSelect={() => setStatus(st.key)} />)}
           <RailHead>This list</RailHead>
-          <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save every row of this list as a spreadsheet" onClick={async () => { setListSaved(await window.flickrAPI.saveAuditListCsv({ category, status, search, sort: sortNow, reason: (category === 'junk' || category === 'spelling') && reason ? reason : undefined })) }}>Export this list</button>
+          <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save the rows shown as a spreadsheet" onClick={async () => { setListSaved(await window.flickrAPI.saveAuditListCsv({ category, status, search, sort: sortNow, reason: menu && reason ? reason : undefined })) }}>Export this list</button>
           {listSaved && <div style={{ ...styles.muted, padding: '6px 8px 2px' }}>Saved to {listSaved.split('/').pop()} <button style={{ ...styles.viewBtn, marginLeft: 0 }} onClick={() => window.flickrAPI.showInFinder(listSaved)}>Show in Finder</button></div>}
         </div>
         </div>
 
         <div style={styles.main}>
-          <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter this list…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter this list" />} selectAll={category === 'missing' || category === 'placetag' ? undefined : { ticked: ticked.size, shown: rows.length, onAll: () => setTicked(new Set(rows.map(keyOf))), onNone: () => setTicked(new Set()) }} sort={<span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>{category === 'spelling' && reasons && (
-            <label style={styles.reasonBox}>Show
-              <select style={styles.reasonSelect} value={reason} aria-label="Show which spellings" onChange={e => setReason(e.target.value)}>
-                <option value="">Spacing or punctuation differs ({(reasons.other ?? 0).toLocaleString()} tags)</option>
-                <option value="caps">Only capitals differ ({(reasons.caps ?? 0).toLocaleString()} tags)</option>
-                <option value="all">All ({((reasons.other ?? 0) + (reasons.caps ?? 0)).toLocaleString()} tags)</option>
-              </select>
-            </label>
-          )}{category === 'junk' && reasons && (
-            <label style={styles.reasonBox}>Reason
-              <select style={styles.reasonSelect} value={reason} aria-label="Show only one kind of problem" onChange={e => setReason(e.target.value)}>
-                <option value="">All ({Object.values(reasons).reduce((n, x) => n + x, 0).toLocaleString()})</option>
-                {/* Grouped by the two kinds: broken characters and stray punctuation (#455) */}
-                {REASON_GROUPS.map(g => {
-                  const here = Object.entries(reasons).filter(([k]) => g.reasons.includes(k)).sort((a, b) => b[1] - a[1])
-                  if (here.length === 0) return null
-                  return (
-                    <optgroup key={g.key} label={g.label}>
-                      <option value={`group:${g.key}`}>All {g.label.toLowerCase()} ({here.reduce((n, [, x]) => n + x, 0).toLocaleString()})</option>
-                      {here.map(([k, n]) => <option key={k} value={k}>{k.charAt(0).toUpperCase() + k.slice(1)} ({n.toLocaleString()})</option>)}
-                    </optgroup>
-                  )
-                })}
-                {Object.entries(reasons).filter(([k]) => !REASON_GROUPS.some(g => g.reasons.includes(k))).map(([k, n]) => <option key={k} value={k}>{k.charAt(0).toUpperCase() + k.slice(1)} ({n.toLocaleString()})</option>)}
-                {/* The choice in force always shows, at 0 if need be, so the menu never says All over a narrowed list (Clara, 3.36 UAT) */}
-                {reason && !(reason in reasons) && !(reason.startsWith('group:') && REASON_GROUPS.some(g => `group:${g.key}` === reason && g.reasons.some(r => r in reasons))) && <option value={reason}>{reason.startsWith('group:') ? `All ${REASON_GROUPS.find(g => `group:${g.key}` === reason)?.label.toLowerCase() ?? ''}` : reason.charAt(0).toUpperCase() + reason.slice(1)} (0)</option>}
-              </select>
-            </label>
-          )}{category === 'lookalike' && reasons && (
-            <label style={styles.reasonBox}>Reason
-              <select style={styles.reasonSelect} value={reason} aria-label="Show only one kind of lookalike character" onChange={e => setReason(e.target.value)}>
-                <option value="">All ({Object.values(reasons).reduce((n, x) => n + x, 0).toLocaleString()})</option>
-                {/* One level: the four kinds, most rows first (3.36 UAT: a heading that isn't a choice was hard to read) */}
-                {/* All four always show, a 0 dimmed, so the menu keeps its shape; the one chosen stays choosable (Clara, 3.36 UAT) */}
-                {LOOKALIKE_REASONS.map(k => [k, reasons[k] ?? 0] as const).sort((a, b) => b[1] - a[1]).map(([k, n]) => <option key={k} value={k} disabled={n === 0 && k !== reason}>{k.charAt(0).toUpperCase() + k.slice(1)} ({n.toLocaleString()})</option>)}
-              </select>
-            </label>
-          )}<SortBox<AuditSort> value={sortNow} onChange={setSort} options={[
+          <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter this list…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter this list" />} selectAll={category === 'missing' || category === 'placetag' ? undefined : { ticked: ticked.size, shown: rows.length, onAll: () => setTicked(new Set(rows.map(keyOf))), onNone: () => setTicked(new Set()) }} sort={<span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>{menu && <ReasonMenu label={menu.label} value={reason} onChange={setReason} lines={menu.lines} />}<SortBox<AuditSort> value={sortNow} onChange={setSort} options={[
             ...(sureSort ? [{ value: 'suggested' as const, label: 'Most sure first' }, { value: 'unsure' as const, label: 'Least sure first' }] : [{ value: 'suggested' as const, label: 'Suggested order' }]), ...(category === 'sentence' ? [{ value: 'longest' as const, label: 'Longest first' }] : []), { value: 'most', label: 'Most photos' }, { value: 'fewest', label: 'Fewest photos' },
-            { value: 'alpha', label: 'A to Z' }, { value: 'alphaDesc', label: 'Z to A' }]} /></span>} tip={logicOf(`tags:${category}`)} count={loading && rows.length === 0 ? '' : `${listCount(total, category === 'placetag' ? 'place' : 'tag', status)}${updating ? ' · Updating…' : ''}`}>
+            { value: 'alpha', label: 'A to Z' }, { value: 'alphaDesc', label: 'Z to A' }]} /></span>} tip={logicOf(`tags:${category}`)} count={loading && rows.length === 0 ? '' : `${listCount(total, category === 'placetag' ? 'place' : 'tag', status)}${chosen && total > 0 ? ` · ${menu?.label}: ${chosen}` : ''}${updating ? ' · Updating…' : ''}`}>
             {category === 'sentence' ? sentenceBlurb(info.blurb, sentenceMin) : info.blurb}
           </ListHead>
           {countBar}
@@ -494,7 +474,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
             {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : loading && rows.length === 0 ? <div style={styles.muted}>Checking your tags…</div>
               : rows.length === 0 ? ((k => k === 'clear' ? <EmptyList clear title="Nothing left to review">{ALL_CLEAR_LINE}</EmptyList>
-                : <EmptyList>{k === 'filtered' ? 'Nothing on this list matches the filter.' : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!(category === 'junk' && reason))))
+                : <EmptyList>{k === 'filtered' ? filteredLine({ search, reason: narrowed, menu: menu?.label }) : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || narrowed)))
               : rows.map(f => {
                 const key = keyOf(f)
                 if (category === 'missing') return <MissingRow key={key} f={f} onChange={(x, st) => void change(x, st)} onShow={() => showTag(f.display)} />
@@ -532,9 +512,11 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                       <div style={updating ? styles.waiting : styles.asIs} onClickCapture={updating ? e => { e.preventDefault(); e.stopPropagation() } : undefined}>
                       <RowActions status={f.status} onStatus={next => void change(f, next)} unflagged={f.unflagged}
                         edit={f.odd && f.odd.unread === 0 && f.odd.found === 0 ? null
-                          : f.category === 'twocaps' && f.count > CAPS_EDIT_MAX ? <button style={{ ...doThisBtn, opacity: 0.5, cursor: 'default' }} disabled title={`Edit tag… works on tags with up to ${CAPS_EDIT_MAX} photos, and this one is on ${f.count.toLocaleString()}. Fix the photos typed this way on Flickr, or press This one is fine.`}>Edit tag…</button>
+                          : f.category === 'twocaps' && f.count > CAPS_EDIT_MAX ? <button style={{ ...doThisBtn, opacity: 0.5, cursor: 'default' }} disabled title={f.odd && f.odd.unread > 0
+                            ? `Edit tag… can fix up to ${CAPS_EDIT_MAX} photos at once, and this tag is on ${f.count.toLocaleString()}. Press Count odd spellings, above the list, first.`
+                            : `Edit tag… can fix up to ${CAPS_EDIT_MAX} photos at once, and ${f.count.toLocaleString()} are typed ${f.display}. Fix them in Flickr's organizer, or press This one is fine.`}>Edit tag…</button>
                           : <button style={doThisBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => openEdit(f, rows.indexOf(f))}>Edit tag…</button>}
-                        menu={<TagMenu where="health" tag={f.display} flickrUrl={f.flickrUrl} onShow={() => { if (counted(f.odd)) showTyped(f.tag, f.odd); else onViewPhotos([f.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(f.tag, f.category)} />} />
+                        menu={<TagMenu where="health" tag={f.display} flickrUrl={f.flickrUrl} onShow={() => { if (counted(f.odd)) showTyped(f.tag, f.odd, f.category); else onViewPhotos([f.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(f.tag, f.category)} />} />
                       </div>
                     </div>
                     </div>
@@ -593,7 +575,8 @@ const styles: Record<string, React.CSSProperties> = {
   dim: { opacity: 0.5 },
   asIs: { display: 'contents' },
   secondaryBtn: { ...quietBtn },
-  lookalike: { background: 'var(--ff-warning-bg)', color: 'inherit', borderRadius: 4, padding: '0 2px' },
+  // A pale wash alone was too faint: bold and a dotted underline mark the character without color (Clara C9, 3.37), as suggested fixes are marked
+  lookalike: { background: 'var(--ff-warning-bg)', color: 'inherit', borderRadius: 4, padding: '0 2px', fontWeight: 700, textDecoration: 'underline dotted', textUnderlineOffset: 3 },
   confirm: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 8, padding: '8px 12px', borderRadius: 8, background: 'var(--ff-tint)', fontSize: 13 },
   viewBtn: { ...linkBtn, whiteSpace: 'nowrap', marginLeft: 'auto' },
   moreBtn: { width: '100%', padding: 8, background: 'none', border: '1px dashed var(--ff-line-strong)', borderRadius: 8, color: 'var(--ff-text-secondary)', fontSize: 13, cursor: 'pointer', marginBottom: 12 },

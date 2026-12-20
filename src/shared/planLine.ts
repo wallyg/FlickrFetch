@@ -53,10 +53,13 @@ const JOBS: Record<string, (name: string) => string> = {
   'albums:dupTitle': n => `Rename the album ${n}`
 }
 
-// Said of anything in your plan that its check no longer flags: it stays until it is fixed or you remove it
+// Said of anything in your plan that its check no longer flags: it waits under Done in the Plan box until you press Clear done (3.37, #620)
 export const NOT_FLAGGED = 'No longer flagged'
-// One line (#502): what changed and what to do. A planned item you fixed leaves the plan by itself, so this only shows when it wasn't changed itself.
-export const NOT_FLAGGED_NOTE = 'The check no longer flags this, but it didn\'t change itself. A setting or a nearby photo did. Press Remove from plan if you don\'t need it.'
+// One line (#502; Paige's rewrite, 3.37): what changed and what happens now. A planned item you fixed is listed as fixed, so this only shows when nothing
+// about the item itself changed.
+// The same, in the Plan box's Done group, where there's no Remove from plan button (Paige, 3.37 cold read)
+export const DONE_UNFLAGGED_NOTE = 'Nothing about this was fixed, but the check stopped flagging it, because a setting or another photo changed.'
+export const NOT_FLAGGED_NOTE = 'Nothing about this was fixed, but the check stopped flagging it, because a setting or another photo changed. It waits under Done in your plan until you press Clear done there, or press Remove from plan.'
 
 /** One line of the checklist for a planned photo or album (#343). May not fit and May be missing name the album too. */
 export function healthJob(check: string, title: string, album = '', count = 0): string {

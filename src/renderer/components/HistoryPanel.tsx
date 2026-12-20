@@ -69,12 +69,17 @@ function statusCircleColor(status: BatchLogEntry['status']): string {
   }
 }
 
+// Each download's mark says how it went by its shape as well as its color, with a name for screen readers: a check, a warning triangle, a cross or a
+// dash, the same icons the download bar's list uses (Clara C6, 3.37)
+const STATUS_MARK: Record<BatchLogEntry['status'], { icon: 'check' | 'warning' | 'close' | 'minus'; name: string }> = {
+  complete: { icon: 'check', name: 'Complete' }, partial: { icon: 'warning', name: 'Partly downloaded' }, error: { icon: 'close', name: 'Failed' }, cancelled: { icon: 'minus', name: 'Canceled' }
+}
 function StatusCircle({ status }: { status: BatchLogEntry['status'] }): React.JSX.Element {
-  const color = statusCircleColor(status)
+  const mark = STATUS_MARK[status]
   return (
-    <svg width="10" height="10" viewBox="0 0 10 10" style={{ flexShrink: 0 }}>
-      <circle cx="5" cy="5" r="5" style={{ fill: color }} />
-    </svg>
+    <span role="img" aria-label={mark.name} title={mark.name} style={{ display: 'inline-flex', flexShrink: 0, color: statusCircleColor(status) }}>
+      <Icon name={mark.icon} size={13} />
+    </span>
   )
 }
 

@@ -27,7 +27,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
   }, [refreshKey, attempt])
 
   if (!data) return <div style={dash.wrap}><span style={dash.muted}>{failed ? <>Couldn't load this. <button style={{ background: 'none', border: 'none', color: 'var(--ff-blue)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline', padding: 0 }} onClick={() => setAttempt(n => n + 1)}>Try again</button></> : 'Checking your tags…'}</span></div>
-  if (!data.hasIndex) return <div style={dash.wrap}><span style={dash.muted}>Build your library list first (the Updated button, top right).</span></div>
+  if (!data.hasIndex) return <div style={dash.wrap}><span style={dash.muted}>Build your library list first: press the Library button at the top.</span></div>
 
   const fmt = (n: number): string => n.toLocaleString()
   const pct = percent   // the same wording as the overviews: "under 0.1%", never "0%" while something is left (UAT 3.30)
@@ -71,7 +71,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
         <h3 style={dash.cardTitle}>Issues by type</h3>
         {onRows.length === 0 && <span style={dash.muted}>No check is set to Issue, or nothing was found (see Tune checks).</span>}
         {onRows.map(r => (
-          <BarRow key={r.category} isNew={isNew(`tags:${r.category}`)} name={nameOf(r.category)} max={maxOn} squeeze number={<Counts tags={tagsOf(r)} photos={r.photos} />} onClick={() => onOpenList(r.category)}
+          <BarRow key={r.category} isNew={isNew(`tags:${r.category}`)} name={nameOf(r.category)} max={maxOn} squeeze number={<Counts tags={tagsOf(r)} photos={r.category === 'spelling' ? undefined : r.photos} />} onClick={() => onOpenList(r.category)}
             parts={[{ value: tagsOf(r), color: COLORS.open, title: `${fmt(tagsOf(r))} tag${tagsOf(r) === 1 ? '' : 's'}` }]} />
         ))}
         {onRows.length > 1 && <div style={{ ...dash.muted, marginTop: 8 }}>Bar length is tags, on a squeezed scale so small rows stay visible. Compare the numbers, not the bars.</div>}
@@ -81,7 +81,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
         <div style={{ ...dash.card, marginTop: 12 }}>
           <h3 style={dash.cardTitle}>Warnings by type <span style={dash.hint}>(not counted in the percentage)</span></h3>
           {optionalRows.map(r => (
-            <BarRow key={r.category} isNew={isNew(`tags:${r.category}`)} name={nameOf(r.category)} max={maxOptional} squeeze number={<Counts tags={tagsOf(r)} photos={r.photos} />} onClick={() => onOpenList(r.category)}
+            <BarRow key={r.category} isNew={isNew(`tags:${r.category}`)} name={nameOf(r.category)} max={maxOptional} squeeze number={<Counts tags={tagsOf(r)} photos={r.category === 'spelling' ? undefined : r.photos} />} onClick={() => onOpenList(r.category)}
               parts={[{ value: tagsOf(r), color: COLORS.warn, title: `${fmt(tagsOf(r))} tag${tagsOf(r) === 1 ? '' : 's'}` }]} />
           ))}
         </div>

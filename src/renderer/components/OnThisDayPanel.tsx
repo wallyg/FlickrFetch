@@ -164,7 +164,7 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
   if (!data) return <div style={styles.pad}>{failed ? <LoadFailed what={`${whose} photos`} onRetry={() => void load()} /> : <span style={styles.muted}>Loading {whose} photos…</span>}</div>
   // Someone else's list with no dates to show is never a reason to rebuild your library (3.32 code review)
   if (!data.hasData && owner) return <div style={styles.pad}><span style={styles.muted}>None of {nameOf(owner)}’s photos say when they were taken, so there’s nothing to show here.</span></div>
-  if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>On This Day needs your photos' dates, and FlickrFetch hasn't read them yet. Open Health Check, click Updated at the top, then Rebuild from scratch.</span> <button style={linkBtn} onClick={onFullRescan}>Open Health Check ›</button></div>
+  if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>On This Day needs your photos' dates, and FlickrFetch hasn't read them yet. Press Open Health Check, then press the Library button at the top and choose Rebuild from scratch.</span> <button style={linkBtn} onClick={onFullRescan}>Open Health Check ›</button></div>
 
   const ins = data.insights
   const isToday = month === now.getMonth() + 1 && day === now.getDate()

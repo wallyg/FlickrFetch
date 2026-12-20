@@ -34,6 +34,7 @@ export interface FlickrPhoto {
   isfamily?: number
   tags?: string[]        // populated when extras=tags is requested (album view)
   lastUpdate?: number    // Flickr last_update unix timestamp (seconds); used for Smart Download Updated
+  description?: string   // only where a screen searches it: an album's photos (3.37)
   license?: string       // Flickr license id string ('0'=ARR, '1'-'6'=CC, '7','9','10'=PD, '8'=US Gov)
 }
 
@@ -250,6 +251,13 @@ export interface PhotoPage {
   page: number
   pages: number
   total: number
+  // A title search (3.37): read from the library list on this Mac (complete), or checked against Flickr's results, where `checked` says how many
+  // were looked at and `capped` that it stopped before the end
+  fromLibrary?: boolean
+  libraryAt?: number | null   // when the library list a library search read was last updated (3.37 code review)
+  checked?: number
+  capped?: boolean
+  needsRebuild?: boolean   // it stopped early only because the library list hasn't been rebuilt since 3.37
 }
 
 export interface FlickrAlbum {
@@ -294,7 +302,7 @@ export interface CameraExif {
   focalLength?: string  // e.g. "85 mm"
 }
 
-export type SearchOperator = 'contains' | 'starts' | 'ends' | 'exact'
+export type SearchOperator = 'contains' | 'starts' | 'ends' | 'exact' | 'desc'   // desc: Title or description (3.37)
 export type DateRangeField = 'taken' | 'posted'
 export type TagMode = 'any' | 'all'
 
@@ -306,6 +314,7 @@ export interface PhotoSearchParams {
   dateField?: DateRangeField
   dateMin?: string   // YYYY-MM-DD
   dateMax?: string   // YYYY-MM-DD
+  needLicense?: boolean   // the License filter is on: a library-list search needs every photo's license (3.37)
 }
 
 export interface DiscoverUser {
@@ -608,6 +617,12 @@ export interface PlanItemsRequest { report: PlanReport; condition: string; ids: 
 export interface HealthPlanItem { id: string; title: string; thumbUrl: string; flickrUrl: string; unflagged?: boolean }
 export interface HealthPlanGroup { report: PlanReport; condition: string; name: string; unit: 'photo' | 'album'; count: number; items: HealthPlanItem[]; organizer: boolean; unflagged: number }   // items: the first few only
 export interface HealthPlan { groups: HealthPlanGroup[]; total: number }
+// The Done group of your plan (3.37, #620): what you parked that no longer needs doing, each with why
+export type PlanDoneKind = 'fixed' | 'gone' | 'unflagged'
+export interface PlanDoneItem { key: string; kind: PlanDoneKind; report: PlanReport | 'tags'; checkName: string; title: string; detail: string; at?: number; thumbUrl?: string; flickrUrl?: string }
+export interface PlanDone { items: PlanDoneItem[]; total: number }   // items: the first few only
+// What Clear done changed, handed back for Undo
+export interface PlanClearToken { was: number; unflagged: { report: PlanReport | 'tags'; check: string; id: string; title: string; thumbUrl?: string; flickrUrl?: string; category?: AuditCategory; replacement?: string }[] }
 
 // Why something was marked "This one is fine" (#189)
 export interface FineReasonRequest { checkId: string; key: string; label: string; reason: string; note?: string }

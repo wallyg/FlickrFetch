@@ -25,6 +25,7 @@
         --ff-error-bg:       #FCE8E8;
         --ff-warning:        #D97706;   /* amber marks (dots, bars, rings): 3.2:1 on white. Was #F59E0B (2.2:1) */
         --ff-warning-bg:     #FEF3C7;
+        --ff-warning-fill:   #F6C978;   /* pale amber chart fill for Warning; Issue charts use bright --ff-error (3.37 UAT) */
         --ff-warning-text:   #92400E;   /* amber words on the pale amber */
         --ff-error-ink:      #B91C1C;   /* red words on white or on --ff-error-bg */
         --ff-success-ink:    #15803D;   /* green words on white or on --ff-success-bg */
@@ -74,7 +75,16 @@
       button[style*="--ff-tab"]:focus-visible { outline-offset: -3px !important; border-radius: 6px; }
       /* A search box (field, menu and buttons inside one border) shows one ring around the whole box, not a clipped ring on the field inside it (#418). */
       .ff-search:focus-within { outline: 2px solid var(--ff-blue); outline-offset: 2px; }
-      .ff-search :focus-visible { outline: none !important; }
+      /* The box's own ring shows the cursor is in its text; a button or menu inside it gets its own ring, so you can see which one Tab reached (3.37 UAT, Clara) */
+      .ff-search input:focus-visible { outline: none !important; }
+      .ff-search button:focus-visible, .ff-search select:focus-visible { outline: 2px solid var(--ff-blue) !important; outline-offset: -2px; border-radius: 4px; }
+      .ff-oneline::-webkit-scrollbar { display: none; }
+      /* Health Check's tools row: every button the same height and centered, whatever its icon (3.37 UAT); not the buttons inside the menus and panels they open */
+      .ff-tools button:not([role] button):not([data-ff-panel] button) { height: 32px; box-sizing: border-box; display: inline-flex; align-items: center; }
+      .ff-tools > span:empty { display: none; }   /* an unused slot takes no gap, so the spacing before Plan stays even (Tess, 3.37 UAT) */
+      /* Find on this page (3.37 UAT): every match pale amber, the current one stronger */
+      ::highlight(ff-find) { background-color: #FDE68A; color: inherit; }
+      ::highlight(ff-find-now) { background-color: #F59E0B; color: #111; }
       /* A dialog takes focus as a whole when it opens; it needs no ring of its own. */
       [data-dialog]:focus-visible { outline: none !important; }
       [data-ff-panel]:focus, [data-ff-panel]:focus-visible { outline: none !important; }   /* a pop-up panel that takes focus so its news is read out: no ring round all of it (3.34 UAT) */

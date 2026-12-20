@@ -288,8 +288,9 @@ test('3.32 polish: Photostream tiles work from the keyboard, its choices say whi
   assert.equal((grid.match(/\{\.\.\.tileKeys\(/g) ?? []).length, 2, 'grid and rows tiles (list rows get it in PhotoListRow)')
   for (const n of ['List', 'Grid', 'Rows']) assert.match(grid, new RegExp(`aria-label="${n}" title="${n}" aria-pressed=`))
   assert.match(grid, /aria-label="Photo size"/)
-  for (const n of ['Clear title search', 'Clear photo ID search', 'Clear tag search']) assert.match(grid, new RegExp(`aria-label="${n}"`))
-  for (const v of ['mediaFilter === v', 'privacyFilter === v', 'tagMode === v', 'dateField === f']) assert.ok(grid.includes(`aria-pressed={${v}}`), v)
+  // The search and Tags boxes are shared since 3.37: their clear buttons and the Any/All menu are named there
+  for (const n of ['Clear search', 'Clear tags', 'Match any or all tags', 'Search by']) assert.match(shared, new RegExp(`aria-label="${n}"`))
+  for (const v of ['mediaFilter === v', 'privacyFilter === v', 'dateField === f']) assert.ok(grid.includes(`aria-pressed={${v}}`), v)
   assert.match(grid, /of the first \$\{photos\.length\.toLocaleString\(\)\} photos match · \$\{countOf\(total, 'photo'\)\} in all/)
 })
 
@@ -297,7 +298,7 @@ test('3.32 polish: Esc in Select photos on the camera roll leaves Select and kee
   const t = read('src/renderer/components/TimelinePanel.tsx')
   assert.match(t, /if \(roll && rollSelecting\) setLeaveSelect\(n => n \+ 1\)\n\s*else if \(roll\) setRoll\(null\)/)
   assert.match(t, /aria-label=\{n \? `\$\{MONTHS\[drill\.month - 1\]\} \$\{d\}, \$\{drill\.year\}, \$\{countOf\(n, 'photo'\)\}` : undefined\}/)
-  assert.match(t, /Click Open Health Check\. At the top of Health Check, click Updated, then click Rebuild from scratch\./)
+  assert.match(t, /Press Open Health Check, then press the Library button at the top and choose Rebuild from scratch\./)
   assert.ok(!/Tags tab\)/.test(t))
   const roll = read('src/renderer/components/CameraRoll.tsx')
   assert.match(roll, /useEffect\(\(\) => \{ if \(leaveSelect > 0\) \{ setSelectMode\(false\); setSelected\(new Map\(\)\) \} \}, \[leaveSelect\]\)/)

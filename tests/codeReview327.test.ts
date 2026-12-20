@@ -17,7 +17,7 @@ test('1. an empty list under a Reason filter is "matches the filter", never the 
   assert.equal(emptyKind('plan', true), 'filtered')
   assert.equal(emptyKind('plan', false), 'plan')
   assert.equal(emptyKind('fine', false), 'fine')
-  for (const [file, reason] of [['AuditPanel', "category === 'junk' && reason"], ['HealthPanel', "condition === 'title' && reason"], ['AlbumsPanel', "condition === 'misfit' && reason"]]) {
+  for (const [file, reason] of [['AuditPanel', 'emptyKind(status, !!search || narrowed)'], ['HealthPanel', 'REASON_MENU[condition] && reason'], ['AlbumsPanel', "condition === 'misfit' && reason"]]) {
     const s = src(`src/renderer/components/${file}.tsx`)
     assert.match(s, /emptyKind\(status, /, file)
     assert.ok(s.includes(reason), `${file} counts its Reason menu as a filter`)

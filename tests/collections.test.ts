@@ -192,9 +192,11 @@ test('Cmd+F on the Map opens the Filters drawer and puts the cursor in the album
   assert.ok(/<AlbumBox inputRef=\{albumRef\}/.test(map) && /inputRef=\{inputRef\}|ref=\{inputRef\}/.test(read('src/renderer/components/AlbumBox.tsx')))
 })
 
-test('the Issue mark is the darker red ink (red against amber was too close for red-green colour blindness, #238)', () => {
-  assert.ok(/export const COLORS = \{ open: 'var\(--ff-error-ink\)'/.test(read('src/renderer/components/DashboardParts.tsx')))
-  assert.ok(/--ff-error-ink: *#B91C1C/.test(read('src/renderer/index.html')), 'the ink is the brand guide\'s #B91C1C')
+test('Issue marks are the bright red and Warning marks the pale amber, far apart in lightness so red-green colour blindness still tells them apart (#238, 3.37 UAT)', () => {
+  assert.ok(/export const COLORS = \{ open: 'var\(--ff-error\)'/.test(read('src/renderer/components/DashboardParts.tsx')))
+  assert.ok(/--ff-error: *#DC2626/.test(read('src/renderer/index.html')))
+  assert.ok(/--ff-warning-fill: *#F6C978/.test(read('src/renderer/index.html')), 'Warning is pale, so it is much lighter than the red')
+  assert.ok(/--ff-error-ink: *#B91C1C/.test(read('src/renderer/index.html')), 'red words keep the darker ink')
 })
 
 test('the four photo screens use the one shared top (#257): Photostream, Timeline, On This Day and Map', () => {

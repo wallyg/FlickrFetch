@@ -115,7 +115,7 @@ test('3.33 UAT fix pass: curly apostrophes, a visible Cancel, the flickr.com lin
   assert.match(d, /\.\.\.\(cancelFocused \? styles\.focusRing : \{\}\)/)
   assert.match(d, /You&rsquo;ll need to sign in again to use FlickrFetch\. To download photos that aren&rsquo;t public at full size, also click Sign in to flickr\.com&hellip; in Settings &rsaquo; General &rsaquo; Flickr access\./)
   assert.match(read('src/renderer/components/FlickrAccessSettings.tsx'), /'Sign in to flickr\.com…'/, 'the button the Sign out box names exists with that name')
-  assert.match(read('src/renderer/pages/MainPage.tsx'), /aria-label=\{`Account menu for \$\{displayName\}`\} aria-haspopup="menu" aria-expanded=\{showAvatarPopover\}/)
+  assert.match(read('src/renderer/pages/MainPage.tsx'), /aria-label=\{`Account menu for \$\{displayName\}\$\{upkeepNote \? ' · App health has a note' : ''\}`\} aria-haspopup="menu" aria-expanded=\{showAvatarPopover\}/)
   const f = read('src/renderer/components/FlickrAccessSettings.tsx')
   assert.match(f, /'Off'\}<\/b>\n      <\/div>\n[\s\S]{0,200}\{panel === 'none' && \(\n        <div style=\{styles\.row\}>\n          <span style=\{styles\.label\} \/>/, 'the editing button sits on its own line under the words')
   assert.match(read('src/renderer/components/PhotoDetail.tsx'), /\{photo\.media === 'video' \? 'Video resolution' : 'Photo resolution'\}/)

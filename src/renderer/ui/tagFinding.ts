@@ -8,7 +8,7 @@ import type { EditTagStart } from '../components/EditTagCard'
 /** What Edit tag… opens with: this tag to replace, the fix in the box (as edited) in its place; a fix of nothing opens on Delete (#312). */
 export function editStart(f: { tag: string; display: string; category: AuditCategory; odd?: AuditOdd }, fix: string): EditTagStart {
   const to = fixTags(fix, f.category)
-  const typed = f.odd ? { typed: { tag: f.tag, spelled: oddSpelled(f.odd), counted: f.odd.unread === 0 } } : {}
+  const typed = f.odd ? { typed: { tag: f.tag, spelled: oddSpelled(f.odd), counted: f.odd.unread === 0, category: f.category } } : {}
   return to.length === 0 ? { from: [f.display], deleting: true, ...typed } : { from: [f.display], to, ...typed }
 }
 
@@ -16,8 +16,8 @@ export function editStart(f: { tag: string; display: string; category: AuditCate
 export const counted = (odd?: AuditOdd): odd is AuditOdd => !!odd && odd.unread === 0 && odd.found > 0
 
 /** Only the photos spelled the odd way, for the viewer. */
-export async function typedPhotos(tag: string, odd: AuditOdd): Promise<{ photos: AlbumFitPhoto[]; name: string }> {
-  const ids = await window.flickrAPI.getAuditPhotoIds(tag, 'junk')
+export async function typedPhotos(tag: string, odd: AuditOdd, category: AuditCategory = 'junk'): Promise<{ photos: AlbumFitPhoto[]; name: string }> {
+  const ids = await window.flickrAPI.getAuditPhotoIds(tag, category)   // the row's own check: Odd characters or Two capitals (3.37 code review)
   // The card list returns at most 400 a time, so a row with more is read in parts (#339)
   const photos: AlbumFitPhoto[] = []
   for (let i = 0; i < ids.length; i += CARD_PAGE) photos.push(...await window.flickrAPI.getPhotoCards(ids.slice(i, i + CARD_PAGE)))

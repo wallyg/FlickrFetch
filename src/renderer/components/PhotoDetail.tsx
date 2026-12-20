@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { primaryBtn, putAsideBtn, smallBtn, doThisSmallBtn, headingCard, linkBtn } from '../ui/kit'
 import Icon from '../ui/Icon'
+import FindBar from '../ui/FindBar'
 import type { FlickrPhoto, PhotoSize, PhotoInfo, DownloadSize, CameraExif } from '../../shared/types'
 import { descriptionToPlainText } from '../../shared/description'
 import { buildAttribution, canCopyAttribution, LICENSE_MAP } from '../../shared/licenses'
@@ -374,6 +375,22 @@ export default function PhotoDetail({
   // key as taken, so a viewer underneath that hears the same press after the top one has closed leaves it alone too.
   const seat = useRef<ViewerSeat | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
+  // ⌘F (and Edit › Find…) on this page opens Find on this page, as in a browser (3.37 UAT: to find a word in a description). Heard first, so the
+  // search box of the screen behind doesn't take it, and only while this viewer is the one on top with no box open over it.
+  const [finding, setFinding] = useState(false)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return
+      if (!(rootRef.current?.getClientRects().length) || (seat.current && !seat.current.isTop())) return
+      const top = [...document.querySelectorAll('[data-dialog]')].pop()
+      if (top && !rootRef.current.contains(top)) return
+      e.preventDefault(); e.stopImmediatePropagation()   // also stops the screen behind when Edit › Find… sends the key to window itself (3.37 code review)
+      if (finding) (rootRef.current.querySelector('[data-ff-findbar] input') as HTMLInputElement | null)?.select()
+      setFinding(true)
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [finding])
   useEffect(() => { const mine = joinViewers(() => (rootRef.current?.getClientRects().length ?? 0) > 0); seat.current = mine; return () => mine.leave() }, [])
   const handleKey = useCallback((e: KeyboardEvent): void => {
     if (e.defaultPrevented || (seat.current && !seat.current.isTop())) return
@@ -543,6 +560,8 @@ export default function PhotoDetail({
       <span aria-live="polite" style={styles.srOnly}>{`Photo ${(index + 1).toLocaleString()} of ${total.toLocaleString()}${hasMore ? ' or more' : ''}, ${title || 'Untitled'}`}</span>
       {/* Left: dark image panel */}
       <div style={styles.imagePanel}>
+        {/* Find on this page sits at the top middle of the photo, clear of Back, the title and Edit (3.37 UAT) */}
+        {finding && <FindBar root={rootRef} onClose={() => setFinding(false)} />}
         <button ref={backRef} style={styles.backBtnOverlay} onClick={onClose} aria-label={`Back to ${sourceName}`}>
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: '4px', flexShrink: 0 }}><path d="M7.5 1.5L3 6l4.5 4.5"/></svg>
           {sourceName}
@@ -899,6 +918,7 @@ const styles: Record<string, React.CSSProperties> = {
     display: 'flex',
     height: '100%',
     overflow: 'hidden',
+    position: 'relative',   // the find bar sits in its top right corner
   },
   imagePanel: {
     flex: 1,

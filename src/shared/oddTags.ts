@@ -11,7 +11,7 @@ import type { AuditOdd } from './types'
 export function oddReason(raw: string): string | null {
   const s = raw.trim()
   if (isGarbled(raw)) return 'garbled characters'
-  if (hasWebCode(raw)) return 'web code (HTML) instead of a character'
+  if (hasWebCode(raw)) return 'code in place of a character (like &amp;)'
   if (/["“”`]/.test(raw)) return 'stray quote mark'
   // Lookalike characters (3.36, #484): to Flickr each makes a tag of its own, which people typing the usual spelling never find
   if (hasCurlyApostrophe(raw)) return 'curly apostrophe'
@@ -27,7 +27,7 @@ export function oddReason(raw: string): string | null {
 
 /** Odd characters' reasons in the two kinds the owner thinks of them as (#455, 3.27): clearly broken, or tidiness. The Reason filter groups by these. */
 export const REASON_GROUPS: { key: 'broken' | 'stray'; label: string; reasons: string[] }[] = [
-  { key: 'broken', label: 'Broken characters', reasons: ['garbled characters', 'web code (HTML) instead of a character', 'no letters or digits'] },
+  { key: 'broken', label: 'Broken characters', reasons: ['garbled characters', 'code in place of a character (like &amp;)', 'no letters or digits'] },
   { key: 'stray', label: 'Stray punctuation', reasons: ['stray quote mark', 'hashtag symbol', 'starts with punctuation', 'ends with punctuation'] },
 ]
 /** Lookalike characters: a list of its own since 3.36 UAT (Flickr makes each a separate tag, where the other odd characters are only how a tag looks) */

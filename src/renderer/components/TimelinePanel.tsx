@@ -131,9 +131,9 @@ export default function TimelinePanel({ active, refreshKey, onOpenRange, onDownl
   }, [data])
 
   if (!data) return <div style={styles.pad}>{failed ? <LoadFailed what={`${whose} photos`} onRetry={() => void load()} /> : <span style={styles.muted}>Loading {whose} photos…</span>}</div>
-  // The same words as On This Day: where the Updated button is, and what to choose (Paige, 3.32 copy review)
+  // The same words as On This Day: where the Library button is, and what to choose (Paige, 3.32 copy review)
   if (!data.hasData && owner) return <div style={styles.pad}><span style={styles.muted}>None of {nameOf(owner)}’s photos say when they were taken, so there’s nothing to show here.</span></div>   // never a reason to rebuild your library (3.32 code review)
-  if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>The Timeline needs the dates your photos were taken, and FlickrFetch hasn’t read them yet. Click Open Health Check. At the top of Health Check, click Updated, then click Rebuild from scratch. Nothing on Flickr changes, and it takes a few minutes.</span> <button style={linkBtn} onClick={onFullRescan}>Open Health Check ›</button></div>
+  if (!data.hasData) return <div style={styles.pad}><span style={styles.muted}>The Timeline needs the dates your photos were taken, and FlickrFetch hasn’t read them yet. Press Open Health Check, then press the Library button at the top and choose Rebuild from scratch. Nothing on Flickr changes, and it takes a few minutes.</span> <button style={linkBtn} onClick={onFullRescan}>Open Health Check ›</button></div>
 
   const strength = (n: number, max: number): number => (n === 0 ? 0 : 0.14 + 0.86 * Math.sqrt(n / max))
   const shade = (n: number, max: number = grid.max): string => (n === 0 ? 'var(--ff-warm)' : `rgba(0, 99, 220, ${strength(n, max).toFixed(2)})`)

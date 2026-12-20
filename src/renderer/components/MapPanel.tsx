@@ -12,7 +12,7 @@ import { dash } from './DashboardParts'
 import AlbumBox from './AlbumBox'
 import ScreenTop from '../ui/ScreenTop'
 import PhotoPeek from './PhotoPeek'
-import { Chip, DateMode, PRIVACY_LABELS, PRIVACY_OPTIONS, PrivacyFilter, formatDateChip, getPresetDates, sharedStyles } from './PhotoGridShared'
+import { Chip, tagChip, DateMode, PRIVACY_LABELS, PRIVACY_OPTIONS, PrivacyFilter, formatDateChip, getPresetDates, sharedStyles } from './PhotoGridShared'
 import InfoTip from '../ui/InfoTip'
 import { viewerOnScreen } from '../ui/viewerStack'
 import DateInput from '../ui/DateInput'
@@ -513,7 +513,7 @@ export default function MapPanel({ active, onDownload, onFullRescan, refreshKey,
     ) : (
       <div style={styles.empty}>
         <div style={styles.emptyTitle}>No photo locations yet</div>
-        <div style={dash.muted}>FlickrFetch hasn't read where your photos were taken yet. Open Health Check, click Updated at the top, then Rebuild from scratch.</div>
+        <div style={dash.muted}>FlickrFetch hasn't read where your photos were taken yet. Open Health Check, press the Library button at the top and choose Rebuild from scratch.</div>
         <button style={primaryBtn} onClick={onFullRescan}>Rebuild</button>
       </div>
     )
@@ -640,7 +640,7 @@ export default function MapPanel({ active, onDownload, onFullRescan, refreshKey,
         <div style={{ ...sharedStyles.chipRow, padding: '4px 24px 6px' }}>
           {media !== 'all' && <Chip label={media === 'photo' ? 'Photos only' : 'Videos only'} onDismiss={() => setMedia('all')} />}
           {privacy !== 'all' && <Chip label={`Privacy: ${PRIVACY_LABELS[privacy]}`} onDismiss={() => setPrivacy('all')} />}
-          {f.tags && <Chip label={`Tags (${tagMode}): ${tagsApplied}`} onDismiss={() => { setTagText(''); setTagsApplied('') }} />}
+          {f.tags && <Chip label={tagChip(tagMode, tagsApplied)} onDismiss={() => { setTagText(''); setTagsApplied('') }} />}
           {albums.map(a => <Chip key={a.id} label={`Album: ${a.title || '(no title)'}`} onDismiss={() => setAlbums(list => list.filter(x => x.id !== a.id))} />)}
           {(f.dateFrom !== undefined || f.dateTo !== undefined) && <Chip label={formatDateChip(range.min, range.max, dateField)} onDismiss={() => changeDateMode('all')} />}
           {monthDay !== null && <Chip label={skipYear !== null ? `Taken on ${dayLabel}, in earlier years` : `Taken on ${dayLabel}, any year`} onDismiss={() => { setMonthDay(null); setSkipYear(null) }} />}

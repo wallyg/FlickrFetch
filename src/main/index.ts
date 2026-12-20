@@ -20,7 +20,8 @@ import { noteSize, resetSizeTally, smallerSoFar } from './sizeTally'
 import { changedSinceSaved } from './smartFilter'
 import { endExifTool } from './exiftool'
 import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from './settings'
-import { registerTagIpc, stopTagScan, flickrCall, onScanFinished, scanRunning } from './tagIndex'
+import { registerTagIpc, stopTagScan, flickrCall, onScanFinished, scanRunning, searchReadiness } from './tagIndex'
+import { canSearchLibrary, librarySearchPage } from './librarySearch'
 import { registerTagEditIpc, pauseTagEditForSignOut, latestProgress } from './tagEdit'
 import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
@@ -362,7 +363,17 @@ ipcMain.handle('auth:getState', async () => {
 ipcMain.handle('photos:getPage', async (_event, page: number, sort?: string, search?: PhotoSearchParams) => {
   const tokenData = loadToken()
   if (!tokenData) throw new Error('Not authenticated')
-  return getPhotos(tokenData, page, sort, search)
+  // A title search is answered from the library list when it can be: complete, with a true count, and instant (3.37, #610)
+  const db = getDb()
+  const ready = db ? searchReadiness(db) : { titles: false, descriptions: false, at: null }
+  if (db && canSearchLibrary(search, sort ?? 'date-posted-desc', ready)) {
+    // It says how old the list is, since photos added or retitled on Flickr since then aren't in it yet (3.37 code review)
+    try { return { ...librarySearchPage(db, page, sort ?? 'date-posted-desc', search as PhotoSearchParams), libraryAt: ready.at } } catch (err) { logError('Library title search failed; asking Flickr', err) }
+  }
+  const result = await getPhotos(tokenData, page, sort, search)
+  // A library list built before 3.37 has no descriptions or licenses yet: say that one Rebuild lets this search run on this Mac
+  const wantsMore = !!search?.query?.trim() && (search.operator === 'desc' || !!search.needLicense)
+  return ready.titles && !ready.descriptions && wantsMore && result.capped ? { ...result, needsRebuild: true } : result
 })
 
 // Get available sizes for a photo (used by the detail modal for preview + download)
@@ -1883,7 +1894,17 @@ app.whenReady().then(async () => {
         { role: 'quit' }
       ]
     },
-    { role: 'editMenu' },
+    {
+      // Electron's own Edit menu, plus Find… (3.37, Clara G2): Mac users learn shortcuts from the menus. ⌘F goes to the search box on the screen
+      // that's showing, opens Find on this page on the one-photo page, and does nothing on a screen with neither (3.37 UAT)
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'pasteAndMatchStyle' }, { role: 'delete' }, { role: 'selectAll' },
+        { type: 'separator' },
+        { label: 'Find…', accelerator: 'CmdOrCtrl+F', click: () => mainWindow?.webContents.send('app:find') }
+      ]
+    },
     { role: 'viewMenu' },
     { role: 'windowMenu' },
     {

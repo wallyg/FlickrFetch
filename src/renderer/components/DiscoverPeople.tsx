@@ -13,10 +13,10 @@ import { AttributionNotice, DiscoverTile, DiscoverSelectBar } from './DiscoverEx
 import SmartDownloadButton from './SmartDownloadButton'
 import { GridIcon, ListIcon, JustifiedIcon, ChevronLeftIcon, sharedStyles as ss, NameSearch, TilePrivacyBadge, type NameOp, type MediaFilter, type GridSize, type AlbumViewMode, type PhotoViewMode, type DownloadFilter, type LicenseFilter, type DateMode, getPresetDates, formatDateChip, Chip, PhotoListRow, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, sameSearchParams, loadAlbumViewMode, saveAlbumViewMode, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows } from './PhotoGridShared'
 import EmptyState from './EmptyState'
+import { TitleSearchBox, TagsSearchBox, LoadMoreRow, oncePerPhoto, type SearchMenuValue } from './PhotoGridShared'
+import { searchChip, searchEmptyText, searchCountLine, titleMatcher, type SearchAnswer } from '../../shared/titleSearch'
 import WaveHeader, { DISCOVER_GUTTER } from './WaveHeader'
 import DateInput from '../ui/DateInput'
-import { TagQueryBox } from '../ui/TagBox'
-import InfoTip from '../ui/InfoTip'
 import { OPERATOR_LABELS, TAG_SORTS, tagMatches } from './tagListShared'
 import { tagsAsText } from '../../shared/tagText'
 import KeptPane, { useKeptPeople, PeopleYouKeep } from './KeptTabs'
@@ -57,6 +57,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
   useFindShortcut(findActive, findRef)   // Cmd+F goes to the contacts box on the People list
   const albumFindRef = useRef<HTMLInputElement | null>(null)
   useFindShortcut(findActive, albumFindRef)   // ...and to the title search inside a person's album (the box exists only while that album is open)
+  const photoFindRef = useRef<HTMLInputElement | null>(null)
+  useFindShortcut(findActive, photoFindRef)   // ...and to the search box on their Photos tab (Clara G4, 3.37)
   const [view, setView] = useState<PeopleView>('home')
   const [searchQuery, setSearchQuery] = useState('')
   const [searching, setSearching] = useState(false)
@@ -152,6 +154,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
   const [dateCustomMax, setDateCustomMax] = useState('')
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [activeSearch, setActiveSearch] = useState<PhotoSearchParams>({})
+  const [moreFailed, setMoreFailed] = useState(false)   // a later page of their photos wouldn't load (#552, Clara H3)
+  const [searchAnswer, setSearchAnswer] = useState<SearchAnswer>({})   // how far a title search got through Flickr's results (3.37)
 
   // Toolbar state (albums tab)
   const [albumsViewMode, setAlbumsViewMode] = useState<AlbumViewMode>(loadAlbumViewMode)
@@ -313,7 +317,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
     try {
       const result = await window.flickrAPI.discoverGetPublicPhotos(user.nsid, 1, 'date-posted-desc', {})
       if (reqId !== searchReqRef.current) return
-      setUserPhotos(result.photos)
+      setUserPhotos(oncePerPhoto(result.photos))
       setPhotosPage(result.page)
       setPhotosPages(result.pages)
     } catch (e) {
@@ -348,7 +352,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
     try {
       const result = await window.flickrAPI.discoverGetPublicPhotos(foundUser.nsid, 1, effectiveSort, effectiveSearch)
       if (reqId !== searchReqRef.current) return
-      setUserPhotos(result.photos)
+      setUserPhotos(oncePerPhoto(result.photos))
+      setSearchAnswer({ checked: result.checked, capped: result.capped })
       setPhotosPage(result.page)
       setPhotosPages(result.pages)
     } catch (e) {
@@ -366,11 +371,16 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
     setPhotosLoadingMore(true)
     const reqId = searchReqRef.current
     try {
+      setMoreFailed(false)
       const result = await window.flickrAPI.discoverGetPublicPhotos(foundUser.nsid, photosPage + 1, sort, activeSearch)
       if (reqId !== searchReqRef.current) return
-      setUserPhotos(prev => [...prev, ...result.photos])
+      setUserPhotos(prev => oncePerPhoto(prev, result.photos))
       setPhotosPage(result.page)
-    } catch { /* ignore */ }
+    } catch (e) {
+      // Said at the bottom of the grid, and passed on so the photo viewer stays on the last photo instead of stepping past the end
+      if (reqId === searchReqRef.current) setMoreFailed(true)
+      throw e
+    }
     finally { setPhotosLoadingMore(false) }
   }, [foundUser, photosLoadingMore, photosPage, photosPages, sort, activeSearch])
 
@@ -461,7 +471,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
     try {
       const albumResult = await window.flickrAPI.discoverGetAlbumPhotos(foundUser!.nsid, album.id, 1)
       if (req !== albumReqRef.current) return
-      setAlbumPhotos(albumResult.photos)
+      setAlbumPhotos(oncePerPhoto(albumResult.photos))
       setAlbumPhotosPage(albumResult.page)
       setAlbumPhotosPages(albumResult.pages)
       // An album opened from a collection arrives with no count (#544): take Flickr's total once the first page is in
@@ -481,10 +491,9 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
     try {
       const result = await window.flickrAPI.discoverGetAlbumPhotos(foundUser!.nsid, activeAlbum.id, albumPhotosPage + 1)
       if (req !== albumReqRef.current) return
-      setAlbumPhotos(prev => [...prev, ...result.photos])
+      setAlbumPhotos(prev => oncePerPhoto(prev, result.photos))
       setAlbumPhotosPage(result.page)
-    } catch { /* ignore */ }
-    finally { setAlbumPhotosLoadingMore(false) }
+    } finally { setAlbumPhotosLoadingMore(false) }   // a failure is passed on, so the photo viewer stays on the last photo (Clara H3)
   }, [foundUser, activeAlbum, albumPhotosLoadingMore, albumPhotosPage, albumPhotosPages])
 
   const toggleUserSelect = (id: string): void => {
@@ -575,6 +584,13 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
     setUserLicenseFilter('all')
     if (!sameSearchParams(newSearch, activeSearch)) void applySearch(undefined, newSearch)
   }
+  // Clear all, as on your own Photostream (3.37 UAT): the search too, and photos or videos
+  const handleClearAll = (): void => {
+    setPhotoSearchInput(''); setFromTags(false); setMediaFilter('all')
+    setTagInput(''); setTagMode('any'); setDateField('taken'); setDateMode('all'); setDateCustomMin(''); setDateCustomMax('')
+    setUserDownloadFilter('all'); setUserLicenseFilter('all')
+    if (!sameSearchParams({}, activeSearch)) void applySearch(undefined, {})
+  }
 
   // Client-side filters: media type and photo ID
   const filteredPhotos = useMemo(() => {
@@ -594,7 +610,6 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
 
   const activeFilterCount = useMemo(() => {
     let count = 0
-    if (activeSearch.tagQuery) count++
     if (activeSearch.dateMin || activeSearch.dateMax) count++
     if (userDownloadFilter !== 'all') count++
     if (userLicenseFilter !== 'all') count++
@@ -615,14 +630,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       return result.filter(p => p.id === albumPhotosSearchInput.trim())
     }
     if (albumPhotosSearchInput.trim()) {
-      const q = albumPhotosSearchInput.trim().toLowerCase()
-      result = result.filter(p => {
-        const t = p.title.toLowerCase()
-        if (albumPhotosSearchOperator === 'starts') return t.startsWith(q)
-        if (albumPhotosSearchOperator === 'ends') return t.endsWith(q)
-        if (albumPhotosSearchOperator === 'exact') return t === q
-        return t.includes(q)
-      })
+      const matches = titleMatcher(albumPhotosSearchOperator as SearchOperator, albumPhotosSearchInput)   // the shared rule (3.37)
+      result = result.filter(p => matches(p.title, p.description))
     }
     if (albumPhotosActiveDateMin || albumPhotosActiveDateMax) {
       result = result.filter(p => {
@@ -838,22 +847,15 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                 </button>
               ))}
             </div>
-            <div className="ff-search" style={ss.searchGroup}>
-              <select style={ss.operatorSelect} aria-label="Search by" value={albumPhotosSearchOperator} onChange={e => { setAlbumPhotosSearchOperator(e.target.value); setAlbumPhotosSearchInput('') }}>
-                <option value="contains">contains</option>
-                <option value="starts">starts with</option>
-                <option value="ends">ends with</option>
-                <option value="exact">exact match</option>
-                <option value="photo-id">Photo ID</option>
-              </select>
-              <span style={ss.searchIcon}>
-                <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" strokeWidth="2"/><path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
-              </span>
-              <input ref={albumFindRef} style={ss.searchInput} aria-label="Search titles" placeholder={albumPhotosSearchOperator === 'photo-id' ? 'Photo ID…' : 'Title…'} value={albumPhotosSearchInput} onChange={e => setAlbumPhotosSearchInput(e.target.value)} />
-              {albumPhotosSearchInput && (
-                <button style={ss.searchClearBtn} aria-label="Clear search" title="Clear search" onClick={() => setAlbumPhotosSearchInput('')}><Icon name="close" /></button>
-              )}
-            </div>
+            <TitleSearchBox
+              op={(albumPhotosSearchOperator === 'photo-id' ? 'id' : albumPhotosSearchOperator) as SearchMenuValue}
+              onOp={v => { setAlbumPhotosSearchOperator(v === 'id' ? 'photo-id' : v); setAlbumPhotosSearchInput('') }}
+              withId
+              inputRef={albumFindRef}
+              value={albumPhotosSearchInput} onChange={setAlbumPhotosSearchInput}
+              onSubmit={() => undefined}
+              onClear={() => setAlbumPhotosSearchInput('')}
+            />
             <button
               style={{ ...ss.moreFiltersBtn, ...(albumPhotosDrawerOpen || albumPhotosActiveFilterCount > 0 ? ss.moreFiltersBtnActive : {}) }}
               onClick={() => setAlbumPhotosDrawerOpen(d => !d)}
@@ -998,7 +1000,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
             )}
             {albumPhotosPage < albumPhotosPages && (
               <div style={s.loadMoreRow}>
-                <button style={s.loadMoreBtn} disabled={albumPhotosLoadingMore} onClick={loadMoreAlbumPhotos}>
+                <button style={s.loadMoreBtn} disabled={albumPhotosLoadingMore} onClick={() => void loadMoreAlbumPhotos().catch(() => undefined)}>
                   {albumPhotosLoadingMore ? 'Loading…' : 'Load more'}
                 </button>
               </div>
@@ -1102,9 +1104,10 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
           {/* Photo toolbar — only in Photos tab */}
           {userTab === 'photos' && (
             <div>
-              <div style={s.toolbarArea}>
-                {/* Media filter */}
-                <div style={ss.segGroup}>
+              {/* Two lines, as on your own Photostream (3.37 UAT, layout C): Show, then Find with Filters above its drawer */}
+              <div style={{ ...s.toolbarArea, display: 'block', padding: 0 }}>
+                <div style={ss.showRow}>
+                <div style={ss.segGroup} role="group" aria-label="Photos or videos">
                   {(['all', 'photo', 'video'] as MediaFilter[]).map(f => (
                     <button
                       key={f}
@@ -1116,59 +1119,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                     </button>
                   ))}
                 </div>
-
-                {/* Search (title or photo ID) */}
-                <div className="ff-search" style={ss.searchGroup}>
-                  <select
-                    style={ss.operatorSelect}
-                    value={searchOperator}
-                    onChange={e => { setSearchOperator(e.target.value); setPhotoSearchInput('') }}
-                  >
-                    <option value="contains">contains</option>
-                    <option value="starts">starts with</option>
-                    <option value="ends">ends with</option>
-                    <option value="exact">exact match</option>
-                    <option value="photo-id">Photo ID</option>
-                  </select>
-                  <span style={ss.searchIcon}>
-                    <svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="6.5" cy="6.5" r="5" stroke="currentColor" strokeWidth="2"/><path d="M10.5 10.5L14 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg>
-                  </span>
-                  <input
-                    style={ss.searchInput}
-                    placeholder={searchOperator === 'photo-id' ? 'Photo ID…' : 'Title…'}
-                    value={photoSearchInput}
-                    onChange={e => setPhotoSearchInput(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter' && searchOperator !== 'photo-id') handleTitleSearch()
-                    }}
-                  />
-                  {photoSearchInput && (
-                    <button
-                      style={ss.searchClearBtn}
-                      onClick={() => {
-                        setPhotoSearchInput('')
-                        if (searchOperator !== 'photo-id' && activeSearch.query) {
-                          const newSearch = { ...activeSearch }
-                          delete newSearch.query
-                          delete newSearch.operator
-                          void applySearch(undefined, newSearch)
-                        }
-                      }}
-                    ><Icon name="close" /></button>
-                  )}
-                </div>
-
-                {/* More filters button */}
-                <button
-                  style={{ ...ss.moreFiltersBtn, ...(drawerOpen || activeFilterCount > 0 ? ss.moreFiltersBtnActive : {}) }}
-                  onClick={() => setDrawerOpen(d => !d)}
-                >
-                  Filters
-                  {activeFilterCount > 0 && <span style={ss.drawerBadge}>{activeFilterCount}</span>}
-                </button>
-
-                {/* Grid density + list toggle */}
-                <div style={ss.segGroupDensity}>
+                <div style={ss.toolbarRight}>
+                <div style={{ ...ss.segGroupDensity, marginLeft: 0 }} role="group" aria-label="View">
                   <button style={{ ...ss.densityBtn, ...(userPhotosViewMode === 'list' ? ss.densityBtnActive : {}) }} aria-label="List view" title="List view" aria-pressed={userPhotosViewMode === 'list'} onClick={() => { setUserPhotosViewMode('list'); savePhotoViewMode('list') }}>
                     <ListIcon />
                   </button>
@@ -1183,11 +1135,10 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                       onChange={e => { const v = Number(e.target.value); setRowHeight(v); saveRowHeight(v) }} />
                   )}
                 </div>
-
-                {/* Sort */}
                 <select
                   style={ss.sortSelect}
                   value={sort}
+                  aria-label="Sort"
                   onChange={e => { void applySearch(e.target.value, undefined) }}
                 >
                   <option value="date-posted-desc">Date uploaded (newest)</option>
@@ -1196,6 +1147,46 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                   <option value="date-taken-asc">Date taken (oldest)</option>
                   <option value="interestingness-desc">Most interesting</option>
                 </select>
+                </div>
+                </div>
+                <div style={ss.findRow}>
+                <button
+                  style={{ ...ss.moreFiltersBtn, ...(drawerOpen ? ss.moreFiltersBtnActive : {}) }}
+                  aria-expanded={drawerOpen}
+                  onClick={() => setDrawerOpen(d => !d)}
+                >
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" style={{ flexShrink: 0 }} aria-hidden="true"><path d="M1 2h10L7 6v4l-2-1V6L1 2z"/></svg>
+                  Filters
+                  <span aria-hidden="true" style={{ display: 'inline-flex', transform: drawerOpen ? 'rotate(180deg)' : 'none' }}><Icon name="chevronDown" /></span>
+                  {activeFilterCount > 0 && <span style={ss.drawerBadge}>{activeFilterCount}</span>}
+                </button>
+                <TitleSearchBox
+                  op={(searchOperator === 'photo-id' ? 'id' : searchOperator) as SearchMenuValue}
+                  onOp={v => { setSearchOperator(v === 'id' ? 'photo-id' : v); setPhotoSearchInput('') }}
+                  withId
+                  inputRef={photoFindRef}
+                  value={photoSearchInput}
+                  onChange={setPhotoSearchInput}
+                  onSubmit={() => { if (searchOperator !== 'photo-id') handleTitleSearch() }}
+                  onClear={() => {
+                    setPhotoSearchInput('')
+                    if (searchOperator !== 'photo-id' && activeSearch.query) {
+                      const newSearch = { ...activeSearch }
+                      delete newSearch.query
+                      delete newSearch.operator
+                      void applySearch(undefined, newSearch)
+                    }
+                  }}
+                />
+                <TagsSearchBox
+                  value={tagInput} onChange={setTagInput} onSubmit={handleTitleSearch}
+                  onClear={() => {
+                    setTagInput(''); setFromTags(false)
+                    if (activeSearch.tagQuery) { const newSearch = { ...activeSearch }; delete newSearch.tagQuery; delete newSearch.tagMode; void applySearch(undefined, newSearch) }
+                  }}
+                  mode={tagMode} onMode={setTagMode}
+                />
+                </div>
               </div>
 
               {/* More filters drawer */}
@@ -1211,25 +1202,6 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                     <span style={ss.drawerLabel}>License</span>
                     <LicenseFilterSelect value={userLicenseFilter} onChange={setUserLicenseFilter} />
                   </div>
-                  {/* Tags row */}
-                  <div style={ss.drawerRow}>
-                    <span style={ss.drawerLabel}>Tags</span>
-                    <TagQueryBox value={tagInput} onChange={setTagInput} placeholder="paris, travel…" ariaLabel="Tags" />
-                    <div style={ss.segGroup}>
-                      {(['any', 'all'] as TagMode[]).map(m => (
-                        <button
-                          key={m}
-                          style={{ ...ss.seg, ...(tagMode === m ? ss.segActive : {}) }}
-                          onClick={() => setTagMode(m)}
-                          aria-pressed={tagMode === m}
-                        >
-                          {m === 'any' ? 'Any' : 'All'}
-                        </button>
-                      ))}
-                    </div>
-                    <InfoTip text={"Type tags, separated by commas.\n\nAny: photos with at least one of the tags.\nAll: photos with every tag."} />
-                  </div>
-
                   {/* Date row */}
                   <div style={ss.drawerRow}>
                     <span style={ss.drawerLabel}>Date</span>
@@ -1290,31 +1262,20 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
               )}
 
               {/* Active filter chips */}
+              {/* Filter chips with the count at the right end; tags show in the Tags box, and ‹ Tags leads the line (3.37 UAT, layout C) */}
               {(activeSearch.query || activeSearch.tagQuery || activeSearch.dateMin || activeSearch.dateMax) && (
                 <div style={ss.chipRow}>
+                  {activeSearch.tagQuery && fromTags && (
+                    <button style={ss.clearFiltersLink} onClick={() => setUserTab('tags')}>‹ Tags</button>
+                  )}
                   {activeSearch.query && (
                     <Chip
-                      label={`"${activeSearch.query}"`}
+                      label={searchChip(activeSearch.operator, activeSearch.query)}
                       onDismiss={() => {
                         setPhotoSearchInput('')
                         const newSearch = { ...activeSearch }
                         delete newSearch.query
                         delete newSearch.operator
-                        void applySearch(undefined, newSearch)
-                      }}
-                    />
-                  )}
-                  {activeSearch.tagQuery && fromTags && (
-                    <button style={ss.clearFiltersLink} onClick={() => setUserTab('tags')}>‹ Tags</button>
-                  )}
-                  {activeSearch.tagQuery && (
-                    <Chip
-                      label={`Tags (${activeSearch.tagMode ?? 'any'}): ${activeSearch.tagQuery}`}
-                      onDismiss={() => {
-                        setTagInput(''); setFromTags(false)
-                        const newSearch = { ...activeSearch }
-                        delete newSearch.tagQuery
-                        delete newSearch.tagMode
                         void applySearch(undefined, newSearch)
                       }}
                     />
@@ -1333,6 +1294,10 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                         void applySearch(undefined, newSearch)
                       }}
                     />
+                  )}
+                  <button style={ss.clearFiltersLink} onClick={handleClearAll}>Clear all</button>
+                  {activeSearch.query && !photosLoading && !photosError && userPhotos.length > 0 && (
+                    <span style={ss.countRight} role="status">{searchCountLine(activeSearch, userPhotos.length, userPhotos.length, searchAnswer)}</span>
                   )}
                 </div>
               )}
@@ -1358,10 +1323,12 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
             {photosLoading && userPhotos.length === 0 && <div style={s.loadingState}>Loading photos…</div>}
             {photosError && <div style={s.errorState}>{photosError} <button style={{ ...linkBtn, fontSize: 'inherit' }} onClick={() => void applySearch()}>Try again</button></div>}
             {!photosLoading && !photosError && filteredPhotos.length === 0 && userPhotos.length === 0 && (
-              <EmptyState title="No public photos" body="This person hasn't shared any photos publicly." />
+              activeSearch.query || activeSearch.tagQuery || activeSearch.dateMin || activeSearch.dateMax
+                ? <EmptyState {...searchEmptyText(activeSearch, searchAnswer)}><button style={ss.clearFiltersBtn} onClick={handleClearAll}>Clear all filters</button></EmptyState>   // they have photos, and none match (Paige C, 3.37)
+                : <EmptyState title="No public photos" body="This person hasn't shared any photos publicly." />
             )}
             {!photosLoading && !photosError && filteredPhotos.length === 0 && userPhotos.length > 0 && (
-              <EmptyState title="No photos match these filters" body="Try removing a filter." />
+              <EmptyState title="No photos match these filters" body="Try removing a filter."><button style={ss.clearFiltersBtn} onClick={handleClearAll}>Clear all filters</button></EmptyState>
             )}
             {filteredPhotos.length > 0 && (
               <>
@@ -1439,11 +1406,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                   </div>
                 )}
                 {photosPage < photosPages && searchOperator !== 'photo-id' && (
-                  <div style={s.loadMoreRow}>
-                    <button style={s.loadMoreBtn} disabled={photosLoadingMore} onClick={loadMorePhotos}>
-                      {photosLoadingMore ? 'Loading…' : 'Load more'}
-                    </button>
-                  </div>
+                  <LoadMoreRow failed={moreFailed} loading={photosLoadingMore} onLoad={() => void loadMorePhotos().catch(() => undefined)} />
                 )}
               </>
             )}
@@ -1460,6 +1423,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
               <div style={ss.segGroupDensity}>
                 <button
                   style={{ ...ss.densityBtn, ...(albumsViewMode === 'list' ? ss.densityBtnActive : {}) }}
+                  aria-pressed={albumsViewMode === 'list'} aria-label="List view"
                   onClick={() => { setAlbumsViewMode('list'); saveAlbumViewMode('list') }}
                   title="List view"
                 >
@@ -1469,6 +1433,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                   <button
                     key={g}
                     style={{ ...ss.densityBtn, ...(albumsViewMode === g ? ss.densityBtnActive : {}) }}
+                    aria-pressed={albumsViewMode === g} aria-label={g === 'small' ? 'Small grid' : g === 'medium' ? 'Medium grid' : 'Large grid'}
                     onClick={() => { setAlbumsViewMode(g); saveAlbumViewMode(g) }}
                     title={g === 'small' ? 'Small grid' : g === 'medium' ? 'Medium grid' : 'Large grid'}
                   >
@@ -1666,12 +1631,14 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
                         <div style={s.collectionSizerGroup}>
                           <button
                             style={{ ...ss.densityBtn, ...(albumsViewMode === 'list' ? ss.densityBtnActive : {}) }}
+                            aria-pressed={albumsViewMode === 'list'} aria-label="List view"
                             onClick={() => { setAlbumsViewMode('list'); saveAlbumViewMode('list') }}
                             title="List view"
                           ><ListIcon /></button>
                           {(['small', 'medium', 'large'] as GridSize[]).map(v => (
                             <button key={v}
                               style={{ ...ss.densityBtn, ...(albumsViewMode === v ? ss.densityBtnActive : {}) }}
+                              aria-pressed={albumsViewMode === v} aria-label={v === 'small' ? 'Small grid' : v === 'medium' ? 'Medium grid' : 'Large grid'}
                               onClick={() => { setAlbumsViewMode(v as AlbumViewMode); saveAlbumViewMode(v as AlbumViewMode) }}
                               title={v === 'small' ? 'Small grid' : v === 'medium' ? 'Medium grid' : 'Large grid'}
                             ><GridIcon size={v as GridSize} /></button>

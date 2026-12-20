@@ -5,13 +5,14 @@ import { csvCell, saveCsvFile } from './csv'
 import { healthAll, healthIds, healthSet, photoFlagged, titleSpellingKnown } from './photoHealth'
 import { albumAll, albumFlagged, albumPhotoIds, albumSet } from './albumChecks'
 import { fitFlagged } from './albumFit'
-import { planCsvRows, planText } from './tagAudit'
+import { planCsvRows, planText, auditPlan, auditSet } from './tagAudit'
+import { planDone, clearDone, undoClearDone, doneItems, type ClearToken, type Unflagged } from './planDone'
 import { markedKeys, noteHealthFixes, observe, plannedKeys, setHealthLooker, type Found } from './fixRecord'
 import { scanRunning } from './tagIndex'
 import { HEALTH_CONDITIONS, ALBUM_CONDITIONS } from '../shared/healthChecks'
 import { ruleById } from '../shared/cleanupRules'
 import { healthJob, NOT_FLAGGED } from '../shared/planLine'
-import type { AlbumCondition, AlbumItem, HealthCondition, HealthPhoto, HealthPlan, HealthPlanGroup, HealthPlanItem, PlanItemsRequest, PlanReport } from '../shared/types'
+import type { AlbumCondition, AlbumItem, AuditCategory, HealthCondition, HealthPhoto, HealthPlan, HealthPlanGroup, HealthPlanItem, PlanDone, PlanItemsRequest, PlanReport } from '../shared/types'
 
 // The plan for the photo and album checks (#343), shown in one Plan box with the tag fixes, and the look for fixed findings that follows each scan (#344).
 // Nothing here changes Flickr.
@@ -58,35 +59,67 @@ function albumItem(condition: AlbumCondition, a: AlbumItem): HealthPlanItem {
   return { id: a.id, title, thumbUrl: a.thumbUrl, flickrUrl: a.flickrUrl, ...(a.unflagged ? { unflagged: true } : {}) }
 }
 
-// The first few of a group, those no longer flagged first so they are not hidden below the cut, and how many there are of those
-const shownOf = (items: HealthPlanItem[]): { items: HealthPlanItem[]; unflagged: number } => {
-  const gone = items.filter(i => i.unflagged)
-  return { items: [...gone, ...items.filter(i => !i.unflagged)].slice(0, SHOWN), unflagged: gone.length }
-}
-
-/** Your plan for photos and albums: one group per check, with the first few of its items. */
-export function healthPlan(): HealthPlan {
+// Your plan holds to-dos only; what the checks no longer flag is listed under Done (3.37, #620)
+interface Planned { groups: HealthPlanGroup[]; unflagged: Unflagged[] }
+function readPlan(): Planned {
   const db = getDb()
-  if (!db) return { groups: [], total: 0 }
+  if (!db) return { groups: [], unflagged: [] }
   noteHealthFixes()
   const groups: HealthPlanGroup[] = []
+  const unflagged: Unflagged[] = []
+  const add = (report: PlanReport, condition: string, items: HealthPlanItem[], unit: 'photo' | 'album', organizer: boolean): void => {
+    const check = `${report}:${condition}`
+    for (const i of items.filter(x => x.unflagged)) unflagged.push({ report, check, id: i.id, title: i.title, thumbUrl: i.thumbUrl, flickrUrl: i.flickrUrl })
+    const todo = items.filter(x => !x.unflagged)
+    if (todo.length) groups.push({ report, condition, name: ruleById(check)?.name ?? condition, unit, count: todo.length, items: todo.slice(0, SHOWN), organizer, unflagged: 0 })
+  }
   for (const condition of HEALTH_CONDITIONS) {
-    const check = `photos:${condition}`
-    if (!plannedKeys(db, check).length) continue
-    const rows = healthAll({ condition, status: 'plan' })
-    if (rows.length) groups.push({ report: 'photos', condition, name: ruleById(check)?.name ?? condition, unit: 'photo', count: rows.length, ...shownOf(rows.map(photoItem)), organizer: true })
+    if (!plannedKeys(db, `photos:${condition}`).length) continue
+    add('photos', condition, healthAll({ condition, status: 'plan' }).map(photoItem), 'photo', true)
   }
   for (const condition of ALBUM_CONDITIONS) {
-    const check = `albums:${condition}`
-    if (!plannedKeys(db, check).length) continue
-    const rows = albumAll({ condition, status: 'plan' })
-    if (!rows.length) continue
-    groups.push({
-      report: 'albums', condition, name: ruleById(check)?.name ?? condition, unit: ALBUM_ONLY.includes(condition) || condition === 'missing' ? 'album' : 'photo',
-      count: rows.length, ...shownOf(rows.map(a => albumItem(condition, a))), organizer: condition === 'noAlbum' || condition === 'misfit'
-    })
+    if (!plannedKeys(db, `albums:${condition}`).length) continue
+    add('albums', condition, albumAll({ condition, status: 'plan' }).map(a => albumItem(condition, a)), ALBUM_ONLY.includes(condition) || condition === 'missing' ? 'album' : 'photo', condition === 'noAlbum' || condition === 'misfit')
   }
+  return { groups, unflagged }
+}
+
+/** Your plan for photos and albums: one group per check, with the first few of its to-dos. */
+export function healthPlan(): HealthPlan {
+  const { groups } = readPlan()
   return { groups, total: groups.reduce((n, g) => n + g.count, 0) }
+}
+
+// Tag lines no longer flagged, as Done items
+function tagUnflagged(): Unflagged[] {
+  try {
+    return auditPlan().filter(r => r.unflagged).map(r => ({ report: 'tags' as const, check: `tags:${r.category}`, id: r.tag, title: r.display, category: r.category, replacement: r.replacement, flickrUrl: r.flickrUrl }))
+  } catch { return [] }   // no library list yet
+}
+const allUnflagged = (): Unflagged[] => [...readPlan().unflagged, ...tagUnflagged()]
+
+/** The Done group: fixes since the last Clear done, and items no longer flagged. */
+export function planDoneGroup(): PlanDone {
+  const db = getDb()
+  return db ? planDone(db, allUnflagged()) : { items: [], total: 0 }
+}
+
+// Taking no-longer-flagged items off the plan, and putting them back (Undo)
+function setPlan(items: Unflagged[], status: 'open' | 'plan'): void {
+  for (const u of items) {
+    if (u.report === 'tags') { if (u.category) auditSet({ tag: u.id, category: u.category as AuditCategory, status, ...(status === 'plan' && u.replacement ? { replacement: u.replacement } : {}) }) }
+    else planItems({ report: u.report, condition: u.check.split(':')[1], ids: [u.id], status })
+  }
+}
+export function clearPlanDone(): ClearToken | null {
+  const db = getDb()
+  return db ? clearDone(db, allUnflagged(), items => setPlan(items, 'open')) : null
+}
+export function undoPlanClear(token: ClearToken): void {
+  const db = getDb()
+  if (!db || !token || typeof token.was !== 'number' || !Number.isFinite(token.was) || token.was < 0 || token.was > Date.now() || !Array.isArray(token.unflagged)) return
+  const ok = token.unflagged.filter(u => u && typeof u.id === 'string' && typeof u.check === 'string' && (u.report === 'photos' || u.report === 'albums' || u.report === 'tags'))
+  undoClearDone(db, { was: token.was, unflagged: ok }, items => setPlan(items, 'plan'))
 }
 
 /** The photos of a planned group, for Flickr's organizer. Album groups have none. */
@@ -119,16 +152,14 @@ export function removePlanGroup(report: PlanReport, condition: string): void {
   if (db) planItems({ report, condition, ids: plannedKeys(db, `${report}:${condition}`), status: 'open' })
 }
 
-const noted = (unflagged?: boolean): string => (unflagged ? ` (${NOT_FLAGGED.toLowerCase()})` : '')
-
 interface Line { report: PlanReport; check: string; title: string; job: string; url: string }
 function planLines(): Line[] {
   return healthPlan().groups.flatMap((g): Line[] => {
     const check = `${g.report}:${g.condition}`
-    if (g.report === 'photos') return healthAll({ condition: g.condition as HealthCondition, status: 'plan' }).map(p => ({ report: g.report, check, title: p.title, job: healthJob(check, p.title) + noted(p.unflagged), url: p.flickrUrl }))
-    return albumAll({ condition: g.condition as AlbumCondition, status: 'plan' }).map(a => ({
+    if (g.report === 'photos') return healthAll({ condition: g.condition as HealthCondition, status: 'plan' }).filter(p => !p.unflagged).map(p => ({ report: g.report, check, title: p.title, job: healthJob(check, p.title), url: p.flickrUrl }))
+    return albumAll({ condition: g.condition as AlbumCondition, status: 'plan' }).filter(a => !a.unflagged).map(a => ({
       report: g.report, check, title: a.title,
-      job: healthJob(check, a.title, g.condition === 'misfit' ? albumTitle(a.albumId) : '', a.count ?? 0) + noted(a.unflagged), url: a.flickrUrl
+      job: healthJob(check, a.title, g.condition === 'misfit' ? albumTitle(a.albumId) : '', a.count ?? 0), url: a.flickrUrl
     }))
   })
 }
@@ -136,7 +167,8 @@ function planLines(): Line[] {
 /** The whole plan as a checklist: photos, then albums, grouped by check, then tags. With only tags planned it reads as it always has. */
 export function fullPlanText(): string {
   const lines = planLines()
-  if (!lines.length) return planText()
+  const done = doneLines()
+  if (!lines.length && !done.length) return planText()
   const out = ['Fixes to make on Flickr']
   for (const report of ['photos', 'albums'] as const) {
     const mine = lines.filter(l => l.report === report)
@@ -148,16 +180,27 @@ export function fullPlanText(): string {
   }
   const tags = planCsvRows().length ? planText().split('\n').slice(2) : []
   if (tags.length) out.push('', 'Tags', ...tags)
+  if (done.length) out.push('', `Done (${done.length.toLocaleString('en-US')})`, ...done.map(d => `[x] ${d.title} · ${d.checkName} · ${d.detail}`))
   return out.join('\n')
+}
+
+// Everything in the Done group, for the checklist and the spreadsheet
+function doneLines(): ReturnType<typeof doneItems> {
+  const db = getDb()
+  return db ? doneItems(db, allUnflagged()) : []
 }
 
 export const PLAN_CSV_HEADER = ['Status', 'Type', 'Item', 'Photos', 'What to do or replace with', 'Flickr page']
 export function fullPlanCsvRows(): string[][] {
-  return planLines().map(l => ['To do', csvCell(ruleById(l.check)?.name ?? l.check), csvCell(l.title || '(no title)'), '', csvCell(l.job), csvCell(l.url)]).concat(planCsvRows())
+  const done = doneLines().map(d => [csvCell(d.kind === 'unflagged' ? NOT_FLAGGED : d.kind === 'gone' ? 'Deleted from Flickr' : 'Done'), csvCell(d.checkName), csvCell(d.title), '', csvCell(d.detail), csvCell(d.flickrUrl ?? '')])
+  return planLines().map(l => ['To do', csvCell(ruleById(l.check)?.name ?? l.check), csvCell(l.title || '(no title)'), '', csvCell(l.job), csvCell(l.url)]).concat(planCsvRows(), done)
 }
 
 export function registerPlanIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('plan:get', () => healthPlan())
+  ipcMain.handle('plan:done', () => planDoneGroup())
+  ipcMain.handle('plan:clearDone', () => clearPlanDone())
+  ipcMain.handle('plan:undoClear', (_event, token: ClearToken) => undoPlanClear(token))
   ipcMain.handle('plan:set', (_event, req: PlanItemsRequest) => planItems(req))
   ipcMain.handle('plan:removeGroup', (_event, report: PlanReport, condition: string) => removePlanGroup(report, condition))
   ipcMain.handle('plan:photoIds', (_event, report: PlanReport, condition: string) => planPhotoIds(report, condition))

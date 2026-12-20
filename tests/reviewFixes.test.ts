@@ -5,7 +5,7 @@ import { healthCsvRows, healthIds, healthList, healthSet, healthSummary, spellin
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { albumList, albumSet, albumSummary } from '../src/main/albumChecks'
-import { fullPlanCsvRows, fullPlanText, healthPlan, lookForFixes, planItems } from '../src/main/healthPlan'
+import { fullPlanCsvRows, fullPlanText, healthPlan, lookForFixes, planItems, planDoneGroup } from '../src/main/healthPlan'
 import { observe } from '../src/main/fixRecord'
 import { previewEdit } from '../src/main/tagEdit'
 import { auditList, auditOverview, auditPlan, auditSet, auditSummary } from '../src/main/tagAudit'
@@ -49,7 +49,9 @@ test('1: a planned photo stays planned when the check stops finding it but nothi
   lookForFixes(false)
   assert.deepEqual(healthIds({ condition: 'titleSpelling', status: 'open' }), [])
   assert.deepEqual(healthIds({ condition: 'titleSpelling', status: 'plan' }), ['1'])
-  assert.equal(healthPlan().groups.find(g => g.condition === 'titleSpelling')!.count, 1)
+  // Still planned, but no longer a to-do: it waits under Done until Clear done (3.37, #620)
+  assert.equal(healthPlan().groups.find(g => g.condition === 'titleSpelling'), undefined)
+  assert.ok(planDoneGroup().items.some(d => d.kind === 'unflagged' && d.key === 'photos:titleSpelling|1'))
   scan(); lookForFixes(false)   // and it is still there after the scan after that
   assert.deepEqual(healthIds({ condition: 'titleSpelling', status: 'plan' }), ['1'])
 })
@@ -173,9 +175,10 @@ test('a planned photo the check no longer flags is labeled, on its list, in the 
   saveSettings({ healthTagLimit: 70 })
   try {
     assert.equal(row(), true)
-    const group = healthPlan().groups.find(g => g.condition === 'tagsMany')!
-    assert.deepEqual([group.count, group.unflagged, group.items[0].unflagged], [1, 1, true])
-    assert.match(fullPlanText(), /Remove some tags from "Crowded" \(no longer flagged\)/)
+    // Not a to-do any more: listed under Done, in the box and in the checklist (3.37, #620)
+    assert.equal(healthPlan().groups.find(g => g.condition === 'tagsMany'), undefined)
+    assert.ok(planDoneGroup().items.some(d => d.kind === 'unflagged' && d.title === 'Crowded'))
+    assert.match(fullPlanText(), /\[x\] Crowded · [^\n]* · No longer flagged/)
   } finally { saveSettings({ healthTagLimit: 65 }) }
   assert.equal(row(), undefined)
   planItems({ report: 'photos', condition: 'tagsMany', ids: ['700'], status: 'open' })
@@ -222,6 +225,7 @@ test('a planned tag a rule stops flagging stays listed, labeled, out of the over
 // The class of mistake this prevents: a list that keeps an unflagged plan item without saying so
 test('every In plan list and the Plan box show the No longer flagged label', () => {
   for (const f of ['HealthPanel', 'AlbumsPanel', 'AlbumFitRows', 'DuplicatesList', 'AuditPanel']) assert.match(readFileSync(join(process.cwd(), `src/renderer/components/${f}.tsx`), 'utf8'), /unflagged && <(div[^>]*><)?NotFlagged|unflagged \? <NotFlagged/, f)
-  assert.match(readFileSync(join(process.cwd(), 'src/renderer/components/PlanBox.tsx'), 'utf8'), /item\.unflagged && <NotFlaggedPill/)
+  // The Plan box lists them under Done, with the same explanation on hover (3.37, #620)
+  assert.match(readFileSync(join(process.cwd(), 'src/renderer/components/PlanBox.tsx'), 'utf8'), /title=\{d\.kind === 'unflagged' \? DONE_UNFLAGGED_NOTE : undefined\}>\{d\.detail\}/)
 })
 

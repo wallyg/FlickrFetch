@@ -322,16 +322,21 @@ test('a tag marked fine or planned under Odd characters before the split moves t
 })
 
 test('the Reason menus keep their shape: Lookalike lists all four kinds, a 0 dimmed, and the choice in force always shows (Clara, 3.36 UAT)', () => {
+  // Since 3.37 every list uses the shared Reason menu (#611): a fixed order, zeros dimmed, the choice in force always choosable
   const p = src('src/renderer/components/AuditPanel.tsx')
-  assert.match(p, /LOOKALIKE_REASONS\.map\(k => \[k, reasons\[k\] \?\? 0\]/)
-  assert.match(p, /disabled=\{n === 0 && k !== reason\}/)
-  assert.match(p, /reason && !\(reason in reasons\)/)
+  assert.match(p, /reasonLines\(reasons, \{ reasons: LOOKALIKE_REASONS \}\)/)
+  assert.match(src('src/renderer/ui/ReasonMenu.tsx'), /disabled=\{l\.count === 0 && l\.value !== value\}/)
 })
 
 test('guard: the left column tells an Issue from a Warning by shape, not only color: filled dot, or a ring (3.36 UAT)', () => {
+  // Since 3.37 the dot is one shared StatusDot (Clara C2), used by the rail and the Albums summary, with its kind as hidden words
   const r = src('src/renderer/components/RuleRail.tsx')
-  assert.match(r, /ring \? \{ border: `2px solid \$\{dot\}`, background: 'transparent' \} : \{ background: dot \}/)
+  assert.match(r, /<StatusDot issue=\{!ring\} \/>/)
   assert.match(r, /ring=\{stateOf\(r\.id\) !== 'on'\}/)
+  const d = src('src/renderer/ui/StatusDot.tsx')
+  assert.match(d, /\.\.\.\(issue \? \{ background: color \} : \{ border: `2px solid \$\{color\}`, background: 'transparent' \}\)/)
+  assert.match(d, /\{issue \? 'Issue' : 'Warning'\}/)
+  assert.match(src('src/renderer/components/AlbumsPanel.tsx'), /<StatusDot issue=\{stateOf\(`albums:\$\{c\}`\) === 'on'\} \/>/)
 })
 
 test('photo strips show 96-point tiles from the sharper picture, falling back to the small square (3.36 UAT)', () => {

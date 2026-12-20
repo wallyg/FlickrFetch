@@ -7,12 +7,12 @@ import { useFindShortcut } from '../hooks/useFindShortcut'
 import { quietBtn, primaryBtn } from '../ui/kit'
 import { DEBOUNCE, useDebouncedEffect } from '../ui/useDebounce'
 import type { AlbumFitPhoto, FlickrPhoto, PhotoSearchParams, SearchOperator, DateRangeField, TagMode, LicenseFilter } from '../../shared/types'
+import { TitleSearchBox, TagsSearchBox, LoadMoreRow, oncePerPhoto, type SearchMenuValue } from './PhotoGridShared'
+import { searchChip, searchEmptyText, searchCountLine } from '../../shared/titleSearch'
 import { MediaFilter, PhotoViewMode, DownloadFilter, PrivacyFilter, PrivacyLevel, PRIVACY_OPTIONS, PRIVACY_LABELS, GRID_COLUMNS, JustifiedIcon, GridIcon, ListIcon, PrivacyIcon, Chip, PhotoListRow, tileKeys, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, LICENSE_FILTER_LABEL, sameSearchParams, getPrivacyLevel, sharedStyles, DateMode, getPresetDates, formatDateChip, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows, DOWNLOAD_FILTER_LABEL } from './PhotoGridShared'
-import InfoTip from '../ui/InfoTip'
 import EmptyState from './EmptyState'
 import BackToTop from '../ui/BackToTop'
 import DateInput from '../ui/DateInput'
-import { TagQueryBox } from '../ui/TagBox'
 import { useDownloadMarks } from '../hooks/useDownloadMarks'
 import { DownloadDot, DotRoom } from '../ui/DownloadDot'
 import PhotoPeek from './PhotoPeek'
@@ -61,6 +61,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [moreFailed, setMoreFailed] = useState(false)   // a later page wouldn't load: the grid stays, and the bottom row says so (#552)
   const [hoveredId, setHoveredId] = useState<string | null>(null)
 
   // Display state
@@ -80,6 +81,8 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
   const [autoLoadCapped, setAutoLoadCapped] = useState(false)
   const [scanAllMode, setScanAllMode] = useState(false)
   const [autoLoadError, setAutoLoadError] = useState(false)
+  // How the last title search was answered: from the library list (complete) or from Flickr's results, and how far that got (3.37)
+  const [searchInfo, setSearchInfo] = useState<{ fromLibrary: boolean; checked?: number; capped: boolean; needsRebuild?: boolean; libraryAt?: number | null }>({ fromLibrary: false, capped: false })
 
   // Search input state (uncommitted until triggered)
   const [searchMode, setSearchMode] = useState<'title' | 'id'>('title')
@@ -128,18 +131,21 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     if (pageNum === 1) { setLoading(true) }
     else setLoadingMore(true)
     setError(null)
+    setMoreFailed(false)
     try {
       const result = await window.flickrAPI.getPhotos(pageNum, currentSort, searchParams)
       if (reqId !== loadReqRef.current) return
-      setPhotos(prev => pageNum === 1 ? result.photos : [...prev, ...result.photos])
+      setPhotos(prev => pageNum === 1 ? oncePerPhoto(result.photos) : oncePerPhoto(prev, result.photos))
+      if (pageNum === 1) setSearchInfo({ fromLibrary: !!result.fromLibrary, libraryAt: result.libraryAt, checked: result.checked, capped: !!result.capped, needsRebuild: !!result.needsRebuild })
       setPage(result.page)
       setPages(result.pages)
       setTotal(result.total)
-      onPhotosLoaded?.(pageNum === 1 ? result.photos : [...photos, ...result.photos])
+      onPhotosLoaded?.(pageNum === 1 ? oncePerPhoto(result.photos) : oncePerPhoto(photos, result.photos))
       onPageInfo?.(result.page, result.pages)
     } catch (err) {
       const raw = err instanceof Error ? err.message : 'Couldn\'t load photos.'
       if (reqId !== loadReqRef.current) return
+      if (pageNum > 1) { setMoreFailed(true); return }   // only the first page replaces the grid with an error (#552)
       setError(raw.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
     } finally {
       if (reqId === loadReqRef.current) {
@@ -169,7 +175,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     const df = overrides.dateField !== undefined ? overrides.dateField : dateField
     const dmin = overrides.dateMin !== undefined ? overrides.dateMin : dateCustomMin
     const dmax = overrides.dateMax !== undefined ? overrides.dateMax : dateCustomMax
-    if (q) { params.query = q; params.operator = op }
+    if (q) { params.query = q; params.operator = op; if (licenseFilter !== 'all') params.needLicense = true }
     if (tq) { params.tagQuery = tq; params.tagMode = tm }
     if (dmin || dmax) { params.dateField = df; if (dmin) params.dateMin = dmin; if (dmax) params.dateMax = dmax }
     return params
@@ -181,7 +187,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     applySearch(next)
   }
 
-  // Searches go to Flickr (one request each), so they run shortly after you stop typing
+  // Searches can go to Flickr (a title search there reads up to 10 pages), so they run shortly after you stop typing
   // rather than on every keystroke. Enter runs the search immediately. Dropdowns and
   // buttons apply right away; this also covers custom dates once they're entered.
   useDebouncedEffect(triggerSearch, [searchQuery, searchOperator, tagQuery, tagMode, dateField, dateMode, dateCustomMin, dateCustomMax], DEBOUNCE.flickrSearch)
@@ -213,6 +219,16 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     applySearch({ query: '', tagQuery: tq, tagMode: 'all', dateField: field, ...(everyDate ? {} : { dateMin: dateSearchRequest.from, dateMax: dateSearchRequest.to }) })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dateSearchRequest?.nonce])
+
+  // A title search read from the library list needs each photo's license once the License filter is on, so it's asked again then (3.37)
+  useEffect(() => {
+    const cur = activeSearchRef.current
+    if (!cur.query || !!cur.needLicense === (licenseFilter !== 'all')) return
+    const next = { ...cur }
+    if (licenseFilter !== 'all') next.needLicense = true; else delete next.needLicense
+    applySearch(next)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [licenseFilter])
 
   const handleSortChange = (newSort: SortOrder): void => {
     setSort(newSort)
@@ -333,7 +349,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
         window.flickrAPI.getPhotos(nextPage, sort, activeSearchRef.current)
           .then(result => {
             if (reqId !== loadReqRef.current) return
-            const updated = [...photos, ...result.photos]
+            const updated = oncePerPhoto(photos, result.photos)
             setPhotos(updated); setPage(result.page); setPages(result.pages); setTotal(result.total)
             onPhotosLoaded?.(updated); onPageInfo?.(result.page, result.pages)
           })
@@ -373,10 +389,10 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
   const hasServerSearch = !!(activeSearch.query || activeSearch.tagQuery || activeSearch.dateMin || activeSearch.dateMax)
   const hasClientFilter = mediaFilter !== 'all' || privacyFilter !== 'all' || downloadFilter !== 'all' || licenseFilter !== 'all'
   const hasAnyFilter = hasServerSearch || hasClientFilter
+  const showCount = loading || photos.length > 0
   useEffect(() => { onFiltersActiveChange?.(hasAnyFilter) }, [hasAnyFilter, onFiltersActiveChange])
   const drawerBadgeCount =
     (privacyFilter !== 'all' ? 1 : 0) +
-    (activeSearch.tagQuery ? 1 : 0) +
     ((activeSearch.dateMin || activeSearch.dateMax) ? 1 : 0) +
     (downloadFilter !== 'all' ? 1 : 0) +
     (licenseFilter !== 'all' ? 1 : 0)
@@ -416,9 +432,9 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
       {!selectMode && (
         <div style={styles.toolbarWrap}>
 
-          {/* ── Main row: Media + Title search + display controls ── */}
-          <div style={styles.toolbar}>
-
+          {/* Two lines (3.37 UAT, layout C, Clara): Show (photos or videos, view, size, sort) and Find (search, tags, Filters above its drawer).
+              The lines stay put as the window changes; only the Tags box grows or shrinks, dropping to a line of its own when narrow. */}
+          <div style={styles.showRow}>
             <div style={styles.segGroup} role="group" aria-label="Photos or videos">
               {(['all', 'photo', 'video'] as MediaFilter[]).map(v => (
                 <button key={v} aria-pressed={mediaFilter === v} style={{ ...styles.seg, ...(mediaFilter === v ? styles.segActive : {}) }} onClick={() => setMediaFilter(v)}>
@@ -426,89 +442,8 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                 </button>
               ))}
             </div>
-
-            <div className="ff-search" style={styles.searchGroup}>
-              <span style={styles.searchIcon}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.77" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
-                </svg>
-              </span>
-              {searchMode === 'title' ? (
-                <>
-                  <select
-                    style={styles.operatorSelect}
-                    value={searchOperator}
-                    onChange={e => {
-                      if (e.target.value === '__id__') { setSearchMode('id'); if (activeSearch.query) dismissSearchQuery() }
-                      else setSearchOperator(e.target.value as SearchOperator)
-                    }}
-                  >
-                    <option value="contains">Title contains</option>
-                    <option value="starts">Starts with</option>
-                    <option value="ends">Ends with</option>
-                    <option value="exact">Exact match</option>
-                    <option value="__id__">Photo ID…</option>
-                  </select>
-                  <input
-                    ref={searchRef}
-                    style={styles.searchInput}
-                    type="text"
-                    placeholder="Search…"
-                    value={searchQuery}
-                    onChange={e => setSearchQuery(e.target.value)}
-                    onKeyDown={e => e.key === 'Enter' && triggerSearch()}
-                  />
-                  {searchQuery && (
-                    <button style={styles.searchClearBtn} aria-label="Clear title search" title="Clear title search" onClick={() => { if (activeSearch.query) dismissSearchQuery(); else setSearchQuery('') }}><Icon name="close" /></button>
-                  )}
-                </>
-              ) : (
-                <>
-                  <select
-                    style={styles.operatorSelect}
-                    value="__id__"
-                    onChange={e => { if (e.target.value !== '__id__') { setSearchMode('title'); setSearchOperator(e.target.value as SearchOperator); setPhotoIdQuery(''); setPhotoIdStatus('idle') } }}
-                  >
-                    <option value="contains">Title contains</option>
-                    <option value="starts">Starts with</option>
-                    <option value="ends">Ends with</option>
-                    <option value="exact">Exact match</option>
-                    <option value="__id__">Photo ID…</option>
-                  </select>
-                  <input
-                    ref={searchRef}
-                    style={styles.searchInput}
-                    type="text"
-                    placeholder="Enter photo ID…"
-                    value={photoIdQuery}
-                    onChange={e => { setPhotoIdQuery(e.target.value); setPhotoIdStatus('idle') }}
-                    onKeyDown={e => { if (e.key === 'Enter' && photoIdQuery.trim()) void handlePhotoIdLookup(photoIdQuery) }}   // Return does what Open does (#418)
-                  />
-                  {photoIdQuery.trim() && filteredPhotos.length === 0 && photoIdStatus !== 'searching' && (
-                    photoIdStatus === 'not-found'
-                      ? <span style={styles.idStatusErr}>Not on Flickr</span>
-                      : <button style={styles.idOpenDetailBtn} onClick={() => handlePhotoIdLookup(photoIdQuery)}>Open <Icon name="arrowRight" /></button>
-                  )}
-                  {photoIdStatus === 'searching' && <span style={styles.idStatus}>…</span>}
-                  {photoIdQuery && (
-                    <button style={styles.searchClearBtn} aria-label="Clear photo ID search" title="Clear photo ID search" onClick={() => { setPhotoIdQuery(''); setPhotoIdStatus('idle') }}><Icon name="close" /></button>
-                  )}
-                </>
-              )}
-            </div>
-
-            <button
-              style={{ ...styles.moreFiltersBtn, ...(drawerOpen ? styles.moreFiltersBtnActive : {}) }}
-              onClick={() => setDrawerOpen(o => !o)}
-            >
-              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" style={{ flexShrink: 0 }}><path d="M1 2h10L7 6v4l-2-1V6L1 2z"/></svg>
-              Filters
-              {drawerBadgeCount > 0 && !drawerOpen && (
-                <span style={styles.drawerBadge}>{drawerBadgeCount}</span>
-              )}
-            </button>
-
-            <div style={styles.segGroupDensity} role="group" aria-label="View">
+            <div style={styles.toolbarRight}>
+            <div style={{ ...styles.segGroupDensity, marginLeft: 0 }} role="group" aria-label="View">
               <button aria-label="List" title="List" aria-pressed={viewMode === 'list'} style={{ ...styles.densityBtn, ...(viewMode === 'list' ? styles.densityBtnActive : {}) }} onClick={() => { const m: PhotoViewMode = 'list'; setViewMode(m); savePhotoViewMode(m) }}>
                 <ListIcon />
               </button>
@@ -529,15 +464,56 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                 />
               )}
             </div>
-
-            <select style={styles.sortSelect} value={sort} onChange={e => handleSortChange(e.target.value as SortOrder)}>
+            <select style={styles.sortSelect} value={sort} aria-label="Sort" onChange={e => handleSortChange(e.target.value as SortOrder)}>
               <option value="date-posted-desc">Date uploaded (newest)</option>
               <option value="date-posted-asc">Date uploaded (oldest)</option>
               <option value="date-taken-desc">Date taken (newest)</option>
               <option value="date-taken-asc">Date taken (oldest)</option>
-              <option value="interestingness-desc">Most interesting (Flickr’s ranking)</option>
+              <option value="interestingness-desc">Most interesting</option>
             </select>
-
+            </div>
+          </div>
+          <div style={styles.findRow}>
+            <button
+              style={{ ...styles.moreFiltersBtn, ...(drawerOpen ? styles.moreFiltersBtnActive : {}) }}
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen(o => !o)}
+            >
+              <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" style={{ flexShrink: 0 }}><path d="M1 2h10L7 6v4l-2-1V6L1 2z"/></svg>
+              Filters
+              <span aria-hidden="true" style={{ display: 'inline-flex', transform: drawerOpen ? 'rotate(180deg)' : 'none' }}><Icon name="chevronDown" /></span>
+              {drawerBadgeCount > 0 && (   /* one rule everywhere: pink means open, the badge always counts the filters on (Clara, 3.37 UAT) */
+                <span style={styles.drawerBadge}>{drawerBadgeCount}</span>
+              )}
+            </button>
+            <TitleSearchBox
+              op={(searchMode === 'id' ? 'id' : searchOperator) as SearchMenuValue}
+              onOp={v => {
+                if (v === 'id') { setSearchMode('id'); if (activeSearch.query) dismissSearchQuery() }
+                else { setSearchMode('title'); setSearchOperator(v); setPhotoIdQuery(''); setPhotoIdStatus('idle') }
+              }}
+              withId
+              inputRef={searchRef}
+              value={searchMode === 'id' ? photoIdQuery : searchQuery}
+              onChange={v => { if (searchMode === 'id') { setPhotoIdQuery(v); setPhotoIdStatus('idle') } else setSearchQuery(v) }}
+              onSubmit={() => { if (searchMode === 'id') { if (photoIdQuery.trim()) void handlePhotoIdLookup(photoIdQuery) } else triggerSearch() }}   // Return does what Open does (#418)
+              onClear={() => { if (searchMode === 'id') { setPhotoIdQuery(''); setPhotoIdStatus('idle') } else if (activeSearch.query) dismissSearchQuery(); else setSearchQuery('') }}
+              trailing={searchMode === 'id' ? (
+                <>
+                  {photoIdQuery.trim() && filteredPhotos.length === 0 && photoIdStatus !== 'searching' && (
+                    photoIdStatus === 'not-found'
+                      ? <span style={styles.idStatusErr}>Not on Flickr</span>
+                      : <button style={styles.idOpenDetailBtn} onClick={() => handlePhotoIdLookup(photoIdQuery)}>Open <Icon name="arrowRight" /></button>
+                  )}
+                  {photoIdStatus === 'searching' && <span style={styles.idStatus}>…</span>}
+                </>
+              ) : undefined}
+            />
+            <TagsSearchBox
+              value={tagQuery} onChange={setTagQuery} onSubmit={triggerSearch}
+              onClear={() => { if (activeSearch.tagQuery) dismissTagQuery(); else setTagQuery('') }}
+              mode={tagMode} onMode={setTagMode}
+            />
           </div>
 
           {/* ── More filters drawer ── */}
@@ -566,25 +542,6 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                     </button>
                   ))}
                 </div>
-              </div>
-
-              {/* Tags */}
-              <div style={styles.drawerRow}>
-                <span style={styles.drawerLabel}>Tags</span>
-                <div className="ff-search" style={styles.searchGroup}>
-                  <TagQueryBox value={tagQuery} onChange={setTagQuery} onSubmit={triggerSearch} placeholder="paris, travel…" />
-                  {tagQuery && (
-                    <button style={styles.searchClearBtn} aria-label="Clear tag search" title="Clear tag search" onClick={() => { if (activeSearch.tagQuery) dismissTagQuery(); else setTagQuery('') }}><Icon name="close" /></button>
-                  )}
-                </div>
-                <div style={styles.segGroup} role="group" aria-label="Match any or all tags">
-                  {(['any', 'all'] as TagMode[]).map(v => (
-                    <button key={v} aria-pressed={tagMode === v} style={{ ...styles.seg, ...(tagMode === v ? styles.segActive : {}) }} onClick={() => setTagMode(v)}>
-                      {v}
-                    </button>
-                  ))}
-                </div>
-                <InfoTip text={"Separate multiple tags with commas.\n\nAny: photos with at least one of the tags.\nAll: photos with every tag."} />
               </div>
 
               {/* Date */}
@@ -643,17 +600,11 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
             </div>
           )}
 
-          {/* ── Active filter chips ── */}
-          {hasAnyFilter && (
+          {/* ── Active filter chips, with the count at the right end (3.37 UAT, layout C). Tags aren't repeated here: they show in the Tags box ── */}
+          {(hasAnyFilter || showCount) && (
             <div style={styles.chipRow}>
               {activeSearch.query && (
-                <Chip label={`"${activeSearch.query}"`} onDismiss={dismissSearchQuery} />
-              )}
-              {activeSearch.tagQuery && (
-                <Chip
-                  label={`Tags (${activeSearch.tagMode ?? 'any'}): ${activeSearch.tagQuery}`}
-                  onDismiss={dismissTagQuery}
-                />
+                <Chip label={searchChip(activeSearch.operator, activeSearch.query)} onDismiss={dismissSearchQuery} />
               )}
               {/* The way back stays while you stay on the Photostream, even after you change a filter, as on the Map (#351) */}
               {onBackToDates && dateSearchRequest && (
@@ -680,16 +631,18 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
               {licenseFilter !== 'all' && (
                 <Chip label={LICENSE_FILTER_LABEL[licenseFilter]} onDismiss={() => setLicenseFilter('all')} />
               )}
-              <button style={styles.clearFiltersLink} onClick={clearAllFilters}>Clear all</button>
+              {hasAnyFilter && <button style={styles.clearFiltersLink} onClick={clearAllFilters}>Clear all</button>}
+              {/* Not shown over the "No photos match" message: "0 of 0 photos loaded" said nothing (3.37 UAT) */}
+              {showCount && <span style={styles.countRight} role="status">
+            {loading && photos.length > 0 ? 'Updating…' : hasClientFilter
+              ? `${filteredPhotos.length.toLocaleString()} matching · ${photos.length.toLocaleString()} of ${countOf(total, 'photo')} scanned${page < pages ? (loadingMore ? '' : ' · Load more at the bottom') : ''}`
+              : activeSearch.query
+                ? searchCountLine(activeSearch, total, photos.length, searchInfo)
+                : `${photos.length.toLocaleString()} of ${countOf(total, 'photo')} loaded${page < pages ? ' · Load more at the bottom' : ''}${sort === 'interestingness-desc' ? ' · Flickr ranks about 4,000 photos at most' : ''}`
+            }
+              </span>}
             </div>
           )}
-
-          <p style={styles.countLabel}>
-            {loading && photos.length > 0 ? 'Updating…' : hasClientFilter
-              ? `${filteredPhotos.length.toLocaleString()} matching · ${photos.length.toLocaleString()} of ${countOf(total, 'photo')} scanned${page < pages ? (loadingMore ? '' : ' · Scroll for more') : ''}`
-              : `${photos.length.toLocaleString()} of ${countOf(total, 'photo')} loaded${page < pages ? ' · Scroll for more' : ''}${sort === 'interestingness-desc' ? ' · Flickr ranks about 4,000 photos at most' : ''}`
-            }
-          </p>
           {hasClientFilter && loadingMore && (
             <div style={styles.scanProgressBar}>
               <div style={{ ...styles.scanProgressFill, width: `${Math.min((page / pages) * 100, 99)}%` }} />
@@ -710,7 +663,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
       {filteredPhotos.length === 0 && photos.length > 0 && !loadingMore && !loading && (
         <EmptyState
           title="No photos match these filters"
-          body={`Nothing in the ${countOf(photos.length, 'photo')} scanned so far. Try removing a filter${autoLoadCapped && page < pages ? ' or scan further.' : '.'}`}
+          body={autoLoadError ? `Couldn't load more photos. Check your internet connection, then press Try again below. None of the ${countOf(photos.length, 'photo')} scanned so far match.` : `None of the ${countOf(photos.length, 'photo')} scanned so far match. Remove a filter${autoLoadCapped && page < pages ? ', or press Scan next 1,000.' : '.'}`}
         >
           {autoLoadCapped && page < pages && (
             <>
@@ -718,11 +671,11 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
                 Scan next 1,000
               </button>
               <button style={styles.keepSearchingBtn} onClick={() => { autoLoadCountRef.current = 0; setAutoLoadCapped(false); setScanAllMode(true) }}>
-                {(() => { const mins = Math.ceil((pages - page) / 60); return `Scan the rest (about ${mins < 1 ? '< 1' : mins} min)` })()}
+                {(() => { const mins = Math.ceil((pages - page) / 60); return mins <= 1 ? 'Scan the rest (under a minute)' : `Scan the rest (about ${mins} minutes)` })()}
               </button>
             </>
           )}
-          <button style={styles.clearFiltersBtn} onClick={clearAllFilters}>Clear filters</button>
+          <button style={styles.clearFiltersBtn} onClick={clearAllFilters}>Clear all filters</button>
         </EmptyState>
       )}
 
@@ -730,11 +683,11 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
         libraryHas && libraryHas.n > 0 && libraryHas.query === activeSearch.tagQuery ? (
           <EmptyState title="Flickr's search found no photos with this tag" body={`Your library list has ${countOf(libraryHas.n, 'photo')} with it. Flickr's search can miss tags with accents or unusual characters.`}>
             <button style={styles.keepSearchingBtn} onClick={() => { const { groups, mode } = librarySearch(activeSearch); showFromLibrary(groups, mode, `Tags: ${activeSearch.tagQuery ?? ''}`, () => undefined) }}>Show the {countOf(libraryHas.n, 'photo')}</button>
-            <button style={styles.clearFiltersBtn} onClick={clearAllFilters}>Clear search</button>
+            <button style={styles.clearFiltersBtn} onClick={clearAllFilters}>Clear all filters</button>
           </EmptyState>
         ) : (
-          <EmptyState title="No photos match your search" body="Try different words, or remove a filter.">
-            <button style={styles.clearFiltersBtn} onClick={clearAllFilters}>Clear search</button>
+          <EmptyState {...searchEmptyText(activeSearch, searchInfo)}>
+            <button style={styles.clearFiltersBtn} onClick={clearAllFilters}>Clear all filters</button>
           </EmptyState>
         )
       )}
@@ -892,15 +845,10 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
       </div>
 
       {!loading && page < pages && (
-        <div style={styles.loadMoreRow}>
-          <button
-            style={{ ...styles.loadMoreButton, ...(loadingMore ? styles.disabled : {}) }}
-            onClick={() => loadPage(page + 1)}
-            disabled={loadingMore}
-          >
-            {loadingMore ? 'Loading…' : 'Load more'}
-          </button>
-        </div>
+        <LoadMoreRow
+          failed={moreFailed || autoLoadError} loading={loadingMore} left={total - photos.length}
+          onLoad={() => { if (autoLoadError) setAutoLoadError(false); else loadPage(page + 1) }}   // a stopped scan picks up where it stopped (H2)
+        />
       )}
       <BackToTop />
     </div>
