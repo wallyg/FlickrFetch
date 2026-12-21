@@ -8,6 +8,16 @@ export function oddTable(db: Database.Database): void {
   db.exec(`CREATE TABLE IF NOT EXISTS photo_raw (photo_id TEXT PRIMARY KEY, last_update INTEGER NOT NULL, raws_json TEXT NOT NULL) WITHOUT ROWID`)
 }
 
+/** Keeps the spellings a tag edit just read from a photo, so the counted lists know them without reading the photo again (Dana, 3.38: Lookalike rows
+ *  left behind by earlier fixes clear themselves). Stamped with the photo's change time in the library list: an edit that changes the photo makes it
+ *  "to read again" after the next update, exactly as a count would. */
+export function rememberSpellings(db: Database.Database, photoId: string, raws: readonly string[]): void {
+  oddTable(db)
+  const seen = (db.prepare('SELECT last_update FROM tag_indexed_photo WHERE photo_id = ?').get(photoId) as { last_update: number } | undefined)?.last_update
+  if (seen === undefined) return
+  db.prepare('INSERT OR REPLACE INTO photo_raw (photo_id, last_update, raws_json) VALUES (?, ?, ?)').run(photoId, seen, JSON.stringify(raws))
+}
+
 /** The photos on a tag that are known to carry one of these spellings (newest first), and the photos on it still to be read. */
 export function oddPhotos(db: Database.Database, tagId: number, spellings: readonly string[]): { ids: string[]; unread: string[] } {
   const rows = db.prepare(`

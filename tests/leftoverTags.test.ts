@@ -32,7 +32,7 @@ test('a delete no longer says that photos without the tag already have the right
   assert.deepEqual(finishLines(prog({ skipped: 5, notCarried: 5 })), ['Deleted from 0 photos.', "5 photos don't have this tag on Flickr."])
   assert.deepEqual(finishLines(prog({ skipped: 1, notCarried: 1 }), true), ['Deleted from 0 photos.'])
   assert.deepEqual(finishLines(prog({ removing: false, changed: 2, skipped: 3, notCarried: 1 })).slice(1),
-    ["1 photo doesn't have the old tag on Flickr, so it was left alone.", '2 photos already have the right tags.'])
+    ["1 photo doesn't have the old tag on Flickr, so it was left alone.", '2 photos already have the right spelling.'])
 })
 
 test('Flickr\'s search is only said to list them when it was asked and answered yes', () => {
@@ -56,7 +56,7 @@ test('while clearing, progress counts the leftovers; afterward it says what was 
   assert.equal(runFraction(going), 0.25)
   const after = prog({ changed: 27, clearing: { total: 100, cleared: 99, left: 1, failed: 0, midway: 0 } })
   assert.equal(isClearing(after), false)
-  assert.deepEqual(clearedLines(after), ['Cleared on 99 photos.', 'Their tags are as they were, so there is nothing to undo.',
-    "1 photo left alone: it has changed since the delete, or can't take another tag.", 'The delete itself changed 27 photos. Undo all still puts the tag back on them.'])
+  assert.deepEqual(clearedLines(after), ["Flickr's search is fixed for 99 photos.", 'Their tags are as they were, so there is nothing to undo.',
+    "1 photo left alone: it has changed since the delete, or can't take another tag.", 'The delete itself changed 27 photos. Undo this edit still puts the tag back on them.'])
   assert.equal(needsListUpdate(prog({ clearing: { total: 2, cleared: 2, left: 0, failed: 0, midway: 0 } })), true)
 })

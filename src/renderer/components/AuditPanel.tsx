@@ -15,7 +15,7 @@ import { editStart, counted, typedPhotos, nextAfter } from '../ui/tagFinding'
 import { logicOf, ruleById } from '../../shared/cleanupRules'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import type { AlbumFitPhoto, AuditCategory, AuditClue, AuditFinding, AuditOdd, AuditSort, AuditStatus, AuditSummary, OddCountStatus, TagMode } from '../../shared/types'
-import { oddCountLabel, readTime, REASON_GROUPS, LOOKALIKE_REASONS, AUTO_ODD_MAX } from '../../shared/oddTags'
+import { oddCountLabel, readTime, ghostLine, REASON_GROUPS, LOOKALIKE_REASONS, AUTO_ODD_MAX } from '../../shared/oddTags'
 import { quietBtn, primaryBtn, doThisBtn, selectedOn, filterInput, fieldBox, selectBox, fieldCompact, selectCompact, linkBtn, chip as kitChip, faded } from '../ui/kit'
 import SelectBar, { tickRows } from './SelectBar'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
@@ -328,37 +328,45 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
   const [oddCount, setOddCount] = useState<OddCountStatus | null>(null)
   const [oddNote, setOddNote] = useState('')
   const [typedView, setTypedView] = useState<{ photos: AlbumFitPhoto[]; name: string } | null>(null)   // only the photos spelled the odd way
-  const counts = category === 'junk' || category === 'twocaps'   // the two lists that count the photos typed the odd way, with one job (3.37, #613)
+  // Lookalike characters reads its rows' photos too, so a spelling Flickr still lists but no photo has leaves the list (owner, 3.38)
+  const ghosts = category === 'lookalike'
+  const scope = ghosts ? 'lookalike' as const : undefined
+  const counts = category === 'junk' || category === 'twocaps' || category === 'possessive' || ghosts   // the lists that count the photos typed the odd way, with one job (3.37 #613, 3.38 #636)
   useEffect(() => {
     if (!counts) return
     let alive = true
-    void window.flickrAPI.getOddCountStatus().then(s => { if (alive) setOddCount(s) }).catch(() => undefined)
+    void window.flickrAPI.getOddCountStatus(scope).then(s => { if (alive) setOddCount(s) }).catch(() => undefined)
     return () => { alive = false }
   }, [category, status, total, refreshKey])
   const afterRead = useRef<(s: OddCountStatus) => void>(() => undefined)
   afterRead.current = s => {
     setOddCount(s)
+    if (ghosts || s.scope === 'lookalike') void window.flickrAPI.getOddCountStatus(scope).then(setOddCount).catch(() => undefined)   // the event speaks for the list that's counting: each list reads its own
     if (!s.running) { forgetOverview(); void loadSummary() }
     if (counts && (!s.running || (s.done % 20 === 0 && rows.length === 0))) void loadRows(0, true)   // rows stay put while counting runs (#436); an empty list fills in as photos are read
   }
   useEffect(() => window.flickrAPI.onOddCountProgress(s => afterRead.current(s)), [])
   const startCount = (): void => {
     setOddNote('')
-    void window.flickrAPI.startOddCount().then(r => { if (!r.ok) setOddNote(r.message) }).catch(() => setOddNote("Couldn't start counting. Try again."))
+    void window.flickrAPI.startOddCount(scope).then(r => { if (!r.ok) setOddNote(r.message) }).catch(() => setOddNote("Couldn't start counting. Try again."))
   }
   const showTyped = (tag: string, odd: AuditOdd, category?: AuditCategory): void => { void typedPhotos(tag, odd, category).then(v => { if (v.photos.length) setTypedView(v) }).catch(() => undefined) }
   const countBar = counts && status !== 'fine' && oddCount && (oddCount.running || oddCount.toRead > 0 || oddCount.message || oddNote) ? (
     <div style={styles.countBar}>
       <span style={{ flex: '1 1 320px', minWidth: 0 }}>
-        {oddCount.running ? `Counting odd spellings: ${oddCount.done.toLocaleString()} of ${oddCount.total.toLocaleString()} photos. You can keep working.`
+        {oddCount.running && (oddCount.scope ?? 'counted') !== (ghosts ? 'lookalike' : 'counted') ? (ghosts ? 'Count odd spellings is running for Odd characters. Check photos when it finishes.' : 'Check photos is running for Lookalike characters. Count odd spellings when it finishes.')
+          : oddCount.running ? (ghosts ? `Checking photos: ${oddCount.done.toLocaleString()} of ${oddCount.total.toLocaleString()}. You can keep working.` : `Counting odd spellings: ${oddCount.done.toLocaleString()} of ${oddCount.total.toLocaleString()} photos. You can keep working.`)
+          : ghosts ? (oddCount.toRead > 0 ? ghostLine(oddCount.rows, oddCount.toRead) : '')
           : oddCount.toRead > 0 && oddCount.toRead <= AUTO_ODD_MAX
             // A few photos (#456): recounted by itself the next time FlickrFetch checks Flickr for changes; Count now does it at once
             ? `${oddCount.rows.toLocaleString()} row${oddCount.rows === 1 ? '' : 's'} may show ${oddCount.rows === 1 ? 'a count' : 'counts'} that ${oddCount.rows === 1 ? 'is' : 'are'} too high, because ${oddCount.rows === 1 ? 'it still includes' : 'they still include'} photos where the tag is spelled normally. FlickrFetch recounts ${oddCount.rows === 1 ? 'it' : 'them'} the next time it checks Flickr for changes (Update). Or press Count now: it reads ${oddCount.toRead.toLocaleString()} photo${oddCount.toRead === 1 ? '' : 's'} from Flickr (${readTime(oddCount.toRead)}) and changes nothing.`
             : oddCount.toRead > 0 ? `${oddCount.rows.toLocaleString()} row${oddCount.rows === 1 ? ' is' : 's are'} not counted yet, so ${oddCount.rows === 1 ? 'its number also includes' : 'their numbers also include'} photos spelled normally. That\u2019s too many photos to count by itself: counting reads ${oddCount.toRead.toLocaleString()} photo${oddCount.toRead === 1 ? '' : 's'} from Flickr (${readTime(oddCount.toRead)}) and changes nothing.` : ''}
         {!oddCount.running && (oddNote || oddCount.message) ? <span style={{ display: 'block' }} role="status">{oddNote || oddCount.message}</span> : null}
       </span>
-      {oddCount.running
+      {oddCount.running && (oddCount.scope ?? 'counted') !== (ghosts ? 'lookalike' : 'counted') ? null
+        : oddCount.running
         ? <button style={styles.secondaryBtn} onClick={() => void window.flickrAPI.stopOddCount()}>Stop</button>
+        : oddCount.toRead > 0 && ghosts ? <button style={styles.primaryBtn} onClick={startCount}>Check photos</button>
         : oddCount.toRead > 0 && (oddCount.toRead <= AUTO_ODD_MAX
           ? <button style={styles.secondaryBtn} onClick={startCount}>Count now</button>
           : <button style={styles.primaryBtn} onClick={startCount}>Count odd spellings</button>)}
@@ -400,7 +408,9 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
     setEditCard(editStart(f, drafts[keyOf(f)] ?? f.replacement))
   }
   // The finding after the one the card was opened from: the row below it, or, once the list has been read again without it, the row now in its place
-  const nextFinding = editCard && editAt ? nextAfter(rows, keyOf, editAt, canEdit) : null
+  // While walking with Change and next (#410), rows just sent are not offered again before the list is read again without them
+  const [walk, setWalk] = useState<{ on: boolean; sent: Set<string> }>({ on: false, sent: new Set() })
+  const nextFinding = editCard && editAt ? nextAfter(rows, keyOf, editAt, f => canEdit(f) && !walk.sent.has(f.display)) : null
   const change = async (f: AuditFinding, next: 'open' | 'plan' | 'fine'): Promise<void> => {
     const twins = await window.flickrAPI.setAuditStatus({ tag: f.tag, category: f.category, status: next, replacement: drafts[keyOf(f)] ?? f.replacement })
     if (next === 'fine') askFineReason({ checkId: `tags:${f.category}`, key: `${f.category}|${f.tag}`, label: [f.display, ...twins.map(t => t.display)].join(' and '),
@@ -431,14 +441,15 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
   return (
     <div style={styles.wrap}>
       {editCard && <EditTagCard key={editAt?.n} initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} typed={editCard.typed} straight
-        next={nextFinding ? { label: category === 'typo' ? 'Fix the next typo' : 'Fix the next one', go: () => openEdit(nextFinding.row, nextFinding.at) } : undefined}
-        onClose={() => { setEditCard(null); setEditAt(null) }} />}
+        next={nextFinding ? { label: category === 'typo' ? 'Fix the next typo' : 'Fix the next one', go: (walking, sent) => { if (walking) setWalk(w => ({ on: true, sent: new Set([...w.sent, ...(sent ?? [])]) })); openEdit(nextFinding.row, nextFinding.at) } } : undefined}
+        walking={walk.on}
+        onClose={() => { setEditCard(null); setEditAt(null); setWalk({ on: false, sent: new Set() }) }} />}
       {tagPeek.peekNode}
       {typedView && <PhotoPeek photos={typedView.photos} start={0} sourceName={typedView.name} onClose={() => setTypedView(null)} />}
       {toolbarLeft ? createPortal(sectionSwitch, toolbarLeft) : <div style={dash.switchRow}>{sectionSwitch}</div>}
 
       {section === 'overview' ? (
-        <AuditOverview refreshKey={refreshKey} onOpenList={c => { setCategory(c); setStatus('open'); setSection('lists') }} />
+        <AuditOverview refreshKey={refreshKey} onOpenList={(c, st) => { setCategory(c); setStatus(st); setSection('lists') }} />
       ) : (
       <div style={styles.body}>
         <div style={styles.railCol}>

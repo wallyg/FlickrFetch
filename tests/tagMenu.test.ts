@@ -54,7 +54,7 @@ test('the ⋯ on a Tags row is always shown (it was hover-only and nobody found 
 test('with two or more tags ticked the menu on a row is off, with a note that says why, and still shows', () => {
   const row = src('src/renderer/components/TagsPanel.tsx')
   assert.match(row, /offNote=\{selected\.size >= 2 \? SEVERAL_TICKED : undefined\}/)
-  assert.match(row, /const SEVERAL_TICKED = 'This menu works on one tag, and several are selected\. Use Edit tag… or Open in FlickrFetch in the bar at the bottom, or click Clear selection there\.'/)
+  assert.match(row, /const SEVERAL_TICKED = 'This menu works on one tag, and several are selected\. Use Edit tag… or Open in FlickrFetch in the bar at the bottom, or press Clear selection there\.'/)
   const menu = src('src/renderer/ui/MoreMenu.tsx')
   assert.match(menu, /onClick=\{\(\) => \{ if \(!offNote\) setOpen\(o => !o\) \}\}/)   // pressing it does nothing, and (not being a disabled button) the press still never reaches the row
   assert.match(menu, /aria-disabled=\{offNote \? true : undefined\}/)
@@ -63,7 +63,7 @@ test('with two or more tags ticked the menu on a row is off, with a note that sa
 test('the bar under the ticked tags has Edit tag… beside Open in FlickrFetch, working on all of them', () => {
   const row = src('src/renderer/components/TagsPanel.tsx')
   const bar = row.slice(row.indexOf('style={styles.trayActions}'))
-  assert.match(bar, /setEditCard\(\{ from: \[\.\.\.selected\.values\(\)\] \}\)\} title=[^>]*>Edit tag…<\/button>\s*<button [^\n]*onClick=\{viewTicked\}>Open in FlickrFetch/)
+  assert.match(bar, /setEditCard\(\{ from: \[\.\.\.selected\.values\(\)\] \}\)\} title=[^>]*>Edit tag…<\/button>\s*(?:\{\/\*[^\n]*\*\/\}\s*)?<button [^\n]*onClick=\{viewTicked\}>Open in FlickrFetch/)
 })
 
 test('both lines that leave the app for the browser carry the arrow, so the menu does not show it on one line only', () => {
@@ -135,8 +135,8 @@ test('every Typed more than one way finding has a working Edit tag…, whatever 
 
 test('the photo limit for a spelling-only run lives in the card and in the engine, so no door skips it', () => {
   assert.match(src('src/renderer/components/EditTagCard.tsx'), /const tooBig = scope \? null : respellTooBig\(preview\.respell, preview\.photos\)/)
-  assert.match(src('src/renderer/components/EditTagCard.tsx'), /disabled=\{preview\.willChange === 0 \|\| busy \|\| !!tooBig \|\| !!inWay\}/)
-  assert.match(src('src/main/tagEdit.ts'), /onlyPhotoId \|\| typed \? null : respellTooBig\(needsRespell\(from, to\), ids\.length\)/)
+  assert.match(src('src/renderer/components/EditTagCard.tsx'), /const can = preview\.willChange > 0 && !busy && !tooBig/)
+  assert.match(src('src/main/tagEdit.ts'), /const tooBig = typed \? null : respellTooBig\(needsRespell\(a\.from, a\.to\), ids\.length\)/)
 })
 
 // ── A tag with a symbol in it (a garbled "Yaxcabã¡") opens from the library list, because Flickr's signed search cannot find it ──
@@ -163,7 +163,7 @@ test('every way to view the photos of a tag opens a kept-symbol tag from the lib
   assert.match(panel, /\{peekNode\}/)
   const viewer = src('src/renderer/components/PhotoDetail.tsx')
   assert.match(viewer, /if \(searchMisses\(tag\)\) showInViewer\(\[listNames\(tag\)\], 'any'/)
-  assert.match(viewer, /onClick=\{showTag\}>\{tag\}/)
+  assert.match(viewer, /onClick=\{showTag\}>\{separate \? <SeparateTagName tag=\{tag\} \/> : tag\}/)
   assert.match(src('src/main/photoCards.ts'), /media: \(found\.get\(id\)!\.media === 'video'/)   // a video in the list still plays
 })
 

@@ -447,7 +447,7 @@ export interface AuditFinding {
 // Flickr counts a tag typed oddly ("MoMA:") and normally ("MoMA") as one, so the odd photos are counted by reading each one (#338). `found` photos are
 // known to carry an odd spelling and `unread` are still to be read; once none are, the row's count is `found`, else it is the whole tag's (`tagCount`).
 export interface AuditOdd { spellings: string[]; tagCount: number; found: number; unread: number }
-export interface OddCountStatus { running: boolean; done: number; total: number; message: string; rows: number; toRead: number }   // rows and toRead: Odd characters rows not yet counted, and the photos that would be read for them
+export interface OddCountStatus { running: boolean; done: number; total: number; message: string; rows: number; toRead: number; scope?: 'counted' | 'lookalike' }   // scope: which list the running (or last) count is for   // rows and toRead: Odd characters rows not yet counted, and the photos that would be read for them
 export type OddProgress = Pick<OddCountStatus, 'running' | 'done' | 'total' | 'message'>
 // habit: a tag it always travels with (top: the most common one); album; titlePlace: the place its title starts with; near: photos taken right beside it; titleName: the title contains the tag's name
 /** No country or state tag (#303): a place and the tags learned for it. `tags[0]` is the most used; `share` is the suggested tag's share of the place's photos. */
@@ -927,6 +927,12 @@ export interface TagEditProgress {
   from?: string[]             // the tags the run takes off
   notCarried?: number         // how many of the skipped photos turned out not to have the tag on Flickr (#390)
   clearing?: ClearCounts      // present once clearing leftovers was started on this run
+  to?: string[]               // the tags the run puts on
+  kind?: TagEditKind          // a selection or one photo's whole list (3.38); absent for an edit of a tag
+  waiting?: number            // edits waiting to start after this one (#489)
+  dropped?: number            // queued edits that couldn't start, until dismissed (Clara, 3.38 queue review)
+  nextSoon?: boolean          // this one finished and the next waits for the library update (3.38 UAT)
+  label?: string              // what the edit does, in a few words, as on the queue rows
 }
 /** Clearing leftover tags (#390): photos Flickr's search lists under a tag they do not have, each given the tag and then relieved of it again. */
 export interface ClearCounts {
@@ -942,7 +948,19 @@ export interface Leftovers { missing: number; listed: number | null; cannotSearc
 /** The photos a run left alone because they carry someone else's tags, and the names of those tags (a few, for the finished screen). */
 export interface LeftAlone { ids: string[]; tags: string[] }
 /** What an edit would do, worked out from the local tag list before anything is sent to Flickr. */
-export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number; respell?: boolean; typedOnly?: boolean; needsCount?: boolean }   // needsCount: limited to the oddly typed photos, and one needs counting again, so nothing is offered. respell: the edit only changes how a tag is spelled, so every photo that has it is read and only those with another spelling change. typedOnly: limited to the photos counted with an odd spelling (#338)
+export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number; respell?: boolean; typedOnly?: boolean; needsCount?: boolean; selected?: number; others?: number; oldForms?: string[] }   // selected: photos picked in Select photos (#560); others: photos with the tag outside the selection, which keep it; oldForms: other tags on these photos that Flickr still keeps under an old name, which a change can split (#616)   // needsCount: limited to the oddly typed photos, and one needs counting again, so nothing is offered. respell: the edit only changes how a tag is spelled, so every photo that has it is read and only those with another spelling change. typedOnly: limited to the photos counted with an odd spelling (#338)
+
+/** What kind of tag edit a run is (3.38): a tag on every photo that has it (or one photo, from the viewer's tag menu), a tag on the photos picked in Select photos (#560), or one photo's whole tag list (#559). */
+export type TagEditKind = '' | 'selected' | 'photo'
+/** A tag edit waiting its turn (#489), or one that couldn't start when its turn came (message says why). photos: about how many, from the library list. */
+export interface TagEditWaiting { id: number; label: string; from: string[]; to: string[]; kind: TagEditKind; photos: number | null; message?: string }
+export interface TagEditQueue { waiting: TagEditWaiting[]; dropped: TagEditWaiting[] }
+/** The last finished edit that changed photos, so Undo stays reachable after the card is closed (#500). */
+export interface TagEditLast { runId: number; label: string; changed: number; at: number; kind: TagEditKind }
+/** Starting an edit: it started (runId), or it was added to the waiting list behind `ahead` edits. */
+export type TagEditStartReply = { ok: true; runId: number; queued?: undefined } | { ok: true; queued: number; ahead: number; runId?: undefined; already?: boolean; heldBy?: 'paused' } | { ok: false; message: string }
+/** A photo's tags as Flickr has them now, for the viewer's Edit this photo's tags… (#559): your own tags (machine tags are kept but not shown), and any added by someone else. */
+export type PhotoTagsForEdit = { ok: true; tags: string[]; machine: number; others: string[] } | { ok: false; message: string }
 
 /** What Flickr says about the two sign-ins right now: the viewing one, and the editing one when there is one (App health, owner only). */
 export interface SignInChecks { viewing: SignInCheck; editing: SignInCheck | null }

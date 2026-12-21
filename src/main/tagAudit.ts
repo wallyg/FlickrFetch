@@ -730,11 +730,17 @@ function linkOut(db: Database.Database, tag: string, display: string, page: stri
 interface Narrowed { finding: Finding & { odd?: AuditOdd }; ids: string[]; unread: string[] }
 // Two capitals at the start counts the same way (3.37, #613): Flickr folds capitals, so "Pearl HArbor" and "Pearl Harbor" are one tag and its count
 // covers both. A row whose two-capital spelling is the only way the tag is typed is exact already, and isn't read (Clara T1).
-const COUNTED: ReadonlySet<AuditCategory> = new Set(['junk', 'twocaps'])
+// One-word tags ending in 's counts too (#636, 3.38): Flickr drops the apostrophe, so "Cliff's" and "Cliffs" are one tag, and about one photo in six of
+// the check's count was typed without it (Dana, 19 Dec). Counted, its count, Edit tag and photo list cover only the photos typed with the 's.
+export const COUNTED: ReadonlySet<AuditCategory> = new Set(['junk', 'twocaps', 'possessive'])
+/** Whether a check's rows count the photos typed its own way (the window passes the check back with an edit; anything else is ignored). */
+export const countedCheck = (c: unknown): AuditCategory | undefined => (typeof c === 'string' && COUNTED.has(c as AuditCategory) ? c as AuditCategory : undefined)
 const hasTwoCaps = (raw: string): boolean => raw.split(/\s+/).some(w => TWO_CAPS.test(w))
+const isOneWordPossessive = (raw: string): boolean => /['’]s$/i.test(raw.trim()) && !/\s/.test(raw.trim())
 function spellingsFor(category: AuditCategory, raws: readonly string[]): { odd: string[]; normal: string[] } {
-  if (category !== 'twocaps') return splitSpellings(raws)
-  return { odd: raws.filter(hasTwoCaps), normal: raws.filter(r => !hasTwoCaps(r)) }
+  if (category === 'twocaps') return { odd: raws.filter(hasTwoCaps), normal: raws.filter(r => !hasTwoCaps(r)) }
+  if (category === 'possessive') return { odd: raws.filter(isOneWordPossessive), normal: raws.filter(r => !isOneWordPossessive(r)) }
+  return splitSpellings(raws)
 }
 function narrowOdd(db: Database.Database, f: Finding): Narrowed {
   const whole: Narrowed = { finding: f, ids: [], unread: [] }
@@ -759,7 +765,7 @@ export function oddPhotoIds(tag: string, category?: AuditCategory): string[] | n
 }
 export const oddSpellingsOf = (tag: string, category?: AuditCategory): string[] => {
   const raws = cache?.raws.get(tag) ?? []
-  if (category === 'junk' || category === 'twocaps') return spellingsFor(category, raws).odd
+  if (category && COUNTED.has(category)) return spellingsFor(category, raws).odd
   const junk = splitSpellings(raws).odd
   return junk.length ? junk : spellingsFor('twocaps', raws).odd
 }
@@ -770,9 +776,29 @@ function linked(db: Database.Database, f: Finding): AuditFinding {
   return { ...n.finding, flickrUrl: n.finding.odd && n.unread.length === 0 && n.ids.length > 0 ? photoUrl(n.ids[0]) : tagUrl(f.tag) }
 }
 
+/** Which photos a count reads: the counted checks' (Odd characters, Two capitals, One-word 's), or Lookalike characters' (owner, 3.38: Flickr keeps
+ *  listing a spelling after the last photo loses it, so reading a Lookalike row's photos clears it when none has the spelling). */
+export type CountScope = 'counted' | 'lookalike'
+export const countScope = (v: unknown): CountScope => (v === 'lookalike' ? 'lookalike' : 'counted')
+
+/** Lookalike rows still shown (open or on the plan) and the photos on their tags not yet read. */
+function lookalikeWork(db: Database.Database): { rows: number; ids: string[]; tags: string[] } {
+  const ids = new Set<string>(), tags: string[] = []
+  for (const f of currentFindings(db) ?? []) {
+    if (f.category !== 'lookalike' || f.status === 'fine') continue
+    const tagId = cache?.ids.get(f.tag)
+    const { odd } = splitSpellings(cache?.raws.get(f.tag) ?? [])
+    if (tagId === undefined || odd.length === 0) continue
+    const { unread, ids: found } = oddPhotos(db, tagId, odd)
+    if (unread.length && found.length === 0) { tags.push(f.tag); unread.forEach(i => ids.add(i)) }   // a row with a photo known to carry it is real: nothing to check
+  }
+  return { rows: tags.length, ids: [...ids], tags }
+}
+
 // Rows still to be counted (open or on the plan), and the photos that reading them would take, in the list's order
-function oddWork(): { rows: number; ids: string[] } {
+function oddWork(scope: CountScope = 'counted'): { rows: number; ids: string[] } {
   const db = auditDb()
+  if (scope === 'lookalike') return lookalikeWork(db)
   const ids = new Set<string>()
   let rows = 0
   for (const f of currentFindings(db) ?? []) {
@@ -785,11 +811,15 @@ function oddWork(): { rows: number; ids: string[] } {
 
 let counting: OddProgress = { running: false, done: 0, total: 0, message: '' }
 let stopCounting = false
+let countingScope: CountScope = 'counted'   // which list the running (or last) count is for, so each list shows only its own (owner, 3.38)
 onDatabaseChange(() => { stopCounting = true; counting = { running: false, done: 0, total: 0, message: '' } })
 
-export function oddStatus(): OddCountStatus {
-  const work = counting.running ? { rows: 0, ids: [] as string[] } : oddWork()   // not worked out again for every photo read
-  return { ...counting, rows: work.rows, toRead: counting.running ? counting.total - counting.done : work.ids.length }
+export function oddStatus(scope: CountScope = 'counted'): OddCountStatus {
+  const work = counting.running ? { rows: 0, ids: [] as string[] } : oddWork(scope)   // not worked out again for every photo read
+  const mine = countingScope === scope
+  // Another list's count running: this one's own work is shown, and the bar says the other is busy
+  if (counting.running && !mine) return { running: true, done: counting.done, total: counting.total, message: '', rows: oddWork(scope).rows, toRead: oddWork(scope).ids.length, scope: countingScope }
+  return { ...counting, message: mine ? counting.message : '', rows: work.rows, toRead: counting.running ? counting.total - counting.done : work.ids.length, scope: countingScope }
 }
 
 const COUNT_PACE_MS = 1000   // about one photo a second, as edits are paced: the viewing key's hourly allowance is shared
@@ -805,14 +835,16 @@ export function autoOddCount(getWindow: () => BrowserWindow | null): boolean {
   return startOddCount(getWindow).ok
 }
 
-export function startOddCount(getWindow: () => BrowserWindow | null): { ok: true } | { ok: false; message: string } {
-  if (counting.running) return { ok: true }
+export function startOddCount(getWindow: () => BrowserWindow | null, scope: CountScope = 'counted'): { ok: true } | { ok: false; message: string } {
+  if (counting.running) return countingScope === scope ? { ok: true } : { ok: false, message: scope === 'lookalike' ? OTHER_COUNT.counted : OTHER_COUNT.lookalike }
   const token = loadToken()
   if (!token) return { ok: false, message: 'Sign in to Flickr first.' }
   const db = auditDb()
-  const { ids } = oddWork()
+  const { ids } = oddWork(scope)
   if (ids.length === 0) return { ok: true }
+  const checking = scope === 'lookalike' ? lookalikeWork(db).tags : []   // the Lookalike rows this check is for, to say afterward how many cleared
   stopCounting = false
+  countingScope = scope
   counting = { running: true, done: 0, total: ids.length, message: '' }
   const tell = (p: OddProgress): void => { if (db !== getDb()) return; counting = p; getWindow()?.webContents.send('audit:oddProgress', oddStatus()) }
   const waiting = uncountedOddRows(db)   // the rows this count is for, to say afterward which turned out to have nothing to fix (3.26)
@@ -825,7 +857,13 @@ export function startOddCount(getWindow: () => BrowserWindow | null): { ok: true
   }).then(final => {
     if (final.running || db !== getDb()) return
     let gone = ''
-    try { gone = nothingLeftNote(waiting.filter(r => leftNothing(db, r.tag)).map(r => r.spelling)) } catch (err) { logError('Odd spellings note', err) }   // never turns a finished count into a failed one
+    try {
+      if (scope === 'lookalike') {
+        const all = currentFindings(db) ?? []
+        const cleared = checking.filter(tag => { const f = all.find(x => x.category === 'lookalike' && x.tag === tag); return !f || lookalikeGone(db, f) }).length
+        gone = lookalikeClearedNote(cleared, checking.length - cleared)
+      } else gone = nothingLeftNote(waiting.filter(r => leftNothing(db, r.tag)).map(r => r.spelling))
+    } catch (err) { logError('Odd spellings note', err) }   // never turns a finished count into a failed one
     if (gone) tell({ ...final, message: [gone, final.message].filter(Boolean).join(' ') })
   }).catch(err => { logError('Counting odd spellings stopped', err); tell({ running: false, done: counting.done, total: counting.total, message: "Couldn't finish counting. What was read is kept." }) })
   return { ok: true }
@@ -844,6 +882,17 @@ function leftNothing(db: Database.Database, tag: string, category?: AuditCategor
   const n = narrowOdd(db, f)
   return !!n.finding.odd && n.unread.length === 0 && n.ids.length === 0
 }
+/** Said on one list while the other list's count is running. */
+export const OTHER_COUNT = {
+  counted: 'Count odd spellings is running for Odd characters. Check photos when it finishes.',
+  lookalike: 'Check photos is running for Lookalike characters. Count odd spellings when it finishes.'
+}
+/** What a Lookalike check says when it's done. */
+export function lookalikeClearedNote(cleared: number, kept = 0): string {
+  if (cleared === 0) return 'Checked. Every spelling in this list is still on at least one photo.'
+  const gone = `Checked. ${cleared.toLocaleString('en-US')} row${cleared === 1 ? ' was for a spelling' : 's were for spellings'} no photo uses anymore, so ${cleared === 1 ? 'it was' : 'they were'} removed.`
+  return kept > 0 ? `${gone} The other ${kept.toLocaleString('en-US')} still ${kept === 1 ? 'has photos' : 'have photos'} with ${kept === 1 ? 'its' : 'their'} spelling. Press Edit tag… to fix ${kept === 1 ? 'it' : 'them'}.` : gone
+}
 /** Why rows disappeared after counting (Wally, 8 Dec: "running count odd spellings made it go away. i dont understand what just happened") */
 export function nothingLeftNote(spellings: readonly string[]): string {
   if (spellings.length === 0) return ''
@@ -854,6 +903,15 @@ export function nothingLeftNote(spellings: readonly string[]): string {
     : `Counted. No photo has ${list} anymore (Flickr still listed those spellings), so there's nothing to fix and they left the list.`
 }
 
+/** A Lookalike row whose odd spelling no photo on the tag carries, by the spellings read photo by photo (by a count or a tag edit). Unread photos keep the row. */
+function lookalikeGone(db: Database.Database, f: Finding): boolean {
+  const tagId = cache?.ids.get(f.tag)
+  const { odd } = splitSpellings(cache?.raws.get(f.tag) ?? [])
+  if (tagId === undefined || odd.length === 0) return false
+  const { ids, unread } = oddPhotos(db, tagId, odd)
+  return unread.length === 0 && ids.length === 0
+}
+
 // Counted, and no photo is typed the odd way: nothing is left to fix, so the row leaves Open and the plan by itself (Flickr can go on listing a
 // spelling none of your photos carry). Marked fine keeps it, as your record. It comes back if a photo on the tag is new or changed, until that one is read.
 function shownFindings(db: Database.Database): Finding[] | null {
@@ -861,7 +919,9 @@ function shownFindings(db: Database.Database): Finding[] | null {
   if (!all) return null
   const done: Finding[] = []
   const shown = all.filter(f => {
-    if (f.category !== 'junk' || f.status === 'fine') return true
+    if (f.status === 'fine') return true
+    if (f.category === 'lookalike') return !lookalikeGone(db, f)   // Flickr keeps a spelling listed after the last photo loses it (flickr-quirks 11b, Dana 3.38)
+    if (f.category !== 'junk') return true
     const n = narrowOdd(db, f)
     if (!n.finding.odd || n.unread.length > 0 || n.ids.length > 0) return true
     if (f.status === 'plan') done.push(f)
@@ -976,9 +1036,10 @@ export function auditOverview(): AuditOverview {
   const shown = DASHBOARD_CATEGORIES.filter(c => stateOf(c) !== 'off')
   const live = findings.filter(f => shown.includes(f.category) && (f.status === 'open' || f.status === 'plan') && !isCapsOnly(f))   // capitals-only spellings aren't counted (3.35 review)
   const liveOn = live.filter(f => stateOf(f.category) === 'on')
-  // In plan and Marked fine count what those lists show (#341), not every mark ever saved: a mark on a tag the check no longer finds is left out of
-  // Marked fine, and kept in In plan only as a "No longer flagged" row there
-  const listCount = (category: AuditCategory, status: 'plan' | 'fine'): number => (listed ?? []).filter(f => f.category === category && f.status === status).length
+  // Marked fine counts what that list shows (#341), not every mark ever saved: a mark on a tag the check no longer finds is left out.
+  // In plan counts the planned rows the check still finds, the same rows its photo count covers (#638: "5 tags on 3 photos" counted two No longer
+  // flagged rows in the tags but not the photos). No longer flagged rows show in the plan's Done group instead.
+  const listCount = (category: AuditCategory, status: 'plan' | 'fine'): number => (status === 'plan' ? live : listed ?? []).filter(f => f.category === category && f.status === status).length
   const byType = shown.map(category => {
     const mine = live.filter(f => f.category === category)
     return {
@@ -1103,7 +1164,7 @@ export function auditPhotoIds(tag: string, category?: AuditCategory): string[] {
   const db = auditDb()
   if (category === 'missing') { currentFindings(db); return cache?.missingIds.get(tag) ?? [] }
   if (category === 'placetag') { currentFindings(db); return cache?.placeIds.get(tag) ?? [] }
-  if (category === 'junk' || category === 'twocaps') { const odd = oddPhotoIds(tag, category); if (odd) return odd }
+  if (category && COUNTED.has(category)) { const odd = oddPhotoIds(tag, category); if (odd) return odd }
   return (db.prepare('SELECT tp.photo_id FROM tag_photo tp JOIN tag_names n ON n.id = tp.tag_id WHERE n.name = ? ORDER BY tp.photo_id DESC').all(tag) as { photo_id: string }[]).map(r => r.photo_id)
 }
 
@@ -1160,6 +1221,24 @@ export function listCsvRows(q: AuditExportQuery): string[][] {
     csvCell(r.odd && r.odd.unread === 0 && r.odd.found > 0 ? r.flickrUrl : linkOut(db, r.tag, r.display, r.flickrUrl))])
 }
 
+/** Tags the Tags screen and the viewer mark as Separate tag (#617, smoke test 3.38): only a tag whose straightened twin is also one of your tags, the
+ *  same rule as Same words in two tags, and only while that row is still open there. A long dash or curly mark with no twin splits nothing, and a pair
+ *  you marked fine stays unmarked, so "Fix it in Health Check" always lands on a row. Flickr names; most are plain ASCII and skipped at once. */
+export function separateTags(db: Database.Database = auditDb()): string[] {
+  let rows: { name: string }[]
+  try { rows = db.prepare('SELECT name FROM tag_names').all() as { name: string }[] } catch { return [] }
+  const names = new Set(rows.map(r => r.name))
+  // A fine mark covers the tag's accent twin too, as in the list (Vieux-Quebec beside Vieux-Québec)
+  const settled = new Set((db.prepare("SELECT tag_name FROM tag_audit_state WHERE category = 'pairs' AND status = 'fine'").all() as { tag_name: string }[]).map(r => twinKey('pairs', r.tag_name)))
+  return rows.filter(({ name }) => {
+    if (/^[\x00-\x7f]*$/.test(name) || name.includes(':') || settled.has(twinKey('pairs', name))) return false
+    const own = straightTag(name)
+    if (own === name) return false
+    const twin = flickrForm(own)
+    return twin !== name && names.has(twin)
+  }).map(r => r.name)
+}
+
 // ── IPC wiring ───────────────────────────────────────────────────────────────
 
 export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
@@ -1167,18 +1246,19 @@ export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('spelling:languages', async () => ({ available: await availableSpellLanguages(), chosen: spellLanguages() }))
   onScanFinished(() => { autoOddCount(getWindow) })
   ipcMain.handle('audit:summary', () => auditSummary())
+  ipcMain.handle('audit:separateTags', () => separateTags())
   ipcMain.handle('audit:overview', () => auditOverview())
   ipcMain.handle('audit:list', (_event, q: AuditListQuery) => auditList(q))
   ipcMain.handle('audit:set', (_event, req: AuditSetRequest) => auditSet(req))
-  ipcMain.handle('audit:photoIds', (_event, tag: string, category?: AuditCategory) => (typeof tag === 'string' ? auditPhotoIds(tag, category === 'missing' || category === 'junk' || category === 'placetag' || category === 'twocaps' ? category : undefined) : []))
+  ipcMain.handle('audit:photoIds', (_event, tag: string, category?: AuditCategory) => (typeof tag === 'string' ? auditPhotoIds(tag, category === 'missing' || category === 'placetag' ? category : countedCheck(category)) : []))
   // No country or state tag: confirm the tag for a place (or forget it, so the row asks again), and list the confirmed ones (#303)
   ipcMain.handle('audit:confirmPlaceTag', (_event, place: unknown, tag: unknown) => { if (typeof place !== 'string' || !/^(country|state):/.test(place) || (tag !== null && typeof tag !== 'string')) return; confirmPlaceTag(auditDb(), place, typeof tag === 'string' ? tag.slice(0, 200) : null); cache = null })
   ipcMain.handle('audit:placeTags', () => confirmedPlaceTags(auditDb()))
   ipcMain.handle('tags:flickrUrl', (_event, tag: string) => (typeof tag === 'string' ? tagUrl(cleanTag(tag)) : ''))
   ipcMain.handle('photos:cards', (_event, ids: string[]) => (Array.isArray(ids) ? photoCards(ids) : []))
   ipcMain.handle('audit:missingStats', () => missingStats())
-  ipcMain.handle('audit:oddStatus', () => oddStatus())
-  ipcMain.handle('audit:oddStart', () => startOddCount(getWindow))
+  ipcMain.handle('audit:oddStatus', (_e, scope?: unknown) => oddStatus(countScope(scope)))
+  ipcMain.handle('audit:oddStart', (_e, scope?: unknown) => startOddCount(getWindow, countScope(scope)))
   ipcMain.handle('audit:oddStop', () => { stopCounting = true })
   ipcMain.handle('audit:plan', () => auditPlan())
   ipcMain.handle('audit:saveListCsv', (_event, q: AuditExportQuery) => saveCsvFile(getWindow, `tag-audit-${q.category}-${q.status}.csv`, LIST_CSV_HEADER, listCsvRows(q)))

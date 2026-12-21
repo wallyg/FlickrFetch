@@ -45,7 +45,18 @@ export function searchMisses(tag: string): boolean {
  *  mark or separate accent kept (musã©e), then the clean form with those dropped. A screen reading photos takes the first that has any (3.36: a
  *  two-piece "Dalí" never brings in the plain "Dali" photos). */
 export function listNames(tag: string): string[] {
-  return [...new Set([keepCaseForm(tag), flickrForm(tag), cleanTag(tag), oldFlickrForm(tag)].filter(Boolean))]
+  const forms = [keepCaseForm(tag), flickrForm(tag), cleanTag(tag), oldFlickrForm(tag)]
+  return [...new Set([...forms, ...circumflexForms(flickrForm(tag))].filter(Boolean))]
+}
+
+// The Greek circumflex (perispomeni, U+0342). Flickr's own names treat it two ways (#615, one real library): Περικλῆς is kept as περικλη + a separate
+// circumflex, and Ἑρμοῦ πόλις as ἑρμουπόλισ with the circumflex dropped. A tag with one is looked up both ways as well.
+const PERISPOMENI = String.fromCharCode(0x342)
+function circumflexForms(f: string): string[] {
+  if (!f.normalize('NFD').includes(PERISPOMENI)) return []
+  const apart = [...f].map(c => (c.normalize('NFD').includes(PERISPOMENI) ? c.normalize('NFD') : c)).join('')
+  const dropped = [...f].map(c => (c.normalize('NFD').includes(PERISPOMENI) ? c.normalize('NFD').split(PERISPOMENI).join('').normalize('NFC') : c)).join('')
+  return [apart, dropped]
 }
 
 /** The library names to read for an edit of this tag. A tag with a kept symbol is matched exactly by a run (see sameTag), so its clean form doesn't count. */

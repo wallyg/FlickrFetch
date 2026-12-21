@@ -13,6 +13,10 @@ import { useTagPeek } from './useTagPeek'
 import { joinViewers, type ViewerSeat } from '../ui/viewerStack'
 import { searchMisses, listNames, editNames } from '../../shared/tags'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
+import PhotoTagsCard from './PhotoTagsCard'
+import SeparateTagName from '../ui/SeparateTagName'
+import { separateNote } from '../../shared/separateTag'
+import { isSeparateTag, useSeparateTags } from '../ui/separateTags'
 import EditTextCard from './EditTextCard'
 import TextUndoLine from './TextUndoLine'
 import { markOf, textNews, useTextNews } from '../ui/textBus'
@@ -138,7 +142,7 @@ function CopyButton({ text, what }: { text: string; what: string }): React.JSX.E
   return (
     <>
     {/* A failed copy shows on screen for a few seconds, not only on hover (Paige, 3.32) */}
-    {failed && <span role="status" style={styles.copyFailed}>Couldn’t copy. Click anywhere in the FlickrFetch window, then click the copy button again.</span>}
+    {failed && <span role="status" style={styles.copyFailed}>Couldn't copy. Bring the FlickrFetch window to the front, then press the copy button again.</span>}
     <button style={styles.copyBtn} onClick={handleCopy} title={`Copy the ${what}`} aria-label={`Copy the ${what}`}>
       {copied ? (
         <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.18" strokeLinecap="round" strokeLinejoin="round">
@@ -208,6 +212,7 @@ interface PhotoDetailProps {
 // right-click, opens the tag menu (#310).
 function ViewerTag({ tag, photo, onTagClick, onEdit }: { tag: string; photo: { id: string; tags: string[] }; onTagClick: (tag: string) => void; onEdit: (start: EditTagStart) => void }): React.JSX.Element {
   const [hover, setHover] = useState(false)
+  useSeparateTags()   // redraws when the Separate tag list is read again
   const [signal, setSignal] = useState(0)
   const { show: showInViewer, peekNode } = useTagPeek()
   // How many of your photos have the tag, from the library list, so the menu says "Edit this tag on all 12 photos…" (3.32 UAT: it never did here)
@@ -219,10 +224,12 @@ function ViewerTag({ tag, photo, onTagClick, onEdit }: { tag: string; photo: { i
     return () => { live = false }
   }, [tag])
   // A tag with a symbol Flickr keeps (a garbled "Yaxcabã¡") cannot be found by Flickr's search, so its photos open from the library list instead
+  const separate = isSeparateTag(tag)
   const showTag = (): void => { if (searchMisses(tag)) showInViewer([listNames(tag)], 'any', `Tag ${tag}`, () => onTagClick(tag)); else onTagClick(tag) }
   return (
     <span style={styles.tagCell} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} onContextMenu={e => { e.preventDefault(); setSignal(n => n + 1) }}>
-      <button style={styles.tagButton} title={`Show photos tagged "${tag}"`} onClick={showTag}>{tag}</button>
+      {/* A tag Flickr keeps apart is marked here too, with its label and note (#617); the button keeps its own job */}
+      <button style={separate ? { ...styles.tagButton, ...styles.tagSeparate } : styles.tagButton} title={separate ? undefined : `Show photos tagged "${tag}"`} aria-label={separate ? `${tag}, separate tag. ${separateNote(tag)} Shows photos tagged ${tag}.` : undefined} onClick={showTag}>{separate ? <SeparateTagName tag={tag} /> : tag}</button>
       {peekNode}
       <TagMenu where="viewer" tag={tag} photo={photo} count={count} faded={!hover} openSignal={signal} onShow={() => onTagClick(tag)} onEdit={onEdit} />
     </span>
@@ -232,9 +239,11 @@ function ViewerTag({ tag, photo, onTagClick, onEdit }: { tag: string; photo: { i
 export default function PhotoDetail({
   photo, index, total, hasMore, canGoPrev, canGoNext, onPrev, onNext, onClose, sourceName, discoverMode = false, onTagClick, onDateClick
 }: PhotoDetailProps): React.JSX.Element {
+  useSeparateTags(true)   // which of your tags get the Separate tag mark, read again as a photo opens (#617)
   const [sizes, setSizes] = useState<PhotoSize[]>([])
   const [info, setInfo] = useState<PhotoInfo | null>(null)
   const [editCard, setEditCard] = useState<EditTagStart | null>(null)   // the Edit tag card, opened from a tag's menu (#310)
+  const [editAllTags, setEditAllTags] = useState(false)   // Edit this photo's tags… (#559)
   const [exif, setExif] = useState<CameraExif | null>(null)
   const [previewUrl, setPreviewUrl] = useState(photo.thumbnailUrl)
   const [loadingDetail, setLoadingDetail] = useState(true)
@@ -750,6 +759,7 @@ export default function PhotoDetail({
               <div style={{ display: 'flex', alignItems: 'center', marginBottom: '6px' }}>
                 <p style={{ ...styles.fieldLabel, margin: 0, flex: 1 }}>Tags</p>
                 {info.tags.length > 0 && <CopyButton what="tags" text={info.tags.join(', ')} />}
+                {!discoverMode && <button style={{ ...doThisSmallBtn, marginLeft: 8 }} aria-label="Edit this photo's tags" title="Edit this photo's tags: add, remove or retype any of them, then save the whole list to Flickr." onClick={() => setEditAllTags(true)}>Edit</button>}
               </div>
               {info.tags.length > 0
                 ? <div style={styles.tagWrap}>{info.tags.map(tag => onTagClick
@@ -908,6 +918,7 @@ export default function PhotoDetail({
         </div>
       </div>
       {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} onClose={closeEditCard} />}
+      {editAllTags && <PhotoTagsCard photoId={photo.id} onClose={() => { setEditAllTags(false); closeEditCard() }} />}
       {editText && <EditTextCard target={{ photoId: photo.id, title, thumbUrl: photo.thumbnailUrl, dateTaken: photo.dateTaken }} focus={editText} offerTitle={editText === 'title'} onClose={() => setEditText(null)} />}
     </div>
   )
@@ -1119,6 +1130,7 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: 'pointer',
     fontFamily: 'inherit',
   },
+  tagSeparate: { textAlign: 'left', borderRadius: 8 },   // a long marked name wraps to a left-aligned block, not a centered blob (smoke test 3.38)
   actionRow: {
     display: 'flex',
     flexWrap: 'wrap' as const,

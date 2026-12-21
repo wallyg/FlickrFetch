@@ -1,3 +1,5 @@
+import SeparateTagName from '../ui/SeparateTagName'
+import { isSeparateTag, useSeparateTags } from '../ui/separateTags'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
 import { countOf } from '../../shared/counts'
@@ -58,10 +60,11 @@ function spellingTip(row: TagRow): string {
 }
 
 // With two or more rows ticked a row's menu is off: its lines work on one tag, and the Edit tag… and View photos buttons at the bottom work on the ticked ones
-const SEVERAL_TICKED = 'This menu works on one tag, and several are selected. Use Edit tag… or Open in FlickrFetch in the bar at the bottom, or click Clear selection there.'
+const SEVERAL_TICKED = 'This menu works on one tag, and several are selected. Use Edit tag… or Open in FlickrFetch in the bar at the bottom, or press Clear selection there.'
 
 export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsPanelProps): React.JSX.Element {
   const { status, progress, scanError, scanning, startScan, startFullRescan } = useTagScan()
+  useSeparateTags(active)   // which tags get the Separate tag mark, read again each time Tags opens (#617)
 
   // Browse controls
   const [levels, setLevels] = useState<string[]>([])
@@ -73,7 +76,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
 
   // List (virtualized: only the visible rows are drawn; pages are fetched as you scroll)
   const [total, setTotal] = useState(0)
-  const [, setVersion] = useState(0)
+  const [version, setVersion] = useState(0)
   const pagesRef = useRef<Map<number, TagRow[]>>(new Map())
   const requestedRef = useRef<Set<number>>(new Set())
   const queryKeyRef = useRef(0)
@@ -195,6 +198,9 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     try {
       const res = await window.flickrAPI.listTags({ ...q, offset: pageIndex * PAGE_SIZE, limit: PAGE_SIZE })
       if (key !== queryKeyRef.current) return
+      // After a library update the old rows stay on screen until the new first page is here, then are all replaced (3.38 UAT: the list flashed empty
+      // between queued edits)
+      if (pageIndex === 0 && softRef.current) { softRef.current = false; pagesRef.current = new Map() }
       pagesRef.current.set(pageIndex, res.rows)
       if (pageIndex === 0) setTotal(res.total)
       setVersion(v => v + 1)
@@ -203,12 +209,22 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     }
   }, [])
 
+  const lastQueryRef = useRef<TagListQuery | null>(null)
+  const softRef = useRef(false)
   useEffect(() => {
     if (!ready) return
-    // New query: forget cached pages, go back to the top, fetch the first page
     queryKeyRef.current++
-    pagesRef.current = new Map()
     requestedRef.current = new Set()
+    if (lastQueryRef.current === query && pagesRef.current.size > 0) {
+      // Same search, newer library list (an update after a tag edit): keep the rows and the place in the list, and swap in the new rows when they arrive
+      softRef.current = true
+      void fetchPage(0, queryKeyRef.current, query)
+      return
+    }
+    // New query: forget cached pages, go back to the top, fetch the first page
+    lastQueryRef.current = query
+    softRef.current = false
+    pagesRef.current = new Map()
     setTotal(0)
     setVersion(v => v + 1)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
@@ -253,13 +269,14 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
   }
 
   useEffect(() => {
-    if (selected.size === 0) { setMatchCount(null); setShared(false); return }
+    // The old count and wording go at once, so a switch of Any / All or of the selection never shows the last answer for a moment (#386)
+    setMatchCount(null); setShared(false)
+    if (selected.size === 0) return
     let cancelled = false
     const t = setTimeout(() => {
-      const names = [...selected.keys()]
-      const each = selectMode === 'any' && names.length > 1 ? Promise.all(names.map(n => window.flickrAPI.countTagPhotos([n], 'any'))) : Promise.resolve([] as number[])
-      Promise.all([window.flickrAPI.countTagPhotos(names, selectMode), each])
-        .then(([n, counts]) => { if (!cancelled) { setMatchCount(n); setShared(counts.reduce((a, b) => a + b, 0) > n) } })
+      // One read for the count and whether photos carry more than one of the tags (#386: it was one request per selected tag)
+      window.flickrAPI.countTagPhotosShared([...selected.keys()], selectMode)
+        .then(r => { if (!cancelled) { setMatchCount(r.count); setShared(r.shared) } })
         .catch(() => { if (!cancelled) { setMatchCount(null); setShared(false) } })
     }, 150)
     return () => { cancelled = true; clearTimeout(t) }
@@ -274,7 +291,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     const watch = new ResizeObserver(look)
     watch.observe(box)
     return () => watch.disconnect()
-  }, [selected])
+  }, [selected, resultsVersion])   // the bar is built again after a list update, so it's watched again then too (#386)
 
   // After the list is read again (Update now), a ticked tag that no longer has any photo (one you just replaced with Edit tag) is un-ticked,
   // so the next Edit tag does not open with tags that are gone
@@ -335,7 +352,10 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     rows.push(
       <div key={row.name} style={{ ...styles.row, top, ...(isSel ? styles.rowSelected : {}) }} onClick={() => toggle(row)}>
         <input type="checkbox" checked={isSel} readOnly style={styles.check} aria-label={`Select ${row.display}`} />
-        <span style={styles.tagName} title={row.display === row.name ? row.name : `${row.display}  (Flickr form: ${row.name})`}>{row.display}</span>
+        {/* A tag Flickr keeps apart from its usual spelling is marked, with a label and a note (#617); otherwise the hover says how Flickr stores it (Paige, 3.38) */}
+        {isSeparateTag(row.display)
+          ? <span style={styles.tagName}><SeparateTagName tag={row.display} /></span>
+          : <span style={styles.tagName} title={row.display === row.name ? row.name : `${row.display}. Flickr stores it as ${row.name}.`}>{row.display}</span>}
         {row.variants > 1 && (
           <span style={styles.variantChip} title={spellingTip(row)}>{row.variants} spellings</span>
         )}
@@ -452,9 +472,9 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
           <div style={styles.trayRow}>
             <div style={styles.trayInfo}>
               {selected.size > 1 && (
-                <div style={styles.segGroup} title={"Any: photos with at least one of these tags.\nAll: photos with every one of them."}>
+                <div style={styles.segGroup} role="group" aria-label="Which photos">
                   {(['any', 'all'] as TagMode[]).map(m => (
-                    <button key={m} style={{ ...styles.seg, ...(selectMode === m ? styles.segActive : {}) }} onClick={() => setSelectMode(m)}>{m}</button>
+                    <button key={m} style={{ ...styles.seg, ...(selectMode === m ? styles.segActive : {}) }} aria-pressed={selectMode === m} title={m === 'any' ? 'Photos with at least one of these tags.' : 'Photos with every one of these tags.'} onClick={() => setSelectMode(m)}>{m === 'any' ? 'Any of these tags' : 'All of these tags'}</button>
                   ))}
                 </div>
               )}
@@ -468,7 +488,8 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
               <button style={styles.secondaryBtn} onClick={() => void copyTags('ticked', () => [...selected.values()])} title="Copies the names of the selected tags, separated by commas.">Copy</button>
               <BatchEditButton key={`${selectMode}|${[...selected.keys()].join('|')}`} style={matchCount === 0 ? { ...styles.organizerBtn, ...offLook } : styles.organizerBtn} noteHost={noteHost} off={matchCount === 0 ? `Nothing to open. ${noPhotosLine(selected.size, selectMode)}.` : undefined} getIds={() => libraryPhotoIds([...selected.keys()].map(k => [k]), selectMode)} />
               <button style={styles.secondaryBtn} onClick={() => setEditCard({ from: [...selected.values()] })} title={"Replace the selected tags with other tags, or delete them, on every photo that has them.\nYou see what will change first."}>Edit tag…</button>
-              <button style={matchCount === 0 ? { ...styles.primaryBtn, ...offLook } : styles.primaryBtn} disabled={matchCount === 0} title={matchCount === 0 ? `Nothing to open. ${noPhotosLine(selected.size, selectMode)}.` : 'Shows these photos here in FlickrFetch.'} onClick={viewTicked}>Open in FlickrFetch</button>
+              {/* Stays on when the library list counts none (#387): the list may be out of date, and this asks Flickr */}
+              <button style={styles.primaryBtn} title={matchCount === 0 ? `${noPhotosLine(selected.size, selectMode)} in your library list, but it may be out of date. This asks Flickr.` : 'Shows these photos here in FlickrFetch.'} onClick={viewTicked}>Open in FlickrFetch</button>
             </div>
           </div>
         </div>
@@ -511,7 +532,8 @@ const styles: Record<string, React.CSSProperties> = {
   rowSelected: { background: 'var(--ff-tint)' },
   check: { margin: 0, pointerEvents: 'none' },
   tagName: { fontSize: '14px', fontWeight: 700, color: 'var(--ff-text)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: '55%' },
-  variantChip: { ...chipLabel, background: 'var(--ff-warning-bg)', color: 'var(--ff-warning-text)', border: '1px solid transparent' },
+  // Information, not a warning: gray, so it doesn't read as the amber Separate tag beside it, which means the opposite (Clara, 3.38)
+  variantChip: { ...chipLabel, background: 'var(--ff-grey-100)', color: 'var(--ff-text-secondary)', border: '1px solid transparent' },
   count: { fontSize: '13px', color: 'var(--ff-text-secondary)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
   tray: { display: 'flex', flexDirection: 'column', padding: '8px 24px', background: 'var(--ff-surface)', borderTop: '1px solid var(--ff-border)' },
   trayChips: { display: 'flex', flexWrap: 'wrap', alignContent: 'flex-start', gap: '6px', maxHeight: CHIP_ROWS * CHIP_HEIGHT + (CHIP_ROWS - 1) * 6, overflowY: 'auto', scrollSnapType: 'y mandatory' },   // scrolling stops between rows, so no tag is sliced

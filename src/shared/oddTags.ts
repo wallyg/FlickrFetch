@@ -72,3 +72,9 @@ export const readTime = (count: number): string => count < 90 ? 'about a minute'
 
 /** #456: this many photos or fewer to read are counted by themselves after an update; more wait for Count odd spellings */
 export const AUTO_ODD_MAX = 50
+
+/** The Lookalike characters bar (owner, 3.38): rows whose photos haven't been read may be for spellings no photo has anymore. */
+export function ghostLine(rows: number, photos: number): string {
+  const one = rows === 1
+  return `${rows.toLocaleString('en-US')} row${one ? '' : 's'} may be out of date. Flickr can keep listing a spelling after no photo uses it anymore. Press Check photos to look at the ${photos === 1 ? 'photo' : `${photos.toLocaleString('en-US')} photos`} ${one ? 'this row covers' : 'these rows cover'} (${readTime(photos)}). Nothing changes on Flickr. Rows with no photos left are removed from the list.`
+}

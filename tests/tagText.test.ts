@@ -60,10 +60,11 @@ test('no photos is said in words, for the tags and the any or all choice', () =>
   assert.equal(noPhotosLine(1, 'all'), 'No photos have this tag')
 })
 
-test('with no photos, both buttons that open photos are turned off with the same look and say why', () => {
+test('with no photos in the library list, the organizer is off and says why; Open in FlickrFetch stays on and says it asks Flickr (#387)', () => {
   const panel = readFileSync('src/renderer/components/TagsPanel.tsx', 'utf8')
-  assert.equal(panel.match(/matchCount === 0 \? \{ \.\.\.styles\.\w+, \.\.\.offLook \}/g)?.length, 2)
-  assert.match(panel, /disabled=\{matchCount === 0\} title=\{matchCount === 0 \? `Nothing to open\./)
+  assert.equal(panel.match(/matchCount === 0 \? \{ \.\.\.styles\.\w+, \.\.\.offLook \}/g)?.length, 1)
+  assert.match(panel, /off=\{matchCount === 0 \? `Nothing to open\./)
+  assert.match(panel, /in your library list, but it may be out of date\. This asks Flickr\.` : 'Shows these photos here in FlickrFetch\.'\} onClick=\{viewTicked\}>Open in FlickrFetch/)
   // a disabled button gets no pointer events, so the hover card finds it only when it carries the tip itself
   assert.match(readFileSync('src/renderer/components/BatchEditButton.tsx', 'utf8'), /disabled=\{busy \|\| !!off\} data-tip=\{off\}/)
 })

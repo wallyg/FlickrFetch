@@ -138,6 +138,27 @@ export function replaceOnPhoto(current: readonly string[], from: readonly string
   return { next, changed: changed && !sameSet, overLimit: next.length > MAX_TAGS_PER_PHOTO }
 }
 
+/** One photo's own tag list, edited in the viewer (#559): the tags taken off and put on, applied to the photo's tags as Flickr has them right now, so
+ *  machine tags and anything not shown stay. A retyped tag ("brooklyn" to "Brooklyn") is one taken off and one put on. A tag put on that the photo
+ *  already has in another spelling, not taken off, is the same tag on Flickr, so it isn't added twice. */
+export function applyPhotoEdit(current: readonly string[], remove: readonly string[], add: readonly string[]): PhotoEdit {
+  const next = current.filter(t => !remove.includes(t))
+  for (const t of add) if (t.trim() && !next.some(n => n === t || sameTag(n, t))) next.push(t)
+  const changed = next.length !== current.length || [...next].sort().join('\u0000') !== [...current].sort().join('\u0000')
+  return { next, changed, overLimit: next.length > MAX_TAGS_PER_PHOTO }
+}
+
+/** What a tag edit does, in a few words, for the waiting list and the Last edit line (3.38): "Pairis → Paris", "Delete the tag “brooklyn”", "Remove the tag “brooklyn”" (selected photos), "This photo's tags". */
+export function editLabel(e: { from: readonly string[]; to: readonly string[]; kind?: string; title?: string }): string {
+  // A viewer save names its photo, so three of them in the queue can be told apart (Clara, 3.38 queue review)
+  if (e.kind === 'photo') return e.title ? `Save tags on \u201c${e.title}\u201d` : e.title === '' ? 'Save tags on an untitled photo' : "Save this photo's tags"
+  const from = e.from.join(', ') || 'a tag'
+  // A whole-library delete is Delete, as on its tab and its result; Remove is only for selected photos (Clara, 3.38)
+  // The tag is in quotes, so "Delete the tag “Orleans County”" can't read as deleting a county (Paige, 3.38)
+  const named = e.from.length ? `the tag${e.from.length > 1 ? 's' : ''} ${e.from.map(t => `\u201c${t}\u201d`).join(', ')}` : 'a tag'
+  return e.to.length === 0 ? `${e.kind === 'selected' ? 'Remove' : 'Delete'} ${named}` : `${from} → ${e.to.join(', ')}`
+}
+
 /** Flickr wraps a tag with a space in straight double quotes when a tag list is sent, so a tag that holds one cannot be sent back as it is: the
  * quote is dropped, or the tag splits in two (the 3.23 one-photo trial). A photo whose new tag list would hold one is left alone (#394). */
 export const QUOTE_NOTE = 'Has a tag with a straight double quote ("), which Flickr would drop or split if the tags were sent back'
@@ -154,8 +175,8 @@ export function tagsParam(tags: readonly string[]): string {
  * spelling no photo is known to have (a fix such as SunsetBeach to Sunset Beach): then every one of those photos changes.
  * This is an estimate: the run reads each photo's real tags first, and the count it ends with can be a little lower.
  */
-export function previewReplace(photoTags: Iterable<readonly string[]>, from: readonly string[], to: readonly string[], needsRespell: boolean): TagEditPreview {
-  const fromClean = new Set(from.flatMap(editNames))   // the names the library's list holds the tags a run would match
+export function previewReplace(photoTags: Iterable<readonly string[]>, from: readonly string[], to: readonly string[], needsRespell: boolean, names?: readonly string[]): TagEditPreview {
+  const fromClean = new Set(names ?? from.flatMap(editNames))   // the names the library's list holds the tags a run would match (names: as the main process found them, 3.38 UAT)
   const toClean = to.map(cleanTag).filter(Boolean)
   let photos = 0
   let willChange = 0
@@ -198,14 +219,14 @@ export const timeWord = (minutes: number): string => minutes < 90 ? countOf(minu
 export function longRunNotice(photos: number): string | null {
   const minutes = editMinutes(photos)
   if (minutes <= LONG_RUN_MINUTES) return null
-  return `This is a long run: about ${timeWord(minutes)}. You can pause it and it picks up where it left off, and Undo all puts every photo back.`
+  return `This is a long run: about ${timeWord(minutes)}. You can pause it and it picks up where it left off, and Undo this edit puts every photo back.`
 }
 /** From an hour up, the run button also says "anyway", so a long run takes a deliberate click. */
 export const isVeryLongRun = (photos: number): boolean => editMinutes(photos) >= VERY_LONG_RUN_MINUTES
 export function respellTooBig(respell: boolean | undefined, photos: number): string | null {
   if (!respell || photos <= RESPELL_MAX_PHOTOS) return null
   return `This only changes how the tag is spelled, and FlickrFetch would have to read all ${photosWord(photos)} that have it, about ${timeWord(editMinutes(photos))}, to find the ones that differ. `
-    + `That is too many for one run (the limit is ${RESPELL_MAX_PHOTOS}). Open the photos that need it and use Edit on this photo, or change it on Flickr. Nothing was changed.`
+    + `That is too many for one run (the limit is ${RESPELL_MAX_PHOTOS}). Open the photos that need it, then use Edit this tag on this photo only… in each tag's menu, or change it on Flickr.`
 }
 
 /** The from tags that are also in the to list (by clean form): they stay on the photos, and the card says so. */
@@ -247,24 +268,30 @@ export function needsListUpdate(p: TagEditProgress): boolean {
  *  again, clearing leftovers), so the counts are part of it. */
 export const listUpdateKey = (p: TagEditProgress): string => `${p.runId}:${p.state}:${p.changed}:${p.undone}:${p.clearing?.cleared ?? 0}`
 
+/** A run that only retypes one tag: the same tag to us, in another spelling. */
+export const isRespell = (p: Pick<TagEditProgress, 'from' | 'to'>): boolean => p.from?.length === 1 && p.to?.length === 1 && p.from[0] !== p.to[0] && sameTag(p.from[0], p.to[0])
+
 /** What happened in a run, one line for each thing worth saying, for the finished screen. `leftoversSaid` leaves out the photos without the tag, when the screen says more about them itself. */
 export function finishLines(p: TagEditProgress, leftoversSaid = false): string[] {
   const lines: string[] = []
   if (p.state === 'undone') lines.push(p.undone === 0 && toPutBack(p) > 0 ? 'Nothing could be put back.' : `Undone. ${photosWord(p.undone)} ${p.undone === 1 ? 'has' : 'have'} the earlier tags back.`)
   else if (p.removing) lines.push(`Deleted from ${photosWord(p.changed)}.`)
-  else lines.push(`${photosWord(p.changed)} changed.`)
+  else lines.push(p.changed === 0 ? 'No photos changed.' : `${photosWord(p.changed)} changed.`)
   if (p.othersTags === undefined) {
     if (p.skipped) lines.push(`${photosWord(p.skipped)} left alone: already right, or carrying tags added by someone else.`)
   } else {
     const without = p.notCarried ?? 0
     if (without > 0 && !leftoversSaid) lines.push(p.removing ? `${withoutTag(p, without)}.` : `${photosWord(without)} ${without === 1 ? "doesn't" : "don't"} have the old tag on Flickr, so ${without === 1 ? 'it was' : 'they were'} left alone.`)
     const already = p.skipped - p.othersTags - without
-    if (already > 0) lines.push(`${photosWord(already)} already ${already === 1 ? 'has' : 'have'} the right tags.`)
-    if (p.othersTags > 0) lines.push(`${photosWord(p.othersTags)} left alone: ${p.othersTags === 1 ? 'it carries a tag' : 'they carry tags'} added by someone else, and changing the list here could remove ${p.othersTags === 1 ? 'it' : 'them'}. Change ${p.othersTags === 1 ? 'it' : 'them'} on Flickr instead.`)
+    // Flickr keeps a spelling in its list after the last photo loses it, so a Lookalike row can name a spelling no photo has (flickr-quirks 11b, 3.38 UAT)
+    const gone = p.state === 'done' && p.changed === 0 && already > 0 && already === p.total && isRespell(p)
+    if (gone) lines.push(`No photo has the spelling “${p.from?.[0]}” anymore, so there was nothing to change. Flickr can keep listing a spelling after no photo uses it, which is why it showed up. It no longer shows in Health Check.`)
+    else if (already > 0) lines.push(`${photosWord(already)} already ${already === 1 ? 'has' : 'have'} the right spelling.`)
+    if (p.othersTags > 0) lines.push(`${photosWord(p.othersTags)} left alone: someone else added this tag to ${p.othersTags === 1 ? 'it' : 'them'}, and FlickrFetch never removes other people's tags. You can change those tags on Flickr.`)
   }
   if (p.tooMany) lines.push(`${photosWord(p.tooMany)} left alone: the change would pass Flickr's limit of 75 tags on a photo.`)
   if (p.failed) lines.push(`${photosWord(p.failed)} couldn't be saved. ${p.failed === 1 ? 'It is as it was.' : 'They are as they were.'}`)
-  if (p.unsure) lines.push(`${photosWord(p.unsure)} may or may not have been saved: Flickr gave no answer. ${p.state === 'undone' ? 'Try Undo again' : 'Undo all'} checks ${p.unsure === 1 ? 'it' : 'them'} and puts back whatever was saved.`)
+  if (p.unsure) lines.push(`${photosWord(p.unsure)} may or may not have been saved: Flickr gave no answer. ${p.state === 'undone' ? 'Try Undo again' : 'Undo this edit'} checks ${p.unsure === 1 ? 'it' : 'them'} and puts back whatever was saved.`)
   if (p.undoFailed) lines.push(`${photosWord(p.undoFailed)} couldn't be put back. ${p.undoFailed === 1 ? 'It still has' : 'They still have'} the change.`)
   if (p.state === 'done' && p.undone) lines.push(`${photosWord(p.undone)} ${p.undone === 1 ? 'has' : 'have'} the earlier tags back.`)   // an Undo given up on partway (#389)
   if (p.notReached) lines.push(p.notReached === 1 ? 'You stopped before the other photo. It is unchanged.' : `You stopped before the other ${photosWord(p.notReached)}. They are unchanged.`)
@@ -309,13 +336,13 @@ export const isClearing = (p: TagEditProgress): boolean => !!p.clearing && clear
 export function clearedLines(p: TagEditProgress): string[] {
   const c = p.clearing
   if (!c) return []
-  const lines = [`Cleared on ${photosWord(c.cleared)}.`]
+  const lines = [`Flickr's search is fixed for ${photosWord(c.cleared)}.`]
   if (c.cleared) lines.push(`${c.cleared === 1 ? 'Its' : 'Their'} tags are as they were, so there is nothing to undo.`)
   if (c.left) lines.push(`${photosWord(c.left)} left alone: ${c.left === 1 ? 'it has' : 'they have'} changed since the delete, or can't take another tag.`)
   if (c.failed) lines.push(`${photosWord(c.failed)} couldn't be cleared. ${c.failed === 1 ? 'It is as it was.' : 'They are as they were.'} Delete the tag again to retry.`)
   if (c.stuck) lines.push(`${photosWord(c.stuck)} may still have ${severalTags(p) ? 'one of these tags' : 'this tag'}, which couldn't be removed: ${(p.from ?? []).join(', ')}. Remove it from ${c.stuck === 1 ? 'that photo' : 'those photos'} on Flickr.`)
   if (c.dropped) lines.push(`${photosWord(c.dropped)} ${c.dropped === 1 ? "wasn't" : "weren't"} cleared. Delete the tag again to clear ${c.dropped === 1 ? 'it' : 'them'}.`)
-  if (p.changed) lines.push(`The delete itself changed ${photosWord(p.changed)}. Undo all still puts ${severalTags(p) ? 'the tags' : 'the tag'} back on ${p.changed === 1 ? 'it' : 'them'}.`)
+  if (p.changed) lines.push(`The delete itself changed ${photosWord(p.changed)}. Undo this edit still puts ${severalTags(p) ? 'the tags' : 'the tag'} back on ${p.changed === 1 ? 'it' : 'them'}.`)
   return lines
 }
 

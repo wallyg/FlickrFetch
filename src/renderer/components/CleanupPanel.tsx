@@ -9,7 +9,6 @@ import ClickNote from '../ui/ClickNote'
 import AuditPanel from './AuditPanel'
 import PlanBox from './PlanBox'
 import MyAuditsLink, { useMyAudits } from './MyAuditsLink'
-import TagEditPill from './TagEditPill'
 import HealthPanel from './HealthPanel'
 import BackupPanel from './BackupPanel'
 import AlbumsPanel from './AlbumsPanel'
@@ -35,17 +34,19 @@ interface Props {
   onOpenAlbum: (id: string, title: string, items: number) => void   // the dashboard: one album
   onGoTab: (v: 'albums' | 'tags') => void                           // the dashboard: the Albums or Tags tab of My Flickr
   backupRequest?: { list: 'smaller' | 'videos'; nonce: number } | null   // a finished download asking for one Backup list
+  tagCheckRequest?: { category: AuditCategory; nonce: number } | null   // another screen asking for one tag list (#617)
 }
 
 type View = 'overview' | 'tags' | 'photos' | 'albums' | 'backup'
 
-export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, onOpenSettings, onShowOnMap, onOpenRange, onOpenAlbum, onGoTab, backupRequest }: Props): React.JSX.Element {
+export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, onOpenSettings, onShowOnMap, onOpenRange, onOpenAlbum, onGoTab, backupRequest, tagCheckRequest }: Props): React.JSX.Element {
   const scan = useTagScan()
   const rules = useCleanupRules(settingsKey)
   const [view, setView] = useState<View>('overview')
   // A report stays open once visited (just hidden), so it keeps its place: Summary or Lists, the chosen list, the scroll
   const [seen, setSeen] = useState({ tags: false, photos: false, albums: false, backup: false })
   const goTo = (v: View): void => { setView(v); if (v !== 'overview') setSeen(s => ({ ...s, [v]: true })) }
+  useEffect(() => { if (tagCheckRequest) { setTagReq({ category: tagCheckRequest.category, nonce: tagCheckRequest.nonce }); goTo('tags') } }, [tagCheckRequest?.nonce])
   // The front page opens one list in a report: a counter makes each request new
   const [tagReq, setTagReq] = useState<{ category: AuditCategory; nonce: number } | null>(null)
   const [photoReq, setPhotoReq] = useState<{ condition: HealthCondition; year?: string; nonce: number } | null>(null)
@@ -143,7 +144,6 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
         {myAudits && <MyAuditsLink narrow={narrow} />}
         <button style={quietBtn} onClick={onOpenSettings} aria-label="Tune checks" title="Tune checks: choose which checks are an Issue, a Warning or Off (opens Settings)"><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Icon name="switches" size={narrow ? 20 : 17} />{narrow ? '' : 'Tune checks'}</span></button>
         <ClickNote text={info} style={quietBtn} ariaLabel="How Health Check works" title="How Health Check works"><span style={{ display: 'inline-flex', alignItems: 'center' }}><Icon name="pulse" size={20} /></span></ClickNote>
-        <TagEditPill />
         <LibraryDataChip status={scan.status} compact={narrow} onUpdate={() => void scan.startScan('refresh')} onRebuild={rebuild} />
         <span ref={setRightSlot} style={styles.slot} />
         <PlanBox active={view === 'tags' || view === 'photos' || view === 'albums'} refreshKey={refreshKey} onViewPhotos={onViewPhotos} />

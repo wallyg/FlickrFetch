@@ -1,3 +1,5 @@
+import { isSeparateTag } from '../ui/separateTags'
+import { openTagCheck } from '../ui/openTagCheck'
 import React, { useEffect, useRef, useState } from 'react'
 import MoreMenu, { type MoreItem } from '../ui/MoreMenu'
 import BatchEditButton from './BatchEditButton'
@@ -60,6 +62,8 @@ export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flic
       node: <BatchEditButton style={styles.menuBtn} label={lines[2]} getIds={libraryIds} />
     }
   ]
+  // A tag Flickr keeps apart from its usual spelling (#617): Same words in two tags is where it's fixed
+  if (where !== 'health' && isSeparateTag(tag)) items.push({ key: 'fixCheck', label: 'Fix in Health Check', rule: true, onClick: () => openTagCheck('pairs') })
   if (onEdit && where !== 'health') {
     const from = [tag]
     const onlyOne = count === 1 && !!photo   // one photo has the tag: "all" and "this photo only" would be the same, so tagMenuLines leaves the "all" pair out

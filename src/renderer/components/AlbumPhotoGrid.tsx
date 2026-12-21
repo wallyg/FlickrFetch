@@ -33,6 +33,7 @@ type SortOrder = 'album-order' | 'newest-posted' | 'oldest-posted' | 'date-desc'
 
 interface AlbumPhotoGridProps {
   albumId: string
+  onTagFilterChange?: (tags: string[]) => void   // the tags the grid is filtered to (#560)
   findActive?: boolean   // this album is the screen being shown, so Cmd+F goes to its title search
   onPhotoSelect: (photo: FlickrPhoto) => void
   selectMode?: boolean
@@ -54,7 +55,7 @@ interface AlbumPhotoGridProps {
   handledTagRequest?: React.MutableRefObject<number>
 }
 
-export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onFirstPage, onFilteredPhotosChange, onMediaFilterChange, onPrivacyFilterChange, onExtraFiltersChange, tagFilterRequest, onSearchWholePhotostream, handledTagRequest }: AlbumPhotoGridProps): React.JSX.Element {
+export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive, onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onFirstPage, onFilteredPhotosChange, onMediaFilterChange, onPrivacyFilterChange, onExtraFiltersChange, tagFilterRequest, onSearchWholePhotostream, handledTagRequest }: AlbumPhotoGridProps): React.JSX.Element {
   const [photos, setPhotos] = useState<FlickrPhoto[]>([])
   useTextNews(n => setPhotos(prev => retitled(prev, n)))   // a title changed here shows at once (#337)
   const [pageInfo, setPageInfo] = useState<Pick<PhotoPage, 'page' | 'pages' | 'total'> | null>(null)
@@ -89,6 +90,7 @@ export default function AlbumPhotoGrid({ albumId, findActive, onPhotoSelect, sel
   const [tagQuery, setTagQuery] = useState('')
   const [tagMode, setTagMode] = useState<TagMode>('any')
   const [activeTagQuery, setActiveTagQuery] = useState('')
+  useEffect(() => { onTagFilterChange?.(activeTagQuery.split(',').map(t => t.trim()).filter(Boolean)) }, [activeTagQuery, onTagFilterChange])
   const [activeTagMode, setActiveTagMode] = useState<TagMode>('any')
 
   const [dateField, setDateField] = useState<DateRangeField>('taken')

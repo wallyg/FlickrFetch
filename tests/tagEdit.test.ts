@@ -213,9 +213,9 @@ test('the card offers Delete, never lets a replace run with an empty box, and pa
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
   assert.match(card, /disabled=\{!fromAll\.length \|\| \(!deleting && !toAll\.length\) \|\| busy\}/)
   assert.match(card, /const toAll = deleting \? \[\] : withDraft\(to, toDraft\)/)
-  assert.match(card, /startTagEdit\(fromAll, toAll, scope\?\.id, limit, limit \? typed\?\.category : undefined\)/)
+  assert.match(card, /startTagEdit\(fromAll, toAll, scope\?\.id, limit, limit \? typed\?\.category : undefined, queueIt\)/)
   const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
-  assert.match(main, /onlyPhotoId \? \[onlyPhotoId\]/)
+  assert.match(main, /if \(a\.photo \|\| a\.onlyPhotoId\) return a\.onlyPhotoId \? \{ ids: \[a\.onlyPhotoId\] \}/)
 })
 
 test('the card has a Replace | Delete switch at the top (not a hidden checkbox), and the title does not change with it', () => {
@@ -223,7 +223,7 @@ test('the card has a Replace | Delete switch at the top (not a hidden checkbox),
   assert.match(card, /role="tablist" aria-label="What to do with the tag"/)
   assert.match(card, /\[\[false, 'Replace'\], \[true, 'Delete'\]\]/)
   assert.doesNotMatch(card, /type="checkbox"/)
-  assert.match(card, /let title = shownTags\.length \? `Edit tag: \$\{shownTags\.join\(', '\)\}` : 'Edit tag'/, 'the title names the tag, never Replace or Delete')
+  assert.match(card, /: shownTags\.length > 1 \? `Edit \$\{shownTags\.length\} tags: \$\{shownTags\.join\(', '\)\}` : shownTags\.length \? `Edit tag: \$\{shownTags\[0\]\}` : 'Edit tag'/, 'the title names the tag, never Replace or Delete (3.38: several are counted)')
   assert.doesNotMatch(card, /title = deleting/)
   assert.match(card, /tabActive: \{ color: 'var\(--ff-pink\)', borderBottom: '2px solid var\(--ff-pink\)' \}/)   // the screens' own tabs (a pink underline), not a pink box that looks like a tag beside the tag chips
   assert.doesNotMatch(card, /segGroup|selectedOn/)
@@ -251,19 +251,22 @@ test('a finished run starts one quiet update of the tag list, a few seconds late
 
 // ── A photo left alone because of someone else's tags is said plainly, with a way on ──
 test('the finished screen tells photos that were already right from photos with someone else\'s tags, and says what to do', () => {
-  assert.deepEqual(finishLines(prog({ changed: 0, skipped: 1, othersTags: 1 })), [
-    '0 photos changed.', '1 photo left alone: it carries a tag added by someone else, and changing the list here could remove it. Change it on Flickr instead.'
-  ])
-  assert.deepEqual(finishLines(prog({ changed: 2, skipped: 3, othersTags: 1 })).slice(1), [
-    '2 photos already have the right tags.', '1 photo left alone: it carries a tag added by someone else, and changing the list here could remove it. Change it on Flickr instead.'
-  ])
-  assert.deepEqual(finishLines(prog({ changed: 5, skipped: 2, othersTags: 0 })).slice(1), ['2 photos already have the right tags.'])
+  // Since 3.38 a photo is only left alone when the tag being changed is one someone else added (FlickrFetch never removes their tags)
+  const theirs = '1 photo left alone: someone else added this tag to it, and FlickrFetch never removes other people\'s tags. You can change those tags on Flickr.'
+  assert.deepEqual(finishLines(prog({ changed: 0, skipped: 1, othersTags: 1 })), ['No photos changed.', theirs])
+  assert.deepEqual(finishLines(prog({ changed: 2, skipped: 3, othersTags: 1 })).slice(1), ['2 photos already have the right spelling.', theirs])
+  assert.deepEqual(finishLines(prog({ changed: 5, skipped: 2, othersTags: 0 })).slice(1), ['2 photos already have the right spelling.'])
+})
+
+test('a retyping that found no photo with the old spelling says so plainly, instead of "0 photos changed" (3.38 UAT, flickr-quirks 11b)', () => {
+  const lines = finishLines(prog({ changed: 0, skipped: 3, othersTags: 0, total: 3, from: ['Cupid’s Span'], to: ['Cupid\'s Span'] }))
+  assert.deepEqual(lines.slice(1), ['No photo has the spelling “Cupid’s Span” anymore, so there was nothing to change. Flickr can keep listing a spelling after no photo uses it, which is why it showed up. It no longer shows in Health Check.'])
+  assert.deepEqual(finishLines(prog({ changed: 0, skipped: 3, othersTags: 0, total: 3, from: ['nyc'], to: ['New York'] })).slice(1), ['3 photos already have the right spelling.'], 'a rename to another tag says what it always did')
 })
 
 test('the finished screen offers those photos in the organizer, and main can list them', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
   assert.match(card, /getTagEditLeftAlone\(p\.runId\)\)\.ids/)
-  assert.match(card, /Added by someone else: \{leftAlone\.tags\.join/)
   const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
   assert.match(main, /ipcMain\.handle\('tagEdit:leftAlone'/)
   assert.match(main, /note LIKE \?/)
@@ -329,7 +332,7 @@ import { respellTooBig, RESPELL_MAX_PHOTOS } from '../src/shared/tagEdit'
 test('a spelling-only run over 200 photos is refused with a plain reason; smaller runs and ordinary replaces are not', () => {
   assert.equal(respellTooBig(true, RESPELL_MAX_PHOTOS), null)
   assert.match(respellTooBig(true, 7148) ?? '', /all 7,148 photos that have it, about 4 hours/)
-  assert.match(respellTooBig(true, 7148) ?? '', /Edit on this photo/)
+  assert.match(respellTooBig(true, 7148) ?? '', /Edit this tag on this photo only… in each tag's menu/)
   assert.equal(respellTooBig(false, 7148), null)       // a normal replace or delete knows exactly which photos, and shows its time
   assert.equal(respellTooBig(undefined, 7148), null)
   assert.match(respellTooBig(true, 201) ?? '', /about 7 minutes/)
@@ -350,7 +353,7 @@ import { longRunNotice, isVeryLongRun, timeWord } from '../src/shared/tagEdit'
 test('a run over 10 minutes gets a plain notice with its time; from an hour up the button says anyway', () => {
   assert.equal(longRunNotice(314), null)                                  // 10 minutes: not long
   assert.match(longRunNotice(315) ?? '', /about 11 minutes/)
-  assert.match(longRunNotice(7148) ?? '', /about 4 hours\. You can pause it .* Undo all puts every photo back\./)
+  assert.match(longRunNotice(7148) ?? '', /about 4 hours\. You can pause it .* Undo this edit puts every photo back\./)
   assert.equal(isVeryLongRun(1784), false)
   assert.equal(isVeryLongRun(1785), true)                                 // 60 minutes, as the card rounds it
   assert.equal(timeWord(75), '75 minutes')
@@ -367,7 +370,7 @@ test('the card shows the notice in the warning look and adds anyway to the butto
 test('a blocked spelling-only run says so in the headline and its button, instead of "will change" and "anyway"', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
   assert.match(card, /tooBig \? 'Too many photos for one run' : preview\.willChange === 0/)
-  assert.match(card, /\{tooBig \? 'Change' : <>/)
+  assert.match(card, /const mainLabel = tooBig \|\| preview\.willChange === 0 \|\| next \? \(selection \? 'Remove' : deleting \? 'Delete' : 'Change'\)/)   // also beside Change and next (3.38 UAT)
 })
 
 // ── Editing that is not lost (#349) ──
@@ -375,7 +378,8 @@ test('turning editing back on in the card goes to a paused edit if one is waitin
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
   assert.match(card, /setStep\('loading'\); load\(\) \}\}>Continue/)
   const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
-  assert.match(main, /\['paused', 'stopped'\]\.includes\(latestProgress\(\)\?\.state \?\? ''\)\) return \{ ok: false/)
+  assert.match(main, /const held = \(\): boolean => \['paused', 'stopped'\]\.includes\(latestProgress\(\)\?\.state \?\? ''\)/)
+  assert.match(main, /if \(!queue\) return \{ ok: false, message: busy \|\| waiting > 0 \? BUSY_MESSAGE : PAUSED_MESSAGE \}/, 'a new edit only waits behind a paused one (3.38), never starts on top of it')
 })
 
 test('an edit that finished while the card was closed is shown when it opens, until that screen is closed', () => {
@@ -392,8 +396,9 @@ test('signing out pauses a running edit before the database closes', () => {
 // ── The buttons under a run (#389, #349) ──
 test('a paused or stopped run that changed photos offers Finish here between Undo all and Resume; clearing offers it unless a tag may be on a photo that Resume has not yet tried', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
-  assert.match(card, />Undo all<\/button>\}\{changedSome && finishHere\}[\s\S]*?>Resume<\/button>\}<button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
+  assert.match(card, />Undo this edit<\/button>\}\{changedSome && finishHere\}[\s\S]*?>Discard<\/button>\}<button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
+  assert.match(card, /<button key="pause-resume" style=\{\{ \.\.\.primaryBtn, opacity: busy \? 0\.5 : 1 \}\} disabled=\{busy\} onClick=\{\(\) => act\(\(\) => window\.flickrAPI\.resumeTagEdit\(p\.runId\)\)\}>Resume<\/button>/, 'Resume sits where Pause was, under the bar (Clara, 3.38)')
   assert.match(card, /const canGiveUp = midway === \(p\.clearing\.blocked \?\? 0\)/)
-  assert.match(card, /\{canGiveUp && finishHere\}<button[\s\S]{0,200}>Resume<\/button><button style=\{quietBtn\} onClick=\{close\}>Close/)
-  assert.match(card, /\{retry && <button[\s\S]{0,160}>Try Undo again<\/button>\}<button style=\{\{ \.\.\.\(asAsked \? primaryBtn : quietBtn\), \.\.\.styles\.cutBtn \}\}[^>]*onClick=\{newEdit\}><span style=\{styles\.cutLabel\}>\{asAsked \? `Go on to/)
+  assert.match(card, /\{canGiveUp && finishHere\}<button style=\{quietBtn\} onClick=\{close\}>Close/)
+  assert.match(card, /\{retry && <button[\s\S]{0,160}>Try Undo again<\/button>\}\{\(asAsked \|\| !nextHere\) && <button style=\{\{ \.\.\.\(asAsked \? primaryBtn : quietBtn\), \.\.\.styles\.cutBtn \}\}[^>]*onClick=\{newEdit\}><span style=\{styles\.cutLabel\}>\{asAsked \? `Now edit/, 'Edit another tag steps aside when Fix the next… is offered, so the row fits (3.38 UAT)')
 })

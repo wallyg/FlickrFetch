@@ -7,7 +7,7 @@ import { loadToken } from './auth'
 import { loadSettings } from './settings'
 import { signedGet, clearTagSearchMemory } from './flickr'
 import { getDb, forgetGonePhotos } from './database'
-import { foldLatinAccents, cleanTag } from '../shared/tags'
+import { foldLatinAccents, cleanTag, listNames } from '../shared/tags'
 import { isGoneFromFlickr } from '../shared/goneFromFlickr'
 import { realWords } from './wordList'
 import { descriptionFlags } from '../shared/descriptionFlags'
@@ -333,7 +333,7 @@ export function pickDisplay(spellings: string[]): string {
 }
 
 // Goes up when the rule above changes, so the names already stored are chosen again at the next update even though your spellings are the same
-const DISPLAY_RULE = 3   // 3: styled names (SFist, BMike) are no longer taken for Caps Lock slips (#397)
+const DISPLAY_RULE = 4   // 3: styled names (SFist, BMike) are no longer taken for Caps Lock slips (#397). 4: spellings matched by their own forms too (#561)
 
 async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenData): Promise<boolean> {
   let entries: RawTagEntry[]
@@ -346,7 +346,7 @@ async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenDat
   // Nothing changed since the last time: keep what is stored instead of rewriting ~100,000 rows
   const signature = createHash('sha1').update(`${DISPLAY_RULE}:${JSON.stringify(entries)}`).digest('hex')
   const stored = (db.prepare('SELECT COUNT(*) AS n FROM tag_raw').get() as { n: number }).n
-  if (stored > 0 && getMeta(db, 'raw_signature') === signature) return true
+  if (stored > 0 && getMeta(db, 'raw_signature') === signature) { fillFromPhotoReads(db); return true }
   const tagIds = loadTagIds(db)
   const insertRaw = db.prepare('INSERT OR IGNORE INTO tag_raw (tag_id, raw, raw_lower) VALUES (?, ?, ?)')
   const setDisplay = db.prepare('UPDATE tag_names SET display = ? WHERE id = ?')
@@ -354,16 +354,47 @@ async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenDat
     db.exec('DELETE FROM tag_raw')
     db.exec('UPDATE tag_names SET display = NULL')
     for (const entry of entries) {
-      const id = entry.clean ? tagIds.get(entry.clean) : undefined
-      if (id === undefined) continue
       const spellings = (entry.raw ?? []).map(r => r._content ?? '').filter(Boolean)
+      // Flickr's clean name for an entry doesn't always match the name the photo list gave the tag (#561: a few hundred tags showed only their
+      // squashed form), so a spelling's own forms are tried too
+      const id = (entry.clean ? tagIds.get(entry.clean) : undefined) ?? spellings.flatMap(listNames).map(n => tagIds.get(n)).find(i => i !== undefined)
+      if (id === undefined) continue
       if (spellings.length === 0) continue
       for (const t of spellings) insertRaw.run(id, t, t.toLowerCase())
       setDisplay.run(pickDisplay(spellings), id)
     }
   })()
   setMeta(db, 'raw_signature', signature)
+  fillFromPhotoReads(db)
   return true
+}
+
+/** A tag Flickr's list of spellings left out still gets a typed form, from the photos FlickrFetch has read one by one (Count odd spellings), so the
+ *  Tags screen never shows only the squashed name when a spelling is known (#561). Local only, no Flickr calls. */
+export function fillFromPhotoReads(db: Database.Database): number {
+  const missing = db.prepare('SELECT id, name FROM tag_names WHERE display IS NULL AND photo_count > 0').all() as { id: number; name: string }[]
+  if (missing.length === 0 || missing.length > 5000) return 0
+  const hasRaw = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'photo_raw'").get()
+  if (!hasRaw) return 0
+  const readRaws = db.prepare('SELECT r.raws_json AS raws FROM tag_photo tp JOIN photo_raw r ON r.photo_id = tp.photo_id WHERE tp.tag_id = ? LIMIT 20')
+  const insertRaw = db.prepare('INSERT OR IGNORE INTO tag_raw (tag_id, raw, raw_lower) VALUES (?, ?, ?)')
+  const setDisplay = db.prepare('UPDATE tag_names SET display = ? WHERE id = ?')
+  let filled = 0
+  db.transaction(() => {
+    for (const t of missing) {
+      const found = new Set<string>()
+      for (const row of readRaws.all(t.id) as { raws: string }[]) {
+        let raws: unknown
+        try { raws = JSON.parse(row.raws) } catch { continue }
+        if (Array.isArray(raws)) for (const r of raws) if (typeof r === 'string' && listNames(r).includes(t.name)) found.add(r)
+      }
+      if (found.size === 0) continue
+      for (const r of found) insertRaw.run(t.id, r, r.toLowerCase())
+      setDisplay.run(pickDisplay([...found]), t.id)
+      filled++
+    }
+  })()
+  return filled
 }
 
 // ── Scans ────────────────────────────────────────────────────────────────────
@@ -586,6 +617,9 @@ export async function stopTagScan(): Promise<void> {
 // Told when an update or rebuild finishes without a failure or a stop: Odd characters recounts a few changed photos then (#456)
 const afterScan: (() => void)[] = []
 export function onScanFinished(cb: () => void): void { afterScan.push(cb) }
+// When the latest update or rebuild started, so a queued tag edit can wait for an update that began after the edit before it ended (3.38 UAT)
+let scanStartedAt = 0
+export const lastScanStartedAt = (): number => scanStartedAt
 
 // The background check for deleted photos (#417), run once an Update is done: no progress screen, only a final "done" so screens refresh.
 // It counts as a scan, so nothing else writes the library list meanwhile; Update or Rebuild pressed during it is asked to wait a minute.
@@ -626,6 +660,7 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
   const send: Sender = progress => { if (!quiet || progress.phase === 'done') getWindow()?.webContents.send('tags:scanProgress', progress) }
 
   scanning = true
+  scanStartedAt = Date.now()
   quiet = silent
   runningMode = mode
   cancelRequested = false
@@ -888,6 +923,15 @@ export function countPhotosForTags(names: string[], mode: 'any' | 'all'): number
   return row.n
 }
 
+/** The Tags bar's count and whether any photo carries more than one of the tags, in one read (#386: it asked once per selected tag). */
+export function countPhotosShared(names: string[], mode: 'any' | 'all'): { count: number; shared: boolean } {
+  const count = countPhotosForTags(names, mode)
+  if (mode === 'all' || names.length < 2 || count === 0) return { count, shared: false }
+  const db = requireDb()
+  const row = db.prepare(`SELECT COUNT(*) AS pairs FROM tag_photo WHERE tag_id IN (SELECT id FROM tag_names WHERE name IN (${names.map(() => '?').join(',')}))`).get(...names) as { pairs: number }
+  return { count, shared: row.pairs > count }
+}
+
 // ── IPC wiring ───────────────────────────────────────────────────────────────
 
 // Automatic Update: while the app is open, once a day (checked shortly after launch and then hourly), run the quick
@@ -924,4 +968,5 @@ export function registerTagIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('tags:shownOf', (_event, query: TagListQuery, displays: string[]) => tagsShownOf(query, Array.isArray(displays) ? displays : []))
   ipcMain.handle('tags:noPhotos', (_event, names: string[]) => tagsWithNoPhotos(names))
   ipcMain.handle('tags:countPhotos', (_event, names: string[], mode: 'any' | 'all') => countPhotosForTags(names, mode))
+  ipcMain.handle('tags:countShared', (_event, names: unknown, mode: unknown) => (Array.isArray(names) && names.every(n => typeof n === 'string') ? countPhotosShared(names as string[], mode === 'all' ? 'all' : 'any') : { count: 0, shared: false }))
 }

@@ -22,7 +22,7 @@ import { endExifTool } from './exiftool'
 import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from './settings'
 import { registerTagIpc, stopTagScan, flickrCall, onScanFinished, scanRunning, searchReadiness } from './tagIndex'
 import { canSearchLibrary, librarySearchPage } from './librarySearch'
-import { registerTagEditIpc, pauseTagEditForSignOut, latestProgress } from './tagEdit'
+import { registerTagEditIpc, pauseTagEditForSignOut, latestProgress, tagEditRunning } from './tagEdit'
 import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerPlanIpc } from './healthPlan'
@@ -1961,7 +1961,26 @@ app.whenReady().then(async () => {
 let quitAnyway = false
 app.on('before-quit', (event) => {
   const n = textSaves.pending
-  if (quitAnyway || n === 0) return
+  if (quitAnyway) return
+  // A tag edit running: quitting pauses it, and the queue waits behind it until it's resumed (Clara, 3.38 queue review)
+  const edit = n === 0 ? tagEditRunning() : null
+  if (edit) {
+    event.preventDefault()
+    const more = edit.queued > 0 ? `, with ${edit.queued} more queued` : ''
+    const tagOptions: Electron.MessageBoxOptions = {
+      type: 'warning',
+      message: `A tag edit is running (${edit.done.toLocaleString('en-US')} of ${edit.total.toLocaleString('en-US')} photos)${more}`,
+      detail: `If you quit, the edit pauses where it is, and nothing is lost. Next time you open FlickrFetch, resume it${edit.queued > 0 ? `, and the ${edit.queued === 1 ? 'queued edit runs' : `${edit.queued} queued edits run`} after it` : ''}.`,
+      buttons: ["Don't quit", 'Quit'], defaultId: 0, cancelId: 0
+    }
+    void (mainWindow ? dialog.showMessageBox(mainWindow, tagOptions) : dialog.showMessageBox(tagOptions)).then(r => {
+      if (r.response !== 1) return
+      quitAnyway = true
+      app.quit()
+    }).catch(() => { quitAnyway = true; app.quit() })
+    return
+  }
+  if (n === 0) return
   event.preventDefault()
   const options: Electron.MessageBoxOptions = {
     type: 'warning',

@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { countOf } from '../../shared/counts'
-import TagEditPill from './TagEditPill'
 import Icon from '../ui/Icon'
 import type { TagIndexStatus, TagScanProgress } from '../../shared/types'
 import { quietBtn, linkBtn, primaryBtn, headingCard } from '../ui/kit'
@@ -196,7 +195,6 @@ export function ScanLine({ status, scanError, onRefresh, onFullRescan }: {
           Tags on your <strong>{status.indexedPhotos.toLocaleString()}</strong> photos   {/* the tag total is given once, above the list, where it matches what is shown (Clara, 3.31 UAT) */}
         </div>
         <div style={{ flex: 1 }} />
-        <TagEditPill />
         <LibraryDataChip status={status} onUpdate={onRefresh} onRebuild={onFullRescan} />
       </div>
       <ScanNotices status={status} scanError={scanError} onRebuild={onFullRescan} />

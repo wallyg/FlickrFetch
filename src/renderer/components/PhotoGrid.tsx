@@ -32,6 +32,7 @@ interface PhotoGridProps {
   onSortChange?: (sort: string) => void
   onFilteredPhotosChange?: (photos: FlickrPhoto[]) => void
   onFiltersActiveChange?: (active: boolean) => void
+  onTagFilterChange?: (tags: string[]) => void   // the tags the grid is filtered to, so Select photos can name the one it removes (#560)
   // From the Tags tab: show only photos with these tags (replaces any search or filters in place)
   tagSearchRequest?: { tags: string[]; mode: TagMode; nonce: number } | null
   // Shown next to the tag chip while viewing the result of a Tags tab search
@@ -52,7 +53,7 @@ function librarySearch(search: PhotoSearchParams): { groups: string[][]; mode: T
   return { groups, mode: search.tagMode ?? 'any' }
 }
 
-export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onSortChange, onFilteredPhotosChange, onFiltersActiveChange, tagSearchRequest, onBackToTags, backToTagsLabel, handledTagRequest, dateSearchRequest, handledDateRequest, onBackToDates , active = true}: PhotoGridProps): React.JSX.Element {
+export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onSortChange, onFilteredPhotosChange, onFiltersActiveChange, onTagFilterChange, tagSearchRequest, onBackToTags, backToTagsLabel, handledTagRequest, dateSearchRequest, handledDateRequest, onBackToDates , active = true}: PhotoGridProps): React.JSX.Element {
   const [photos, setPhotos] = useState<FlickrPhoto[]>([])
   useTextNews(n => setPhotos(prev => retitled(prev, n)))   // a title changed here shows at once (#337)
   const [page, setPage] = useState(1)
@@ -391,6 +392,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
   const hasAnyFilter = hasServerSearch || hasClientFilter
   const showCount = loading || photos.length > 0
   useEffect(() => { onFiltersActiveChange?.(hasAnyFilter) }, [hasAnyFilter, onFiltersActiveChange])
+  useEffect(() => { onTagFilterChange?.((activeSearch.tagQuery ?? '').split(',').map(t => t.trim()).filter(Boolean)) }, [activeSearch.tagQuery, onTagFilterChange])
   const drawerBadgeCount =
     (privacyFilter !== 'all' ? 1 : 0) +
     ((activeSearch.dateMin || activeSearch.dateMax) ? 1 : 0) +

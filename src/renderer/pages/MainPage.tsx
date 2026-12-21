@@ -12,8 +12,10 @@ import MapPanel from '../components/MapPanel'
 import type { RangeOpts } from '../components/DateFilterBar'
 import type { PrivacyFilter } from '../components/PhotoGridShared'
 import BatchEditButton from '../components/BatchEditButton'
+import EditTagCard, { type PhotoSelection } from '../components/EditTagCard'
+import { OPEN_TAG_CHECK } from '../ui/openTagCheck'
 import { collectionAlbums } from '../../shared/collections'
-import type { FlickrUser, FlickrPhoto, FlickrAlbum, FlickrCollection, FlickrSet, BatchProgress, TagMode, MapArrival, AlbumFitPhoto } from '../../shared/types'
+import type { FlickrUser, FlickrPhoto, FlickrAlbum, FlickrCollection, FlickrSet, BatchProgress, TagMode, MapArrival, AlbumFitPhoto, AuditCategory } from '../../shared/types'
 import PhotoGrid from '../components/PhotoGrid'
 import PhotoDetail from '../components/PhotoDetail'
 import { retitled, useTextNews } from '../ui/textBus'
@@ -34,6 +36,7 @@ import AppHealthModal from '../components/AppHealthModal'
 import FreeAccountBanner from '../components/FreeAccountBanner'
 import DownloadConfirmModal, { type PendingDownload, type DownloadChoices } from '../components/DownloadConfirmModal'
 import HistoryPanel from '../components/HistoryPanel'
+import TagEditPill from '../components/TagEditPill'
 import SmartDownloadButton from '../components/SmartDownloadButton'
 import DiscoverPage from './DiscoverPage'
 import { electronSupport } from '../../shared/electronSupport'
@@ -205,6 +208,23 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [settingsKey, setSettingsKey] = useState(0)
   const [albumFilteredPhotos, setAlbumFilteredPhotos] = useState<FlickrPhoto[]>([])
   const [photostreamFilteredPhotos, setPhotostreamFilteredPhotos] = useState<FlickrPhoto[]>([])
+  // Remove a tag from only the selected photos (#560): the tags each grid is filtered to name the tag on the button, and the card it opens
+  const [photostreamTagFilter, setPhotostreamTagFilter] = useState<string[]>([])
+  const [albumTagFilter, setAlbumTagFilter] = useState<string[]>([])
+  const [removeFrom, setRemoveFrom] = useState<(PhotoSelection & { clear: () => void }) | null>(null)
+  // Fix in Health Check, from a tag's menu (#617): goes to Health Check and opens that tag list
+  const [tagCheckRequest, setTagCheckRequest] = useState<{ category: AuditCategory; nonce: number } | null>(null)
+  useEffect(() => {
+    const open = (e: Event): void => { const category = (e as CustomEvent<AuditCategory>).detail; setCleanupVisited(true); setView('cleanup'); setTagCheckRequest(r => ({ category, nonce: (r?.nonce ?? 0) + 1 })) }
+    window.addEventListener(OPEN_TAG_CHECK, open)
+    return () => window.removeEventListener(OPEN_TAG_CHECK, open)
+  }, [])
+  const removeTagButton = (ids: Set<string>, tags: string[], clear: () => void): React.JSX.Element => {
+    const tag = tags.length === 1 ? tags[0] : undefined
+    const label = tag ? `Remove ${tag} from ${countOf(ids.size, 'photo')}…` : `Remove a tag from ${countOf(ids.size, 'photo')}…`
+    return <button style={styles.removeTagButton} title={tag ? `Takes ${tag} off only the selected photos. You see what changes first, and can undo it.` : 'Choose a tag to take off only the selected photos. You see what changes first, and can undo it.'}
+      onClick={() => setRemoveFrom({ ids: [...ids], ...(tag ? { tag } : {}), clear })}><span style={styles.removeTagLabel}>{label}</span></button>
+  }
   const [albumMediaFilter, setAlbumMediaFilter] = useState<'all' | 'photo' | 'video'>('all')
   const [albumExtraFilters, setAlbumExtraFilters] = useState(false)
   const [photostreamFiltersActive, setPhotostreamFiltersActive] = useState(false)
@@ -725,6 +745,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           </div>
         </div>
         <div style={styles.headerActions}>
+          {/* Tag edits running, queued, stuck or just finished, on every screen (Clara's 3.38 queue review) */}
+          <TagEditPill />
           <IconBtn label="History" onClick={() => setShowHistory(true)} showLabel={!compactHeader}>
             <Icon name="clock" size={18} />
           </IconBtn>
@@ -1004,6 +1026,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                 <button style={styles.selectButton} onClick={() => setAlbumSelectedIds(new Set())}>Clear selection</button>
               )}
               {albumSelectedIds.size > 0 && <BatchEditButton inline style={styles.selectButton} getIds={async () => [...albumSelectedIds]} />}
+              {albumSelectedIds.size > 0 && removeTagButton(albumSelectedIds, albumTagFilter, () => setAlbumSelectedIds(new Set()))}
               <button
                 style={{
                   ...styles.downloadAllButton,
@@ -1030,6 +1053,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           )}
           <div style={{ flex: 1 }} />
           {photostreamSelectedIds.size > 0 && <BatchEditButton inline style={styles.selectButton} getIds={async () => [...photostreamSelectedIds]} />}
+          {photostreamSelectedIds.size > 0 && removeTagButton(photostreamSelectedIds, photostreamTagFilter, () => setPhotostreamSelectedIds(new Set()))}
           <button
             style={{ ...styles.downloadAllButton, ...(photostreamSelectedIds.size === 0 ? styles.downloadAllButtonDisabled : {}) }}
             disabled={photostreamSelectedIds.size === 0}
@@ -1060,6 +1084,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         <p style={{ ...styles.confirmBody, margin: '8px 24px 0' }}>{collectionNote} <button style={styles.confirmCancel} onClick={() => setCollectionNote(null)}>Dismiss</button></p>
       )}
 
+      {removeFrom && <EditTagCard selection={removeFrom} onClose={edited => { if (edited) removeFrom.clear(); setRemoveFrom(null) }} />}
+
       <main ref={discoverMainRef} style={{ ...styles.main, display: appMode === 'discover' ? 'flex' : 'none', flexDirection: 'column' }}>
         <DiscoverPage isActive={appMode === 'discover'} isPro={user.isPro} />
       </main>
@@ -1079,6 +1105,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
             onSortChange={sort => setPhotostreamSort(sort)}
             onFilteredPhotosChange={setPhotostreamFilteredPhotos}
             onFiltersActiveChange={setPhotostreamFiltersActive}
+            onTagFilterChange={setPhotostreamTagFilter}
             tagSearchRequest={tagSearchRequest}
             onBackToTags={() => { if (tagBackView === 'photo') { backToPhoto(); return } if (tagBackView === 'cleanup') setCleanupVisited(true); else setTagsVisited(true); setView(tagBackView) }}
             backToTagsLabel={tagBackView === 'photo' ? 'the photo' : tagBackView === 'cleanup' ? 'Health Check' : 'Tags'}
@@ -1155,6 +1182,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                 void window.flickrAPI.getAlbumMediaCounts(id).then(c => { if (c.photos + c.videos > 0) setSelectedAlbum(a => (a && a.id === id ? { ...a, photoCount: c.photos, videoCount: c.videos } : a)) }).catch(() => undefined) }}
               onGoTab={v => { if (v === 'albums') { setAlbumsVisited(true); setSelectedAlbum(null); setView('albums') } else { setTagsVisited(true); setView('tags') } }}
               backupRequest={backupRequest}
+              tagCheckRequest={tagCheckRequest}
               onDownload={startDateDownload}
               onViewPhotos={(tags, mode) => {
                 exitPhotostreamSelect()
@@ -1190,6 +1218,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
             <AlbumPhotoGrid
               key={`${selectedAlbum.id}:${albumFreshOpen}`}
               albumId={selectedAlbum.id}
+              onTagFilterChange={setAlbumTagFilter}
               findActive={appMode === 'you' && view === 'album-detail'}
               onPhotoSelect={handleAlbumPhotoSelect}
               selectMode={albumSelectMode}
@@ -1514,7 +1543,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   backButton: { ...linkBtn, fontSize: '13px', flexShrink: 0 },
   albumTitle: { ...headingCard, minWidth: 0, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },   // one line, cut with … (full name on hover)
-  albumActions: { display: 'flex', alignItems: 'center', gap: '12px', marginLeft: 'auto', flexShrink: 0 },
+  albumActions: { display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: '12px', marginLeft: 'auto', flexShrink: 0, maxWidth: '100%' },
   albumCount: {
     fontSize: '13px',
     color: 'var(--ff-text-secondary)',
@@ -1588,6 +1617,9 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0
   },
   selectButton: { ...quietBtn, flexShrink: 0, display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' },
+  // Takes a tag off photos, so it has the red ink and edge Delete has in the Edit tag card (Clara, 3.38); a long tag name shortens with …
+  removeTagButton: { ...quietBtn, flexShrink: 0, maxWidth: 320, display: 'flex', alignItems: 'center', whiteSpace: 'nowrap', color: 'var(--ff-error-ink)', border: '1px solid var(--ff-error)' },
+  removeTagLabel: { overflow: 'hidden', textOverflow: 'ellipsis' },
   menuLine: { background: 'none', border: 'none', padding: '6px 4px', fontSize: 13, color: 'var(--ff-text)', cursor: 'pointer', textAlign: 'left', width: '100%', whiteSpace: 'nowrap' },
   doneButton: {
     background: 'none',
@@ -1601,6 +1633,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   photostreamToolbar: {
     display: 'flex',
+    flexWrap: 'wrap',   // a narrow window wraps the buttons onto a second row instead of squeezing them (3.38 UAT: "R…")
     alignItems: 'center',
     gap: '8px',
     padding: '8px 24px',

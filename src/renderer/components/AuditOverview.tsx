@@ -13,7 +13,7 @@ import type { RingPart, StatusRow } from './DashboardParts'
 // Each check's name, from the one list of checks, so a rename shows here too (#452)
 const nameOf = (c: AuditCategory): string => ruleById(`tags:${c}`)?.name ?? c
 
-export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: number; onOpenList: (category: AuditCategory) => void }): React.JSX.Element {
+export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: number; onOpenList: (category: AuditCategory, status: 'open' | 'plan') => void }): React.JSX.Element {
   const isNew = useNewChecks()
   const [data, setData] = useState<Overview | null>(null)
   const [hot, setHot] = useState<number | null>(null)
@@ -32,6 +32,8 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
   const fmt = (n: number): string => n.toLocaleString()
   const pct = percent   // the same wording as the overviews: "under 0.1%", never "0%" while something is left (UAT 3.30)
   const tagsOf = (r: Overview['byType'][number]): number => r.open + r.plan
+  // A row whose tags are all in your plan opens In plan, so its list isn't an empty "Nothing left to review" (#638)
+  const listToOpen = (r: Overview['byType'][number]): 'open' | 'plan' => (r.open === 0 && r.plan > 0 ? 'plan' : 'open')
   const onRows = data.byType.filter(r => r.state === 'on' && tagsOf(r) > 0).sort((a, b) => tagsOf(b) - tagsOf(a))
   const optionalRows = data.byType.filter(r => r.state === 'optional' && tagsOf(r) > 0).sort((a, b) => tagsOf(b) - tagsOf(a))
   const issue = data.flaggedTags, warn = data.optionalTags
@@ -71,7 +73,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
         <h3 style={dash.cardTitle}>Issues by type</h3>
         {onRows.length === 0 && <span style={dash.muted}>No check is set to Issue, or nothing was found (see Tune checks).</span>}
         {onRows.map(r => (
-          <BarRow key={r.category} isNew={isNew(`tags:${r.category}`)} name={nameOf(r.category)} max={maxOn} squeeze number={<Counts tags={tagsOf(r)} photos={r.category === 'spelling' ? undefined : r.photos} />} onClick={() => onOpenList(r.category)}
+          <BarRow key={r.category} isNew={isNew(`tags:${r.category}`)} name={nameOf(r.category)} max={maxOn} squeeze number={<Counts tags={tagsOf(r)} photos={r.category === 'spelling' ? undefined : r.photos} />} onClick={() => onOpenList(r.category, listToOpen(r))}
             parts={[{ value: tagsOf(r), color: COLORS.open, title: `${fmt(tagsOf(r))} tag${tagsOf(r) === 1 ? '' : 's'}` }]} />
         ))}
         {onRows.length > 1 && <div style={{ ...dash.muted, marginTop: 8 }}>Bar length is tags, on a squeezed scale so small rows stay visible. Compare the numbers, not the bars.</div>}
@@ -81,7 +83,7 @@ export default function AuditOverview({ refreshKey, onOpenList }: { refreshKey: 
         <div style={{ ...dash.card, marginTop: 12 }}>
           <h3 style={dash.cardTitle}>Warnings by type <span style={dash.hint}>(not counted in the percentage)</span></h3>
           {optionalRows.map(r => (
-            <BarRow key={r.category} isNew={isNew(`tags:${r.category}`)} name={nameOf(r.category)} max={maxOptional} squeeze number={<Counts tags={tagsOf(r)} photos={r.category === 'spelling' ? undefined : r.photos} />} onClick={() => onOpenList(r.category)}
+            <BarRow key={r.category} isNew={isNew(`tags:${r.category}`)} name={nameOf(r.category)} max={maxOptional} squeeze number={<Counts tags={tagsOf(r)} photos={r.category === 'spelling' ? undefined : r.photos} />} onClick={() => onOpenList(r.category, listToOpen(r))}
               parts={[{ value: tagsOf(r), color: COLORS.warn, title: `${fmt(tagsOf(r))} tag${tagsOf(r) === 1 ? '' : 's'}` }]} />
           ))}
         </div>

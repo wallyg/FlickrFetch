@@ -155,7 +155,7 @@ interface EditInfo {
   owner?: { nsid?: string }
   title?: { _content?: string }
   description?: { _content?: string }
-  tags?: { tag?: { raw?: string; machine_tag?: number | string; author?: string }[] }
+  tags?: { tag?: { id?: string; raw?: string; _content?: string; machine_tag?: number | string; author?: string }[] }
 }
 
 /** One photo as Flickr has it now, asked with the editing sign-in, so what is about to be changed is what is read. */
@@ -184,10 +184,17 @@ async function getInfoForEdit(photoId: string, tokenData: FlickrTokenData): Prom
 
 /** Every tag on a photo as Flickr has it: the spelling it was given, machine tags included, and who added it. Editing needs all of them, because writing a list replaces the whole list. */
 export async function getTagsForEdit(photoId: string, tokenData: FlickrTokenData): Promise<EditableTag[]> {
-  const tags = (await getInfoForEdit(photoId, tokenData)).tags?.tag
-  return Array.isArray(tags)
-    ? tags.map(t => ({ raw: String(t.raw ?? ''), machine: Number(t.machine_tag) === 1, author: String(t.author ?? '') })).filter(t => t.raw !== '')
-    : []
+  return (await getTagsAndOwnerForEdit(photoId, tokenData)).tags
+}
+
+/** The same, with whose photo it is, so a tag edit never writes to someone else's photo (Vera, 3.38). */
+export async function getTagsAndOwnerForEdit(photoId: string, tokenData: FlickrTokenData): Promise<{ tags: EditableTag[]; owner: string }> {
+  const info = await getInfoForEdit(photoId, tokenData)
+  const tags = info.tags?.tag
+  return {
+    tags: Array.isArray(tags) ? tags.map(t => ({ raw: String(t.raw ?? ''), machine: Number(t.machine_tag) === 1, author: String(t.author ?? ''), id: String(t.id ?? ''), clean: String(t._content ?? '') })).filter(t => t.raw !== '') : [],
+    owner: String(info.owner?.nsid ?? '')
+  }
 }
 
 /** A photo's title and description as Flickr has them now, and whose photo it is (#337). */
@@ -246,7 +253,18 @@ async function postForEdit(method: string, params: Record<string, string>, token
 
 /** Writes a photo's whole tag list (flickr.photos.setTags replaces the list). */
 export async function setPhotoTags(photoId: string, tags: readonly string[], tokenData: FlickrTokenData): Promise<void> {
-  await postForEdit('flickr.photos.setTags', { photo_id: photoId, tags: tagsParam(tags) }, tokenData, { 2: 'This photo already has 75 tags, the most Flickr allows.' })
+  await postForEdit('flickr.photos.setTags', { photo_id: photoId, tags: tagsParam(tags) }, tokenData, { 2: TAG_LIMIT_MESSAGE })
+}
+
+export const TAG_LIMIT_MESSAGE = 'This photo already has 75 tags, the most Flickr allows.'
+/** Adds tags to a photo, leaving every other tag as it is (3.38 fix pass). All or nothing; a tag the photo already has in any spelling is left as it is. */
+export async function addPhotoTags(photoId: string, tags: readonly string[], tokenData: FlickrTokenData): Promise<void> {
+  await postForEdit('flickr.photos.addTags', { photo_id: photoId, tags: tagsParam(tags) }, tokenData, { 2: TAG_LIMIT_MESSAGE })
+}
+
+/** Removes one tag from a photo by its full id, read from that photo just now (3.38 fix pass). */
+export async function removePhotoTag(tagId: string, tokenData: FlickrTokenData): Promise<void> {
+  await postForEdit('flickr.photos.removeTag', { tag_id: tagId }, tokenData)
 }
 
 /** Writes a photo's title, description or both (flickr.photos.setMeta). Only what is given is sent: Flickr leaves the other as it is (#393). */

@@ -134,16 +134,19 @@ test('the month, day and time-of-day cards stretch across the row: the guessed-d
   assert.ok(!/gridColumn: '1 \/ -1' \}\}>\s*<b>\{fmt\(g\.items\)\}/.test(read('src/renderer/components/DashboardCards.tsx')))
 })
 
-test('In plan and Marked fine count what those lists show, not every mark ever saved (#341)', () => {
+test('Marked fine counts what that list shows (#341); In plan counts only planned rows the check still finds, as its photo count does (#638)', () => {
   auditOverview()   // reads the library and sets up the marks table
   const db = getDb()!
   auditSet({ tag: 'alleys', category: 'plural', status: 'fine', replacement: 'alley' })   // still flagged: counted under Marked fine
   const mark = db.prepare('INSERT OR REPLACE INTO tag_audit_state (tag_name, category, status, replacement, display, photo_count, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1)')
   mark.run('gonetags', 'plural', 'fine', 'gonetag', 'gonetags', 2)    // a mark on a tag the check no longer finds: not on the Marked fine list, so not counted
-  mark.run('oldplans', 'plural', 'plan', 'oldplan', 'oldplans', 4)    // parked, no longer flagged: listed under In plan as No longer flagged, so counted there
+  mark.run('oldplans', 'plural', 'plan', 'oldplan', 'oldplans', 4)    // parked, no longer flagged: it shows in the plan's Done group, not in the summary (#638)
   const plural = auditOverview().byType.find(r => r.category === 'plural')!
   assert.equal(plural.fine, 1)
-  assert.equal(plural.plan, 1)
+  assert.equal(plural.plan, 0)
+  auditSet({ tag: 'alleys', category: 'plural', status: 'plan', replacement: 'alley' })   // still flagged and planned: counted, the same row its photos come from
+  assert.equal(auditOverview().byType.find(r => r.category === 'plural')!.plan, 1)
+  assert.match(read('src/renderer/components/AuditOverview.tsx'), /const listToOpen = \(r: Overview\['byType'\]\[number\]\): 'open' \| 'plan' => \(r\.open === 0 && r\.plan > 0 \? 'plan' : 'open'\)/, 'a row with all its tags planned opens In plan')
   auditSet({ tag: 'alleys', category: 'plural', status: 'open', replacement: 'alley' })
   db.prepare("DELETE FROM tag_audit_state WHERE tag_name IN ('gonetags', 'oldplans')").run()
 })

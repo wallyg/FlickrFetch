@@ -7,6 +7,23 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.38',
+    date: 'December 2026',
+    highlights: [
+      'Edit queue — while one tag edit runs, you can set up the next: press Change as usual, and it joins the queue and starts by itself when the one before it finishes. If that edit is already in the queue, Edit tag says so instead of adding it twice. Press Remove on any queued edit you change your mind about. Queued edits stay in the queue if you quit FlickrFetch, and FlickrFetch asks before quitting while an edit runs',
+      'Tag edits — while an edit runs, a button in the top bar on every screen shows how far along it is, like "Editing tags · 3 of 173 photos". Press it to see Pause or Resume and Stop under the progress bar, the queue, and a one-line summary of each finished edit that points out anything to check. The screen no longer jumps around as each edit finishes',
+      'Undo your last edit later — press Edit tag… on the Tags screen to see your last edit and Undo this edit. It\'s there until your next edit finishes, even after you quit FlickrFetch. Undo asks once before it puts the tags back',
+      'Change and next — in Health Check\'s tag lists, Change and next (Delete and next for a delete) makes the change and opens the next row right away, like Save and next on titles. Skip moves on without changing anything',
+      'One photo\'s tags — in the photo viewer, press Edit beside Tags to add, remove or retype any of the photo\'s tags, then press Save tags to save all your changes at once',
+      'Photos with other people\'s tags — tags other Flickr members added to your photos no longer stop an edit. In Edit tag, Undo and the photo viewer, FlickrFetch changes just your own tag on those photos and leaves theirs as they are',
+      'Remove a tag from some photos — on your Photostream or in an album, filter by one tag, press Select photos and pick the photos, then press the Remove button, which names the tag and how many photos. Only those photos lose the tag; the rest keep it. With no tag filter, you choose from the tags the photos have',
+      'Separate tag — on the Tags screen and in the photo viewer, a Separate tag label marks a tag that Flickr keeps apart from another of your tags because of a curly apostrophe, a long dash or a hidden character. The odd character is highlighted, and the tag\'s menu has Fix in Health Check',
+      'Tags screen — many more tags show as you typed them ("New York"), not as Flickr stores them ("newyork"). The photo count for the tags you pick no longer flashes an old number after a change. Open in FlickrFetch still works when your library list may be out of date: it asks Flickr instead. The list stays put while your library list updates',
+      'Lookalike characters — to clear out spellings no photo uses anymore, press Check photos above the list. Rows with no photos left are removed. A row also goes away by itself after you edit its tag and none of its photos still use that spelling',
+      'Fixed — Greek tags with a circumflex (ῆ) open with all their photos in Edit tag. A finished edit no longer leaves photos marked pending in History. Edit tag warns you when the change could split another tag on the same photos in two, because Flickr still has that tag under an old spelling. Count odd spellings now covers One-word tags ending in \'s. On the Tags summary, a check whose tags are all in your plan opens them under In plan, not on a list that says there\'s nothing left to review'
+    ]
+  },
+  {
     version: '3.37',
     date: 'December 2026',
     highlights: [

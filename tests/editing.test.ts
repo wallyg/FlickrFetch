@@ -210,8 +210,12 @@ test('the only code that writes tags to Flickr is tagEdit.ts, and it checks that
     assert.ok(!/setPhotoTags|photos\.setTags|photos\.addTags|photos\.removeTag/.test(readFileSync(file, 'utf-8')), `${file} writes tags; only tagEdit.ts may, after requireEditing()`)
   }
   const edit = readFileSync(join(dir, 'main', 'tagEdit.ts'), 'utf-8')
-  assert.equal((edit.match(/setPhotoTags\(/g) ?? []).length, 1, 'one place calls setPhotoTags')
-  assert.match(edit, /async setTags\([^)]*\) \{\s*let token\s*try \{ token = requireEditing\(\)/)
+  // Each write (setTags, and since 3.38 addTags and removeTag) is called once, through editToken(), which asks requireEditing() first
+  for (const call of ['setPhotoTags', 'addPhotoTags', 'removePhotoTag']) assert.equal((edit.match(new RegExp(`${call}\\(`, 'g')) ?? []).length, 1, `one place calls ${call}`)
+  assert.match(edit, /return setPhotoTags\(photoId, tags, editToken\(\)\)/)
+  assert.match(edit, /await addPhotoTags\(photoId, tags, editToken\(\)\)/)
+  assert.match(edit, /return removePhotoTag\(tagId, editToken\(\)\)/)
+  assert.match(edit, /function editToken\(\): FlickrTokenData \{\s*try \{ return requireEditing\(\) \}/)
 })
 
 test('the only code that writes titles and descriptions to Flickr is textEdit.ts, and it checks that editing is on first', () => {
