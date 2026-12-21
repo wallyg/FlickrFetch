@@ -336,7 +336,25 @@ export function pickDisplay(spellings: string[]): string {
 }
 
 // Goes up when the rule above changes, so the names already stored are chosen again at the next update even though your spellings are the same
-const DISPLAY_RULE = 5   // 3: styled names (SFist, BMike) are no longer taken for Caps Lock slips (#397). 4: spellings matched by their own forms too (#561). 5: never a stray-quote leftover (3.39)
+const DISPLAY_RULE = 6   // 3: styled names (SFist, BMike) are no longer taken for Caps Lock slips (#397). 4: spellings matched by their own forms too (#561). 5: never a stray-quote leftover (3.39). 6: a tag's spellings from all of Flickr's entries are weighed together (3.39 release check)
+
+/** Every spelling of each tag, from all of Flickr's entries for it: Flickr can list "Church" and "Church”" as two entries of one tag, so the name is
+ *  picked once from all of them, never from whichever entry came last (3.39 release check: 12 tags showed a stray-quote spelling). */
+export function spellingsByTag(entries: readonly { clean?: string; raw?: { _content?: string }[] }[], tagIds: ReadonlyMap<string, number>): Map<number, string[]> {
+  const out = new Map<number, string[]>()
+  for (const entry of entries) {
+    const spellings = (entry.raw ?? []).map(r => r._content ?? '').filter(Boolean)
+    if (spellings.length === 0) continue
+    // Flickr's clean name for an entry doesn't always match the name the photo list gave the tag (#561: a few hundred tags showed only their
+    // squashed form), so a spelling's own forms are tried too
+    const id = (entry.clean ? tagIds.get(entry.clean) : undefined) ?? spellings.flatMap(listNames).map(n => tagIds.get(n)).find(i => i !== undefined)
+    if (id === undefined) continue
+    const have = out.get(id) ?? []
+    for (const t of spellings) if (!have.includes(t)) have.push(t)
+    out.set(id, have)
+  }
+  return out
+}
 
 async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenData): Promise<boolean> {
   let entries: RawTagEntry[]
@@ -356,13 +374,7 @@ async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenDat
   db.transaction(() => {
     db.exec('DELETE FROM tag_raw')
     db.exec('UPDATE tag_names SET display = NULL')
-    for (const entry of entries) {
-      const spellings = (entry.raw ?? []).map(r => r._content ?? '').filter(Boolean)
-      // Flickr's clean name for an entry doesn't always match the name the photo list gave the tag (#561: a few hundred tags showed only their
-      // squashed form), so a spelling's own forms are tried too
-      const id = (entry.clean ? tagIds.get(entry.clean) : undefined) ?? spellings.flatMap(listNames).map(n => tagIds.get(n)).find(i => i !== undefined)
-      if (id === undefined) continue
-      if (spellings.length === 0) continue
+    for (const [id, spellings] of spellingsByTag(entries, tagIds)) {
       for (const t of spellings) insertRaw.run(id, t, t.toLowerCase())
       setDisplay.run(pickDisplay(spellings), id)
     }

@@ -393,3 +393,27 @@ test('No country or state tag says to press Add in FlickrFetch, not in Flickr\'s
   assert.match(blurb, /press Add "\[tag\]" to \[N\] photos… on a row/)
   assert.match(logic, /Only Add sends anything to Flickr\./)
 })
+
+test('a tag Flickr lists in two entries ("Church" and "Church”") is named from both, so the stray-quote spelling never wins (3.39 release check)', async () => {
+  const { spellingsByTag, pickDisplay } = await import('../src/main/tagIndex')
+  const ids = new Map([['church', 209], ['park', 2630]])
+  const entries = [
+    { clean: 'church', raw: [{ _content: 'Church' }, { _content: 'church' }] },
+    { clean: 'church”', raw: [{ _content: 'Church”' }, { _content: 'church”' }] },   // found through its own forms
+    { clean: 'park', raw: [{ _content: '“park' }] },
+    { clean: 'park', raw: [{ _content: 'Park' }, { _content: 'park' }] },
+    { clean: 'nothing', raw: [] }
+  ]
+  const by = spellingsByTag(entries, ids)
+  assert.deepEqual(by.get(209), ['Church', 'church', 'Church”', 'church”'])
+  assert.equal(pickDisplay(by.get(209)!), 'Church')
+  assert.equal(pickDisplay(by.get(2630)!), 'Park', 'order of the entries doesn\'t matter')
+  assert.equal(by.size, 2)
+  assert.match(src('main/tagIndex.ts'), /const DISPLAY_RULE = 6/, 'the stored names are chosen again at the next update')
+})
+
+test('Show details on both lists with Put both says what it does (3.39 release check)', async () => {
+  const { logicOf } = await import('../src/shared/cleanupRules')
+  assert.match(logicOf('tags:variant') ?? '', /To keep both ways, press Put both on every photo…\. It adds each tag to the photos that have only the other/)
+  assert.match(logicOf('tags:plural') ?? '', /To keep both forms, press Put both on every photo…\./)
+})
