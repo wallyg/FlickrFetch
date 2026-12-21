@@ -384,3 +384,12 @@ test('the Tags list measures its box each time it appears, so after a library up
   assert.match(panel, /<div ref=\{listRef\} style=\{styles\.list\}/)
   assert.match(panel, /ro\.observe\(el\)\n    return \(\) => ro\.disconnect\(\)\n  \}, \[listEl\]\)/, 'watched again for the new box')
 })
+
+test('No country or state tag says to press Add in FlickrFetch, not in Flickr\'s organizer, and no longer says nothing is sent (3.39 release review)', async () => {
+  const { ruleById, logicOf } = await import('../src/shared/cleanupRules')
+  const blurb = ruleById('tags:placetag')!.blurb, logic = logicOf('tags:placetag') ?? ''
+  assert.doesNotMatch(blurb + logic, /Add in Flickr's organizer/)
+  assert.doesNotMatch(logic, /Nothing is sent to Flickr/)
+  assert.match(blurb, /press Add "\[tag\]" to \[N\] photos… on a row/)
+  assert.match(logic, /Only Add sends anything to Flickr\./)
+})
