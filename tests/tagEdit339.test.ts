@@ -377,3 +377,10 @@ test('3.39 code review: a queued add or Put both says when a paused edit holds t
   assert.match(src('renderer/components/PutBothCard.tsx'), /if \(r\.queued !== undefined && r\.heldBy === 'paused'\) setHeld\(true\)/)
   assert.match(src('renderer/components/AddTagCard.tsx'), /<span id="add-tag-problem" role="status" style=\{styles\.error\}>\{typedProblem\}<\/span>/)
 })
+
+test('the Tags list measures its box each time it appears, so after a library update it draws every row that fits, not 9 (3.39, owner)', () => {
+  const panel = src('renderer/components/TagsPanel.tsx')
+  assert.match(panel, /const listRef = useCallback\(\(el: HTMLDivElement \| null\): void => \{ scrollRef\.current = el; setListEl\(el\) \}, \[\]\)/)
+  assert.match(panel, /<div ref=\{listRef\} style=\{styles\.list\}/)
+  assert.match(panel, /ro\.observe\(el\)\n    return \(\) => ro\.disconnect\(\)\n  \}, \[listEl\]\)/, 'watched again for the new box')
+})

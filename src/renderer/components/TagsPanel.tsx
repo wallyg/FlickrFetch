@@ -242,15 +242,19 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
     }
   }, [ready, total, firstRow, lastRow, query, fetchPage])
 
+  // The list is measured each time its box appears: during a library update the scan card takes its place, and the box that comes back is a new
+  // one, so watching the old one left the height at 0 and only the first 9 rows drawn (3.39, owner)
+  const [listEl, setListEl] = useState<HTMLDivElement | null>(null)
+  const listRef = useCallback((el: HTMLDivElement | null): void => { scrollRef.current = el; setListEl(el) }, [])
   useEffect(() => {
-    const el = scrollRef.current
+    const el = listEl
     if (!el) return
     const measure = (): void => setViewHeight(el.clientHeight)
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [ready])
+  }, [listEl])
 
   // ── Selection ──────────────────────────────────────────────────────────────
   // A finished edit that changed photos lets go of its tags in the tray at once, instead of after the list's update (3.30, UX review). Cancel, closing
@@ -448,7 +452,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
         {copied?.at === 'all' && <span role="status" style={{ marginLeft: 8 }}>{copied.note}</span>}
       </div>
 
-      <div ref={scrollRef} style={styles.list} onScroll={e => setScrollTop(e.currentTarget.scrollTop)}>
+      <div ref={listRef} style={styles.list} onScroll={e => setScrollTop(e.currentTarget.scrollTop)}>
         {total === 0 ? (
           <div style={styles.emptyList}>No tags match. Try fewer letters, or clear the search.</div>
         ) : (
