@@ -22,7 +22,7 @@ import { endExifTool } from './exiftool'
 import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from './settings'
 import { registerTagIpc, stopTagScan, flickrCall, onScanFinished, scanRunning, searchReadiness } from './tagIndex'
 import { canSearchLibrary, librarySearchPage } from './librarySearch'
-import { registerTagEditIpc, pauseTagEditForSignOut, latestProgress, tagEditRunning } from './tagEdit'
+import { registerTagEditIpc, pauseTagEditForSignOut, pauseTagEditForQuit, latestProgress, tagEditRunning } from './tagEdit'
 import { registerAuditIpc } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerPlanIpc } from './healthPlan'
@@ -1959,6 +1959,12 @@ app.whenReady().then(async () => {
 
 // A title or description still on its way to Flickr (Save and next sends in the background, #407): ask before quitting, and offer to wait for it
 let quitAnyway = false
+// Quits once a running tag edit has finished the photo in hand and paused (#680), so no photo is left halfway
+const quitAfterPause = async (): Promise<void> => {
+  try { await pauseTagEditForQuit() } catch { /* quit regardless */ }
+  quitAnyway = true
+  app.quit()
+}
 app.on('before-quit', (event) => {
   const n = textSaves.pending
   if (quitAnyway) return
@@ -1969,15 +1975,18 @@ app.on('before-quit', (event) => {
     const more = edit.queued > 0 ? `, with ${edit.queued} more queued` : ''
     const tagOptions: Electron.MessageBoxOptions = {
       type: 'warning',
-      message: `A tag edit is running (${edit.done.toLocaleString('en-US')} of ${edit.total.toLocaleString('en-US')} photos)${more}`,
-      detail: `If you quit, the edit pauses where it is, and nothing is lost. Next time you open FlickrFetch, resume it${edit.queued > 0 ? `, and the ${edit.queued === 1 ? 'queued edit runs' : `${edit.queued} queued edits run`} after it` : ''}.`,
+      message: edit.undoing
+        ? `Tags are being put back (${edit.done.toLocaleString('en-US')} of ${edit.total.toLocaleString('en-US')} photos)${more}`
+        : `A tag edit is running (${edit.done.toLocaleString('en-US')} of ${edit.total.toLocaleString('en-US')} photos)${more}`,
+      detail: edit.undoing
+        ? `If you quit, FlickrFetch finishes the photo it's on, then stops. Next time you open FlickrFetch, press Undo this edit to finish putting tags back${edit.queued > 0 ? `. The queued edits wait for it` : ''}.`
+        : `If you quit, FlickrFetch finishes the photo it's on, then pauses the edit. Next time you open FlickrFetch, press Resume to continue${edit.queued > 0 ? `, and the ${edit.queued === 1 ? 'queued edit runs' : `${edit.queued} queued edits run`} after it` : ''}.`,
       buttons: ["Don't quit", 'Quit'], defaultId: 0, cancelId: 0
     }
     void (mainWindow ? dialog.showMessageBox(mainWindow, tagOptions) : dialog.showMessageBox(tagOptions)).then(r => {
       if (r.response !== 1) return
-      quitAnyway = true
-      app.quit()
-    }).catch(() => { quitAnyway = true; app.quit() })
+      void quitAfterPause()
+    }).catch(() => { void quitAfterPause() })
     return
   }
   if (n === 0) return
@@ -1992,9 +2001,8 @@ app.on('before-quit', (event) => {
   void (mainWindow ? dialog.showMessageBox(mainWindow, options) : dialog.showMessageBox(options)).then(async r => {
     if (r.response === 2) return
     if (r.response === 0) await textSaves.idle()
-    quitAnyway = true
-    app.quit()
-  }).catch(() => { quitAnyway = true; app.quit() })
+    await quitAfterPause()   // a tag edit running at the same time pauses too (#680)
+  }).catch(() => { void quitAfterPause() })
 })
 
 app.on('will-quit', async (event) => {

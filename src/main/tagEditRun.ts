@@ -124,6 +124,7 @@ export class TagEditor {
     }
     const owner = this.opts.ownerNsid
     if (!owner) { save({ status: halfDone ? 'unsure' : 'failed', note: NO_OWNER_NOTE }); return }   // never written to when it can't be told whose it is (W5)
+    if (run.kind === 'add') { await this.oneAdd(runId, row, run, this.live(tags)); return }
     // Saving the whole list would erase tags other people added (flickr-quirks, Editing 9), so those photos are changed one tag at a time
     if (hasOthersTags(tags, owner) || (row.status === 'writing' && row.note === PER_TAG_NOTE)) { await this.onePerTag(runId, row, run, this.live(tags)); return }
     const current = tags.map(t => t.raw)
@@ -169,9 +170,10 @@ export class TagEditor {
 
   /** Brings one photo's tags to `target`, one tag at a time, reading the photo again after each step. Adds go first; a spelling Flickr ignores
    *  because the photo has that tag in another spelling has that spelling taken off first (W4). Done only when a read shows the target (W2). */
-  private async perTag(photoId: string, target: string[]): Promise<{ ok: true; tags: LiveTag[] } | { ok: false; limit?: true; note: string }> {
+  private async perTag(photoId: string, target: string[], justRead?: LiveTag[]): Promise<{ ok: true; tags: LiveTag[] } | { ok: false; limit?: true; note: string }> {
     const owner = this.opts.ownerNsid
-    let tags = await this.read(photoId)
+    // The read made a moment ago for this same photo is used for the first plan, instead of asking Flickr twice in a row (#667, Vera N7)
+    let tags = justRead ?? await this.read(photoId)
     const adds = perTagPlan(tags, target, owner).adds
     if (adds.length > 0) {
       this.writes++
@@ -215,6 +217,44 @@ export class TagEditor {
     return false
   }
 
+  /** Add tag (#412) and Add tags (#145): tags put on one photo with addTags, so nothing else on the photo is ever sent (Vera, 3.39 W2). Done only when
+   *  a read shows them, and the log keeps only the tags that really went on, so Undo never takes off one the photo had before. */
+  private async oneAdd(runId: number, row: EditRow, run: EditRunInfo, live: LiveTag[]): Promise<void> {
+    const save = (r: Partial<EditRow> & { status: RowStatus }): void => this.store.saveRow(runId, { photoId: row.photoId, before: row.before, after: row.after, ...r })
+    const owner = this.opts.ownerNsid
+    const wanted = run.to.filter(t => t.trim())
+    const current = live.map(t => t.raw)
+    const has = (tags: LiveTag[], tag: string): LiveTag | undefined => tags.find(t => t.raw === tag || sameTag(t.raw, tag) || (!!t.clean && t.clean === cleanTag(tag)))
+    const resumed = row.status === 'writing'
+    if (wanted.length === 0) { save({ status: 'failed', note: "No tag was given, so nothing was changed." }); return }
+    const before = resumed && row.before ? row.before : current
+    const missing = wanted.filter(t => !has(live, t))
+    if (missing.length === 0) { save(resumed ? { status: 'changed' } : { status: 'skipped', note: 'Already has these tags.' }); return }
+    const quoted = quotedTags(missing)
+    if (quoted.length > 0) { save({ status: 'skipped', note: `${QUOTE_NOTE}: ${quoted.join(', ')}.` }); return }   // #394
+    if (live.length + missing.length > MAX_TAGS_PER_PHOTO) { save({ status: 'toomany', note: 'Would pass 75 tags.' }); return }
+    save({ status: 'writing', before, after: [...before, ...missing.filter(t => !before.includes(t))], note: PER_TAG_NOTE })
+    const landed = (now: LiveTag[]): string[] => missing.filter(t => has(now, t))
+    const done = (now: LiveTag[], got: string[]): void => {
+      const theirs = got.some(t => has(now, t)!.author !== owner)
+      // Every wanted tag the photo has now and didn't have before: a resumed add also logs the ones that went on before it stopped, so Undo takes
+      // them off too (3.39 code review)
+      const on = wanted.filter(t => has(now, t) && !before.some(b => b === t || sameTag(b, t)))
+      save({ status: 'changed', before, after: [...before, ...on], note: got.length < missing.length ? `Only ${got.join(', ')} went on.` : theirs ? OTHERS_NEW_NOTE : undefined })
+    }
+    if (!(await this.addSafely(row.photoId, missing))) {
+      let now: LiveTag[] | null = null
+      try { now = await this.read(row.photoId) } catch (again) { if (again instanceof StopEdit) throw again }
+      if (now && landed(now).length) { done(now, landed(now)); return }
+      save(now ? { status: 'failed', before: undefined, after: undefined, note: `Flickr wouldn't add ${missing.length === 1 ? 'the tag' : 'the tags'} to this photo.` } : { status: 'unsure', note: `Flickr gave no answer, so it isn't known whether ${missing.length === 1 ? 'the tag' : 'the tags'} went on.` })
+      return
+    }
+    const now = await this.read(row.photoId)
+    const got = landed(now)
+    if (got.length === 0) { save({ status: 'unsure', note: `${missing.length === 1 ? "The tag didn't" : "The tags didn't"} show up on the photo after saving. Press Undo this edit to take off any that went on.` }); return }
+    done(now, got)
+  }
+
   /** One photo that carries someone else's tags: the same edit, sent one tag at a time. Their tags are never taken off (W1). */
   private async onePerTag(runId: number, row: EditRow, run: EditRunInfo, live: LiveTag[]): Promise<void> {
     const save = (r: Partial<EditRow> & { status: RowStatus }): void => this.store.saveRow(runId, { photoId: row.photoId, before: row.before, after: row.after, ...r })
@@ -249,7 +289,7 @@ export class TagEditor {
     save({ status: 'writing', before, after: target, note: PER_TAG_NOTE })   // logged before the first change, so a stop in the middle is picked up from the photo itself
     const w0 = this.writes
     try {
-      const r = await this.perTag(row.photoId, target)
+      const r = await this.perTag(row.photoId, target, resumed ? undefined : live)
       if (r.ok) {
         const viaOthers = target.some(t => !before.includes(t) && r.tags.some(x => x.raw === t && x.author !== owner))
         save({ status: 'changed', before, after: target, note: viaOthers ? OTHERS_NEW_NOTE : undefined })
@@ -359,14 +399,15 @@ export class TagEditor {
     if (plan.kind === 'toomany') { cannot('Would pass 75 tags.'); return }
     const owner = this.opts.ownerNsid
     if (!owner) { cannot(NO_OWNER_NOTE); return }
-    if (hasOthersTags(tags, owner)) {
-      // Put back one tag at a time, so other people's tags stay; one of theirs is never taken off (W6)
+    if (hasOthersTags(tags, owner) || this.store.getRun(runId)?.kind === 'add') {
+      // Put back one tag at a time, so other people's tags stay; one of theirs is never taken off (W6). An Add is always undone this way: only the tag
+      // it put on comes off, by its id, and only if it's yours (Vera, 3.39 W2)
       const live = this.live(tags), current = live.map(t => t.raw)
       const theirs = live.filter(t => t.author !== owner && !plan.next.includes(t.raw))
       if (theirs.length > 0) { cannot(`Someone else added ${theirs.map(t => `“${t.raw}”`).slice(0, 3).join(', ')} to this photo after the edit, so it wasn't put back.`); return }
       if (quotedTags(plan.next.filter(t => !current.includes(t))).length > 0) { cannot(`${QUOTE_NOTE}.`); return }   // #394
       try {
-        const r = await this.perTag(row.photoId, plan.next)
+        const r = await this.perTag(row.photoId, plan.next, live)
         if (r.ok) save({ status: 'undone' }); else cannot(r.note)
       } catch (err) {
         if (err instanceof StopEdit) throw err

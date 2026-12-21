@@ -88,6 +88,26 @@ export function repairWhole(s: string): string | null {
   return isGarbled(fixed) || (fixed !== s && LEFTOVER.test(fixed)) ? null : fixed
 }
 
+// A scrambled letter that lost its second half on the way to Flickr: "Ãle-de-France" for Île-de-France (Î is Ã plus a byte that was dropped). Ã at
+// the start of a word, before a lower-case letter, is never a real spelling (SÃO in capitals is), so it counts as garbled (3.39, owner)
+const LOST_HALF = /(^|[^\p{L}])\u00c3\p{Ll}/u
+export const hasLostHalf = (s: string): boolean => LOST_HALF.test(s)
+
+/** Every spelling a lost-half letter could have been: each accented letter tried in place of the Ã. Only the lead is left, so the letter can't be
+ *  worked out alone; the tag check keeps a guess only when it is one of your tags (Ãle-de-France → your Île-de-France). */
+export function lostHalfGuesses(s: string): string[] {
+  const chars = [...s]
+  const out: string[] = []
+  chars.forEach((ch, i) => {
+    if (ch !== '\u00c3' || /\p{L}/u.test(chars[i - 1] ?? '') || !/\p{Ll}/u.test(chars[i + 1] ?? '')) return
+    for (let c = 0xc0; c <= 0xff; c++) {
+      if (c === 0xd7 || c === 0xf7 || c === 0xc3) continue   // × and ÷ aren't letters
+      const t = chars.slice(); t[i] = String.fromCharCode(c); out.push(t.join(''))
+    }
+  })
+  return out
+}
+
 const WEB_CODE = /&(?:#\d+|#x[0-9a-f]+|amp|lt|gt|quot|apos|nbsp|ndash|mdash|hellip|lsquo|rsquo|ldquo|rdquo|copy|[a-z](?:acute|grave|circ|uml|tilde|cedil|ring));/i
 export const hasWebCode = (s: string): boolean => WEB_CODE.test(s)
 

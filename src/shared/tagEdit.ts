@@ -91,7 +91,7 @@ export const endsATag = (text: string): boolean => {
 export const STRAY_QUOTE_NOTE = 'Removed a " mark with no partner. Flickr tags can’t contain it.'
 
 // The checks whose suggestion is always one tag's name, so a comma in it is part of the name ("Washington, D.C."), not a gap between two tags
-const ONE_NAME_CHECKS: ReadonlySet<string> = new Set(['typo', 'junk', 'lookalike', 'pairs', 'spelling', 'plural', 'possessive'])
+const ONE_NAME_CHECKS: ReadonlySet<string> = new Set(['typo', 'junk', 'lookalike', 'pairs', 'spelling', 'plural', 'variant', 'possessive'])
 
 /** The tags a Health Check suggestion (or what was typed over it) stands for, for the Edit tag card. The other checks can suggest several, split at commas. */
 export function fixTags(fix: string, check: string): string[] {
@@ -151,6 +151,7 @@ export function applyPhotoEdit(current: readonly string[], remove: readonly stri
 /** What a tag edit does, in a few words, for the waiting list and the Last edit line (3.38): "Pairis → Paris", "Delete the tag “brooklyn”", "Remove the tag “brooklyn”" (selected photos), "This photo's tags". */
 export function editLabel(e: { from: readonly string[]; to: readonly string[]; kind?: string; title?: string }): string {
   // A viewer save names its photo, so three of them in the queue can be told apart (Clara, 3.38 queue review)
+  if (e.kind === 'add') return e.to.length === 1 ? `Add the tag \u201c${e.to[0] ?? ''}\u201d` : `Add tags ${e.to.map(t => `\u201c${t}\u201d`).join(', ')}`
   if (e.kind === 'photo') return e.title ? `Save tags on \u201c${e.title}\u201d` : e.title === '' ? 'Save tags on an untitled photo' : "Save this photo's tags"
   const from = e.from.join(', ') || 'a tag'
   // A whole-library delete is Delete, as on its tab and its result; Remove is only for selected photos (Clara, 3.38)
@@ -180,6 +181,7 @@ export function previewReplace(photoTags: Iterable<readonly string[]>, from: rea
   const toClean = to.map(cleanTag).filter(Boolean)
   let photos = 0
   let willChange = 0
+  let bothForms = 0   // photos that already carry the new tag, so the edit only takes the old one off (#691, Clara 1.5)
   for (const tags of photoTags) {
     if (!tags.some(t => fromClean.has(t))) continue
     photos++
@@ -188,8 +190,9 @@ export function previewReplace(photoTags: Iterable<readonly string[]>, from: rea
     for (const t of toClean) after.add(t)
     const same = before.size === after.size && [...before].every(t => after.has(t))
     if (!same || needsRespell) willChange++
+    if (!same && toClean.length > 0 && toClean.every(t => before.has(t) && !fromClean.has(t))) bothForms++
   }
-  return { photos, willChange, alreadyHave: photos - willChange, ...(needsRespell ? { respell: true } : {}) }
+  return { photos, willChange, alreadyHave: photos - willChange, ...(bothForms ? { bothForms } : {}), ...(needsRespell ? { respell: true } : {}) }
 }
 
 /** Said when an edit limited to the oddly spelled photos cannot be limited, because some photo needs counting again. Nothing is widened to the whole tag. */
@@ -202,6 +205,9 @@ export function previewTyped(photos: number, spellings: readonly string[], to: r
 }
 
 // ── Words for the Edit tag card (#311), kept here so they can be tested ─────────────────────────────────────────────────────────────
+
+/** Said when a queued edit waits behind a paused one: it won't start by itself (3.39 code review). */
+export const HELD_BY_PAUSED = 'It starts once you resume or finish the paused tag edit. To do that, press Tag edit paused at the top of the window.'
 
 export const photosWord = (n: number): string => `${n.toLocaleString('en-US')} photo${n === 1 ? '' : 's'}`
 
@@ -275,6 +281,8 @@ export const isRespell = (p: Pick<TagEditProgress, 'from' | 'to'>): boolean => p
 export function finishLines(p: TagEditProgress, leftoversSaid = false): string[] {
   const lines: string[] = []
   if (p.state === 'undone') lines.push(p.undone === 0 && toPutBack(p) > 0 ? 'Nothing could be put back.' : `Undone. ${photosWord(p.undone)} ${p.undone === 1 ? 'has' : 'have'} the earlier tags back.`)
+  else if (p.kind === 'add') lines.push(p.changed === 0 ? 'No photos changed.' : `Added to ${photosWord(p.changed)}.`)
+  else if (p.removing && p.kind === 'selected') lines.push(p.changed === 0 ? 'No photos changed.' : `Removed from ${photosWord(p.changed)}.`)   // Remove means some photos (Paige, 3.39)
   else if (p.removing) lines.push(`Deleted from ${photosWord(p.changed)}.`)
   else lines.push(p.changed === 0 ? 'No photos changed.' : `${photosWord(p.changed)} changed.`)
   if (p.othersTags === undefined) {

@@ -67,7 +67,7 @@ test('the Edit tag card and its messages say what to press (3.30 copy review)', 
   assert.match(main, /export const BUSY_MESSAGE = 'Another tag edit is still running\. Nothing was changed\. Wait for it to finish, then try again\.'/)
   assert.match(main, /'The edit stopped partway\. Press Resume to carry on\.'/)
   assert.match(main, /'Undo stopped partway\. Press Undo this edit to finish putting photos back\.'/)
-  assert.match(card, /If you quit FlickrFetch, the edit stays paused\. Press the pill in the top bar to come back here\./, 'it names the pill you press to come back (top bar since 3.38)')
+  assert.match(card, /If you quit FlickrFetch, the edit stays paused\. To come back here, press \$\{p\.state === 'stopped' \? 'Tag edit stopped' : 'Tag edit paused'\} at the top of the window\./, 'it names the pill you press to come back (top bar since 3.38)')
   assert.match(card, /of \$\{photosWord\(p\.total\)\}/, '"1 of 1 photo", not "1 of 1 photos"')
   assert.match(card, /deleting \? \{ \.\.\.dangerBtn, fontWeight: 700 \} : primaryBtn/, 'Delete has the red-edged look')
 })
@@ -110,7 +110,7 @@ test('the tag-edit pill sits in the top bar on every screen and says what\'s goi
   const card = readFileSync('src/renderer/components/EditTagCard.tsx', 'utf8')
   assert.match(card, /if \(activity && e\.on && p\) \{ setProgress\(p\); setStep\('run'\); return \}/, 'opened from the pill, it shows what is going on')
   const { watchedLine } = await import('../src/renderer/components/EditTagCard')
-  assert.equal(watchedLine({ ...(base as object), state: 'done', label: 'A → B', changed: 163, total: 173, othersTags: 6, failed: 2 } as never), "A → B · 163 of 173 photos changed · 6 photos left alone for someone else's tag, 2 photos couldn't be saved", 'a queued edit\'s problems are said on its line')
+  assert.equal(watchedLine({ ...(base as object), state: 'done', label: 'A → B', changed: 163, total: 173, othersTags: 6, failed: 2 } as never), "A → B · 163 photos changed · 6 photos left alone for someone else's tag, 2 photos couldn't be saved", 'a queued edit\'s problems are said on its line')
   assert.match(card, /const earlierDone = between \? watched : watched\.filter/, 'between two edits the one that just finished is listed too')
 })
 

@@ -42,7 +42,9 @@ export const leftToDeal = (p: TagEditProgress): boolean => (p.failed ?? 0) + (p.
 
 /** One line for an edit that finished while the screen was watching the queue (3.38 UAT: the screen stays put while the queue runs). */
 export const watchedLine = (p: TagEditProgress): string => {
-  const done = p.state === 'undone' ? 'tags put back' : p.changed === p.total || p.changed === 0 ? `${photosWord(p.changed)} changed` : `${p.changed.toLocaleString('en-US')} of ${photosWord(p.total)} changed`
+  // What changed, and photos already right said apart, so "163 of 173" never reads as 10 failures (#666); real problems follow in words
+  const right = Math.max(0, (p.skipped ?? 0) - (p.othersTags ?? 0) - (p.notCarried ?? 0))
+  const done = p.state === 'undone' ? 'tags put back' : `${p.changed === 0 ? 'no photos' : photosWord(p.changed)} changed${right > 0 ? `, ${photosWord(right)} already right` : ''}`
   // What needs a look is said in words on its line, since this edit's own result screen won't come back (Clara, 3.38 fix pass)
   const n = (x?: number): number => x ?? 0
   const issues = [
@@ -55,7 +57,7 @@ export const watchedLine = (p: TagEditProgress): string => {
   return `${p.label ?? tagsOf(p)} · ${done}${issues.length ? ` · ${issues.join(', ')}` : ''}`
 }
 
-// activity: opened from the pill in the top bar, on what's running, paused, queued or just finished (owner, 3.38 UAT: the pill goes straight there)
+// activity: opened from the tag-edit button in the top bar, on what's running, paused, queued or just finished (owner, 3.38 UAT: the pill goes straight there)
 export default function EditTagCard({ initialFrom, initialTo, startDeleting, onlyPhoto, typed, straight, next, walking, selection, activity, onClose }: { initialFrom?: string[]; initialTo?: string[]; startDeleting?: boolean; onlyPhoto?: { id: string; tags: string[] }; typed?: TypedTag; straight?: boolean; next?: NextFinding; walking?: boolean; selection?: PhotoSelection; activity?: boolean; onClose: (edited?: string[]) => void }): React.JSX.Element {
   const [step, setStep] = useState<Step>('loading')
   const [editing, setEditing] = useState<EditingStatus | null>(null)
@@ -333,7 +335,10 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   } else if (step === 'preview' && preview) {
     // The same change already waiting in the queue: say so, and offer only to move on (owner, 3.38 UAT: a fix queued earlier could be queued again)
     const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((t, i) => t === b[i])
-    const alreadyQueued = !selection && !scope ? queue?.waiting.find(w => w.kind === '' && sameList(w.from, fromAll) && sameList(w.to, toAll.map(straightTag))) : undefined
+    // Matched like the main process: the same tags, the same kind, and limited (or not) to the photos counted with an odd spelling (#663, #681)
+    const sameEdit = (from: readonly string[], to: readonly string[]): boolean => sameList(from, fromAll) && sameList(to, toAll.map(straightTag))
+    const alreadyQueued = !selection && !scope ? queue?.waiting.find(w => w.kind === '' && !!w.limited === !!limit && sameEdit(w.from, w.to)) : undefined
+    const runningSame = !selection && !scope && !limit && !!progress && WAITING.includes(progress.state) && !progress.kind && sameEdit(progress.from ?? [], progress.to ?? [])
     const notice = scope ? null : longRunNotice(preview.willChange)   // one photo is never a long run
     const tooBig = scope ? null : respellTooBig(preview.respell, preview.photos)   // one photo is never too big
     const upTo = preview.respell ? 'up to ' : ''   // which photos are spelled otherwise is only known as each one is read
@@ -342,6 +347,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
         <div style={styles.big}>{tooBig ? 'Too many photos for one run' : preview.willChange === 0 ? 'No photos need to change' : selection ? `${photosWord(preview.willChange)} will lose ${fromAll.join(', ')}` : deleting ? `${photosWord(preview.willChange)} will lose ${fromAll.length > 1 ? 'these tags' : 'this tag'}` : `${upTo ? 'Up to ' : ''}${photosWord(preview.willChange)} will change`}</div>
         {selection && (preview.selected ?? 0) > preview.photos && <span style={styles.hint}>{(() => { const n = (preview.selected ?? 0) - preview.photos; return `${n.toLocaleString('en-US')} of the ${(preview.selected ?? 0).toLocaleString('en-US')} selected photos ${n === 1 ? "doesn't" : "don't"} have ${fromAll.join(', ')}. ${n === 1 ? 'It stays' : 'They stay'} as ${n === 1 ? 'it is' : 'they are'}.` })()}</span>}
         {selection && (preview.others ?? 0) > 0 && <span style={styles.hint}>Only the selected photos change. Your other {photosWord(preview.others ?? 0)} with {fromAll.join(', ')} keep it.</span>}
+        {(preview.bothForms ?? 0) > 0 && !deleting && toAll.length === 1 && fromAll.length === 1 && <span style={styles.hint}>{`${(preview.bothForms ?? 0).toLocaleString('en-US')} of these photos already ${preview.bothForms === 1 ? 'has' : 'have'} ${straightTag(toAll[0])}, so only ${fromAll[0]} comes off ${preview.bothForms === 1 ? 'it' : 'them'}.`}</span>}   {/* #691, Clara 1.5 */}
         {preview.alreadyHave > 0 && !deleting && <span style={styles.hint}>{photosWord(preview.alreadyHave)} already {preview.alreadyHave === 1 ? 'has' : 'have'} {toAll.length > 1 ? 'the new tags' : 'the new tag'}, so {preview.alreadyHave === 1 ? 'it stays as it is' : 'they stay as they are'}.</span>}
         {preview.oldForms && preview.oldForms.length > 0 && <div style={styles.warn} role="note">{preview.oldForms.length === 1 ? 'Another tag on these photos' : 'Other tags on these photos'}, {preview.oldForms.join(', ')}, still {preview.oldForms.length === 1 ? 'has an old name' : 'have old names'} on Flickr. Changing these photos can split {preview.oldForms.length === 1 ? 'it' : 'each of them'} into two tags. To avoid that, change {preview.oldForms.join(', ')} on all {preview.oldForms.length === 1 ? 'its' : 'their'} photos first.</div>}
         {tooBig && <div style={styles.error} role="alert">{tooBig}</div>}
@@ -353,23 +359,25 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
         <div style={styles.ba}><span style={styles.label}>After</span>{deleting ? <span style={styles.hint}>Deleted. Every other tag stays.</span> : chips(toAll.map(straightTag))}</div>
         {!deleting && toAll.map(t => straightNote(t, 'tag')).find(Boolean) && <span style={styles.hint}>{toAll.map(t => straightNote(t, 'tag')).find(Boolean)}</span>}   {/* what's saved is straight (#485, 3.36) */}
         <span style={styles.hint}>The counts come from your library list. Each photo is checked on Flickr as it is changed, so the final number can be a little lower.</span>
-        {alreadyQueued ? <div style={styles.ok} role="status">This edit is already in the queue and will run on its own. There's nothing more to do here. {next ? 'Press Next to go on.' : 'Press Close.'}</div> : wayNote}
+        {runningSame ? <div style={styles.ok} role="status">This edit is running now. There's nothing more to do here. {next ? 'Press Next to go on.' : 'Press Close.'}</div>
+          : alreadyQueued ? <div style={styles.ok} role="status">This edit is already in the queue and will run on its own. There's nothing more to do here. {next ? 'Press Next to go on.' : 'Press Close.'}</div> : wayNote}
         {waitingList}
         {message && <div style={styles.error} role="alert">{message}</div>}
       </>
     )
     // Cancel leaves without changing anything (UAT 3.24). Opened straight from a finding there is nothing to go back to, so the choice is Edit the fix.
     // While walking a list with Change and next, Cancel is Skip, as on titles (#410). The buttons keep their names while another edit runs (#489, 3.38 UAT).
-    const can = preview.willChange > 0 && !busy && !tooBig && !alreadyQueued
+    const done = !!alreadyQueued || runningSame   // nothing more to do here: running now, or already waiting
+    const can = preview.willChange > 0 && !busy && !tooBig && !done
     const verb = selection ? 'Remove from' : deleting ? 'Delete from' : 'Change'
     // Beside Change and next the button says just Change (or Delete): the count is in the heading, and all four buttons fit on one row (3.38 UAT)
     const mainLabel = tooBig || preview.willChange === 0 || next ? (selection ? 'Remove' : deleting ? 'Delete' : 'Change') : <>{verb} {upTo}{photosWord(preview.willChange)}{!scope && isVeryLongRun(preview.willChange) ? ' anyway' : ''}</>
     const mainStyle = deleting ? { ...dangerBtn, fontWeight: 700 } : primaryBtn
     // Already queued: Next (when walking) or Close is the way on, and Skip steps aside so two buttons that both move on aren't side by side (Clara, 3.38)
-    const skip = alreadyQueued ? (next ? null : <button style={primaryBtn} onClick={close}>Close</button>) : walking && next ? <button style={quietBtn} onClick={() => next.go(true)}>Skip</button> : <button style={quietBtn} onClick={close}>Cancel</button>
+    const skip = done ? (next ? null : <button style={primaryBtn} onClick={close}>Close</button>) : walking && next ? <button style={quietBtn} onClick={() => next.go(true)}>Skip</button> : <button style={quietBtn} onClick={close}>Cancel</button>
     foot = <>{skip}<button style={quietBtn} onClick={() => { setEditedFix(true); setStep('choose') }}>{straight && !editedFix ? 'Edit the fix' : 'Back'}</button>
-      <button style={{ ...(next || alreadyQueued ? quietBtn : mainStyle), opacity: can ? 1 : 0.5 }} disabled={!can} title={alreadyQueued ? 'Already in the queue. It will run on its own.' : inWay ? wayLine : undefined} onClick={() => begin()}>{mainLabel}</button>
-      {next && (alreadyQueued
+      <button style={{ ...(next || done ? quietBtn : mainStyle), opacity: can ? 1 : 0.5 }} disabled={!can} title={runningSame ? 'Running now.' : alreadyQueued ? 'Already in the queue. It will run on its own.' : inWay ? wayLine : undefined} onClick={() => begin()}>{mainLabel}</button>
+      {next && (done
         ? <button style={mainStyle} onClick={() => next.go(true, fromAll)}>Next</button>
         : <button style={{ ...mainStyle, opacity: can ? 1 : 0.5 }} disabled={!can} title="Changes this one, then opens the next one in the list right away. The change finishes by itself." onClick={() => begin(true)}>{deleting ? 'Delete and next' : 'Change and next'}</button>)}</>
   } else if (step === 'run' && progress) {
@@ -384,7 +392,13 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     const finishHere = <button style={quietBtn} disabled={busy} onClick={() => act(() => window.flickrAPI.finishTagEditHere(p.runId))}>Finish here</button>
     const changedSome = toPutBack(p) > 0 || p.undone > 0
     const putting = p.undone > 0   // an Undo stopped partway: there is nothing to resume, only to carry on putting back
-    if (finished && (p.waiting ?? 0) > 0) {
+    const onlyStuck = activity && finished && !p.unseen && (p.waiting ?? 0) === 0 && (queue?.dropped.length ?? 0) > 0 && earlierDone.length === 0
+    if (onlyStuck) {
+      // Opened from the top bar for edits that couldn't start: just those, each with Dismiss, not a result you've already seen (#665, Clara)
+      const n = queue?.dropped.length ?? 0
+      body = <><div style={styles.line1} role="status">{n === 1 ? 'A queued edit couldn’t start. The reason is below.' : `${n.toLocaleString('en-US')} queued edits couldn’t start. The reasons are below.`}</div>{waitingList}</>
+      foot = <button style={primaryBtn} onClick={close}>Close</button>
+    } else if (finished && (p.waiting ?? 0) > 0) {
       // Between two queued edits: the one that finished is already a line above, and the next starts by itself
       body = <><div style={styles.line1} role="status">Next edit starts in a moment, once your library list has updated.</div>{waitingList}</>
       foot = <button style={primaryBtn} onClick={close}>Close</button>
@@ -454,7 +468,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
               : !going ? <button key="pause-resume" style={{ ...primaryBtn, opacity: busy ? 0.5 : 1 }} disabled={busy} onClick={() => act(() => window.flickrAPI.resumeTagEdit(p.runId))}>Resume</button> : null}
             {going && <button key="stop" style={quietBtn} onClick={() => act(() => window.flickrAPI.stopTagEdit())}>Stop</button>}
           </div>}
-          {!going && <span style={styles.hint}>{`${!changedSome ? 'None needed changing so far. Press Resume to continue, or Discard to cancel this edit.' : putting ? 'Press Undo this edit to keep putting photos back, or Finish here to leave the rest as they are.' : 'Press Resume to continue, or Finish here to keep what has changed and skip the rest.'} If you quit FlickrFetch, the edit stays paused. Press the pill in the top bar to come back here.`}</span>}
+          {!going && <span style={styles.hint}>{`${!changedSome ? 'None needed changing so far. Press Resume to continue, or Discard to cancel this edit.' : putting ? 'Press Undo this edit to keep putting photos back, or Finish here to leave the rest as they are.' : 'Press Resume to continue, or Finish here to keep what has changed and skip the rest.'} If you quit FlickrFetch, the edit stays paused. To come back here, press ${p.state === 'stopped' ? 'Tag edit stopped' : 'Tag edit paused'} at the top of the window.`}</span>}
           {finishLines({ ...p, state: 'done', undone: 0 }).length > 1 && !going && <span style={styles.hint}>{finishLines({ ...p, state: 'done', undone: 0 }).slice(1).join(' ')}</span>}
         </>
       )
@@ -475,7 +489,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   // Added to the queue (#489): it starts by itself when its turn comes, so the card can be closed
   if (queuedAhead !== null) {
     // Says the truth when the queue is held by a paused edit, and doesn't add the same edit twice (Clara, 3.38 queue review)
-    body = <><div style={styles.ok} role="status" tabIndex={-1}>{queuedHow.already ? 'Already in the queue. ' : 'Added to the queue. '}{queuedHow.held ? 'It starts once you resume or finish the paused edit, from the pill in the top bar.' : `It starts when ${queuedAhead === 1 ? 'the edit ahead of it finishes' : `the ${queuedAhead} edits ahead of it finish`}.`}</div>{waitingList}</>
+    body = <><div style={styles.ok} role="status" tabIndex={-1}>{queuedHow.already ? 'Already in the queue. ' : 'Added to the queue. '}{queuedHow.held ? 'It starts once you resume or finish the paused edit. To do that, press Tag edit paused at the top of the window.' : `It starts when ${queuedAhead === 1 ? 'the edit ahead of it finishes' : `the ${queuedAhead} edits ahead of it finish`}.`}</div>{waitingList}</>
     foot = <button style={primaryBtn} onClick={close}>Close</button>
   }
 

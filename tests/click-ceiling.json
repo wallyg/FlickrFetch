@@ -13,8 +13,6 @@
   "src/renderer/components/OnThisDayCard.tsx": 3,
   "src/renderer/components/OnThisDayPanel.tsx": 4,
   "src/renderer/components/PhotoDetail.tsx": 1,
-  "src/renderer/components/PhotoStrip.tsx": 1,
-  "src/renderer/components/PublicOkSettings.tsx": 1,
   "src/renderer/components/SettingsModal.tsx": 2,
   "src/renderer/components/ShareDialog.tsx": 5,
   "src/renderer/components/SignOutDialog.tsx": 1,

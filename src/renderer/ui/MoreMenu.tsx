@@ -103,7 +103,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   iconBtn: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, padding: 0, border: 'none', borderRadius: 6, background: 'none', color: 'var(--ff-text-secondary)', cursor: 'pointer' },
   hint: { marginLeft: 8, fontSize: 12, color: 'var(--ff-text-secondary)' },
-  item: { display: 'block', width: '100%', textAlign: 'left', background: 'none', border: 'none', borderRadius: 6, padding: '6px 8px', fontSize: 13, color: 'var(--ff-text)', cursor: 'pointer' },
+  item: { display: 'block', width: '100%', textAlign: 'left', background: 'none', border: 'none', borderRadius: 6, padding: '6px 8px', fontSize: 13, color: 'var(--ff-text)', cursor: 'pointer', whiteSpace: 'nowrap' },   // one line each; the menu grows to fit (Clara D8, 3.39)
   rule: { borderTop: '1px solid var(--ff-border)', margin: '2px 0' },
   custom: { padding: '2px 4px' }
 }

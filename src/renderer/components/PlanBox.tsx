@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import Icon from '../ui/Icon'
 import BatchEditButton from './BatchEditButton'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
+import AddTagCard from './AddTagCard'
 import EditTextCard, { type EditTextStart } from './EditTextCard'
 import { useTextNews } from '../ui/textBus'
 import { textFieldOf } from '../../shared/textEdit'
@@ -42,6 +43,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [asking, setAsking] = useState('')                          // the group waiting for a second press before it is removed
   const [editCard, setEditCard] = useState<EditTagStart | null>(null)
+  const [adding, setAdding] = useState<{ tag: string; display: string; category: 'missing' | 'placetag'; ids: string[] } | null>(null)   // Add tag (#412)
   const [textCard, setTextCard] = useState<EditTextStart | null>(null)   // one photo's title and description (#337)
   const [typedView, setTypedView] = useState<{ photos: AlbumFitPhoto[]; name: string } | null>(null)
   const [copied, setCopied] = useState(false)
@@ -245,8 +247,12 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
                 </div>
                 <div style={styles.planActs}>
                   <span style={styles.planType} title="The kind of problem this came from">{ruleById(`tags:${p.category}`)?.name ?? p.category}</span>
-                  {p.category === 'missing'
-                    ? <BatchEditButton label={`Add "${cutLong(p.display, 30)}" in Flickr's organizer`} style={styles.primaryBtn} getIds={() => window.flickrAPI.getAuditPhotoIds(p.tag, 'missing')} />
+                  {p.category === 'missing' || p.category === 'placetag'
+                    // Add the tag from FlickrFetch after seeing the photos (#412); Flickr's organizer is under the tag's menu (owner, 3.39 moved-controls list)
+                    ? <>
+                      <button style={styles.primaryBtn} title="Shows the photos first. You can uncheck any, and Undo takes the tag off again." onClick={() => { const cat = p.category === 'placetag' ? 'placetag' : 'missing'; void window.flickrAPI.getAuditPhotoIds(p.tag, cat).then(ids => { if (ids.length) { setOpen(false); setAdding({ tag: p.tag, display: p.display, category: cat, ids }) } }).catch(() => undefined) }}>{`Add "${cutLong(p.display, 30)}"…`}</button>
+                      <TagMenu where="health" tag={p.display} flickrUrl={p.flickrUrl} onShow={() => { setOpen(false); onViewPhotos([p.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(p.tag, p.category)} />
+                    </>
                     : <>
                       {!(p.odd && p.odd.unread === 0 && p.odd.found === 0) && <button style={styles.primaryBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => { setOpen(false); setEditCard(editStart(p, p.replacement)) }}>Edit tag…</button>}
                       <TagMenu where="health" tag={p.display} flickrUrl={p.flickrUrl} onShow={() => { setOpen(false); if (counted(p.odd)) showTyped(p.tag, p.odd, p.category); else onViewPhotos([p.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(p.tag, p.category)} />
@@ -269,6 +275,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
   return (
     <>
       {textCard && <EditTextCard {...textCard} onClose={() => { setTextCard(null); void changed() }} />}
+      {adding && <AddTagCard findingTag={adding.tag} category={adding.category} tag={adding.display} ids={adding.ids} onClose={() => setAdding(null)} />}
       {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} typed={editCard.typed} onClose={() => setEditCard(null)} />}
       {typedView && <PhotoPeek photos={typedView.photos} start={0} sourceName={typedView.name} onClose={() => setTypedView(null)} />}
       {active && (

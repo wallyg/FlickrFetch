@@ -573,7 +573,7 @@ export default function PhotoDetail({
         {finding && <FindBar root={rootRef} onClose={() => setFinding(false)} />}
         <button ref={backRef} style={styles.backBtnOverlay} onClick={onClose} aria-label={`Back to ${sourceName}`}>
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: '4px', flexShrink: 0 }}><path d="M7.5 1.5L3 6l4.5 4.5"/></svg>
-          {sourceName}
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }} title={sourceName}>{sourceName}</span>
         </button>
 
         {videoPlaying && videoStreamUrl ? (
@@ -1018,6 +1018,7 @@ const styles: Record<string, React.CSSProperties> = {
     position: 'absolute' as const,
     top: '14px',
     left: '14px',
+    maxWidth: 'min(60%, 520px)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' as const,   // a long list name can't cover the photo (Clara D4, 3.39)
     backgroundColor: 'var(--ff-scrim)',
     border: 'none',
     color: 'var(--ff-white)',

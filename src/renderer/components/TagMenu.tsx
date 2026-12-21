@@ -1,4 +1,4 @@
-import { isSeparateTag } from '../ui/separateTags'
+import { isSeparateTag, isVariantTag } from '../ui/separateTags'
 import { openTagCheck } from '../ui/openTagCheck'
 import React, { useEffect, useRef, useState } from 'react'
 import MoreMenu, { type MoreItem } from '../ui/MoreMenu'
@@ -27,6 +27,8 @@ export interface TagMenuProps {
   faded?: boolean
   openSignal?: number
   offNote?: string                              // when given, the menu is off and this says why (several tags are ticked on the Tags screen)
+  onRemoveSome?: () => void                     // Remove this tag from some photos… (#655): opens the tag's photos with Select photos on
+  showOwn?: boolean                             // In FlickrFetch always shows the row's own photos (onShow), never the whole tag (#691)
 }
 
 /** Whether editing is on (so the Edit lines can say they will turn it on first). Read when the tag appears and again each time its menu opens; the card does the real checking. */
@@ -38,12 +40,12 @@ function useEditingOn(): [boolean, () => void] {
   return [on, read]
 }
 
-export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flickrUrl, getIds, faded, openSignal, offNote }: TagMenuProps): React.JSX.Element {
+export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flickrUrl, getIds, faded, openSignal, offNote, onRemoveSome, showOwn }: TagMenuProps): React.JSX.Element {
   const [editingOn, readEditing] = useEditingOn()
   const { show: showInViewer, peekNode } = useTagPeek()
   // The photos with this tag, from the library list. A tag may be listed under its clean form and under the form with its symbols kept.
   const libraryIds = async (): Promise<string[]> => getIds ? getIds() : libraryPhotoIds([listNames(tag)], 'any')
-  const showHere = (): void => showInViewer([listNames(tag)], 'any', `Tag ${tag}`, onShow)
+  const showHere = (): void => { if (showOwn) onShow(); else showInViewer([listNames(tag)], 'any', `Tag ${tag}`, onShow) }   // a row with its own photos shows those (#691)
   const lines = tagMenuLines(where, count, !!photo, !!onEdit)
   const tagPage = (): Promise<string> => flickrUrl ? Promise.resolve(flickrUrl) : window.flickrAPI.getTagFlickrUrl(tag)
   const openFlickr = (): void => {
@@ -64,6 +66,8 @@ export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flic
   ]
   // A tag Flickr keeps apart from its usual spelling (#617): Same words in two tags is where it's fixed
   if (where !== 'health' && isSeparateTag(tag)) items.push({ key: 'fixCheck', label: 'Fix in Health Check', rule: true, onClick: () => openTagCheck('pairs') })
+  // A name you usually write another way (#691, Clara 2.1): its list is where it's fixed, with your usual way filled in
+  else if (where !== 'health' && isVariantTag(tag)) items.push({ key: 'fixCheck', label: 'Fix in Health Check', rule: true, onClick: () => openTagCheck('variant') })
   if (onEdit && where !== 'health') {
     const from = [tag]
     const onlyOne = count === 1 && !!photo   // one photo has the tag: "all" and "this photo only" would be the same, so tagMenuLines leaves the "all" pair out
@@ -73,6 +77,8 @@ export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flic
       items.push({ key: 'editOne', label: lines[at++], hint: note, rule: onlyOne, onClick: () => onEdit({ from, photo }) })
       items.push({ key: 'delOne', label: lines[at++], hint: note, onClick: () => onEdit({ from, deleting: true, photo }) })
     }
+    // Remove from only the photos you pick, starting here (#655): the tag's photos open with Select photos on, and the red Remove button does the rest
+    if (onRemoveSome && (count ?? 2) > 1) items.push({ key: 'removeSome', label: 'Remove this tag from some photos…', onClick: onRemoveSome })
     if (!onlyOne) items.push({ key: 'delAll', label: lines[at], hint: note, onClick: () => onEdit({ from, deleting: true }) })
   }
   const menu = where === 'health'

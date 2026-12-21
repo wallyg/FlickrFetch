@@ -1,5 +1,5 @@
 import { cleanTag } from './tags'
-import { isGarbled, hasWebCode } from './garbled'
+import { isGarbled, hasWebCode, hasLostHalf } from './garbled'
 import { hasCurlyApostrophe, hasHidden, hasLongDash, hasSeparateAccent } from './straighten'
 import type { AuditOdd } from './types'
 
@@ -10,7 +10,7 @@ import type { AuditOdd } from './types'
 /** What is odd about one typed spelling, or null when nothing is. */
 export function oddReason(raw: string): string | null {
   const s = raw.trim()
-  if (isGarbled(raw)) return 'garbled characters'
+  if (isGarbled(raw) || hasLostHalf(raw)) return 'garbled characters'
   if (hasWebCode(raw)) return 'code in place of a character (like &amp;)'
   if (/["“”`]/.test(raw)) return 'stray quote mark'
   // Lookalike characters (3.36, #484): to Flickr each makes a tag of its own, which people typing the usual spelling never find
@@ -72,6 +72,33 @@ export const readTime = (count: number): string => count < 90 ? 'about a minute'
 
 /** #456: this many photos or fewer to read are counted by themselves after an update; more wait for Count odd spellings */
 export const AUTO_ODD_MAX = 50
+
+/** A word typed with two capitals at the start, like RIte or NEw (Two capitals at the start). All-capital words like A&A or NYC don't match. */
+export const TWO_CAPS = /^[A-Z][A-Z][a-z]{2,}$/
+/** A tag split so the slipped capitals can be marked (#661): odd entries are the two capitals, even entries the rest. */
+export function twoCapsParts(text: string): string[] {
+  const out: string[] = ['']
+  for (const w of text.split(/(\s+)/)) {
+    if (TWO_CAPS.test(w)) out.push(w.slice(0, 2), w.slice(2))
+    else out[out.length - 1] += w
+  }
+  return out
+}
+/** The hidden words a screen reader hears after a marked Two capitals row's name (#661, Clara D10): "TR: two capitals at the start". */
+export function twoCapsHint(text: string): string {
+  return text.split(/\s+/).filter(w => TWO_CAPS.test(w)).map(w => `${w.slice(0, 2)}: two capitals at the start`).join('; ')
+}
+
+/** Which list a count is for: one counted list, all three at once (the automatic recount after an update), or Lookalike characters' Check photos. */
+export type CountScope = 'counted' | 'lookalike' | 'junk' | 'twocaps' | 'possessive'
+const LIST_NAME: Record<CountScope, string> = { counted: 'the tag lists', lookalike: 'Lookalike characters', junk: 'Odd characters', twocaps: 'Two capitals at the start', possessive: "One-word tags ending in 's" }
+/** Whether a running count is this list's own (the all-three recount counts for each of the three). */
+export const coversList = (running: CountScope, here: CountScope): boolean => running === here || (running === 'counted' && here !== 'lookalike')
+/** Said on a list, with photos of its own to read, while another list's count runs (#682, #683). */
+export function otherCountLine(running: CountScope, here: CountScope): string {
+  const verb = (s: CountScope): string => (s === 'lookalike' ? 'Check photos' : 'Count odd spellings')
+  return `${verb(running)} is running for ${LIST_NAME[running]}. Press ${verb(here)} here when it finishes.`
+}
 
 /** The Lookalike characters bar (owner, 3.38): rows whose photos haven't been read may be for spellings no photo has anymore. */
 export function ghostLine(rows: number, photos: number): string {

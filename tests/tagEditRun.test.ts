@@ -31,9 +31,12 @@ const tag = (raw: string, extra: Partial<EditableTag> = {}): EditableTag => ({ r
 // A pretend Flickr that behaves as the 3.38 trial showed the real one does (flickr-quirks, Editing 9): setTags replaces the whole list, other people's tags
 // included; addTags ignores a tag the photo already has in any spelling and is all or nothing at 75; removeTag takes a full id (number-photo-number).
 const tagNum = (clean: string): number => { let h = 7; for (const c of clean) h = (h * 31 + (c.codePointAt(0) ?? 0)) % 1000000007; return h }
-const cleanOf = (t: EditableTag): string => t.clean ?? cleanTag(t.raw)
+// flickrRule: how this pretend Flickr names a tag; it can differ from FlickrFetch's own cleanTag, to test the two disagreeing (#668, Vera N9)
+let flickrRule: (raw: string) => string = cleanTag
+const cleanOf = (t: EditableTag): string => t.clean ?? flickrRule(t.raw)
 const withId = (p: string, t: EditableTag): EditableTag => ({ ...t, clean: cleanOf(t), id: t.id ?? `9-${p}-${tagNum(cleanOf(t))}` })
-function fakeFlickr(photos: Record<string, EditableTag[]>, hooks: { onSet?: (id: string, tags: string[]) => void; failSet?: (id: string) => Error | null; failRemove?: (id: string) => Error | null } = {}): EditFlickr & { photos: Record<string, EditableTag[]>; sets: [string, string[]][]; adds: [string, string[]][]; removes: [string, string][] } {
+function fakeFlickr(photos: Record<string, EditableTag[]>, hooks: { onSet?: (id: string, tags: string[]) => void; failSet?: (id: string) => Error | null; failRemove?: (id: string) => Error | null; rule?: (raw: string) => string } = {}): EditFlickr & { photos: Record<string, EditableTag[]>; sets: [string, string[]][]; adds: [string, string[]][]; removes: [string, string][] } {
+  flickrRule = hooks.rule ?? cleanTag
   const sets: [string, string[]][] = [], adds: [string, string[]][] = [], removes: [string, string][] = []
   return {
     photos, sets, adds, removes,
@@ -43,7 +46,7 @@ function fakeFlickr(photos: Record<string, EditableTag[]>, hooks: { onSet?: (id:
       sets.push([id, tags]); photos[id] = tags.map(t => tag(t)); hooks.onSet?.(id, tags)
     },
     async addTags(id, tags) {
-      const fresh = tags.filter((t, i) => !photos[id].some(x => cleanOf(x) === cleanTag(t)) && tags.findIndex(u => cleanTag(u) === cleanTag(t)) === i)
+      const fresh = tags.filter((t, i) => !photos[id].some(x => cleanOf(x) === flickrRule(t)) && tags.findIndex(u => flickrRule(u) === flickrRule(t)) === i)
       if (photos[id].length + fresh.length > 75) throw new TagLimitError('This photo already has 75 tags, the most Flickr allows.')
       adds.push([id, tags]); photos[id] = [...photos[id], ...fresh.map(t => tag(t))]
     },
@@ -537,4 +540,81 @@ test('Resume after a stop keeps a tag added on Flickr since: the logged change i
   await ed.run(id)
   assert.equal(store.rows.get('1')?.status, 'changed')
   assert.deepEqual(who(flickr, '1').sort(), ['New York:me', 'added later:me', 't:someone'])
+})
+
+// ── #668: Vera's N9 tests for per-tag saving ──────────────────────────────────────────────────────────────────────────
+
+test('FlickrFetch thinks two spellings are different tags but Flickr calls them one: the add is ignored, so ours comes off first and the photo never loses the tag', async () => {
+  const store = memoryStore(); const id = store.createRun(['colorz'], ['colors'], ['1'])
+  const flickr = fakeFlickr({ '1': [tag('colorz'), theirs('t')] }, { rule: raw => cleanTag(raw).replace(/z/g, 's') })
+  await editor(store, flickr).run(id)
+  assert.equal(store.rows.get('1')?.status, 'changed')
+  assert.deepEqual(who(flickr, '1').sort(), ['colors:me', 't:someone'])
+})
+
+for (let k = 1; k <= 4; k++) {
+  test(`a plain error (not a stop) after call ${k} never leaves the photo without the tag while it's marked anything but in progress`, async () => {
+    const store = memoryStore(); const id = store.createRun(['ff trial'], ['FF Trial'], ['1'])
+    const flickr = fakeFlickr({ '1': [tag('ff trial'), theirs('t')] })
+    let calls = 0
+    const add = flickr.addTags.bind(flickr), remove = flickr.removeTag.bind(flickr)
+    const trip = (): void => { if (++calls === k) throw new Error('timed out') }
+    flickr.addTags = async (p, t) => { await add(p, t); trip() }
+    flickr.removeTag = async (p, t) => { await remove(p, t); trip() }
+    await editor(store, flickr).run(id)
+    const has = flickr.photos['1'].some(x => cleanTag(x.raw) === 'fftrial')
+    const status = store.rows.get('1')?.status
+    assert.ok(has || status === 'writing' || status === 'unsure', `photo lost the tag while marked ${status}`)
+  })
+}
+
+// ── #412: Add tag ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('Add tag puts one tag on each photo with addTags only, skips photos that already have it, and Undo takes off only that tag (#412, Vera W2)', async () => {
+  const store = memoryStore(); const id = store.createRun([], ['Paris'], ['1', '2', '3'], 'add')
+  const flickr = fakeFlickr({ '1': [tag('eiffel')], '2': [tag('paris'), tag('louvre')], '3': [tag('seine'), theirs('t')] })
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.deepEqual(flickr.sets, [], 'never a whole-list save')
+  assert.equal(store.rows.get('1')?.status, 'changed')
+  assert.equal(store.rows.get('2')?.status, 'skipped')   // already has it, in another spelling
+  assert.equal(store.rows.get('3')?.status, 'changed')
+  assert.deepEqual(who(flickr, '3').sort(), ['Paris:me', 'seine:me', 't:someone'])
+  await ed.undo(id)
+  assert.deepEqual(flickr.sets, [])
+  assert.deepEqual(who(flickr, '1'), ['eiffel:me'])
+  assert.deepEqual(who(flickr, '3').sort(), ['seine:me', 't:someone'])
+  assert.deepEqual(who(flickr, '2').sort(), ['louvre:me', 'paris:me'], 'a photo that already had it keeps it')
+})
+
+test('Add tag on a full photo is counted as too many and nothing is sent; a stop after the add is finished by Resume (#412)', async () => {
+  const store = memoryStore(); const id = store.createRun([], ['new'], ['1', '2'], 'add')
+  const flickr = fakeFlickr({ '1': Array.from({ length: 75 }, (_, i) => tag(`t${i}`)), '2': [tag('a')] })
+  const add = flickr.addTags.bind(flickr)
+  let first = true
+  flickr.addTags = async (p, t) => { await add(p, t); if (first && p === '2') { first = false; throw new StopEdit('slow down') } }
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.equal(store.rows.get('1')?.status, 'toomany')
+  assert.equal(store.rows.get('2')?.status, 'writing')
+  await ed.run(id)
+  assert.equal(store.rows.get('2')?.status, 'changed')
+  assert.deepEqual(who(flickr, '2').sort(), ['a:me', 'new:me'])
+})
+
+test('a several-tag add cut off after only some went on logs every tag it put on once resumed, so Undo takes them all off (3.39 code review)', async () => {
+  const store = memoryStore(); const id = store.createRun([], ['pier', 'river'], ['1'], 'add')
+  const flickr = fakeFlickr({ '1': [tag('nyc')] })
+  const add = flickr.addTags.bind(flickr)
+  let first = true
+  flickr.addTags = async (p, t) => { if (first) { first = false; await add(p, t.slice(0, 1)); throw new StopEdit('slow down') } await add(p, t) }
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.equal(store.rows.get('1')?.status, 'writing')
+  assert.deepEqual(who(flickr, '1').sort(), ['nyc:me', 'pier:me'], 'only the first tag went on before the stop')
+  await ed.run(id)
+  assert.equal(store.rows.get('1')?.status, 'changed')
+  assert.deepEqual([...(store.rows.get('1')?.after ?? [])].sort(), ['nyc', 'pier', 'river'])
+  await ed.undo(id)
+  assert.deepEqual(who(flickr, '1'), ['nyc:me'], 'both added tags come off, the photo\'s own tag stays')
 })

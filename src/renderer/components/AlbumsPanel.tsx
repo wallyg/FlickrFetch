@@ -106,8 +106,12 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     }
   }, [condition, status, typed, sort, reason])
 
+  // Back from Summary to the same list, nothing changed: what's loaded stays, and so does your place (#679, 3.39 code review)
+  const listsFor = useRef<{ load: unknown; refreshKey: unknown } | null>(null)
   useEffect(() => {
     if (!summary?.hasData || section !== 'lists') return
+    if (listsFor.current?.load === loadRows && listsFor.current.refreshKey === refreshKey) return
+    listsFor.current = { load: loadRows, refreshKey }
     void loadRows(0)
   }, [loadRows, refreshKey, section, summary?.hasData])
 
@@ -138,7 +142,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   }
   const ticksPlan = status === 'open' ? { label: 'Add to plan', run: () => void planTicked('plan') } : status === 'plan' ? { label: 'Remove from plan', run: () => void planTicked('open') } : undefined
   const tick = (id: string, on: boolean): void => setSelected(prev => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next })
-  usePlanChanged(['box'], () => { void loadSummary(); if (section === 'lists') void loadRows(0) })
+  usePlanChanged(['box'], () => { void loadSummary(); if (section === 'lists') void loadRows(0); else listsFor.current = null })   // read again on the way back
 
   if (summary && !summary.hasData) {
     return (
@@ -186,7 +190,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
       {peekNode}
       {toolbarLeft ? createPortal(switcher, toolbarLeft) : <div style={dash.switchRow}>{switcher}</div>}
 
-      {section === 'overview' ? (
+      {section === 'overview' && (
         <div style={dash.wrap}>
           {!summary ? <div style={dash.card}><div style={dash.muted}>Counting…</div></div> : (
             <>
@@ -245,7 +249,9 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             </>
           )}
         </div>
-      ) : (
+      )}
+      {/* The lists stay built while Summary shows, only hidden, so going back to Lists keeps your place and scroll (#679) */}
+      <div style={section === 'overview' ? { display: 'none' } : { display: 'contents' }}>
         <div style={styles.body}>
           <div style={styles.railCol}>
             <div style={styles.rail}>
@@ -318,7 +324,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             <BackToTop />
           </div>
         </div>
-      )}
+      </div>
     </div>
   )
 }

@@ -3,7 +3,7 @@ import { depthOf, isTopDialog, nextFocusIndex, popDialog, pushDialog } from './d
 
 // The one shell for every dialog (#236): the dimmed backdrop, the card, and the behaviour a dialog must have.
 //   - Esc closes the dialog on top (and only that one); clicking the backdrop closes it too.
-//   - Focus moves into the dialog when it opens, Tab stays inside it, and focus goes back to where it was when it closes.
+//   - Focus moves into the dialog when it opens, Tab stays inside it (also when the focused button goes away), and focus goes back to where it was when it closes.
 //   - Sizes: small 360 (a question), medium 480, wide 640 (Settings, long text), large 720; or give a width of your own.
 // The dialog's own contents (header, body, buttons) stay in the component; use <CloseButton> in its header.
 
@@ -46,6 +46,18 @@ export default function Dialog({ label, onClose, onBackdrop, size = 'medium', wi
     const el = card.current
     if (el && !el.contains(document.activeElement)) el.focus()
     return () => { if (before && document.contains(before)) before.focus() }
+  }, [])
+  // When the focused button goes away (a screen inside the dialog changes, like Pause turning into Resume), focus comes back to the card instead of
+  // dropping to the page, so the next Tab stays inside (#664, Clara 3.38)
+  useEffect(() => {
+    const el = card.current
+    if (!el) return
+    const onOut = (e: FocusEvent): void => {
+      if (e.relatedTarget) return
+      setTimeout(() => { if (card.current && document.activeElement === document.body) card.current.focus() }, 0)
+    }
+    el.addEventListener('focusout', onOut)
+    return () => el.removeEventListener('focusout', onOut)
   }, [])
 
   const onKeyDown = (e: React.KeyboardEvent): void => {

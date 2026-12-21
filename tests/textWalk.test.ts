@@ -28,14 +28,14 @@ test('Save and next goes to the next photo not saved yet, and copes with one tha
   assert.equal(ids(appended(rows('a', 'b'), rows('b', 'c'))), 'abc')
 })
 
-test('the title and description checks, and only those, are fixed with Edit', () => {
+test('the title and description checks, and only those, are fixed with Edit, and No tags with Add tags (#145)', () => {
   const by = (field: string | null): string[] => HEALTH_CONDITIONS.filter(c => textFieldOf(c) === field)
   assert.deepEqual(by('title'), ['title', 'titleGarbled', 'titleSpelling', 'titleCurly'])   // #606 (3.36)
   assert.deepEqual(by('description'), ['description', 'descLink', 'descCopy', 'descMarkup', 'descTags'])
   assert.equal(textFieldOf('locTitle'), null)
   const panel = readFileSync(join(process.cwd(), 'src/renderer/components/HealthPanel.tsx'), 'utf8')
-  assert.match(panel, /fix=\{textField \? undefined : photoPage\(p\)\}/)
-  assert.match(panel, /places=\{textField \? \[\.\.\.otherPlaces\(p\), photoPage\(p\)\] : otherPlaces\(p\)\}/)   // Open on Flickr moves under Open
+  assert.match(panel, /fix=\{textField \|\| tagsList \? undefined : photoPage\(p\)\}/)
+  assert.match(panel, /places=\{textField \|\| tagsList \? \[\.\.\.otherPlaces\(p\), photoPage\(p\)\] : otherPlaces\(p\)\}/)   // Open on Flickr moves under Open
 })
 
 test('a row just saved has what the save left, the button to edit again and Open, with nothing about plans', () => {

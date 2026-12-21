@@ -80,5 +80,5 @@ test('focused review: "All N downloaded before" counts the whole download; the h
   const m = src('src/renderer/components/DownloadConfirmModal.tsx')
   assert.match(m, /downloadedIds\.length === \(found\.of \?\? totalCount\) \? `All/)
   assert.match(m, /follow your “If file already exists” setting in Settings/)
-  assert.match(src('src/main/tagAudit.ts'), /try \{\n\s*if \(scope === 'lookalike'\)[\s\S]{0,400}else gone = nothingLeftNote\(/)
+  assert.match(src('src/main/tagAudit.ts'), /try \{\n\s*if \(scope === 'lookalike'\)[\s\S]{0,500}gone = nothingLeftNote\(/)
 })

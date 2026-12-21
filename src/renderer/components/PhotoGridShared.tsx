@@ -583,7 +583,7 @@ export const sharedStyles: Record<string, React.CSSProperties> = {
   showRow: { display: 'flex', alignItems: 'center', gap: '6px 8px', flexWrap: 'wrap' as const, padding: '8px 16px 0' },
   findRow: { display: 'flex', alignItems: 'center', gap: '6px 8px', flexWrap: 'wrap' as const, padding: '6px 16px 8px' },
   countRight: { marginLeft: 'auto', fontSize: '12px', color: 'var(--ff-text-secondary)', whiteSpace: 'nowrap' as const },
-  tagsWord: { fontSize: '12px', color: 'var(--ff-text-secondary)', paddingRight: 2, flexShrink: 0 },
+  tagsWord: { fontSize: '12px', color: 'var(--ff-text-secondary)', paddingRight: 6, flexShrink: 0 },   // a gap before the box, so the opened box sits clear of the label (#658)
   loadMoreRow: { display: 'flex', flexDirection: 'column' as const, alignItems: 'center', gap: '8px', padding: '24px 16px' },
   loadMoreButton: { ...quietBtn, padding: '8px 24px', fontSize: '14px' },
   loadMoreError: { margin: 0, fontSize: '13px', color: 'var(--ff-text-secondary)', textAlign: 'center' as const },

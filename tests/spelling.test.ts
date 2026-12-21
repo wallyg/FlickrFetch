@@ -14,7 +14,7 @@ export const BRITISH = /\b(colours?|coloured|colouring|greys?|greyed|greying|gre
 // British words and forms rather than spellings: "tick" for select or check, "towards", "cancelled". Looked for only in text with a space in it, because
 // single words such as 'cancelled' and 'ticked' are also names in the code (#380)
 // The old spelling of a saved reason, which the app has to name to move it to the new one
-const OLD_ON_PURPOSE = new Set(['Taken on a trip, so far from its neighbours'])
+const OLD_ON_PURPOSE = new Set(['Taken on a trip, so far from its neighbours', 'Centre and Center'])   // the second names the British form a tag check looks for (#691)
 
 export const BRITISH_PROSE = /\b((un)?tick(s|ed|ing)?|towards|afterwards|whilst|amongst|straight away|cancell(ed|ing)|full stops?|metres?)\b/i
 

@@ -77,7 +77,7 @@ import { previewReplace } from '../src/shared/tagEdit'
 
 test('the preview counts the photos that carry the tag and how many would change', () => {
   const photos = [['nyc', 'x'], ['nyc', 'newyork'], ['nyc'], ['other']]
-  assert.deepEqual(previewReplace(photos, ['nyc'], ['newyork'], false), { photos: 3, willChange: 3, alreadyHave: 0 })
+  assert.deepEqual(previewReplace(photos, ['nyc'], ['newyork'], false), { photos: 3, willChange: 3, alreadyHave: 0, bothForms: 1 })   // the photo with both only loses nyc (#691)
   // keeping the old tag among the new ones: only photos missing one of the new tags change
   assert.deepEqual(previewReplace([['kantō', 'kanto'], ['kantō']], ['kantō'], ['kantō', 'kanto'], false), { photos: 2, willChange: 1, alreadyHave: 1 })
   // a spelling fix changes every photo that carries the tag

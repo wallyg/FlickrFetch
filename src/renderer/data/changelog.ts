@@ -7,6 +7,21 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.39',
+    date: 'December 2026',
+    highlights: [
+      'Add a tag — in Health Check › Tags › Photos missing a tag, press a row\'s Add button (it names the tag and count, like Add "Brooklyn" to 12 photos…) to see the photos first. Uncheck any that shouldn\'t get the tag, then press Add and FlickrFetch adds it for you. Their other tags stay as they are. To take it off again, press Edit tag… on the Tags screen, then Undo this edit. To use Flickr\'s organizer instead, press Open on the row. On your Photostream or in an album, press Select photos, pick photos, then press Add a tag to 5 photos… A tag typed in quotes, the way Flickr\'s own tag box takes it, is fine',
+      'Add tags to untagged photos — on Health Check › Photos › No tags, press Add tags… to go down the whole list one photo at a time; the heading counts every photo on it. Each photo is shown large, with the tags of the photos taken just before and after as buttons you can press to add. Save and next (or ⌘Return) saves and opens the next photo; Skip moves on without saving',
+      'Better tag suggestions — Photos missing a tag now reads titles like "New York - Hell\'s Kitchen: Pier 84". If most of your photos with titles starting "New York - Hell\'s Kitchen" are tagged Hell\'s Kitchen, the ones without that tag are listed as missing it, even with no other clue. Accents and punctuation don\'t matter. A title that starts with one of your tags also counts as a clue',
+      'New list: Names you usually write another way — in Health Check › Tags, two ways of writing one name that Flickr keeps as separate tags, like Theatre and Theater, St. and Saint, & and "and", or Historical and Historic. Each row fills in the way you write it on more photos, beside Use this tag; press Edit tag… to switch. To keep both, press Put both on every photo… (also on Singular and plural): it adds both tags to every photo that has either one. You see the counts first, then it runs as two queued edits. On the Tags screen, a tag on this list has Fix in Health Check in its menu',
+      'Edit tag and Remove — when some photos already have the new tag, Edit tag\'s preview says so: those photos only lose the old one. On the Tags screen, open a tag\'s menu and choose Remove this tag from some photos… to see that tag\'s photos, ready to select. Pick the ones that shouldn\'t have it, then press Remove',
+      'May not be meant to be public — also lists public photos in an album where almost every photo is private, and names the album. If they\'re meant to be public, press the row\'s button (like Public photos in "Beach Trip" are fine) to clear them all at once. To undo that choice, go to Tune checks',
+      'Health Check — lists keep your place: go from Summary back to Lists on Photos, Albums, Tags or Backup and you\'re where you left off. After you press Count odd spellings, Odd characters, Two capitals at the start and One-word tags ending in \'s each show only their own count. After counting, a note says how many rows left the list and how many still have photos to fix. On Two capitals at the start, the two capitals are highlighted ("RIte"). A garbled tag like "Ãle-de-France" is found in Odd characters, with Île-de-France as its fix',
+      'Edit queue — if you press Change for the edit that\'s already running, Edit tag tells you instead of adding it again. If you quit while an edit runs, FlickrFetch finishes the photo it\'s on and pauses; press Resume on the Tag edits screen to continue. If you quit during an Undo, press Undo this edit on the Tag edits screen to finish putting tags back. A queued edit that couldn\'t start says why, and one held up by a paused edit says so. In Health Check, a row whose edit is waiting shows Queued',
+      'Fixed — the Tags screen no longer shows a tag with a stray quote mark (Church” instead of Church). A row leaves Two capitals at the start once no photo uses its spelling anymore. The opened Tags box in the photo toolbar no longer covers its label'
+    ]
+  },
+  {
     version: '3.38',
     date: 'December 2026',
     highlights: [

@@ -76,8 +76,12 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
     setLoading(false)
   }, [list, typed, sort])
 
+  // Back from Summary to the same list, nothing changed: what's loaded stays, and so does your place (#679, 3.39 code review)
+  const listsFor = useRef<{ load: unknown; refreshKey: unknown } | null>(null)
   useEffect(() => {
     if (section !== 'lists') return
+    if (listsFor.current?.load === loadRows && listsFor.current.refreshKey === refreshKey) return
+    listsFor.current = { load: loadRows, refreshKey }
     void loadRows(0)
   }, [loadRows, refreshKey, section])
 
@@ -121,7 +125,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
     <div style={styles.wrap}>
       {toolbarLeft ? createPortal(switcher, toolbarLeft) : <div style={dash.switchRow}>{switcher}</div>}
 
-      {section === 'overview' ? (
+      {section === 'overview' && (
         <div style={dash.wrap}>
           <div style={{ ...dash.muted, margin: '0 0 8px' }}>This page is about your photo files. To back up FlickrFetch&rsquo;s own data (your marks, edit history and download record), use <button style={{ background: 'none', border: 'none', color: 'var(--ff-blue)', cursor: 'pointer', fontSize: 'inherit', textDecoration: 'underline', padding: 0 }} onClick={() => window.dispatchEvent(new Event(OPEN_BACKUP))}>Back up</button> in Settings &rsaquo; General.</div>
           <div style={dash.card}>
@@ -158,7 +162,9 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
             </div>
           )}
         </div>
-      ) : (
+      )}
+      {/* The lists stay built while Summary shows, only hidden, so going back to Lists keeps your place and scroll (#679) */}
+      <div style={section === 'overview' ? { display: 'none' } : { display: 'contents' }}>
         <div style={styles.body}>
           <div style={styles.railCol}>
             <div style={styles.rail}>
@@ -205,7 +211,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
             <BackToTop />
           </div>}
         </div>
-      )}
+      </div>
     </div>
   )
 }

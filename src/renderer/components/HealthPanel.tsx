@@ -26,6 +26,7 @@ import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
 import { HEALTH_CONDITIONS } from '../../shared/healthChecks'
 import EditTextCard, { type TextTarget } from './EditTextCard'
 import TextUndoLine from './TextUndoLine'
+import AddTagsCard from './AddTagsCard'
 import SuggestedChange from './SuggestedChange'
 import { titleChanges } from '../../shared/titleDiff'
 import { backgroundSaves, markOf, useTextNews } from '../ui/textBus'
@@ -88,17 +89,21 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
-  const [publicNote, setPublicNote] = useState<{ tag: string; left: number } | null>(null)   // May not be meant to be public: a tag just said to be fine, with Undo (#373)
+  const [publicNote, setPublicNote] = useState<{ what: string; left: number; takeBack: () => Promise<void>; photoId: string } | null>(null)   // May not be meant to be public: a tag (#373) or an album (#601) just said to be fine, with Undo
   const requestRef = useRef(0)
   const filterRef = useRef<HTMLInputElement | null>(null)
   const { showList, peekNode } = useTagPeek()   // Open in FlickrFetch: the viewer over this list, stepping through its rows
   // Titles and descriptions changed here (#337): the card that is open, and the rows saved since you came to this list
   const [editText, setEditText] = useState<TextTarget | null>(null)
+  // No tags: Add tags… walks the list one photo at a time (#145). The list is taken as it is when the card opens, and saved rows stay put, saying
+  // what was added, until you leave the list (Clara: nothing jumps under your pointer)
+  const [addTags, setAddTags] = useState<{ list: HealthPhoto[]; at: number; total: number } | null>(null)
+  const [added, setAdded] = useState<Record<string, string[]>>({})
   const [kept, setKept] = useState<Map<string, Held<HealthPhoto>>>(new Map())
   const keptRef = useRef(kept)
   const keep = (next: Map<string, Held<HealthPhoto>>): void => { keptRef.current = next; setKept(next) }
   const listKey = [condition, status, year, typed, sort, reason, section].join('|')
-  useEffect(() => { keep(new Map()) }, [listKey])
+  useEffect(() => { keep(new Map()); setAdded({}) }, [listKey])
   const loaded = useRef({ key: '', count: 0 })   // how much of this list is loaded, so reading it again keeps your place
   const shown = withSaved(rows, kept)
   const shownRef = useRef(shown)
@@ -109,6 +114,20 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const leftList = useRef(0)   // photos taken out of what was read because they were saved: a walk reading on checks it did not change mid-read (#407)
   totalRef.current = total
   const walkFrom = useRef(0)
+  const addedRef = useRef(added)
+  addedRef.current = added
+  // Add tags… reads on when it gets to the end of what is loaded (3.39 code review), so the walk covers the whole list. Read from a little before
+  // where the loaded rows end, because photos given tags leave the list as the library list updates; rows already loaded are skipped.
+  // Pages that hold only photos the walk already has are read past, until new ones turn up or the list ends.
+  const moreForAddTags = async (have: ReadonlySet<string>): Promise<HealthPhoto[]> => {
+    for (let offset = Math.max(0, rowsRef.current.length - Object.keys(addedRef.current).length); ; offset += PAGE) {
+      const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined, offset, limit: PAGE })
+      const more = appended(rowsRef.current, page.rows)
+      if (more.length > rowsRef.current.length) { rowsRef.current = more; setRows(more) }
+      const fresh = page.rows.filter(r => !have.has(r.photoId))
+      if (fresh.length || page.rows.length < PAGE || offset + PAGE >= page.total) return fresh
+    }
+  }
   useEffect(() => { loaded.current.count = rows.length }, [rows])
   useFindShortcut(!!toolbarLeft && section === 'lists', filterRef)   // Cmd+F while this list is showing goes to the Filter box
 
@@ -157,11 +176,14 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     }
   }, [condition, status, year, typed, sort, reason])
   // A tag said to be fine to be public: its photos leave the list at once, with a line saying how many and an Undo (#373)
-  const publicOk = async (tag: string): Promise<void> => {
+  // The pressed row stays where it is with the note and Undo, and the list keeps how far it was opened (Clara C5); the others it clears leave
+  const publicOk = async (p: HealthPhoto, what: string, set: (ok: boolean) => Promise<void>): Promise<void> => {
     const before = total
-    await window.flickrAPI.setPublicOk(tag, true)
+    const at = shownRef.current.findIndex(r => r.photoId === p.photoId)
+    if (at >= 0) keep(new Map(keptRef.current).set(p.photoId, { row: p, at }))
+    await set(true)
     const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined, offset: 0, limit: 1 })   // the same filters as the list, so the count is right (code review)
-    setPublicNote({ tag, left: Math.max(0, before - page.total) })
+    setPublicNote({ what, left: Math.max(0, before - page.total), takeBack: () => set(false), photoId: p.photoId })
     await Promise.all([loadRows(0), loadSummary()])
   }
   useEffect(() => { setReason(''); setPublicNote(null) }, [condition, status])
@@ -204,6 +226,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   usePlanChanged(['box'], () => { setPlanTick(t => t + 1); void loadSummary(); void loadRows(0) })
 
   const textField = textFieldOf(condition)
+  const tagsList = condition === 'tags' && status !== 'fine'   // No tags: Add tags… is the row's main button (#145)
   const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(settle.current), [])
   useTextNews(news => {
@@ -291,6 +314,13 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   return (
     <div style={styles.wrap}>
       {peekNode}
+      {addTags && <AddTagsCard photos={addTags.list} start={addTags.at} total={addTags.total} more={moreForAddTags} onClose={() => setAddTags(null)}
+        onSaved={s => {
+          setAdded(prev => ({ ...prev, [s.photoId]: [...(prev[s.photoId] ?? []), ...s.tags] }))
+          const at = shownRef.current.findIndex(r => r.photoId === s.photoId)
+          if (at >= 0 && !keptRef.current.has(s.photoId)) keep(new Map(keptRef.current).set(s.photoId, { row: shownRef.current[at], at }))
+        }}
+        onFine={status === 'fine' ? undefined : async id => { const row = shownRef.current.find(r => r.photoId === id); if (row) await mark(row, 'fine') }} />}
       {editText && textField && <EditTextCard target={editText} focus={textField} offerTitle={textField === 'title'} walk={walk} onClose={() => setEditText(null)}
         fine={status === 'fine' ? undefined : { label: fineLabel ?? 'This one is fine', mark: async id => {
           const at = shownRef.current.findIndex(r => r.photoId === id)
@@ -300,9 +330,11 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
         } }} />}
       {toolbarLeft ? createPortal(sectionSwitch, toolbarLeft) : <div style={dash.switchRow}>{sectionSwitch}</div>}
 
-      {section === 'overview' ? (
+      {section === 'overview' && (
         <HealthOverview refreshKey={refreshKey} onOpenList={(c, y) => { setCondition(c); setStatus('open'); setYear(y ?? ''); setSection('lists') }} />
-      ) : (
+      )}
+      {/* The lists stay built while Summary shows, only hidden, so going back to Lists keeps your place and scroll (#679) */}
+      <div style={section === 'overview' ? { display: 'none' } : { display: 'contents' }}>
       <div style={styles.body}>
         <div style={styles.railCol}>
         <div style={styles.rail}>
@@ -352,12 +384,6 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             selectAll={condition === 'duplicates' ? undefined : { ticked: selected.size, shown: shown.length, onAll: () => setSelected(new Set(shown.map(r => r.photoId))), onNone: () => setSelected(new Set()) }}>{INFO(condition).blurb}</ListHead>
 
           {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
-          {publicNote && condition === 'mayBePrivate' && (
-            <div role="status" style={{ ...styles.muted, display: 'flex', gap: 12, alignItems: 'baseline', margin: '0 0 8px' }}>
-              <span>"{publicNote.tag}" is fine to be public. {publicNote.left === 1 ? '1 photo' : `${publicNote.left.toLocaleString()} photos`} left this list.</span>
-              <button style={putAsideBtn} onClick={() => { const t = publicNote.tag; setPublicNote(null); void window.flickrAPI.setPublicOk(t, false).then(() => Promise.all([loadRows(0), loadSummary()])) }}>Undo</button>
-            </div>
-          )}
           {condition !== 'duplicates' && <div style={styles.list}>
             {failed && shown.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : loading && shown.length === 0 ? <div style={styles.muted}>Checking your photos…</div>
@@ -384,9 +410,15 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                     <div style={styles.muted}>{p.dateTaken ? `Taken ${p.dateTaken.slice(0, 10)}` : 'No date taken'}{p.tags === undefined ? '' : ` · ${p.tags} tag${p.tags === 1 ? '' : 's'}`}</div>
                     {p.shouldRead && !done && titleChanges(p.title, p.shouldRead).length > 0 ? <div style={{ marginTop: 2 }}><SuggestedChange from={p.title} to={p.shouldRead} />{p.why && <div style={styles.muted}>{p.why}</div>}</div>
                       : p.hint && !done && <div style={{ ...styles.muted, marginTop: 2 }}>{p.hint}</div>}
-                    {p.publicTags && status === 'open' && !done && (
+                    {publicNote && publicNote.photoId === p.photoId && condition === 'mayBePrivate' ? (
+                      <div role="status" style={{ ...styles.muted, display: 'flex', gap: 12, alignItems: 'baseline', marginTop: 2 }}>
+                        <span>{publicNote.what} {publicNote.left === 1 ? '1 photo' : `${publicNote.left.toLocaleString()} photos`} left this list, this one included.</span>
+                        <button style={putAsideBtn} onClick={() => { const takeBack = publicNote.takeBack; setPublicNote(null); keep(new Map([...keptRef.current].filter(([id]) => id !== p.photoId))); void takeBack().then(() => Promise.all([loadRows(0), loadSummary()])) }}>Undo</button>
+                      </div>
+                    ) : (p.publicTags || p.publicAlbum) && status === 'open' && !done && (
                       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 2 }}>
-                        {p.publicTags.map(t => <button key={t} style={putAsideBtn} title={`Every photo listed only because of "${t}" leaves this list. You can take it back in Tune checks.`} onClick={() => void publicOk(t)}>"{t}" is fine to be public</button>)}
+                        {p.publicTags?.map(t => <button key={t} style={putAsideBtn} title={`Every photo listed only because of "${t}" leaves this list. You can take it back in Tune checks.`} onClick={() => void publicOk(p, `"${t}" is fine to be public.`, ok => window.flickrAPI.setPublicOk(t, ok))}>"{t}" is fine to be public</button>)}
+                        {p.publicAlbum && (a => <button style={putAsideBtn} title={`Every photo listed only because it's in "${a.title}" leaves this list. You can take it back in Tune checks.`} onClick={() => void publicOk(p, `Public photos in "${a.title}" are fine.`, ok => window.flickrAPI.setPublicOkAlbum(a.id, ok))}>Public photos in "{a.title}" are fine</button>)(p.publicAlbum)}
                       </div>
                     )}
                     {!done && p.unflagged && <NotFlagged />}
@@ -394,12 +426,14 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                     </div>
                     <div style={styles.actions}>
                       <RowActions status={p.status} onStatus={next => void mark(p, next)} fineLabel={fineLabel} unflagged={p.unflagged}
-                        fix={textField ? undefined : photoPage(p)}
-                        edit={textField ? <button style={doThisBtn} onClick={() => setEditText(target(p))}>{textField === 'title' ? 'Edit title…' : 'Edit description…'}</button> : undefined}
-                        places={textField ? [...otherPlaces(p), photoPage(p)] : otherPlaces(p)}
+                        fix={textField || tagsList ? undefined : photoPage(p)}
+                        edit={textField ? <button style={doThisBtn} onClick={() => setEditText(target(p))}>{textField === 'title' ? 'Edit title…' : 'Edit description…'}</button>
+                          : tagsList && !added[p.photoId] ? <button style={doThisBtn} onClick={() => setAddTags({ list: shown, at: Math.max(0, shown.findIndex(r => r.photoId === p.photoId)), total: total + (shown.length - rows.length) })}>Add tags…</button> : undefined}
+                        places={textField || tagsList ? [...otherPlaces(p), photoPage(p)] : otherPlaces(p)}
                         done={done && p.status !== 'fine' ? <TextUndoLine photoId={p.photoId} /> : undefined} />
                     </div>
-                    {held && !done && <div style={{ marginTop: 8 }}><TextUndoLine photoId={p.photoId} /></div>}
+                    {held && !done && !!textField && <div style={{ marginTop: 8 }}><TextUndoLine photoId={p.photoId} /></div>}
+                    {tagsList && added[p.photoId] && <div style={{ ...styles.muted, marginTop: 8 }} role="status">Tags added: {added[p.photoId].join(', ')}</div>}
                   </div>
                 </div>
               ) })}
@@ -410,7 +444,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           <BackToTop />
         </div>
       </div>
-      )}
+      </div>
     </div>
   )
 }

@@ -14,11 +14,11 @@ import { searchFold, straightTag, hasCurlyApostrophe, hasCurlyQuote, hasLongDash
 import { doubledWord, withoutRepeat } from '../shared/titleSpelling'
 import { planLine, NOT_FLAGGED } from '../shared/planLine'
 import { decodeEntities } from '../shared/description'
-import { isGarbled, repairWhole } from '../shared/garbled'
+import { isGarbled, repairWhole, lostHalfGuesses } from '../shared/garbled'
 import { oddReason, LOOKALIKE_REASONS, splitSpellings, reasonMatches } from '../shared/oddTags'
 import { oddTable, oddPhotos, readSpellings } from './oddCounts'
 import { flickrCall, onScanFinished } from './tagIndex'
-import { AUTO_ODD_MAX } from '../shared/oddTags'
+import { AUTO_ODD_MAX, TWO_CAPS, coversList, otherCountLine, type CountScope } from '../shared/oddTags'
 import { loadToken } from './auth'
 import { loadSettings } from './settings'
 import { photoCards } from './photoCards'
@@ -26,6 +26,7 @@ import { ruleById, ruleState, DEFAULT_GENERIC_WORDS } from '../shared/cleanupRul
 import { detectMissingTags, missingSettings } from './missingTags'
 import { detectPlaceTags, placePrivacy, confirmPlaceTag, confirmedPlaceTags } from './placeTags'
 import { detectPlurals } from './pluralTags'
+import { detectNameVariants } from './nameVariants'
 import { detectPossessives } from './possessiveTags'
 import { askSpelling, availableSpellLanguages, spellKey, spellLanguages, type SpellVerdict } from './spellChecker'
 import { acceptTitleWord, titleTypoWords, unacceptTitleWord } from './titleSpelling'
@@ -57,14 +58,13 @@ export function looksLikeName(display: string): boolean {
   const long = (display.match(/\p{L}+/gu) ?? []).filter(w => w.length > 3)
   return long.length >= 3 && long.filter(w => w[0] !== w[0].toLowerCase()).length / long.length >= 0.6
 }
-export const AUDIT_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'notwin', 'noaccent', 'junk', 'pairs', 'lookalike', 'runon', 'sentence', 'spelling', 'usedonce', 'generic', 'numbers', 'filename', 'missing', 'placetag', 'plural', 'possessive', 'twocaps']
+export const AUDIT_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'notwin', 'noaccent', 'junk', 'pairs', 'lookalike', 'runon', 'sentence', 'spelling', 'usedonce', 'generic', 'numbers', 'filename', 'missing', 'placetag', 'plural', 'variant', 'possessive', 'twocaps']
 
 // ── Detection ────────────────────────────────────────────────────────────────
 
 const isMachine = (t: TagRecord): boolean => t.name.includes(':')
 const rawsOf = (t: TagRecord): string[] => (t.raws.length ? t.raws : [t.display])
 // A word that starts with two capitals and goes on in lowercase: "HArbor", "ZEro" (#391). An all-capitals word (NYC) or a capital in the middle (McDonald) is not one.
-const TWO_CAPS = /^[A-Z][A-Z][a-z]{2,}$/
 // A Roman numeral written in capitals, with or without a French ordinal ending (XIIIe, XIVe, IIIe, Ier): a number, never a typo or a typo's fix (#567).
 // Only capitals count, because "de", "le", "mix" and "di" read as numerals too.
 const ROMAN = /^(?=[MDCLXVI])M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})(e|er|re|ème|eme)?$/
@@ -324,9 +324,12 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
     paired.add(t.name)
   }
 
+  // A garbled tag's fix is its repaired spelling (Odd characters), never a plain copy of its scrambled letters ("Ale-de-France", 3.39)
+  const scrambled = new Set(tags.filter(t => rawsOf(t).some(r => oddReason(r) === 'garbled characters')).map(t => t.name))
+
   // 4. Accents: keep both spellings (accented AND plain), and accent every word that needs it
   for (const t of tags) {
-    if (isMachine(t) || paired.has(t.name)) continue
+    if (isMachine(t) || paired.has(t.name) || scrambled.has(t.name)) continue
     const plain = foldLatinAccents(t.name)
     if (plain !== t.name && !byName.has(plain)) {
       const plainDisplay = foldLatinAccents(t.display)
@@ -367,7 +370,12 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
       const reason = oddReason(r)
       if (!reason) continue
       const s = r.trim()
-      const tidy = tidyJunk(r)
+      let tidy = tidyJunk(r)
+      // A letter that lost its second half can't be repaired alone: the guess that is one of your tags, with more photos, is the fix (Ãle-de-France)
+      if (reason === 'garbled characters' && tidy.includes('\u00c3')) {
+        let best: TagRecord | undefined
+        for (const g of lostHalfGuesses(tidy)) { const hit = byName.get(flickrForm(g)); if (hit && hit !== t && hit.count > t.count && (!best || hit.count > best.count)) { best = hit; tidy = g } }
+      }
       // shown under the offending spelling itself, so the plan line reads: Replace "MoMA:" with MoMA
       add(t, LOOKALIKE_REASONS.includes(reason) ? 'lookalike' : 'junk', tidy && tidy !== s ? tidy : t.display, reason, 'medium', s)   // lookalikes are a list of their own (3.36 UAT)
       break
@@ -461,11 +469,13 @@ const twinKey = (category: string, tag: string): string => `${category}|${foldLa
 const sharesFine = (category: AuditCategory): boolean => category !== 'missing' && category !== 'placetag'
 // Singular and plural (#195): a fine mark is for the pair, so if the counts flip and the other form is flagged, it is covered too
 export const pairKey = (tag: string, replacement: string): string => [tag, cleanTag(replacement)].sort().join('|')
+// Names you usually write another way (#691) marks its pair the same way: if the counts flip, the other form is covered too (Clara)
+const PAIR_FINE: ReadonlySet<AuditCategory> = new Set<AuditCategory>(['plural', 'variant'])
 
 // Checks whose answer depends on a rule or a list you can edit (or on other tags), so a plan item for one drops off the plan only when the tag itself is gone
-export const RULE_DEPENDENT: ReadonlySet<AuditCategory> = new Set<AuditCategory>(['glued', 'runon', 'plural', 'possessive', 'generic', 'sentence', 'several'])
+export const RULE_DEPENDENT: ReadonlySet<AuditCategory> = new Set<AuditCategory>(['glued', 'runon', 'plural', 'variant', 'possessive', 'generic', 'sentence', 'several'])
 
-let cache: { builtFor: number; words: string; computedAt: number; findings: Finding[]; ids: Map<string, number>; raws: Map<string, string[]>; missingIds: Map<string, string[]>; missingSuggestions: number; placeIds: Map<string, string[]> } | null = null
+let cache: { builtFor: number; words: string; computedAt: number; findings: Finding[]; ids: Map<string, number>; raws: Map<string, string[]>; missingIds: Map<string, string[]>; missingSuggestions: number; placeIds: Map<string, string[]>; variantIds: Map<string, string[]> } | null = null
 
 function loadTagRecords(db: Database.Database): TagRecord[] {
   const byId = new Map<number, TagRecord>()
@@ -486,7 +496,7 @@ function indexStamp(db: Database.Database): number | null {
 // Runs the detection when the tag list has changed since the last run, then applies the user's marks.
 // The tag-by-tag findings depend only on the tag list and the generic words; the missing-tag findings also depend on albums, titles and
 // their own numbers. They are kept apart so changing one number does not rerun every check.
-let baseCache: { stamp: number; words: string; drafts: Draft[]; records: TagRecord[] } | null = null
+let baseCache: { stamp: number; words: string; drafts: Draft[]; records: TagRecord[]; variantIds: Map<string, string[]> } | null = null
 let missingCache: { stamp: number; key: string; result: ReturnType<typeof detectMissingTags> } | null = null
 let placeCache: { stamp: number; key: string; result: ReturnType<typeof detectPlaceTags> } | null = null
 onDatabaseChange(() => { cache = null; baseCache = null; missingCache = null; placeCache = null })   // another account's data is never answered from these
@@ -672,7 +682,11 @@ function currentFindings(db: Database.Database): Finding[] | null {
   if (!baseCache || baseCache.stamp !== stamp || baseCache.words !== wordsKey) {
     const records = loadTagRecords(db)
     const answeredRunons = new Set([...states.values()].filter(s => s.category === 'runon').map(s => s.tag_name))
-    baseCache = { stamp, words: wordsKey, records, drafts: [...dropBothTagged(db, detectFindings(records, genericWords, answeredRunons, sentenceMin), records), ...detectSeveral(db, records), ...detectPlurals(db), ...detectPossessives(db)] }
+    const variants = detectNameVariants(db)
+    // A tag you usually write another way is listed there only, not also under Typed more than one way, so one tag is on one list (#691, Clara)
+    const rareForms = new Set(variants.drafts.map(d => d.tag))
+    const base = dropBothTagged(db, detectFindings(records, genericWords, answeredRunons, sentenceMin), records).filter(d => !(d.category === 'spelling' && rareForms.has(d.tag)))
+    baseCache = { stamp, words: wordsKey, records, drafts: [...base, ...detectSeveral(db, records), ...detectPlurals(db), ...variants.drafts, ...detectPossessives(db)], variantIds: variants.photoIds }
   }
   // Lookalike characters left Odd characters in 3.36: a row marked fine or planned there moves with it (once; the saved row is renamed)
   movedLookalikes(db, states, new Set(baseCache.drafts.filter(d => d.category === 'lookalike').map(d => d.tag)))
@@ -683,8 +697,8 @@ function currentFindings(db: Database.Database): Finding[] | null {
   const { records, drafts } = baseCache
   const missing = missingCache.result
   const fineTwins = new Set([...states.values()].filter(s => s.status === 'fine' && sharesFine(s.category)).map(s => twinKey(s.category, s.tag_name)))
-  const finePairs = new Set([...states.values()].filter(s => s.status === 'fine' && s.category === 'plural').map(s => pairKey(s.tag_name, s.replacement ?? '')))
-  const pairFine = (d: { category: AuditCategory; tag: string; replacement: string }): boolean => d.category === 'plural' && finePairs.has(pairKey(d.tag, d.replacement))
+  const finePairs = new Set([...states.values()].filter(s => s.status === 'fine' && PAIR_FINE.has(s.category)).map(s => `${s.category}|${pairKey(s.tag_name, s.replacement ?? '')}`))
+  const pairFine = (d: { category: AuditCategory; tag: string; replacement: string }): boolean => PAIR_FINE.has(d.category) && finePairs.has(`${d.category}|${pairKey(d.tag, d.replacement)}`)
   const findings: Finding[] = withSpelling([...drafts, ...titleTypoTags(records, drafts, fromTitles), ...missing.drafts, ...places.drafts].map(d => {
     const s = states.get(`${d.tag}|${d.category}`)
     return { ...d, status: (s ? s.status : fineTwins.has(twinKey(d.category, d.tag)) || pairFine(d) ? 'fine' : 'open') as AuditStatus, replacement: (d.category === 'pairs' ? '' : s?.replacement) || d.replacement }   // a pair's fix is always its own spelling straightened: one saved by the first 3.36 build may be a squashed name (UAT 3.36)
@@ -704,7 +718,7 @@ function currentFindings(db: Database.Database): Finding[] | null {
   }
   // What a plan item or a tag fixed elsewhere looked like, kept for good so the checks can be calibrated (#322). Never lets a failure here stop the checks.
   try { noteCorrections(db, drafts.map(d => ({ tag: d.tag, category: d.category, display: d.display, suggested: d.replacement, count: d.count })), names, wordsKey, dropped) } catch (err) { logError('Failed to log corrections', err) }
-  cache = { builtFor: stamp, words: fullKey, computedAt: Date.now(), findings, ids: new Map(records.map(r => [r.name, r.id])), raws: new Map(records.map(r => [r.name, rawsOf(r)])), missingIds: missing.photoIds, missingSuggestions: missing.suggestions, placeIds: places.photoIds }
+  cache = { builtFor: stamp, words: fullKey, computedAt: Date.now(), findings, ids: new Map(records.map(r => [r.name, r.id])), raws: new Map(records.map(r => [r.name, rawsOf(r)])), missingIds: missing.photoIds, missingSuggestions: missing.suggestions, placeIds: places.photoIds, variantIds: baseCache.variantIds }
   return findings
 }
 
@@ -778,8 +792,9 @@ function linked(db: Database.Database, f: Finding): AuditFinding {
 
 /** Which photos a count reads: the counted checks' (Odd characters, Two capitals, One-word 's), or Lookalike characters' (owner, 3.38: Flickr keeps
  *  listing a spelling after the last photo loses it, so reading a Lookalike row's photos clears it when none has the spelling). */
-export type CountScope = 'counted' | 'lookalike'
-export const countScope = (v: unknown): CountScope => (v === 'lookalike' ? 'lookalike' : 'counted')
+// Each list counts on its own (3.39, #683): Odd characters, Two capitals and One-word 's each have their own count, so a bar only speaks for its list
+export const countScope = (v: unknown): CountScope => (v === 'lookalike' || v === 'junk' || v === 'twocaps' || v === 'possessive' ? v : 'counted')
+const inScope = (scope: CountScope, category: AuditCategory): boolean => (scope === 'counted' ? COUNTED.has(category) : category === scope)
 
 /** Lookalike rows still shown (open or on the plan) and the photos on their tags not yet read. */
 function lookalikeWork(db: Database.Database): { rows: number; ids: string[]; tags: string[] } {
@@ -802,7 +817,7 @@ function oddWork(scope: CountScope = 'counted'): { rows: number; ids: string[] }
   const ids = new Set<string>()
   let rows = 0
   for (const f of currentFindings(db) ?? []) {
-    if (!COUNTED.has(f.category) || f.status === 'fine') continue
+    if (!COUNTED.has(f.category) || !inScope(scope, f.category) || f.status === 'fine') continue
     const { unread } = narrowOdd(db, f)
     if (unread.length) { rows++; unread.forEach(i => ids.add(i)) }
   }
@@ -816,7 +831,7 @@ onDatabaseChange(() => { stopCounting = true; counting = { running: false, done:
 
 export function oddStatus(scope: CountScope = 'counted'): OddCountStatus {
   const work = counting.running ? { rows: 0, ids: [] as string[] } : oddWork(scope)   // not worked out again for every photo read
-  const mine = countingScope === scope
+  const mine = coversList(countingScope, scope)
   // Another list's count running: this one's own work is shown, and the bar says the other is busy
   if (counting.running && !mine) return { running: true, done: counting.done, total: counting.total, message: '', rows: oddWork(scope).rows, toRead: oddWork(scope).ids.length, scope: countingScope }
   return { ...counting, message: mine ? counting.message : '', rows: work.rows, toRead: counting.running ? counting.total - counting.done : work.ids.length, scope: countingScope }
@@ -836,7 +851,7 @@ export function autoOddCount(getWindow: () => BrowserWindow | null): boolean {
 }
 
 export function startOddCount(getWindow: () => BrowserWindow | null, scope: CountScope = 'counted'): { ok: true } | { ok: false; message: string } {
-  if (counting.running) return countingScope === scope ? { ok: true } : { ok: false, message: scope === 'lookalike' ? OTHER_COUNT.counted : OTHER_COUNT.lookalike }
+  if (counting.running) return coversList(countingScope, scope) ? { ok: true } : { ok: false, message: otherCountLine(countingScope, scope) }
   const token = loadToken()
   if (!token) return { ok: false, message: 'Sign in to Flickr first.' }
   const db = auditDb()
@@ -847,7 +862,7 @@ export function startOddCount(getWindow: () => BrowserWindow | null, scope: Coun
   countingScope = scope
   counting = { running: true, done: 0, total: ids.length, message: '' }
   const tell = (p: OddProgress): void => { if (db !== getDb()) return; counting = p; getWindow()?.webContents.send('audit:oddProgress', oddStatus()) }
-  const waiting = uncountedOddRows(db)   // the rows this count is for, to say afterward which turned out to have nothing to fix (3.26)
+  const waiting = uncountedOddRows(db).filter(r => inScope(scope, r.category))   // the rows this count is for, to say afterward which turned out to have nothing to fix (3.26)
   void readSpellings(db, ids, {
     paceMs: COUNT_PACE_MS, stopped: () => stopCounting, progress: tell,
     read: async photoId => {
@@ -862,7 +877,7 @@ export function startOddCount(getWindow: () => BrowserWindow | null, scope: Coun
         const all = currentFindings(db) ?? []
         const cleared = checking.filter(tag => { const f = all.find(x => x.category === 'lookalike' && x.tag === tag); return !f || lookalikeGone(db, f) }).length
         gone = lookalikeClearedNote(cleared, checking.length - cleared)
-      } else gone = nothingLeftNote(waiting.filter(r => leftNothing(db, r.tag)).map(r => r.spelling))
+      } else { const left = waiting.filter(r => leftNothing(db, r.tag, r.category)); gone = nothingLeftNote(left.map(r => r.spelling), waiting.length - left.length) }
     } catch (err) { logError('Odd spellings note', err) }   // never turns a finished count into a failed one
     if (gone) tell({ ...final, message: [gone, final.message].filter(Boolean).join(' ') })
   }).catch(err => { logError('Counting odd spellings stopped', err); tell({ running: false, done: counting.done, total: counting.total, message: "Couldn't finish counting. What was read is kept." }) })
@@ -870,10 +885,10 @@ export function startOddCount(getWindow: () => BrowserWindow | null, scope: Coun
 }
 
 /** Odd characters rows still open and not fully counted, with the odd spelling each is about ('girl) */
-function uncountedOddRows(db: Database.Database): { tag: string; spelling: string }[] {
+function uncountedOddRows(db: Database.Database): { tag: string; spelling: string; category: AuditCategory }[] {
   return (currentFindings(db) ?? []).filter(f => COUNTED.has(f.category) && f.status === 'open')
     .map(f => narrowOdd(db, f)).filter(n => n.finding.odd && n.unread.length > 0)
-    .map(n => ({ tag: n.finding.tag, spelling: n.finding.odd!.spellings[0] ?? n.finding.display }))
+    .map(n => ({ tag: n.finding.tag, spelling: n.finding.odd!.spellings[0] ?? n.finding.display, category: n.finding.category }))
 }
 /** Counted, and no photo carries the odd spelling: the row leaves the list by itself */
 function leftNothing(db: Database.Database, tag: string, category?: AuditCategory): boolean {
@@ -882,11 +897,6 @@ function leftNothing(db: Database.Database, tag: string, category?: AuditCategor
   const n = narrowOdd(db, f)
   return !!n.finding.odd && n.unread.length === 0 && n.ids.length === 0
 }
-/** Said on one list while the other list's count is running. */
-export const OTHER_COUNT = {
-  counted: 'Count odd spellings is running for Odd characters. Check photos when it finishes.',
-  lookalike: 'Check photos is running for Lookalike characters. Count odd spellings when it finishes.'
-}
 /** What a Lookalike check says when it's done. */
 export function lookalikeClearedNote(cleared: number, kept = 0): string {
   if (cleared === 0) return 'Checked. Every spelling in this list is still on at least one photo.'
@@ -894,13 +904,14 @@ export function lookalikeClearedNote(cleared: number, kept = 0): string {
   return kept > 0 ? `${gone} The other ${kept.toLocaleString('en-US')} still ${kept === 1 ? 'has photos' : 'have photos'} with ${kept === 1 ? 'its' : 'their'} spelling. Press Edit tag… to fix ${kept === 1 ? 'it' : 'them'}.` : gone
 }
 /** Why rows disappeared after counting (Wally, 8 Dec: "running count odd spellings made it go away. i dont understand what just happened") */
-export function nothingLeftNote(spellings: readonly string[]): string {
+// Says how many rows left and how many are still to fix, with an example (3.39 UAT: "Counted. No photo has Church” anymore…" was hard to follow)
+export function nothingLeftNote(spellings: readonly string[], kept = 0): string {
   if (spellings.length === 0) return ''
-  const named = spellings.length <= 3 ? spellings : [...spellings.slice(0, 2), `${(spellings.length - 2).toLocaleString('en-US')} others`]
-  const list = named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} or ${named[named.length - 1]}`
-  return spellings.length === 1
-    ? `Counted. No photo has ${list} anymore (Flickr still listed that spelling), so there's nothing to fix and it left the list.`
-    : `Counted. No photo has ${list} anymore (Flickr still listed those spellings), so there's nothing to fix and they left the list.`
+  const n = spellings.length
+  const gone = n === 1
+    ? `Counted. 1 row was for a spelling no photo uses anymore (the spelling ${spellings[0]}), so it was removed.`
+    : `Counted. ${n.toLocaleString('en-US')} rows were for spellings no photo uses anymore (like the spelling ${spellings[0]}), so they were removed.`
+  return kept > 0 ? `${gone} The other ${kept.toLocaleString('en-US')} still ${kept === 1 ? 'has photos' : 'have photos'} to fix.` : gone
 }
 
 /** A Lookalike row whose odd spelling no photo on the tag carries, by the spellings read photo by photo (by a count or a tag edit). Unread photos keep the row. */
@@ -921,7 +932,7 @@ function shownFindings(db: Database.Database): Finding[] | null {
   const shown = all.filter(f => {
     if (f.status === 'fine') return true
     if (f.category === 'lookalike') return !lookalikeGone(db, f)   // Flickr keeps a spelling listed after the last photo loses it (flickr-quirks 11b, Dana 3.38)
-    if (f.category !== 'junk') return true
+    if (!COUNTED.has(f.category)) return true   // Odd characters, Two capitals and One-word 's alike: a counted spelling no photo has leaves (3.39: Vice PResident stayed)
     const n = narrowOdd(db, f)
     if (!n.finding.odd || n.unread.length > 0 || n.ids.length > 0) return true
     if (f.status === 'plan') done.push(f)
@@ -990,7 +1001,7 @@ function matchingRows(q: AuditExportQuery): Finding[] {
 }
 
 // Every check can be On, Optional or Off (Tune checks), including the cosmetic spelling check, which is Optional by default
-const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'several', 'junk', 'pairs', 'lookalike', 'runon', 'sentence', 'spelling', 'twocaps', 'plural', 'possessive', 'missing', 'placetag', 'generic', 'numbers', 'filename', 'usedonce']
+const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'several', 'junk', 'pairs', 'lookalike', 'runon', 'sentence', 'spelling', 'twocaps', 'plural', 'variant', 'possessive', 'missing', 'placetag', 'generic', 'numbers', 'filename', 'usedonce']
 
 // The numbers behind the dashboard: how many tags and photos are affected, and how the work is going
 export function auditOverview(): AuditOverview {
@@ -1130,7 +1141,7 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
   const forget = db.prepare('DELETE FROM tag_audit_state WHERE tag_name = ? AND category = ?')
   // The marks that cover this row: its accent twins', and for Singular and plural the other form's (#195)
   const fineRows = (): string[] => (db.prepare("SELECT tag_name, replacement FROM tag_audit_state WHERE category = ? AND status = 'fine'").all(req.category) as { tag_name: string; replacement: string | null }[])
-    .filter(r => (sharesFine(req.category) && twinKey(req.category, r.tag_name) === twinKey(req.category, req.tag)) || (req.category === 'plural' && pairKey(r.tag_name, r.replacement ?? '') === pairKey(finding.tag, finding.replacement)))
+    .filter(r => (sharesFine(req.category) && twinKey(req.category, r.tag_name) === twinKey(req.category, req.tag)) || (PAIR_FINE.has(req.category) && pairKey(r.tag_name, r.replacement ?? '') === pairKey(finding.tag, finding.replacement)))
     .map(r => r.tag_name)
   if (req.status === 'open') {
     const wasFine = finding.status === 'fine'
@@ -1160,10 +1171,21 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
 }
 
 // Every photo that carries this tag, for the batch editor; for the "missing" check, the photos that should have it but do not
+/** What Add tag puts on photos for a Photos missing a tag or No country or state tag row, worked out here from the finding itself, never from the
+ *  window: the tag as your library spells it, and the photos the row lists (Vera, 3.39 W1). Null when the row is gone. */
+export function addTarget(tag: string, category: AuditCategory): { tag: string; ids: string[] } | null {
+  if (category !== 'missing' && category !== 'placetag') return null
+  const db = auditDb()
+  const f = (currentFindings(db) ?? []).find(x => x.category === category && x.tag === tag)
+  if (!f || !f.display.trim()) return null
+  return { tag: f.display, ids: auditPhotoIds(tag, category) }
+}
+
 export function auditPhotoIds(tag: string, category?: AuditCategory): string[] {
   const db = auditDb()
   if (category === 'missing') { currentFindings(db); return cache?.missingIds.get(tag) ?? [] }
   if (category === 'placetag') { currentFindings(db); return cache?.placeIds.get(tag) ?? [] }
+  if (category === 'variant') { currentFindings(db); const ids = cache?.variantIds.get(tag); if (ids) return ids }   // the row's own photos: the rare form alone (#691, Clara 1.5)
   if (category && COUNTED.has(category)) { const odd = oddPhotoIds(tag, category); if (odd) return odd }
   return (db.prepare('SELECT tp.photo_id FROM tag_photo tp JOIN tag_names n ON n.id = tp.tag_id WHERE n.name = ? ORDER BY tp.photo_id DESC').all(tag) as { photo_id: string }[]).map(r => r.photo_id)
 }
@@ -1224,6 +1246,22 @@ export function listCsvRows(q: AuditExportQuery): string[][] {
 /** Tags the Tags screen and the viewer mark as Separate tag (#617, smoke test 3.38): only a tag whose straightened twin is also one of your tags, the
  *  same rule as Same words in two tags, and only while that row is still open there. A long dash or curly mark with no twin splits nothing, and a pair
  *  you marked fine stays unmarked, so "Fix it in Health Check" always lands on a row. Flickr names; most are plain ASCII and skipped at once. */
+/** The tags listed in Names you usually write another way and not marked fine, for the tag menu's Fix in Health Check (#691, Clara 2.1). Uses the
+ *  check's own answer when Health Check has worked it out; otherwise works out just this check (about half a second), once per library list. */
+let variantCache: { stamp: number; tags: { tag: string; replacement: string }[] } | null = null
+export function variantTags(db: Database.Database = auditDb()): string[] {
+  const stamp = indexStamp(db)
+  if (stamp === null) return []
+  const rows = baseCache && baseCache.stamp === stamp
+    ? baseCache.drafts.filter(d => d.category === 'variant').map(d => ({ tag: d.tag, replacement: d.replacement }))
+    : variantCache && variantCache.stamp === stamp ? variantCache.tags : (variantCache = { stamp, tags: detectNameVariants(db).drafts.map(d => ({ tag: d.tag, replacement: d.replacement })) }).tags
+  // Only a tag the list shows when it opens (Open): one on the plan or marked fine would open a list that doesn't show it (Clara C2)
+  const settled = (db.prepare("SELECT tag_name, replacement, status FROM tag_audit_state WHERE category = 'variant' AND status IN ('fine', 'plan')").all() as { tag_name: string; replacement: string | null; status: string }[])
+  const fine = new Set(settled.filter(r => r.status === 'fine').map(r => pairKey(r.tag_name, r.replacement ?? '')))
+  const planned = new Set(settled.filter(r => r.status === 'plan').map(r => r.tag_name))
+  return rows.filter(r => !fine.has(pairKey(r.tag, r.replacement)) && !planned.has(r.tag)).map(r => r.tag)
+}
+
 export function separateTags(db: Database.Database = auditDb()): string[] {
   let rows: { name: string }[]
   try { rows = db.prepare('SELECT name FROM tag_names').all() as { name: string }[] } catch { return [] }
@@ -1247,6 +1285,7 @@ export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
   onScanFinished(() => { autoOddCount(getWindow) })
   ipcMain.handle('audit:summary', () => auditSummary())
   ipcMain.handle('audit:separateTags', () => separateTags())
+  ipcMain.handle('audit:variantTags', () => { try { return variantTags() } catch { return [] } })
   ipcMain.handle('audit:overview', () => auditOverview())
   ipcMain.handle('audit:list', (_event, q: AuditListQuery) => auditList(q))
   ipcMain.handle('audit:set', (_event, req: AuditSetRequest) => auditSet(req))

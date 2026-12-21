@@ -23,7 +23,7 @@ import { OPERATOR_LABELS, TAG_SORTS } from './tagListShared'
 
 interface TagsPanelProps {
   active: boolean   // true while the Tags tab is the one on screen
-  onViewPhotos: (tags: string[], mode: TagMode) => void
+  onViewPhotos: (tags: string[], mode: TagMode, select?: boolean) => void   // select: open with Select photos on (#655)
   onOpenCleanup: () => void   // the audit and the photo health report live in the Cleanup tab
 }
 
@@ -361,7 +361,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
         )}
         <span style={{ flex: 1 }} />
         <span style={styles.count}>{row.count.toLocaleString()} photo{row.count === 1 ? '' : 's'}</span>
-        <TagMenu where="tags" tag={row.display} count={row.count} offNote={selected.size >= 2 ? SEVERAL_TICKED : undefined} onShow={() => onViewPhotos([row.display], 'any')} onEdit={setEditCard} />
+        <TagMenu where="tags" tag={row.display} count={row.count} offNote={selected.size >= 2 ? SEVERAL_TICKED : undefined} onShow={() => onViewPhotos([row.display], 'any')} onEdit={setEditCard} onRemoveSome={() => onViewPhotos([row.display], 'any', true)} />
       </div>
     )
   }

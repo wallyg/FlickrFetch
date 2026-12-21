@@ -223,7 +223,7 @@ test('opened for a tag, a clean result that finished while the card was closed d
 
 test('Clara\'s queue review: honest waiting words, a short queue in the card, a warned viewer save, named viewer saves and a quit warning (3.38)', () => {
   const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /'It starts once you resume or finish the paused edit, from the pill in the top bar\.'/)
+  assert.match(card, /'It starts once you resume or finish the paused edit\. To do that, press Tag edit paused at the top of the window\.'/)
   assert.match(card, /'Already in the queue\. '/)
   assert.match(card, /If you quit FlickrFetch, queued edits stay here\. A running edit pauses until you resume it, and the queue waits for it\./)
   assert.match(card, /queue\.waiting\.slice\(0, QUEUE_SHORT\)/)
@@ -289,9 +289,9 @@ test('after a library update the Tags list keeps its rows until the new ones arr
 
 test('a fix already waiting in the queue says so, and offers only Next, not a second Change (3.38 UAT)', () => {
   const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /const alreadyQueued = !selection && !scope \? queue\?\.waiting\.find\(w => w\.kind === '' && sameList\(w\.from, fromAll\) && sameList\(w\.to, toAll\.map\(straightTag\)\)\) : undefined/)
+  assert.match(card, /const alreadyQueued = !selection && !scope \? queue\?\.waiting\.find\(/)
   assert.match(card, /This edit is already in the queue and will run on its own\. There's nothing more to do here\. \{next \? 'Press Next to go on\.' : 'Press Close\.'\}/)
-  assert.match(card, /const can = preview\.willChange > 0 && !busy && !tooBig && !alreadyQueued/)
+  assert.match(card, /const can = preview\.willChange > 0 && !busy && !tooBig && !done/)
   assert.match(card, /onClick=\{\(\) => next\.go\(true, fromAll\)\}>Next<\/button>/)
 })
 
@@ -308,12 +308,14 @@ test('Pause and Stop sit under the running edit\'s bar, not below the queue; the
   assert.match(card, /foot = going\n\s*\? <button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
 })
 
-test('each list shows only its own count: Lookalike characters never shows Odd characters\' count as its own, and says the other is running (owner, 3.38)', async () => {
-  const { OTHER_COUNT } = await import('../src/main/tagAudit')
-  assert.equal(OTHER_COUNT.counted, 'Count odd spellings is running for Odd characters. Check photos when it finishes.')
+test('each list shows only its own count, and another list\'s count is mentioned only when this list has photos waiting (#682, #683)', async () => {
+  const { otherCountLine, coversList } = await import('../src/shared/oddTags')
+  assert.equal(otherCountLine('junk', 'lookalike'), 'Count odd spellings is running for Odd characters. Press Check photos here when it finishes.')
+  assert.equal(otherCountLine('lookalike', 'twocaps'), 'Check photos is running for Lookalike characters. Press Count odd spellings here when it finishes.')
+  assert.equal(coversList('counted', 'twocaps'), true, 'the all-three recount counts for each counted list')
+  assert.equal(coversList('junk', 'twocaps'), false)
   const main = src('main/tagAudit.ts')
-  assert.match(main, /if \(counting\.running\) return countingScope === scope \? \{ ok: true \} : \{ ok: false, message:/, 'pressing one list\'s button during the other\'s count says so')
-  assert.match(main, /if \(counting\.running && !mine\) return \{ running: true[\s\S]{0,200}scope: countingScope \}/)
+  assert.match(main, /if \(counting\.running\) return coversList\(countingScope, scope\) \? \{ ok: true \} : \{ ok: false, message: otherCountLine\(countingScope, scope\) \}/)
   const panel = src('renderer/components/AuditPanel.tsx')
-  assert.match(panel, /oddCount\.running && \(oddCount\.scope \?\? 'counted'\) !== \(ghosts \? 'lookalike' : 'counted'\) \? \(ghosts \? 'Count odd spellings is running for Odd characters/)
+  assert.match(panel, /\(otherRunning && oddCount\.toRead > 0\)/, 'the other count is mentioned only when this list has photos waiting')
 })

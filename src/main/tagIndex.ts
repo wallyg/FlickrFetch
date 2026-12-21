@@ -326,14 +326,17 @@ export function pickDisplay(spellings: string[]): string {
   const score = (t: string): number => {
     const capitals = t.match(/\p{Lu}/gu)?.length ?? 0
     const casing = capitals === 0 ? 0 : hasCapsSlip(t) ? 1 : 2
-    return (t.includes(' ') ? 100000 : 0) + casing * 1000 + capitals
+    // A spelling with a stray quote mark at either end (Church”, “park) is an old leftover Flickr keeps listing after no photo uses it: never the name shown
+    // when there's any other spelling (3.39, Dana: 12 tags on about 6,700 photos showed one since #561)
+    const strayQuote = /^[“”"„«»‘]|[“”"„«»]$/.test(t.trim()) ? -1_000_000 : 0
+    return strayQuote + (t.includes(' ') ? 100000 : 0) + casing * 1000 + capitals
   }
   for (const t of spellings) if (score(t) > score(best)) best = t
   return best
 }
 
 // Goes up when the rule above changes, so the names already stored are chosen again at the next update even though your spellings are the same
-const DISPLAY_RULE = 4   // 3: styled names (SFist, BMike) are no longer taken for Caps Lock slips (#397). 4: spellings matched by their own forms too (#561)
+const DISPLAY_RULE = 5   // 3: styled names (SFist, BMike) are no longer taken for Caps Lock slips (#397). 4: spellings matched by their own forms too (#561). 5: never a stray-quote leftover (3.39)
 
 async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenData): Promise<boolean> {
   let entries: RawTagEntry[]

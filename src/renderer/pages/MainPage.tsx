@@ -12,6 +12,7 @@ import MapPanel from '../components/MapPanel'
 import type { RangeOpts } from '../components/DateFilterBar'
 import type { PrivacyFilter } from '../components/PhotoGridShared'
 import BatchEditButton from '../components/BatchEditButton'
+import AddTagCard from '../components/AddTagCard'
 import EditTagCard, { type PhotoSelection } from '../components/EditTagCard'
 import { OPEN_TAG_CHECK } from '../ui/openTagCheck'
 import { collectionAlbums } from '../../shared/collections'
@@ -200,6 +201,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [albumLastClickedId, setAlbumLastClickedId] = useState<string | null>(null)
   // Photostream select state
   const [photostreamSelectMode, setPhotostreamSelectMode] = useState(false)
+  const [removeHint, setRemoveHint] = useState<string | null>(null)   // opened by Remove this tag from some photos…: the select bar says what to do next (Clara C4)
   const [photostreamSelectedIds, setPhotostreamSelectedIds] = useState<Set<string>>(new Set())
   const [photostreamLastClickedId, setPhotostreamLastClickedId] = useState<string | null>(null)
   const [loadedAlbumPhotos, setLoadedAlbumPhotos] = useState<FlickrPhoto[]>([])
@@ -212,6 +214,10 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [photostreamTagFilter, setPhotostreamTagFilter] = useState<string[]>([])
   const [albumTagFilter, setAlbumTagFilter] = useState<string[]>([])
   const [removeFrom, setRemoveFrom] = useState<(PhotoSelection & { clear: () => void }) | null>(null)
+  const [addTo, setAddTo] = useState<{ ids: string[]; clear: () => void } | null>(null)   // Add a tag to N photos… (#684)
+  const addTagButton = (ids: Set<string>, clear: () => void): React.JSX.Element => (
+    <button style={styles.selectButton} title="Type a tag and see the photos first. Every other tag stays, and Undo can take it off again." onClick={() => setAddTo({ ids: [...ids], clear })}>{`Add a tag to ${countOf(ids.size, 'photo')}…`}</button>
+  )
   // Fix in Health Check, from a tag's menu (#617): goes to Health Check and opens that tag list
   const [tagCheckRequest, setTagCheckRequest] = useState<{ category: AuditCategory; nonce: number } | null>(null)
   useEffect(() => {
@@ -359,7 +365,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   useEffect(() => { exitAlbumSelect() }, [openAlbumId, exitAlbumSelect])
 
   const exitPhotostreamSelect = useCallback((): void => {
-    setPhotostreamSelectMode(false); setPhotostreamSelectedIds(new Set()); setPhotostreamLastClickedId(null)
+    setPhotostreamSelectMode(false); setPhotostreamSelectedIds(new Set()); setPhotostreamLastClickedId(null); setRemoveHint(null)
   }, [])
 
   const handleSelectAll = useCallback((): void => {
@@ -1026,6 +1032,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                 <button style={styles.selectButton} onClick={() => setAlbumSelectedIds(new Set())}>Clear selection</button>
               )}
               {albumSelectedIds.size > 0 && <BatchEditButton inline style={styles.selectButton} getIds={async () => [...albumSelectedIds]} />}
+              {albumSelectedIds.size > 0 && addTagButton(albumSelectedIds, () => setAlbumSelectedIds(new Set()))}
               {albumSelectedIds.size > 0 && removeTagButton(albumSelectedIds, albumTagFilter, () => setAlbumSelectedIds(new Set()))}
               <button
                 style={{
@@ -1046,13 +1053,14 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
 
       {appMode === 'you' && view === 'photostream' && photostreamSelectMode && (
         <div style={styles.photostreamToolbar}>
-          <span style={styles.selectedCount} role="status">{photostreamSelectedIds.size > 0 ? `${countOf(photostreamSelectedIds.size, 'photo')} selected` : 'Click photos to select them. Shift-click another photo to also select all the photos in between.'}</span>
+          <span style={styles.selectedCount} role="status">{photostreamSelectedIds.size > 0 ? `${countOf(photostreamSelectedIds.size, 'photo')} selected` : removeHint ? `Select the photos that shouldn’t have ${removeHint}. Then press the Remove ${removeHint} button that appears.` : 'Click photos to select them. Shift-click another photo to also select all the photos in between.'}</span>
           <button style={styles.selectButton} onClick={selectAllPhotostream} title={`Select the ${countOf(photostreamFilteredPhotos.length, 'photo')} shown below. This doesn’t select every photo on Flickr.`}>Select all {photostreamFilteredPhotos.length.toLocaleString()} shown</button>
           {photostreamSelectedIds.size > 0 && (
             <button style={styles.selectButton} onClick={() => setPhotostreamSelectedIds(new Set())}>Clear selection</button>
           )}
           <div style={{ flex: 1 }} />
           {photostreamSelectedIds.size > 0 && <BatchEditButton inline style={styles.selectButton} getIds={async () => [...photostreamSelectedIds]} />}
+          {photostreamSelectedIds.size > 0 && addTagButton(photostreamSelectedIds, () => setPhotostreamSelectedIds(new Set()))}
           {photostreamSelectedIds.size > 0 && removeTagButton(photostreamSelectedIds, photostreamTagFilter, () => setPhotostreamSelectedIds(new Set()))}
           <button
             style={{ ...styles.downloadAllButton, ...(photostreamSelectedIds.size === 0 ? styles.downloadAllButtonDisabled : {}) }}
@@ -1085,6 +1093,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       )}
 
       {removeFrom && <EditTagCard selection={removeFrom} onClose={edited => { if (edited) removeFrom.clear(); setRemoveFrom(null) }} />}
+      {addTo && <AddTagCard ids={addTo.ids} onClose={started => { if (started) addTo.clear(); setAddTo(null) }} />}
 
       <main ref={discoverMainRef} style={{ ...styles.main, display: appMode === 'discover' ? 'flex' : 'none', flexDirection: 'column' }}>
         <DiscoverPage isActive={appMode === 'discover'} isPro={user.isPro} />
@@ -1143,12 +1152,13 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           <div style={view === 'tags' ? styles.tabPane : styles.tabPaneHidden}>
             <TagsPanel
               active={view === 'tags'}
-              onViewPhotos={(tags, mode) => {
+              onViewPhotos={(tags, mode, select) => {
                 exitPhotostreamSelect()
                 setTagBackView('tags')
                 setDateSearchRequest(null)
                 setTagSearchRequest({ tags: tags.map(t => t.replace(/,/g, ' ').trim()), mode, nonce: Date.now() })
                 setView('photostream')
+                if (select) { setPhotostreamSelectMode(true); setRemoveHint(tags[0] ?? null) }   // Remove this tag from some photos… opens ready to pick, with nothing ticked (#655, Vera)
               }}
               onOpenCleanup={() => { setCleanupVisited(true); setView('cleanup') }}
             />

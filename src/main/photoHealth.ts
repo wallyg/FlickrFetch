@@ -53,7 +53,7 @@ function healthDb(): Database.Database {
       );
       CREATE TEMP TABLE IF NOT EXISTS health_far (photo_id TEXT PRIMARY KEY);
       CREATE TEMP TABLE IF NOT EXISTS health_titlefar (photo_id TEXT PRIMARY KEY);
-      CREATE TEMP TABLE IF NOT EXISTS health_private (photo_id TEXT PRIMARY KEY, strong INTEGER NOT NULL, tag TEXT NOT NULL, share INTEGER NOT NULL, album INTEGER NOT NULL);
+      CREATE TEMP TABLE IF NOT EXISTS health_private (photo_id TEXT PRIMARY KEY, strong INTEGER NOT NULL, tag TEXT NOT NULL, share INTEGER NOT NULL, album INTEGER NOT NULL, album_id TEXT);
     `)
     // Lower-case and accent-free, so the title filter finds "Québec" when you type "quebec" (SQLite's own LIKE only ignores case for plain English letters)
     db.function('ff_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? searchFold(t) : ''))
@@ -288,6 +288,16 @@ function refreshFar(db: Database.Database): void {
 // the library list has saved who can see each photo. Worked out on this Mac; nothing is sent to Flickr.
 const PRIVATE_TAG_MIN = 100, PRIVATE_TAG_SHARE = 98, PRIVATE_ALBUM_MIN = 10, PRIVATE_ALBUM_SHARE = 95
 const publicOkKey = (name: string): string => `publicok:${name}`
+// An album whose public photos you said are fine (#601): its public photos aren't listed for being in it
+const albumOkKey = (id: string): string => `publicokalbum:${id}`
+export function publicOkAlbums(db: Database.Database): string[] {
+  return (db.prepare("SELECT key FROM tag_index_meta WHERE key LIKE 'publicokalbum:%' ORDER BY key").all() as { key: string }[]).map(r => r.key.slice('publicokalbum:'.length))
+}
+export function setPublicOkAlbum(db: Database.Database, id: string, ok: boolean): void {
+  if (ok) db.prepare("INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES (?, '1')").run(albumOkKey(id))
+  else db.prepare('DELETE FROM tag_index_meta WHERE key = ?').run(albumOkKey(id))
+  privateKey = ''
+}
 /** The tags you said are fine to be public (clean names). */
 export function publicOkTags(db: Database.Database): string[] {
   return (db.prepare("SELECT key FROM tag_index_meta WHERE key LIKE 'publicok:%' ORDER BY key").all() as { key: string }[]).map(r => r.key.slice('publicok:'.length))
@@ -301,9 +311,10 @@ let privateKey = ''
 function refreshPrivate(db: Database.Database): void {
   const meta = (k: string): string => (db.prepare('SELECT value FROM tag_index_meta WHERE key = ?').get(k) as { value: string } | undefined)?.value ?? ''
   const ok = publicOkTags(db)
-  const key = `${meta('last_scan_at')}|${meta('albums_scanned_at')}|${meta('has_catalog_v2')}|${ok.join(',')}`
+  const okAlbums = new Set(publicOkAlbums(db))
+  const key = `${meta('last_scan_at')}|${meta('albums_scanned_at')}|${meta('has_catalog_v2')}|${ok.join(',')}|${[...okAlbums].join(',')}`
   if (key === privateKey) return
-  const found = new Map<string, { strong: number; tag: string; share: number; album: number }>()
+  const found = new Map<string, { strong: number; tag: string; share: number; album: number; albumId: string | null }>()
   if (meta('has_catalog_v2') === '1') {
     const skip = new Set(ok)
     const learned = (db.prepare(`SELECT t.id, t.name, COALESCE(t.display, t.name) AS display, COUNT(*) AS n, SUM(p.privacy <> 0) AS np FROM tag_photo tp JOIN tag_names t ON t.id = tp.tag_id JOIN photo_meta p ON p.photo_id = tp.photo_id
@@ -311,7 +322,7 @@ function refreshPrivate(db: Database.Database): void {
     const byId = new Map(learned.map(t => [t.id, t]))
     let privateAlbums = new Set<string>()
     try {
-      privateAlbums = new Set((db.prepare(`SELECT ap.album_id AS id FROM album_photo ap JOIN photo_meta p ON p.photo_id = ap.photo_id GROUP BY ap.album_id HAVING COUNT(*) >= ${PRIVATE_ALBUM_MIN} AND SUM(p.privacy <> 0) * 100 >= ${PRIVATE_ALBUM_SHARE} * COUNT(*)`).all() as { id: string }[]).map(r => r.id))
+      privateAlbums = new Set((db.prepare(`SELECT ap.album_id AS id FROM album_photo ap JOIN photo_meta p ON p.photo_id = ap.photo_id GROUP BY ap.album_id HAVING COUNT(*) >= ${PRIVATE_ALBUM_MIN} AND SUM(p.privacy <> 0) * 100 >= ${PRIVATE_ALBUM_SHARE} * COUNT(*)`).all() as { id: string }[]).map(r => r.id).filter(id => !okAlbums.has(id)))
     } catch { /* no album list yet */ }
     const hits = new Map<string, number[]>()
     if (byId.size) {
@@ -319,21 +330,26 @@ function refreshPrivate(db: Database.Database): void {
         const a = hits.get(r.pid); if (a) a.push(r.tid); else hits.set(r.pid, [r.tid])
       }
     }
-    const inPrivateAlbum = new Set<string>()
-    if (privateAlbums.size && hits.size) {
+    // Every public photo in such an album, and the album (#601: being in one is a reason of its own)
+    const inPrivateAlbum = new Map<string, string>()
+    if (privateAlbums.size) {
       try {
-        const q = db.prepare('SELECT album_id FROM album_photo WHERE photo_id = ?')
-        for (const pid of hits.keys()) if ((q.all(pid) as { album_id: string }[]).some(a => privateAlbums.has(a.album_id))) inPrivateAlbum.add(pid)
+        const ids = [...privateAlbums]
+        for (const r of db.prepare(`SELECT ap.photo_id AS pid, ap.album_id AS aid FROM album_photo ap JOIN photo_meta p ON p.photo_id = ap.photo_id WHERE p.privacy = 0 AND ap.album_id IN (${ids.map(() => '?').join(',')})`).all(...ids) as { pid: string; aid: string }[]) {
+          if (!inPrivateAlbum.has(r.pid)) inPrivateAlbum.set(r.pid, r.aid)
+        }
       } catch { /* no album list yet */ }
     }
     for (const [pid, tids] of hits) {
       const tags = tids.map(t => byId.get(t)!).sort((a, b) => b.np / b.n - a.np / a.n)
       const album = inPrivateAlbum.has(pid) ? 1 : 0
-      found.set(pid, { strong: tags.length >= 2 || album ? 1 : 0, tag: tags.map(t => t.display).join('\u0000'), share: Math.floor((tags[0].np / tags[0].n) * 100), album })
+      found.set(pid, { strong: tags.length >= 2 || album ? 1 : 0, tag: tags.map(t => t.display).join('\u0000'), share: Math.floor((tags[0].np / tags[0].n) * 100), album, albumId: inPrivateAlbum.get(pid) ?? null })
     }
+    // In such an album, with no such tag: Possible (#601)
+    for (const [pid, aid] of inPrivateAlbum) if (!found.has(pid)) found.set(pid, { strong: 0, tag: '', share: 0, album: 1, albumId: aid })
   }
-  const insert = db.prepare('INSERT OR IGNORE INTO health_private (photo_id, strong, tag, share, album) VALUES (?, ?, ?, ?, ?)')
-  db.transaction(() => { db.exec('DELETE FROM health_private'); for (const [id, f] of found) insert.run(id, f.strong, f.tag, f.share, f.album) })()
+  const insert = db.prepare('INSERT OR IGNORE INTO health_private (photo_id, strong, tag, share, album, album_id) VALUES (?, ?, ?, ?, ?, ?)')
+  db.transaction(() => { db.exec('DELETE FROM health_private'); for (const [id, f] of found) insert.run(id, f.strong, f.tag, f.share, f.album, f.albumId) })()
   privateKey = key
 }
 
@@ -474,8 +490,16 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
   }
   // May not be meant to be public: why each row is listed (#373)
   const priv = q.condition === 'mayBePrivate' && raw.length
-    ? new Map((db.prepare(`SELECT photo_id, strong, tag, share, album FROM health_private WHERE photo_id IN (${raw.map(() => '?').join(',')})`).all(...raw.map(r => r.photo_id)) as { photo_id: string; strong: number; tag: string; share: number; album: number }[]).map(r => [r.photo_id, r]))
+    ? new Map((db.prepare(`SELECT photo_id, strong, tag, share, album, album_id FROM health_private WHERE photo_id IN (${raw.map(() => '?').join(',')})`).all(...raw.map(r => r.photo_id)) as { photo_id: string; strong: number; tag: string; share: number; album: number; album_id: string | null }[]).map(r => [r.photo_id, r]))
     : null
+  // The album each row is listed for, with how many of its photos aren't public (#601)
+  const albumInfo = new Map<string, { title: string; n: number; np: number }>()
+  for (const id of new Set([...(priv?.values() ?? [])].map(v => v.album_id).filter((x): x is string => !!x))) {
+    try {
+      const a = db.prepare('SELECT a.title AS title, COUNT(*) AS n, SUM(p.privacy <> 0) AS np FROM album a JOIN album_photo ap ON ap.album_id = a.id JOIN photo_meta p ON p.photo_id = ap.photo_id WHERE a.id = ?').get(id) as { title: string | null; n: number; np: number } | undefined
+      if (a && a.n) albumInfo.set(id, { title: a.title || 'Untitled album', n: a.n, np: a.np })
+    } catch { /* no album list */ }
+  }
   // Unknown or default date: which reason each row has (#368)
   const dateKind = q.condition === 'datePlaceholder' && raw.length
     ? new Map((db.prepare(`SELECT p.photo_id AS id, CASE WHEN ${DATE_REASON_SQL.default} THEN 'Default date' WHEN ${DATE_REASON_SQL.reset} THEN 'Clock reset' ELSE 'Date unknown' END AS k FROM photo_meta p WHERE p.photo_id IN (${raw.map(() => '?').join(',')})`).all(...raw.map(r => r.photo_id)) as { id: string; k: string }[]).map(r => [r.id, r.k]))
@@ -486,8 +510,11 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
     rows: raw.map(r => {
       const hint = hintFor(db, q.condition, r.photo_id, r.date_taken, r.latitude !== null && r.longitude !== null ? { lat: r.latitude, lon: r.longitude } : null)
       const pv = priv?.get(r.photo_id)
-      const pvTags = pv ? pv.tag.split('\u0000') : []
-      const pvHint = pv ? `Most of your photos tagged ${pvTags.map(t => `"${t}"`).join(' and ')} aren't public (${pv.share}%${pvTags.length > 1 ? ' or more' : ''}).${pv.album ? ' It\'s also in an album where almost no photos are public.' : ''}` : undefined
+      const pvTags = pv && pv.tag ? pv.tag.split('\u0000') : []
+      const pvAlbum = pv?.album_id ? albumInfo.get(pv.album_id) : undefined
+      const albumLine = pvAlbum ? `the album "${pvAlbum.title}", where ${pvAlbum.np.toLocaleString('en-US')} of its ${pvAlbum.n.toLocaleString('en-US')} photos aren't public` : 'an album where almost no photos are public'
+      const pvHint = !pv ? undefined : pvTags.length === 0 ? `It's in ${albumLine}.`
+        : `Most of your photos tagged ${pvTags.map(t => `"${t}"`).join(' and ')} aren't public (${pv.share}%${pvTags.length > 1 ? ' or more' : ''}).${pv.album ? ` It's also in ${albumLine}.` : ''}`
       const garbled = q.condition === 'titleGarbled' ? titleProblem(r.title) : null
       const spelling = q.condition === 'titleSpelling' ? spellingFix(db, r.title) : null
       const curly = q.condition === 'titleCurly' ? straightTitle(r.title) : null   // #606: the straight title is the fix, shown as Should read
@@ -496,7 +523,7 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
       const shouldRead = fixed ? `Should read: ${fixed}${why ? ` · ${why}` : ''}` : undefined
       return {
       ...(fixed ? { shouldRead: fixed } : {}), ...(why ? { why } : {}),
-      hint: shouldRead ?? pvHint ?? hint?.text, ...(pv ? { publicTags: pvTags } : {}), hintMapUrl: hint?.mapUrl, hintGeo: hint?.geo ?? ownPlace(q.condition, r.latitude, r.longitude),
+      hint: shouldRead ?? pvHint ?? hint?.text, ...(pv && pvTags.length ? { publicTags: pvTags } : {}), ...(pv?.album_id && pvAlbum ? { publicAlbum: { id: pv.album_id, title: pvAlbum.title } } : {}), hintMapUrl: hint?.mapUrl, hintGeo: hint?.geo ?? ownPlace(q.condition, r.latitude, r.longitude),
       photoId: r.photo_id,
       title: r.title,
       thumbUrl: r.thumb_url,
@@ -618,6 +645,8 @@ export function registerHealthIpc(getWindow: () => BrowserWindow | null): void {
     const name = (db.prepare('SELECT name FROM tag_names WHERE display = ? OR name = ? LIMIT 1').get(tag, tag) as { name: string } | undefined)?.name ?? tag.toLowerCase()
     setPublicOk(db, name, ok === true)
   })
+  ipcMain.handle('health:publicOkAlbum', (_event, id: unknown, ok: unknown) => { if (typeof id === 'string' && /^\d{1,25}$/.test(id)) setPublicOkAlbum(healthDb(), id, ok === true) })
+  ipcMain.handle('health:publicOkAlbums', () => { const db = healthDb(); return publicOkAlbums(db).map(id => { let title = ''; try { title = (db.prepare('SELECT title FROM album WHERE id = ?').get(id) as { title: string } | undefined)?.title ?? '' } catch { /* no album list */ } return { id, title: title || 'An album no longer in your list' } }) })
   ipcMain.handle('health:publicOkList', () => { const db = healthDb(); return publicOkTags(db).map(name => ({ name, display: (db.prepare('SELECT COALESCE(display, name) AS d FROM tag_names WHERE name = ?').get(name) as { d: string } | undefined)?.d ?? name })) })
   ipcMain.handle('health:duplicates', (_event, q: DuplicateQuery) => duplicateGroups(q))
   ipcMain.handle('health:duplicateStats', () => duplicateStats())

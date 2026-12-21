@@ -19,12 +19,12 @@ test('a tag on the Tags screen offers the three Open lines, then Edit and Delete
   ])
   assert.equal(tagMenuLines('tags', 1, false, true)[3], 'Edit this tag on its 1 photo…')
   // on a photo, with only that photo carrying the tag, the "all" pair would repeat "this photo only" (Paige, 3.32)
-  assert.deepEqual(tagMenuLines('viewer', 1, true, true).slice(3), ['Edit this tag on this photo only…', 'Delete this tag from this photo only…'])
+  assert.deepEqual(tagMenuLines('viewer', 1, true, true).slice(3), ['Edit this tag on this photo only…', 'Remove this tag from this photo…'])
 })
 
 test('a tag in the photo viewer adds the lines for this photo', () => {
   assert.deepEqual(tagMenuLines('viewer', undefined, true, true), [
-    'Open in FlickrFetch', 'Open on Flickr', "Open in Flickr's organizer", 'Edit this tag on every photo that has it…', 'Edit this tag on this photo only…', 'Delete this tag from this photo only…', 'Delete this tag from every photo that has it…'
+    'Open in FlickrFetch', 'Open on Flickr', "Open in Flickr's organizer", 'Edit this tag on every photo that has it…', 'Edit this tag on this photo only…', 'Remove this tag from this photo…', 'Delete this tag from every photo that has it…'
   ])
 })
 

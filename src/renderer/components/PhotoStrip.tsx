@@ -7,11 +7,15 @@ import { wholeThumb } from '../../shared/duplicateSizes'
 // "Show the photos" rows (May be missing from an album, Photos missing a tag). Shows the first SHOWN until "Show all".
 
 const SHOWN = 24
+/** The Add card shows this many before Show all, so a guessed tag is never added to photos nobody saw (Clara C1, 3.39). */
+export const ADD_SHOWN = 120
 
-export default function PhotoStrip({ photos, ticked, onToggle }: { photos: AlbumFitPhoto[]; ticked: Set<string>; onToggle: (id: string, on: boolean) => void }): React.JSX.Element {
-  const [all, setAll] = useState(false)
+export default function PhotoStrip({ photos, ticked, onToggle, first = SHOWN, all: allProp, onAll }: { photos: AlbumFitPhoto[]; ticked: Set<string>; onToggle: (id: string, on: boolean) => void; first?: number; all?: boolean; onAll?: () => void }): React.JSX.Element {
+  const [allOwn, setAllOwn] = useState(false)
+  const all = allProp ?? allOwn
+  const setAll = (_v: true): void => { if (onAll) onAll(); else setAllOwn(true) }
   const [peek, setPeek] = useState<number | null>(null)
-  const shown = all ? photos : photos.slice(0, SHOWN)
+  const shown = all ? photos : photos.slice(0, first)
   return (
     <>
       <div style={styles.strip}>
@@ -26,8 +30,8 @@ export default function PhotoStrip({ photos, ticked, onToggle }: { photos: Album
         ))}
       </div>
       <div style={styles.hint}>
-        Click a photo to see it larger. Deselect the ones that do not belong.
-        {photos.length > SHOWN && !all && <> <button style={styles.small} onClick={() => setAll(true)}>Show all {photos.length.toLocaleString()}</button></>}
+        Press a photo to see it larger. Uncheck the ones that don’t belong.
+        {photos.length > first && !all && <> <button style={styles.small} onClick={() => setAll(true)}>Show all {photos.length.toLocaleString()}</button></>}
       </div>
       {peek !== null && <PhotoPeek photos={photos} start={peek} sourceName="Suggested photos" onClose={() => setPeek(null)} />}
     </>

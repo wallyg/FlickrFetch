@@ -117,7 +117,7 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
     'Health Check never changes anything unless you choose to. Fix things with Edit tag… and Edit, or on Flickr, then press Update to refresh the snapshot.',
     '',
     view === 'tags' ? 'Tags: checked against your library list.'
-      : view === 'photos' ? 'Photos: edit titles and descriptions here; add tags and locations on Flickr, then press Update.'
+      : view === 'photos' ? 'Photos: edit titles and descriptions and add tags to untagged photos here; add locations on Flickr, then press Update.'
       : view === 'albums' ? 'Albums: uses the album list the snapshot keeps. A Rebuild reads every album.'
       : view === 'backup' ? 'Backup: also uses FlickrFetch’s own download records.'
       : 'Overview: a one-page summary of all the reports.'
@@ -195,7 +195,7 @@ const styles: Record<string, React.CSSProperties> = {
   paneHidden: { display: 'none' },
   toolbar: { display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px 12px', padding: '8px 24px 6px' },
   tools: { display: 'flex', alignItems: 'center', gap: 12, flex: 'none', marginLeft: 'auto' },   // moves to the next line as one group
-  toolsNarrow: { flex: '0 1 auto', minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', rowGap: 8 },
+  toolsNarrow: { flex: '0 1 auto', minWidth: 0, flexWrap: 'wrap', justifyContent: 'flex-end', gap: '8px 12px' },   // one gap property, so React never mixes gap and rowGap (3.39 console warning)
   slot: { display: 'inline-flex', alignItems: 'center' },
   muted: { color: 'var(--ff-text-secondary)', fontSize: '13px' },
   error: { color: 'var(--ff-error)', fontSize: '13px', maxWidth: '420px' },

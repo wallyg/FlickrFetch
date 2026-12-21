@@ -191,8 +191,9 @@ const styles: Record<string, React.CSSProperties> = {
   srOnlyNote: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' },
   oneLine: { flexWrap: 'nowrap', overflowX: 'auto', scrollbarWidth: 'none', whiteSpace: 'nowrap' },
   chipOneLine: { flex: 'none', maxWidth: 160 },
-  // Open: the same box, taller, floating over what's below; every tag wraps onto as many lines as it needs
-  opened: { position: 'absolute', top: -4, left: -4, right: -4, zIndex: 'var(--ff-z-menu)' as unknown as number, flexWrap: 'wrap', overflowY: 'auto', maxHeight: 240, backgroundColor: 'var(--ff-surface)', border: '1px solid var(--ff-blue)', borderRadius: 6, padding: '4px 6px', boxShadow: 'var(--ff-shadow-menu)' },
+  // Open: the same box, taller, floating over what's below; every tag wraps onto as many lines as it needs. It starts where the box starts, inside the
+  // field, so it never covers the "Tags" label, and a plain border: the field around it already shows the blue focus ring (#658)
+  opened: { position: 'absolute', top: 0, left: 0, right: 0, zIndex: 'var(--ff-z-menu)' as unknown as number, flexWrap: 'wrap', overflowY: 'auto', maxHeight: 240, background: 'var(--ff-surface)', border: '1px solid var(--ff-line-strong)', borderRadius: 6, padding: '2px 6px', boxShadow: 'var(--ff-shadow-menu)' },
   more: { ...smallBtn, flex: 'none', borderRadius: 12, padding: '0 6px' },
   chipText: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   // Floats under the box, so the toolbar row keeps its height; read out when it appears

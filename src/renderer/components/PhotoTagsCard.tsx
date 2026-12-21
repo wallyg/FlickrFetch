@@ -104,7 +104,7 @@ export default function PhotoTagsCard({ photoId, onClose }: { photoId: string; o
   const otherGoing = !!other && other.runId !== runId && ['running', 'undoing'].includes(other.state)
   const otherHeld = !!other && ['paused', 'stopped'].includes(other.state)
   const waitNote = otherGoing ? `A tag edit is running (${other!.label ?? 'a tag edit'}). When you press Save tags, your changes join the queue and are saved when that edit finishes.`
-    : otherHeld ? `An earlier tag edit is ${other!.state === 'stopped' ? 'stopped' : 'paused'}. When you press Save tags, your changes join the queue and wait until you resume or finish it, from the pill in the top bar.`
+    : otherHeld ? `An earlier tag edit is ${other!.state === 'stopped' ? 'stopped' : 'paused'}. When you press Save tags, your changes join the queue and wait until you resume or finish it: press Tag edit ${other!.state === 'stopped' ? 'stopped' : 'paused'} at the top of the window.`
     : other?.waiting ? 'Other tag edits are in the queue. When you press Save tags, your changes join the end of it.' : ''
   let body: React.ReactNode = null
   let foot: React.ReactNode = null
@@ -131,7 +131,7 @@ export default function PhotoTagsCard({ photoId, onClose }: { photoId: string; o
     const can = !!line && over <= 0 && step === 'edit'
     foot = <><button style={quietBtn} onClick={close}>Cancel</button><button style={{ ...primaryBtn, opacity: can ? 1 : 0.5 }} disabled={!can} onClick={save}>{step === 'saving' ? 'Saving…' : 'Save tags'}</button></>
   } else if (step === 'queued') {
-    body = <span style={styles.ok} role="status">{queuedHow.already ? 'Already in the queue.' : 'Added to the queue.'} {queuedHow.held ? 'It saves once you resume or finish the paused tag edit, from the pill in the top bar.' : 'It saves by itself when the tag edits ahead of it finish.'} You can close this card.</span>
+    body = <span style={styles.ok} role="status">{queuedHow.already ? 'Already in the queue.' : 'Added to the queue.'} {queuedHow.held ? 'It saves once you resume or finish the paused tag edit. To do that, press Tag edit paused at the top of the window.' : 'It saves by itself when the tag edits ahead of it finish.'} You can close this card.</span>
     foot = <button style={primaryBtn} onClick={close}>Close</button>
   } else if (step === 'saved' || step === 'undoing' || step === 'undone') {
     const r = result

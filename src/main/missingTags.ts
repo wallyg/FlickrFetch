@@ -68,6 +68,7 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
   const because = new Map<number, Map<number, number>>()   // tag -> the tag it usually comes with -> photos (for the evidence line)
   const paired = new Map<string, Set<number>>()             // photo -> tags it misses from a pair used together both ways (#304)
   const partner = new Map<number, Map<number, number>>()    // tag -> its pair partner -> photos (for the evidence line)
+  const areaHit = new Map<string, Set<number>>()             // photo -> tags its title's area names, used on most of that place's photos (#370)
   const mark = (pid: string, t: number, bit: number): void => {
     let m = hints.get(pid); if (!m) { m = new Map(); hints.set(pid, m) }
     m.set(t, (m.get(t) ?? 0) | bit)
@@ -130,6 +131,27 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
     for (const t of byShare(ns, 1)) if (!has(pid, t)) mark(pid, t, SIGNAL.nearby)
   }
 
+  // 3b. A title's place parts that are your tags (#603, #370). Matched ignoring case, accents and punctuation ("Hell's Kitchen" and hellskitchen); where
+  // your library spells a tag two ways (Lipótváros, Lipotvaros) both are offered. Dana's 3.39 trial: the area clue is nearly always right on its own.
+  const fold = (x: string): string => foldAccents(x.toLowerCase()).replace(/[^\p{L}\p{N}]+/gu, '')
+  const byFold = new Map<string, number[]>()
+  for (const [id, t] of names) { if (t.count < 2) continue; const k = fold(t.name); if (k.length < 3) continue; const l = byFold.get(k); if (l) l.push(id); else byFold.set(k, [id]) }
+  const areaGroups = new Map<string, { pids: string[]; area: number[] }>()   // the whole place -> its photos, and the tags its area names
+  for (const [pid, i] of infos) {
+    const parts = titlePlace(i.title); if (!parts) continue
+    const segs = parts.flatMap(p => p.split(/\s+[-\u2013\u2014]\s+/)).map(s => s.trim()).filter(Boolean)
+    for (const sg of segs) for (const t of byFold.get(fold(sg)) ?? []) if (!has(pid, t)) mark(pid, t, SIGNAL.title)   // #603: a clue, so it still needs a second one
+    if (parts.length < 2) continue
+    const key = segs.join('|')
+    let g = areaGroups.get(key); if (!g) { g = { pids: [], area: byFold.get(fold(segs[segs.length - 1])) ?? [] }; areaGroups.set(key, g) }
+    g.pids.push(pid)
+  }
+  for (const g of areaGroups.values()) for (const t of g.area) {
+    const have = g.pids.filter(pid => has(pid, t)).length
+    if (have * 2 < g.pids.length) continue   // the area must be on at least half of that place's photos (#370, Dana)
+    for (const pid of g.pids) if (!has(pid, t)) { let s = areaHit.get(pid); if (!s) { s = new Set(); areaHit.set(pid, s) } s.add(t) }
+  }
+
   // 5. A title that contains the name of a tag (two or more words): "Eiffel Tower at night" and the tag "Eiffel Tower"
   const norm = (x: string): string => foldAccents(x.toLowerCase()).replace(/[^a-z0-9]+/g, ' ').trim()
   const phrases = new Map<string, number[]>()
@@ -171,15 +193,18 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
 
   // Keep the pairs where enough clues agree, and group them by tag
   const bits = (x: number): number => { let c = 0; for (let b = 0; b < CLUES; b++) c += (x >> b) & 1; return c }
-  const byTag = new Map<number, { pids: string[]; clues: number[]; strong: number; pairs: number }>()
+  const byTag = new Map<number, { pids: string[]; clues: number[]; strong: number; pairs: number; areas: number }>()
+  for (const [pid, s] of areaHit) for (const t of s) mark(pid, t, 0)   // an area find counts even with no other clue
   for (const [pid, m] of hints) for (const [t, flags] of m) {
     const k = bits(flags)
     const pair = paired.get(pid)?.has(t) ?? false
-    if (k < set.agree && !pair) continue
+    const area = areaHit.get(pid)?.has(t) ?? false
+    if (k < set.agree && !pair && !area) continue
     if (skip.has(`${pid}|${names.get(t)!.name}`) || outside(pid, t) || isWebAddressTag(names.get(t)!.display)) continue   // a web address is never suggested (#597)
-    let g = byTag.get(t); if (!g) { g = { pids: [], clues: [0, 0, 0, 0, 0], strong: 0, pairs: 0 }; byTag.set(t, g) }
+    let g = byTag.get(t); if (!g) { g = { pids: [], clues: [0, 0, 0, 0, 0], strong: 0, pairs: 0, areas: 0 }; byTag.set(t, g) }
     g.pids.push(pid)
     if (pair) g.pairs++
+    if (area) { g.areas++; if (k < 3) g.strong++ }   // nearly always right on its own (Dana): counts as a strong find
     for (let b = 0; b < CLUES; b++) if ((flags >> b) & 1) g.clues[b]++
     if (k >= 3) g.strong++
   }
@@ -191,6 +216,7 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
     suggestions += g.pids.length
     const why = [
       g.pairs ? `used together ${n(g.pairs)}${topBecause(partner.get(t), names)}` : '',
+      g.areas ? `title names the area ${n(g.areas)}` : '',
       g.clues[0] ? `tag habit ${n(g.clues[0])}${topBecause(because.get(t), names)}` : '',
       g.clues[1] ? `album ${n(g.clues[1])}` : '',
       g.clues[2] ? `title place ${n(g.clues[2])}` : '',
@@ -201,7 +227,7 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
       category: 'missing', tag: info.name, display: info.display, count: g.pids.length,
       confidence: g.strong >= g.pids.length / 2 ? 'high' : 'medium',
       replacement: '', evidence: `On ${countOf(info.count, 'photo')}. Clues: ${why.join(' · ')}`, spellings: [],
-      clues: ([['pair', g.pairs], ['habit', g.clues[0]], ['album', g.clues[1]], ['titlePlace', g.clues[2]], ['near', g.clues[3]], ['titleName', g.clues[4]]] as const)
+      clues: ([['titleArea', g.areas], ['pair', g.pairs], ['habit', g.clues[0]], ['album', g.clues[1]], ['titlePlace', g.clues[2]], ['near', g.clues[3]], ['titleName', g.clues[4]]] as const)
         .filter(([, c]) => c).map(([key, c]) => ({ key, n: c, ...(key === 'habit' ? { top: topName(because.get(t), names) } : key === 'pair' ? { top: topName(partner.get(t), names) } : {}) }))
     })
     photoIds.set(info.name, g.pids)
