@@ -6,6 +6,7 @@ import React from 'react'
 
 export default function RichNote({ text }: { text: string }): React.JSX.Element {
   const lines = text.split('\n')
+  const isBullet = (l?: string): boolean => /^\s*- /.test(l ?? '')
   return (
     <>
       {lines.map((line, i) => {
@@ -22,7 +23,7 @@ export default function RichNote({ text }: { text: string }): React.JSX.Element 
             </div>
           )
         }
-        return <div key={i}>{line}</div>
+        return <div key={i} style={isBullet(lines[i - 1]) ? { marginTop: 8 } : undefined}>{line}</div>   // a line after the bullets isn't one of them (Tess, 3.40)
       })}
     </>
   )

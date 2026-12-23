@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { UpIcon } from './icons'
 
 // A small round "back to the top" button. Put it as the LAST child of the element that scrolls: it watches that
-// parent, appears once you are a screen or so down, and sits at the bottom right while you scroll.
+// parent, appears once you are a screen or so down, and sits at the bottom right while you scroll, above the On This Day card while that shows.
 
 export default function BackToTop({ after = 500 }: { after?: number }): React.JSX.Element {
   const anchor = useRef<HTMLDivElement | null>(null)
@@ -18,7 +18,7 @@ export default function BackToTop({ after = 500 }: { after?: number }): React.JS
   }, [after])
 
   return (
-    <div ref={anchor} style={{ position: 'sticky', bottom: 16, height: 0, display: 'flex', justifyContent: 'flex-end', pointerEvents: 'none', zIndex: 'var(--ff-z-sticky)' }}>
+    <div ref={anchor} style={{ position: 'sticky', bottom: 'calc(16px + var(--ff-day-card-lift, 0px))', height: 0, display: 'flex', justifyContent: 'flex-end', pointerEvents: 'none', zIndex: 'var(--ff-z-sticky)' }}>
       {show && (
         <button
           aria-label="Back to the top" title="Back to the top"

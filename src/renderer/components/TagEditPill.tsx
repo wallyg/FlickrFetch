@@ -40,7 +40,8 @@ export function newsOf(before: TagEditProgress | null, now: TagEditProgress): st
   return ''
 }
 
-export default function TagEditPill(): React.JSX.Element | null {
+/** onShown: told when the button comes and goes, so the top bar can make room for it. */
+export default function TagEditPill({ onShown }: { onShown?: (shown: boolean) => void }): React.JSX.Element | null {
   const [progress, setProgress] = useState<TagEditProgress | null>(null)
   const [card, setCard] = useState(false)
   const [news, setNews] = useState('')
@@ -61,6 +62,7 @@ export default function TagEditPill(): React.JSX.Element | null {
   }, [take])
 
   const { text, icon } = pillState(progress)
+  useEffect(() => { onShown?.(!!text) }, [!!text])
   const closeCard = (): void => {
     setCard(false)
     void window.flickrAPI.getTagEditStatus().then(take).catch(() => undefined)
@@ -83,9 +85,9 @@ export default function TagEditPill(): React.JSX.Element | null {
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  wrap: { position: 'relative' },
+  wrap: { position: 'relative', minWidth: 0, flexShrink: 1 },   // the one part of the bar that gives way: its words end in … (Clara, 3.40)
   hidden: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' },
-  pill: { ...pillBtn, borderRadius: 12, padding: '4px 12px', fontSize: 13, maxWidth: 360 },
+  pill: { ...pillBtn, borderRadius: 12, padding: '4px 12px', fontSize: 13, maxWidth: 'min(360px, 100%)', minWidth: 0 },
   pillText: { overflow: 'hidden', textOverflow: 'ellipsis' },
   dotOn: { flex: 'none', width: 8, height: 8, borderRadius: '50%', background: 'var(--ff-blue)' },
   dotSoon: { flex: 'none', width: 8, height: 8, borderRadius: '50%', border: '2px solid var(--ff-blue)', boxSizing: 'border-box' },

@@ -10,7 +10,7 @@ import Icon from '../ui/Icon'
 // The left column of a Health Check list view: the checks grouped under Issues and Warnings (Off ones are left out),
 // and single rows such as the Open / Fix choices. Shared by the Tags and Photos lists.
 
-export interface RailRule { id: string; name: string; count: number; pending?: boolean }   // pending: needs a Rebuild before it can count
+export interface RailRule { id: string; name: string; count: number; pending?: boolean; pendingTip?: string }   // pending: needs a Rebuild before it can count, or whatever pendingTip says
 
 export function RailHead({ children, first }: { children: React.ReactNode; first?: boolean }): React.JSX.Element {
   // A clear section title: small capitals in navy, with a thin line above every one after the first
@@ -54,7 +54,7 @@ export function ListHead({ children, sort, tip, count, selectAll, filter }: { ch
       </div>
       <div data-list-bar style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '12px 0 8px', minHeight: 28, flexWrap: 'wrap' }}>
         {selectAll && selectAll.shown > 0 && <SelectAllBox {...selectAll} />}
-        <span style={{ flex: '1 0 auto', fontSize: 13, fontWeight: 700, color: 'var(--ff-text)', whiteSpace: 'nowrap' }} aria-live="polite">{count ?? ''}</span>
+        <span style={{ flex: '1 1 auto', fontSize: 13, fontWeight: 700, color: 'var(--ff-text)' }} aria-live="polite">{count ?? ''}</span>
         {filter}
         {sort}
       </div>
@@ -121,7 +121,7 @@ export default function RuleRail({ rules, stateOf, selectedId, onSelect, offText
         return (
           <React.Fragment key={g.title}>
             <RailHead first={shown++ === 0}>{g.title}</RailHead>
-            {list.map(r => <RailRow key={r.id} selected={r.id === selectedId} dim={r.count === 0 || r.pending} label={r.name} isNew={isNew(r.id)} count={r.count} pending={r.pending} dot={stateOf(r.id) === 'on' ? 'issue' : 'warning'} ring={stateOf(r.id) !== 'on'} onSelect={() => onSelect(r.id)} />)}
+            {list.map(r => <RailRow key={r.id} selected={r.id === selectedId} dim={r.count === 0 || r.pending} label={r.name} isNew={isNew(r.id)} count={r.count} pending={r.pending} pendingTip={r.pendingTip} dot={stateOf(r.id) === 'on' ? 'issue' : 'warning'} ring={stateOf(r.id) !== 'on'} onSelect={() => onSelect(r.id)} />)}
           </React.Fragment>
         )
       })}
@@ -131,11 +131,11 @@ export default function RuleRail({ rules, stateOf, selectedId, onSelect, offText
         return (
           <React.Fragment key={st}>
             <RailHead first={st === 'on'}>{heading}</RailHead>
-            {list.map(r => <RailRow key={r.id} selected={r.id === selectedId} dim={r.count === 0 || r.pending} label={r.name} isNew={isNew(r.id)} count={r.count} pending={r.pending} onSelect={() => onSelect(r.id)} />)}
+            {list.map(r => <RailRow key={r.id} selected={r.id === selectedId} dim={r.count === 0 || r.pending} label={r.name} isNew={isNew(r.id)} count={r.count} pending={r.pending} pendingTip={r.pendingTip} onSelect={() => onSelect(r.id)} />)}
           </React.Fragment>
         )
       })}
-      {rules.some(r => r.pending && stateOf(r.id) !== 'off') && <div style={{ fontSize: 12, color: 'var(--ff-text-secondary)', padding: '8px 8px 4px', lineHeight: 1.45 }}>A dash means that check needs a Rebuild first.</div>}
+      {rules.some(r => r.pending && !r.pendingTip && stateOf(r.id) !== 'off') && <div style={{ fontSize: 12, color: 'var(--ff-text-secondary)', padding: '8px 8px 4px', lineHeight: 1.45 }}>A dash means that check needs a Rebuild first.</div>}
       {rules.every(r => stateOf(r.id) === 'off') && <div style={{ fontSize: 13, color: 'var(--ff-text-secondary)', padding: 8 }}>{offText}</div>}
     </>
   )

@@ -27,7 +27,7 @@ interface Props {
   onStatus: (next: PlanStatus) => void
   lead?: React.ReactNode          // unfolds the row; first, and not offered once the row is marked fine
   fix?: RowPlace                  // the place to fix it: the blue button
-  edit?: React.ReactNode          // instead of fix, where FlickrFetch makes the change itself (Edit tag…)
+  edit?: React.ReactNode          // instead of fix, the two ways to change the tag (EditPair)
   noFix?: string                  // said where the fix button would be, while it has nothing to open
   places?: RowPlace[]             // the other places, under Open
   menu?: React.ReactNode          // a ready-made Open menu (a tag's), instead of places
@@ -75,15 +75,20 @@ export default function RowActions({ status, onStatus, lead, fix, edit, noFix, p
       {menu ?? (places.length > 0 && <MoreMenu label="Open" items={inOrder(fix ? [fix, ...places] : places).map(menuItem)} />)}
     </div>
   )
+  const rest = <>
+    {status === 'open'
+      ? <button style={quietBtn} title={planTitle} onClick={() => onStatus('plan')}>Add to plan</button>
+      : <button style={quietBtn} onClick={() => onStatus('open')}>Remove from plan</button>}
+    <button style={quietBtn} onClick={() => onStatus('fine')}>{fineLabel}</button>
+    {menu ?? (places.length > 0 && <MoreMenu label="Open" items={inOrder(places).map(menuItem)} />)}
+  </>
+  // Two ways to edit make five buttons, so in a narrow window they break into two tidy lines: the edits, then the rest (Clara M4)
+  if (edit) return <div style={styles.row}><div style={styles.row}>{lead}{edit}</div><div style={styles.row}>{rest}</div></div>
   return (
     <div style={styles.row}>
       {lead}
       {edit ?? (noFix ? <span style={styles.muted}>{noFix}</span> : fix && <PlaceButton place={fix} style={doThisBtn} />)}
-      {status === 'open'
-        ? <button style={quietBtn} title={planTitle} onClick={() => onStatus('plan')}>Add to plan</button>
-        : <button style={quietBtn} onClick={() => onStatus('open')}>Remove from plan</button>}
-      <button style={quietBtn} onClick={() => onStatus('fine')}>{fineLabel}</button>
-      {menu ?? (places.length > 0 && <MoreMenu label="Open" items={inOrder(places).map(menuItem)} />)}
+      {rest}
     </div>
   )
 }

@@ -1,26 +1,27 @@
-import { isSeparateTag, isVariantTag } from '../ui/separateTags'
+import { isSeparateTag } from '../ui/separateTags'
 import { openTagCheck } from '../ui/openTagCheck'
 import React, { useEffect, useRef, useState } from 'react'
 import MoreMenu, { type MoreItem } from '../ui/MoreMenu'
 import BatchEditButton from './BatchEditButton'
 import { useTagPeek, libraryPhotoIds } from './useTagPeek'
 import { listNames, hasKeptSymbol, searchMisses } from '../../shared/tags'
-import { tagMenuLines, type TagMenuWhere } from '../../shared/tagMenu'
+import { tagMenuLines, editLines, type TagMenuWhere } from '../../shared/tagMenu'
 import type { EditTagStart } from './EditTagCard'
+import { useRenameOffer } from '../ui/renames'
 
 // One menu on every tag (#310). The Tags screen, Health Check and the photo viewer all use this, so a tag offers the same lines wherever it appears:
-//   Open in FlickrFetch, Open on Flickr, Open in Flickr's organizer, then (when editing can be offered) Edit and Delete.
+//   Open in FlickrFetch, Open on Flickr, Open in Flickr's organizer, then (when editing can be offered) Edit in FlickrFetch, Edit on Flickr and Delete.
 //   where 'tags'   a ⋯ at the right of a Tags row, shown when the row is pointed at
 //   where 'viewer' a ▾ beside a tag in the photo viewer, and a right-click on it; adds the "this photo" lines
-//   where 'health' under a button that already says Open, so the lines drop the verb; the Edit lines are the Edit tag… button beside it
-// The Edit lines open the Edit tag card (which turns editing on first if it is off), so each says so until editing is on.
+//   where 'health' under a button that already says Open, so the lines drop the verb; the Edit lines are the buttons beside it
+// Edit in FlickrFetch opens the edit card (which turns editing on first if it is off), so it says so until editing is on.
 
 export interface TagMenuProps {
   tag: string                                   // the tag as the screen shows it; looked up by its clean form
   where: TagMenuWhere
   onShow: () => void                            // Open in FlickrFetch: the photos with this tag
   onEdit?: (start: EditTagStart) => void        // not given where nothing can be edited (somebody else's photo)
-  count?: number                                // photos in your library with it, for "Edit on all N photos…"
+  count?: number                                // photos in your library with it, for the lines under the two Edit lines
   photo?: { id: string; tags: string[] }        // the photo being viewed: adds "this photo" lines
   flickrUrl?: string                            // this tag's page on Flickr, when the screen already knows it
   getIds?: () => Promise<string[]>              // the photos for the organizer, when the screen has its own list (a Health Check finding)
@@ -28,6 +29,7 @@ export interface TagMenuProps {
   openSignal?: number
   offNote?: string                              // when given, the menu is off and this says why (several tags are ticked on the Tags screen)
   onRemoveSome?: () => void                     // Remove this tag from some photos… (#655): opens the tag's photos with Select photos on
+  onFlickr?: () => void                         // Edit on Flickr… (#660): opens its card. Given wherever onEdit is
   showOwn?: boolean                             // In FlickrFetch always shows the row's own photos (onShow), never the whole tag (#691)
 }
 
@@ -40,9 +42,11 @@ function useEditingOn(): [boolean, () => void] {
   return [on, read]
 }
 
-export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flickrUrl, getIds, faded, openSignal, offNote, onRemoveSome, showOwn }: TagMenuProps): React.JSX.Element {
+export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flickrUrl, getIds, faded, openSignal, offNote, onRemoveSome, onFlickr, showOwn }: TagMenuProps): React.JSX.Element {
   const [editingOn, readEditing] = useEditingOn()
   const { show: showInViewer, peekNode } = useTagPeek()
+  const [asked, setAsked] = useState(0)   // asked again as the menu opens, since an edit of the tag may have started or finished
+  const offer = useRenameOffer(tag, !!onFlickr && asked > 0, asked)
   // The photos with this tag, from the library list. A tag may be listed under its clean form and under the form with its symbols kept.
   const libraryIds = async (): Promise<string[]> => getIds ? getIds() : libraryPhotoIds([listNames(tag)], 'any')
   const showHere = (): void => { if (showOwn) onShow(); else showInViewer([listNames(tag)], 'any', `Tag ${tag}`, onShow) }   // a row with its own photos shows those (#691)
@@ -64,26 +68,29 @@ export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flic
       node: <BatchEditButton style={styles.menuBtn} label={lines[2]} getIds={libraryIds} />
     }
   ]
-  // A tag Flickr keeps apart from its usual spelling (#617): Same words in two tags is where it's fixed
-  if (where !== 'health' && isSeparateTag(tag)) items.push({ key: 'fixCheck', label: 'Fix in Health Check', rule: true, onClick: () => openTagCheck('pairs') })
-  // A name you usually write another way (#691, Clara 2.1): its list is where it's fixed, with your usual way filled in
-  else if (where !== 'health' && isVariantTag(tag)) items.push({ key: 'fixCheck', label: 'Fix in Health Check', rule: true, onClick: () => openTagCheck('variant') })
+  // A tag Flickr keeps apart from its usual spelling (#617) carries the Separate tag label, so someone looks here: its list is where it's fixed. Broken tags
+  // and names written another way have no label, so nobody would (owner and Clara, 3.40 UAT): their lists are how those are found
+  if (where !== 'health' && isSeparateTag(tag)) items.push({ key: 'openCheck', label: 'Open in Health Check', onClick: () => openTagCheck('pairs') })
   if (onEdit && where !== 'health') {
     const from = [tag]
-    const onlyOne = count === 1 && !!photo   // one photo has the tag: "all" and "this photo only" would be the same, so tagMenuLines leaves the "all" pair out
+    const onlyOne = count === 1 && !!photo   // one photo has the tag: "this photo only" would be the same as the pair, so tagMenuLines leaves it out
+    const say = editLines(count, !!photo, editingOn, !!offer?.opened)
     let at = 3
-    if (!onlyOne) items.push({ key: 'editAll', label: lines[at++], hint: note, rule: true, onClick: () => onEdit({ from }) })
+    items.push({ key: 'editHere', label: lines[at++], note: say.here, rule: true, onClick: () => onEdit({ from }) })
+    // There from the moment the menu opens, off until Flickr's answer is in, so nothing moves under the pointer. When it stays off, the line says why
+    items.push({ key: 'editFlickr', label: lines[at++], external: true, note: offer && !offer.ok ? offer.message : say.flickr, disabled: !offer?.ok, onClick: () => onFlickr?.() })
     if (photo) {
-      items.push({ key: 'editOne', label: lines[at++], hint: note, rule: onlyOne, onClick: () => onEdit({ from, photo }) })
+      if (!onlyOne) items.push({ key: 'editOne', label: lines[at++], hint: note, rule: true, onClick: () => onEdit({ from, photo }) })
       items.push({ key: 'delOne', label: lines[at++], hint: note, onClick: () => onEdit({ from, deleting: true, photo }) })
     }
     // Remove from only the photos you pick, starting here (#655): the tag's photos open with Select photos on, and the red Remove button does the rest
-    if (onRemoveSome && (count ?? 2) > 1) items.push({ key: 'removeSome', label: 'Remove this tag from some photos…', onClick: onRemoveSome })
-    if (!onlyOne) items.push({ key: 'delAll', label: lines[at], hint: note, onClick: () => onEdit({ from, deleting: true }) })
+    const some = !!onRemoveSome && (count ?? 2) > 1
+    if (some) items.push({ key: 'removeSome', label: 'Remove this tag from some photos…', rule: true, onClick: onRemoveSome! })
+    if (!onlyOne) items.push({ key: 'delAll', label: lines[at], hint: note, rule: !some, onClick: () => onEdit({ from, deleting: true }) })
   }
   const menu = where === 'health'
     ? <MoreMenu label="Open" items={items} />
-    : <MoreMenu onOpen={readEditing} trigger={where === 'tags' ? 'dots' : 'arrow'} ariaLabel={`Menu for the tag ${tag}`} faded={faded} openSignal={openSignal} offNote={offNote} items={items} />
+    : <MoreMenu onOpen={() => { readEditing(); setAsked(n => n + 1) }} trigger={where === 'tags' ? 'dots' : 'arrow'} ariaLabel={`Menu for the tag ${tag}`} faded={faded} openSignal={openSignal} offNote={offNote} items={items} />
   return (
     <>
       {menu}

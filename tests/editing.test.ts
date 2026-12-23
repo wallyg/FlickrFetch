@@ -212,7 +212,7 @@ test('the only code that writes tags to Flickr is tagEdit.ts, and it checks that
   const edit = readFileSync(join(dir, 'main', 'tagEdit.ts'), 'utf-8')
   // Each write (setTags, and since 3.38 addTags and removeTag) is called once, through editToken(), which asks requireEditing() first
   for (const call of ['setPhotoTags', 'addPhotoTags', 'removePhotoTag']) assert.equal((edit.match(new RegExp(`${call}\\(`, 'g')) ?? []).length, 1, `one place calls ${call}`)
-  assert.match(edit, /return setPhotoTags\(photoId, tags, editToken\(\)\)/)
+  assert.match(edit, /await setPhotoTags\(photoId, tags, editToken\(\)\)/)
   assert.match(edit, /await addPhotoTags\(photoId, tags, editToken\(\)\)/)
   assert.match(edit, /return removePhotoTag\(tagId, editToken\(\)\)/)
   assert.match(edit, /function editToken\(\): FlickrTokenData \{\s*try \{ return requireEditing\(\) \}/)
@@ -317,7 +317,7 @@ test('turning editing on says what happens next: a headed panel, steps in order,
   assert.match(settings, /\{fromScratch \? 'Set up editing' : 'Turn on editing'\}/)
   assert.match(settings, /Step 1 of 2: your key/)
   assert.match(settings, /Key saved\. Next, approve on Flickr\./)
-  assert.match(settings, /Editing is on\. Use <b>Edit tag…<\/b> on any tag\./)
+  assert.match(settings, /Editing is on\. Use <b>Edit in FlickrFetch…<\/b> on any tag\./)
 })
 
 // A key and an editing sign-in that do not belong together, and an editing sign-in Flickr has taken back (found by the 3.19 code review)

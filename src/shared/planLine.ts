@@ -1,4 +1,5 @@
 import type { AuditCategory } from './types'
+import { asTyped } from './brokenNames'
 
 // One line of the Health Check plan (what to do to one tag). The checklist and the spreadsheet carry the whole tag; the plan screen cuts a very long one
 // (a pasted caption is hundreds of characters) so the row stays readable, and shows the whole line on hover (#321).
@@ -18,6 +19,11 @@ export function planLine(display: string, replacement: string, count: number, ca
   const photos = `(${uncounted ? 'up to ' : ''}${count.toLocaleString('en-US')} photo${count === 1 ? '' : 's'}${uncounted ? ', not counted yet' : ''})`
   if (category === 'placetag') return `Add "${name}" to ${count.toLocaleString('en-US')} photo${count === 1 ? '' : 's'} taken there`   // a place tag: the job is adding it (#303)
   if (category === 'missing') return `Add "${name}" to ${count.toLocaleString('en-US')} photo${count === 1 ? '' : 's'} that may need it`   // a missing tag: the job is adding it, not changing one
+  if (category === 'broken') {   // several tags at once, in Flickr's organizer (#690); the quotation marks are what was missing, so they're shown (Paige, 3.40)
+    const from = display.split(' + ').map(t => (short ? cutLong(t) : t)), to = replacement.split('; ').map(t => asTyped([t]))
+    if (!replacement) return `Fix the ${from.length === 1 ? 'tag' : 'tags'} ${from.map(t => `"${t}"`).join(' and ')} ${photos}.${from.length === 1 ? ' It looks like pieces of two names.' : ''} Look at the photo${count === 1 ? '' : 's'} to see what ${from.length === 1 ? 'it' : 'they'} should be.`
+    return `Replace the ${from.length === 1 ? 'tag' : 'tags'} ${from.join(' and ')} with ${to.join(' and ')} ${photos}${to.some(t => t.startsWith('"')) ? '. Type the quotation marks.' : ''}`
+  }
   return category === 'spelling'
     ? `Use "${rep}" for every spelling of "${name}" ${photos}`
     : `Replace "${name}" with ${rep || 'nothing (delete it)'} ${photos}`

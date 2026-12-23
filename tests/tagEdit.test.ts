@@ -223,7 +223,7 @@ test('the card has a Replace | Delete switch at the top (not a hidden checkbox),
   assert.match(card, /role="tablist" aria-label="What to do with the tag"/)
   assert.match(card, /\[\[false, 'Replace'\], \[true, 'Delete'\]\]/)
   assert.doesNotMatch(card, /type="checkbox"/)
-  assert.match(card, /: shownTags\.length > 1 \? `Edit \$\{shownTags\.length\} tags: \$\{shownTags\.join\(', '\)\}` : shownTags\.length \? `Edit tag: \$\{shownTags\[0\]\}` : 'Edit tag'/, 'the title names the tag, never Replace or Delete (3.38: several are counted)')
+  assert.match(card, /: shownTags\.length > 1 \? `Edit \$\{shownTags\.length\} tags: \$\{shownTags\.join\(', '\)\}` : shownTags\.length \? `Edit \$\{shownTags\[0\]\} \$\{scope \? 'on this photo' : 'in FlickrFetch'\}` : 'Edit a tag in FlickrFetch'/, 'the title names the tag, never Replace or Delete (3.38: several are counted)')
   assert.doesNotMatch(card, /title = deleting/)
   assert.match(card, /tabActive: \{ color: 'var\(--ff-pink\)', borderBottom: '2px solid var\(--ff-pink\)' \}/)   // the screens' own tabs (a pink underline), not a pink box that looks like a tag beside the tag chips
   assert.doesNotMatch(card, /segGroup|selectedOn/)
@@ -331,8 +331,7 @@ test('the card says a fix of spelling reads every photo and changes only some', 
 import { respellTooBig, RESPELL_MAX_PHOTOS } from '../src/shared/tagEdit'
 test('a spelling-only run over 200 photos is refused with a plain reason; smaller runs and ordinary replaces are not', () => {
   assert.equal(respellTooBig(true, RESPELL_MAX_PHOTOS), null)
-  assert.match(respellTooBig(true, 7148) ?? '', /all 7,148 photos that have it, about 4 hours/)
-  assert.match(respellTooBig(true, 7148) ?? '', /Edit this tag on this photo only… in each tag's menu/)
+  assert.match(respellTooBig(true, 7148) ?? '', /read all 7,148 photos to find the ones that differ, about 4 hours\. Its limit for that is 200\./)
   assert.equal(respellTooBig(false, 7148), null)       // a normal replace or delete knows exactly which photos, and shows its time
   assert.equal(respellTooBig(undefined, 7148), null)
   assert.match(respellTooBig(true, 201) ?? '', /about 7 minutes/)
@@ -353,7 +352,7 @@ import { longRunNotice, isVeryLongRun, timeWord } from '../src/shared/tagEdit'
 test('a run over 10 minutes gets a plain notice with its time; from an hour up the button says anyway', () => {
   assert.equal(longRunNotice(314), null)                                  // 10 minutes: not long
   assert.match(longRunNotice(315) ?? '', /about 11 minutes/)
-  assert.match(longRunNotice(7148) ?? '', /about 4 hours\. You can pause it .* Undo this edit puts every photo back\./)
+  assert.match(longRunNotice(7148) ?? '', /long edit: about 4 hours\. You can pause it, .* press Undo this edit\./)
   assert.equal(isVeryLongRun(1784), false)
   assert.equal(isVeryLongRun(1785), true)                                 // 60 minutes, as the card rounds it
   assert.equal(timeWord(75), '75 minutes')
@@ -361,7 +360,7 @@ test('a run over 10 minutes gets a plain notice with its time; from an hour up t
 })
 test('the card shows the notice in the warning look and adds anyway to the button, but never for one photo', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
-  assert.match(card, /const notice = scope \? null : longRunNotice\(preview\.willChange\)/)
+  assert.match(card, /const notice = scope \? null : longRunNotice\(preview\.willChange, !!preview\.noUndo\)/)
   assert.match(card, /notice && !tooBig && <div style=\{styles\.warn\} role="note">/)
   assert.match(card, /!scope && isVeryLongRun\(preview\.willChange\) \? ' anyway' : ''/)
   assert.match(card, /warn: \{[^}]*var\(--ff-warning-text\)[^}]*var\(--ff-warning-bg\)/)
@@ -369,7 +368,7 @@ test('the card shows the notice in the warning look and adds anyway to the butto
 
 test('a blocked spelling-only run says so in the headline and its button, instead of "will change" and "anyway"', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
-  assert.match(card, /tooBig \? 'Too many photos for one run' : preview\.willChange === 0/)
+  assert.match(card, /tooBig \? 'Too many photos for FlickrFetch' : preview\.willChange === 0/)
   assert.match(card, /const mainLabel = tooBig \|\| preview\.willChange === 0 \|\| next \? \(selection \? 'Remove' : deleting \? 'Delete' : 'Change'\)/)   // also beside Change and next (3.38 UAT)
 })
 

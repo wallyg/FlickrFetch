@@ -22,8 +22,9 @@ import { endExifTool } from './exiftool'
 import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from './settings'
 import { registerTagIpc, stopTagScan, flickrCall, onScanFinished, scanRunning, searchReadiness } from './tagIndex'
 import { canSearchLibrary, librarySearchPage } from './librarySearch'
-import { registerTagEditIpc, pauseTagEditForSignOut, pauseTagEditForQuit, latestProgress, tagEditRunning } from './tagEdit'
-import { registerAuditIpc } from './tagAudit'
+import { registerRenameIpc } from './renameOnFlickr'
+import { editInWay, registerTagEditIpc, pauseTagEditForSignOut, pauseTagEditForQuit, latestProgress, tagEditRunning } from './tagEdit'
+import { registerAuditIpc, holdCounting, stopCounting } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerPlanIpc } from './healthPlan'
 import { registerMyAuditsIpc } from './myAudits'
@@ -200,6 +201,7 @@ function openAccountDatabase(nsid: string): void {
 async function endAccountSession(): Promise<void> {
   stopAllKept()   // first: a kept-list read never makes another Flickr request with the account you're leaving (#414, Vera's release pass)
   clearEarlyMorning()
+  stopCounting()   // and no photo is counted with it either (#704)
   batchQueue = []
   endPause()
   resumeResolve?.()
@@ -493,6 +495,7 @@ ipcMain.handle('video:resolveUrl', (_event, sourceUrl: string) => resolveVideoUr
 // Tags tab: local tag index (scan, browse, count)
 registerTagIpc(() => mainWindow)
 registerTagEditIpc(() => mainWindow)
+registerRenameIpc(() => mainWindow, editInWay)
 registerTextEditIpc(() => mainWindow)
 registerAuditIpc(() => mainWindow)
 registerHealthIpc(() => mainWindow)
@@ -617,6 +620,7 @@ interface BatchJob {
 
 let batchQueue: BatchJob[] = []
 let activeBatchController: AbortController | null = null
+holdCounting(() => (activeBatchController !== null && !isPaused ? 'download' : ''))   // counting steps aside while photos download (#704)
 let activeBatchAlbumId: string | null = null
 let lastBatchProgress: BatchProgress | null = null
 let batchIdCounter = 0

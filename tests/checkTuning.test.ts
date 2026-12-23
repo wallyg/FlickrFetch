@@ -265,5 +265,4 @@ test('#391: a word typed with two capitals at the start is listed, beside a norm
   assert.equal(detectFindings([tag('Ground ZEro', 3)]).find(f => f.category === 'twocaps')?.replacement, 'Ground Zero', 'only spelling, a real word')
   assert.equal(detectFindings([tag('DCist', 3)]).find(f => f.category === 'twocaps'), undefined, 'not a dictionary word and no other spelling: a name')
   assert.equal(detectFindings([tag('NYC Subway', 3), tag('McDonald', 3)]).find(f => f.category === 'twocaps'), undefined, 'all capitals and a capital in the middle are left alone')
-  assert.match(readFileSync('src/renderer/components/AuditPanel.tsx', 'utf8'), /f\.category === 'twocaps' && f\.count > CAPS_EDIT_MAX \? <button[^>]*disabled/)
 })

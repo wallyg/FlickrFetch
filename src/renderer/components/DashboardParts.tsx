@@ -41,9 +41,9 @@ export function BarRow({ name, parts, max, number, onClick, squeeze, title, isNe
 
 // "786 tags · 2,140 photos": the figures of a row, tags first (a photos-only row passes no tags)
 // photos left out (a check whose photos aren't counted, like Typed more than one way) shows the tags alone, never "0 photos" (3.37 UAT)
-export function Counts({ tags, photos }: { tags?: number; photos?: number }): React.JSX.Element {
+export function Counts({ tags, photos, unit = 'tag' }: { tags?: number; photos?: number; unit?: 'tag' | 'name' }): React.JSX.Element {
   const p = photos !== undefined && <><b>{photos.toLocaleString()}</b> {photos === 1 ? 'photo' : 'photos'}</>
-  return <>{tags !== undefined && <><b>{tags.toLocaleString()}</b> {tags === 1 ? 'tag' : 'tags'}{p ? ' · ' : ''}</>}{p}</>
+  return <>{tags !== undefined && <><b>{tags.toLocaleString()}</b> {tags === 1 ? unit : `${unit}s`}{p ? ' · ' : ''}</>}{p}</>
 }
 
 // The ring's key: label first, then tags, then photos, then the share of the whole (a photos-only report has no tags column)

@@ -26,7 +26,7 @@ export const BACKUP_TABLES = [
   'album', 'album_photo', 'album_kind', 'album_fit_state', 'album_health_state', 'photo_health_state',
   'tag_audit_state', 'tag_spell_word', 'tag_correction', 'tag_correction_state', 'tag_finding_seen',
   'title_spelling_word', 'title_spelling_ok', 'spell_meta', 'fine_reason', 'health_fix', 'health_fix_state', 'health_seen',
-  'tag_edit_run', 'tag_edit_row', 'text_edit',
+  'tag_edit_run', 'tag_edit_row', 'text_edit', 'tag_flickr_rename',
   'photo_download_record', 'discover_download_record', 'download_place', 'batch_log', 'batch_log_failures', 'download_speed', 'photo_size',
   'video_detail', 'video_fix_check', 'kept_person',
   'history_day', 'history_change', 'history_new', 'history_album', 'history_gone', 'history_month',

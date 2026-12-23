@@ -2,11 +2,14 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import Icon from '../ui/Icon'
 import BatchEditButton from './BatchEditButton'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
+import EditPair, { flickrStart, limitLine } from './EditPair'
+import RenameCard, { type FlickrEditStart } from './RenameCard'
 import AddTagCard from './AddTagCard'
 import EditTextCard, { type EditTextStart } from './EditTextCard'
 import { useTextNews } from '../ui/textBus'
 import { textFieldOf } from '../../shared/textEdit'
 import TagMenu from './TagMenu'
+import { organizerLabel } from './SelectBar'
 import PhotoPeek from './PhotoPeek'
 import { forgetOverview } from './LibraryOverview'
 import { planLine, cutLong } from '../../shared/planLine'
@@ -18,7 +21,7 @@ import type { AlbumFitPhoto, AuditCategory, AuditOdd, AuditPlanRow, HealthPlan, 
 import { DONE_UNFLAGGED_NOTE } from '../../shared/planLine'
 
 // The Plan button in the Health Check toolbar and the box under it: everything you have parked to fix, from the photo, album and tag lists.
-// Photos and albums are grouped by check (#343); each tag fix is its own line, since each is a different change. Edit tag… and, on title and
+// Photos and albums are grouped by check (#343); each tag fix is its own line, since each is a different change. Edit in FlickrFetch… and, on title and
 // description lines, Edit (#337) are what can change Flickr from here, and each shows what will change first.
 
 interface Props {
@@ -43,6 +46,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [asking, setAsking] = useState('')                          // the group waiting for a second press before it is removed
   const [editCard, setEditCard] = useState<EditTagStart | null>(null)
+  const [flickrCard, setFlickrCard] = useState<FlickrEditStart | null>(null)
   const [adding, setAdding] = useState<{ tag: string; display: string; category: 'missing' | 'placetag'; ids: string[] } | null>(null)   // Add tag (#412)
   const [textCard, setTextCard] = useState<EditTextStart | null>(null)   // one photo's title and description (#337)
   const [typedView, setTypedView] = useState<{ photos: AlbumFitPhoto[]; name: string } | null>(null)
@@ -134,10 +138,10 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
   // What this plan can fix without leaving FlickrFetch, said once at the top
   const texts = health.groups.some(g => g.report === 'photos' && textFieldOf(g.condition))
   // Paige's 3.37 cold read: where to fix first, then when a fix moves to Done
-  const intro = todoTags.length && texts ? 'Fix these here with Edit tag… or Edit, or on Flickr. Fixes made here move to Done a moment after you save. Fixes made on Flickr move there after your next Update.'
-    : todoTags.length ? 'Fix these here with Edit tag…, or on Flickr. Fixes made here move to Done a moment after you save. Fixes made on Flickr move there after your next Update.'
-    : texts ? 'Fix these here with Edit, or on Flickr. Fixes made here move to Done a moment after you save. Fixes made on Flickr move there after your next Update.'
-    : 'Fix these on Flickr. They move to Done after your next Update.'
+  const intro = todoTags.length && texts ? 'Fix tags with Edit in FlickrFetch…, and titles and descriptions with Edit. You can also fix any of them on Flickr. Fixes made here move to Done soon after they finish. Fixes made on Flickr move there after your library list updates.'
+    : todoTags.length ? 'Fix these here with Edit in FlickrFetch…, or on Flickr. Fixes made here move to Done soon after they finish. Fixes made on Flickr move there after your library list updates.'
+    : texts ? 'Fix these here with Edit, or on Flickr. Fixes made here move to Done soon after they finish. Fixes made on Flickr move there after your library list updates.'
+    : 'Fix these on Flickr. They move to Done after your library list updates.'
 
   const removeButtons = (g: HealthPlanGroup, key: string): React.JSX.Element => (
     <span style={styles.right}>
@@ -245,6 +249,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
                   <span style={{ color: 'var(--ff-text-muted)' }}>○</span>
                   <span style={styles.planText} title={p.line}>{planLine(p.display, p.replacement, p.count, p.category, true, !!p.odd && p.odd.unread > 0)}</span>
                 </div>
+                {limitLine(p, p.replacement) && <div style={styles.muted}>{limitLine(p, p.replacement)}</div>}
                 <div style={styles.planActs}>
                   <span style={styles.planType} title="The kind of problem this came from">{ruleById(`tags:${p.category}`)?.name ?? p.category}</span>
                   {p.category === 'missing' || p.category === 'placetag'
@@ -253,8 +258,11 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
                       <button style={styles.primaryBtn} title="Shows the photos first. You can uncheck any, and Undo takes the tag off again." onClick={() => { const cat = p.category === 'placetag' ? 'placetag' : 'missing'; void window.flickrAPI.getAuditPhotoIds(p.tag, cat).then(ids => { if (ids.length) { setOpen(false); setAdding({ tag: p.tag, display: p.display, category: cat, ids }) } }).catch(() => undefined) }}>{`Add "${cutLong(p.display, 30)}"…`}</button>
                       <TagMenu where="health" tag={p.display} flickrUrl={p.flickrUrl} onShow={() => { setOpen(false); onViewPhotos([p.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(p.tag, p.category)} />
                     </>
+                    // Several tags at once, so they're retyped in Flickr's organizer, on only the row's photos (#690)
+                    : p.category === 'broken' ? <BatchEditButton inline style={styles.primaryBtn} label={organizerLabel(p.count)} getIds={() => window.flickrAPI.getAuditPhotoIds(p.tag, p.category)} />
                     : <>
-                      {!(p.odd && p.odd.unread === 0 && p.odd.found === 0) && <button style={styles.primaryBtn} title="Change this tag on your photos on Flickr, with the fix filled in. You see what will change first." onClick={() => { setOpen(false); setEditCard(editStart(p, p.replacement)) }}>Edit tag…</button>}
+                      {!(p.odd && p.odd.unread === 0 && p.odd.found === 0) && <EditPair f={p} box={p.replacement}
+                        onEdit={() => { setOpen(false); setEditCard(editStart(p, p.replacement)) }} onFlickr={() => { setOpen(false); setFlickrCard(flickrStart(p, p.replacement)) }} />}
                       <TagMenu where="health" tag={p.display} flickrUrl={p.flickrUrl} onShow={() => { setOpen(false); if (counted(p.odd)) showTyped(p.tag, p.odd, p.category); else onViewPhotos([p.display], 'any') }} getIds={() => window.flickrAPI.getAuditPhotoIds(p.tag, p.category)} />
                     </>}
                   <button style={{ ...styles.secondaryBtn, marginLeft: 'auto' }} onClick={() => void removeTag(p)}>Remove from plan</button>
@@ -276,6 +284,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
     <>
       {textCard && <EditTextCard {...textCard} onClose={() => { setTextCard(null); void changed() }} />}
       {adding && <AddTagCard findingTag={adding.tag} category={adding.category} tag={adding.display} ids={adding.ids} onClose={() => setAdding(null)} />}
+      {flickrCard && <RenameCard {...flickrCard} onClose={() => setFlickrCard(null)} />}
       {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} typed={editCard.typed} onClose={() => setEditCard(null)} />}
       {typedView && <PhotoPeek photos={typedView.photos} start={0} sourceName={typedView.name} onClose={() => setTypedView(null)} />}
       {active && (

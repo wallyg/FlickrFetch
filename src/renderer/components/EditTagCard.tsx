@@ -3,6 +3,9 @@ import Dialog from '../ui/Dialog'
 import CloseButton from '../ui/CloseButton'
 import { TagBox } from '../ui/TagBox'
 import BatchEditButton from './BatchEditButton'
+import RenameCard from './RenameCard'
+import { useRenameOffer } from '../ui/renames'
+import Icon from '../ui/Icon'
 import { headingDialog, primaryBtn, quietBtn, dangerBtn, linkBtn, putAsideBtn, chipRemovable, tabMark } from '../ui/kit'
 import EditingSetup from './EditingSetup'
 import { addTypedTags, parseTypedEntry, photosWord, staysOnPhotos, finishLines, runFraction, stillToDo, replaceOnPhoto, respellTooBig, longRunNotice, isVeryLongRun, leftoverLine, clearOffer, clearedLines, clearedSoFar, isClearing, toPutBack, editLabel, NOT_COUNTED } from '../../shared/tagEdit'
@@ -102,6 +105,12 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   // The limit to the oddly typed photos holds only while the tag being replaced is the one the card was opened with
   const asOpened = !scope && !!typed && fromAll.length === 1 && fromAll[0] === initialFrom?.[0]
   const limit = asOpened && typed.counted ? typed.tag : undefined
+  // Edit on Flickr instead… (#660, Clara F8 and M8): offered where a long run is announced, or refused because only the typing changes, for one tag on every photo
+  const [renaming, setRenaming] = useState(false)
+  const renameFits = step === 'preview' && !scope && !selection && !limit && !deleting && fromAll.length === 1 && toAll.length > 0 && !!preview && (longRunNotice(preview.willChange) !== null || respellTooBig(preview.respell, preview.photos) !== null)
+  const renameOffer = useRenameOffer(fromAll[0] ?? '', renameFits, progress?.state)
+  const canOnFlickr = !!renameOffer && renameOffer.ok
+  const toFlickr = (style: React.CSSProperties): React.JSX.Element => <button style={style} onClick={() => setRenaming(true)}>Edit on Flickr instead… <Icon name="external" /></button>
 
   // Open on what is going on: an edit still running (or left paused) is shown; otherwise, setup if editing is off, else the choice
   const load = (): void => {
@@ -191,7 +200,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
       if (r && !r.ok) { setMessage(r.message); return }
       setActed(true)
       setProgress(await window.flickrAPI.getTagEditStatus())
-    }).catch(() => setMessage("That didn't go through. Try again. If it keeps happening, close this and open Edit tag again.")).finally(() => setBusy(false))
+    }).catch(() => setMessage("That didn't go through. Try again. If it keeps happening, close this and open it again.")).finally(() => setBusy(false))
   }
   // Closing a finished screen is what says it has been seen; until then the card opens on it again
   const noteSeen = (): void => { if (step === 'run' && progress && (progress.state === 'done' || progress.state === 'undone')) void window.flickrAPI.markTagEditSeen(progress.runId).catch(() => undefined) }
@@ -221,7 +230,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   const earlierDone = between ? watched : watched.filter(w => w.runId !== progress?.runId)   // between two edits, the one that just finished is a line too
   let title = step === 'run' && (activity || earlierDone.length > 0) ? 'Tag edits' : selection && step !== 'run'
     ? (fromAll.length ? `Remove ${fromAll.join(', ')} from ${photosWord(selection.ids.length)}` : `Remove a tag from ${photosWord(selection.ids.length)}`)
-    : shownTags.length > 1 ? `Edit ${shownTags.length} tags: ${shownTags.join(', ')}` : shownTags.length ? `Edit tag: ${shownTags[0]}` : 'Edit tag'
+    : shownTags.length > 1 ? `Edit ${shownTags.length} tags: ${shownTags.join(', ')}` : shownTags.length ? `Edit ${shownTags[0]} ${scope ? 'on this photo' : 'in FlickrFetch'}` : 'Edit a tag in FlickrFetch'
   // The edit in the way of this one, while the card shows its own fix (#488)
   const inWay = step !== 'run' && progress && WAITING.includes(progress.state) ? progress : null
   const wayLine = inWay ? (inWay.state === 'running' || inWay.state === 'undoing'
@@ -265,7 +274,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
           <button style={quietBtn} onClick={() => setAskUndo(false)}>Keep edit</button>
           <button style={primaryBtn} disabled={busy} onClick={() => { setAskUndo(false); setPeeking(null); setStartedHere(true); setStep('run'); act(() => window.flickrAPI.undoTagEdit(last.runId)) }}>Undo edit</button></>
         : <><span style={styles.queueText}>Last edit: {last.label}, {photosWord(last.changed)}, {timeOf(last.at)}</span>
-          <button style={putAsideBtn} title={`Puts back the tags ${last.changed === 1 ? 'this photo' : `these ${photosWord(last.changed)}`} had before. You can undo this until your next edit finishes.`} disabled={busy} onClick={() => setAskUndo(true)}>Undo this edit</button></>}
+          <button style={putAsideBtn} title={last.undoOff ?? `Puts back the tags ${last.changed === 1 ? 'this photo' : `these ${photosWord(last.changed)}`} had before. You can undo this until your next edit finishes.`} disabled={busy || !!last.undoOff} onClick={() => setAskUndo(true)}>Undo this edit</button></>}
     </div>
   ) : null
   // When an edit finishes, focus moves to its first line, so the keyboard isn't left behind on a button that has gone.
@@ -323,7 +332,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
             <span style={styles.hint}>Press Return, Tab, a comma or a semicolon after each tag, or paste a list. A space stays inside a tag. Every other tag on {scope ? 'this photo' : 'those photos'} stays as it is.</span>
           </>
         )}
-        {deleting && <span style={styles.hint}>Every other tag on {scope ? 'this photo' : 'those photos'} stays as it is. You can undo this afterward.</span>}
+        {deleting && <span style={styles.hint}>Every other tag on {scope ? 'this photo' : 'those photos'} stays as it is. You can usually undo this afterward.</span>}
         {!deleting && stays.length > 0 && <span style={styles.hint}>{spellingOnly ? 'The tag stays on these photos; only its spelling changes.' : `${stays.map(t => `“${t}”`).join(', ')} stays on these photos; the new tags are added.`}</span>}
         {limitNote && <span style={styles.hint}>{limitNote}</span>}
         {wayNote}
@@ -339,26 +348,31 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     const sameEdit = (from: readonly string[], to: readonly string[]): boolean => sameList(from, fromAll) && sameList(to, toAll.map(straightTag))
     const alreadyQueued = !selection && !scope ? queue?.waiting.find(w => w.kind === '' && !!w.limited === !!limit && sameEdit(w.from, w.to)) : undefined
     const runningSame = !selection && !scope && !limit && !!progress && WAITING.includes(progress.state) && !progress.kind && sameEdit(progress.from ?? [], progress.to ?? [])
-    const notice = scope ? null : longRunNotice(preview.willChange)   // one photo is never a long run
+    const notice = scope ? null : longRunNotice(preview.willChange, !!preview.noUndo)   // one photo is never a long run
     const tooBig = scope ? null : respellTooBig(preview.respell, preview.photos)   // one photo is never too big
     const upTo = preview.respell ? 'up to ' : ''   // which photos are spelled otherwise is only known as each one is read
     body = (
       <>
-        <div style={styles.big}>{tooBig ? 'Too many photos for one run' : preview.willChange === 0 ? 'No photos need to change' : selection ? `${photosWord(preview.willChange)} will lose ${fromAll.join(', ')}` : deleting ? `${photosWord(preview.willChange)} will lose ${fromAll.length > 1 ? 'these tags' : 'this tag'}` : `${upTo ? 'Up to ' : ''}${photosWord(preview.willChange)} will change`}</div>
+        <div style={styles.big}>{tooBig ? 'Too many photos for FlickrFetch' : preview.willChange === 0 ? 'No photos need to change' : selection ? `${photosWord(preview.willChange)} will lose ${fromAll.join(', ')}` : deleting ? `${photosWord(preview.willChange)} will lose ${fromAll.length > 1 ? 'these tags' : 'this tag'}` : `${upTo ? 'Up to ' : ''}${photosWord(preview.willChange)} will change`}</div>
         {selection && (preview.selected ?? 0) > preview.photos && <span style={styles.hint}>{(() => { const n = (preview.selected ?? 0) - preview.photos; return `${n.toLocaleString('en-US')} of the ${(preview.selected ?? 0).toLocaleString('en-US')} selected photos ${n === 1 ? "doesn't" : "don't"} have ${fromAll.join(', ')}. ${n === 1 ? 'It stays' : 'They stay'} as ${n === 1 ? 'it is' : 'they are'}.` })()}</span>}
         {selection && (preview.others ?? 0) > 0 && <span style={styles.hint}>Only the selected photos change. Your other {photosWord(preview.others ?? 0)} with {fromAll.join(', ')} keep it.</span>}
         {(preview.bothForms ?? 0) > 0 && !deleting && toAll.length === 1 && fromAll.length === 1 && <span style={styles.hint}>{`${(preview.bothForms ?? 0).toLocaleString('en-US')} of these photos already ${preview.bothForms === 1 ? 'has' : 'have'} ${straightTag(toAll[0])}, so only ${fromAll[0]} comes off ${preview.bothForms === 1 ? 'it' : 'them'}.`}</span>}   {/* #691, Clara 1.5 */}
         {preview.alreadyHave > 0 && !deleting && <span style={styles.hint}>{photosWord(preview.alreadyHave)} already {preview.alreadyHave === 1 ? 'has' : 'have'} {toAll.length > 1 ? 'the new tags' : 'the new tag'}, so {preview.alreadyHave === 1 ? 'it stays as it is' : 'they stay as they are'}.</span>}
         {preview.oldForms && preview.oldForms.length > 0 && <div style={styles.warn} role="note">{preview.oldForms.length === 1 ? 'Another tag on these photos' : 'Other tags on these photos'}, {preview.oldForms.join(', ')}, still {preview.oldForms.length === 1 ? 'has an old name' : 'have old names'} on Flickr. Changing these photos can split {preview.oldForms.length === 1 ? 'it' : 'each of them'} into two tags. To avoid that, change {preview.oldForms.join(', ')} on all {preview.oldForms.length === 1 ? 'its' : 'their'} photos first.</div>}
-        {tooBig && <div style={styles.error} role="alert">{tooBig}</div>}
+        {tooBig && <div style={styles.warn} role="alert">{tooBig}{renameOffer ? ` ${renameOffer.ok ? 'Flickr can change them all at once. You can’t undo that.' : renameOffer.kind === 'no' ? 'Flickr’s page can’t safely change this tag either. Use Flickr’s organizer. For just a few photos, open each one and choose Edit this tag on this photo only… in the tag’s menu.' : renameOffer.message}` : ''}</div>}
         {!tooBig && preview.respell && preview.willChange > 0 && <span style={styles.hint}>This only changes how the tag is spelled. Every photo that has it is read, and only the ones with another spelling change; the rest are left as they are.</span>}
         {limitNote && <span style={styles.hint}>{limitNote}</span>}
-        {asOpened && !typed.counted && <span style={styles.hint}>FlickrFetch hasn't counted which photos are spelled {typed.spelled}. To change only those, close this and press Count odd spellings on the list first.</span>}
+        {asOpened && !typed.counted && <span style={styles.hint}>FlickrFetch hasn't finished counting which photos are spelled {typed.spelled}, so this covers every photo with the tag. To change only those photos, close this and come back when the count is done.</span>}
+        {preview.noUndo && !tooBig && preview.willChange > 0 && <div style={styles.warn} role="note">{preview.noUndo}</div>}
         {notice && !tooBig && <div style={styles.warn} role="note">{notice}</div>}
+        {renameFits && !tooBig && renameOffer && (canOnFlickr || !renameOffer.ok && renameOffer.kind === 'wait') && <div style={styles.renameOffer}>
+          <span>{renameOffer.ok ? 'Flickr can change a tag on all your photos at once. You do that step in your browser, and FlickrFetch can’t undo it.' : renameOffer.message}</span>
+          {canOnFlickr && toFlickr(quietBtn)}
+        </div>}
         <div style={styles.ba}><span style={styles.label}>Before</span>{chips(fromAll)}</div>
         <div style={styles.ba}><span style={styles.label}>After</span>{deleting ? <span style={styles.hint}>Deleted. Every other tag stays.</span> : chips(toAll.map(straightTag))}</div>
         {!deleting && toAll.map(t => straightNote(t, 'tag')).find(Boolean) && <span style={styles.hint}>{toAll.map(t => straightNote(t, 'tag')).find(Boolean)}</span>}   {/* what's saved is straight (#485, 3.36) */}
-        <span style={styles.hint}>The counts come from your library list. Each photo is checked on Flickr as it is changed, so the final number can be a little lower.</span>
+        {!tooBig && <span style={styles.hint}>The counts come from your library list. Each photo is checked on Flickr as it is changed, so the final number can be a little lower.</span>}
         {runningSame ? <div style={styles.ok} role="status">This edit is running now. There's nothing more to do here. {next ? 'Press Next to go on.' : 'Press Close.'}</div>
           : alreadyQueued ? <div style={styles.ok} role="status">This edit is already in the queue and will run on its own. There's nothing more to do here. {next ? 'Press Next to go on.' : 'Press Close.'}</div> : wayNote}
         {waitingList}
@@ -375,11 +389,13 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     const mainStyle = deleting ? { ...dangerBtn, fontWeight: 700 } : primaryBtn
     // Already queued: Next (when walking) or Close is the way on, and Skip steps aside so two buttons that both move on aren't side by side (Clara, 3.38)
     const skip = done ? (next ? null : <button style={primaryBtn} onClick={close}>Close</button>) : walking && next ? <button style={quietBtn} onClick={() => next.go(true)}>Skip</button> : <button style={quietBtn} onClick={close}>Cancel</button>
-    foot = <>{skip}<button style={quietBtn} onClick={() => { setEditedFix(true); setStep('choose') }}>{straight && !editedFix ? 'Edit the fix' : 'Back'}</button>
+    // Too many to read: Change can't work, so Flickr's page is the main button and Change isn't there (Clara M8)
+    const change = <>
       <button style={{ ...(next || done ? quietBtn : mainStyle), opacity: can ? 1 : 0.5 }} disabled={!can} title={runningSame ? 'Running now.' : alreadyQueued ? 'Already in the queue. It will run on its own.' : inWay ? wayLine : undefined} onClick={() => begin()}>{mainLabel}</button>
       {next && (done
         ? <button style={mainStyle} onClick={() => next.go(true, fromAll)}>Next</button>
         : <button style={{ ...mainStyle, opacity: can ? 1 : 0.5 }} disabled={!can} title="Changes this one, then opens the next one in the list right away. The change finishes by itself." onClick={() => begin(true)}>{deleting ? 'Delete and next' : 'Change and next'}</button>)}</>
+    foot = <>{skip}<button style={quietBtn} onClick={() => { setEditedFix(true); setStep('choose') }}>{straight && !editedFix ? 'Edit the fix' : 'Back'}</button>{tooBig ? canOnFlickr && toFlickr(primaryBtn) : change}</>
   } else if (step === 'run' && progress) {
     const p = progress
     const going = p.state === 'running' || p.state === 'undoing'
@@ -428,7 +444,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
       const retry = p.state === 'undone' && toPutBack(p) > 0   // some photos could not be put back (#349)
       const nextHere = !!next && p.state === 'done' && !earlier && startedHere   // the next finding, only after a change made from this card (#408, #488)
       // With Fix the next… offered, Edit another tag steps aside so the row fits on one line (3.38 UAT)
-      foot = <>{p.state === 'done' && toPutBack(p) > 0 && <button style={quietBtn} title="Puts every photo's tags back as they were. You can also undo it later from Edit tag, until another edit finishes." onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Undo this edit</button>}{retry && <button style={quietBtn} disabled={busy} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Try Undo again</button>}{(asAsked || !nextHere) && <button style={{ ...(asAsked ? primaryBtn : quietBtn), ...styles.cutBtn }} title={asAsked ? 'Back to the edit you opened this for.' : undefined} onClick={newEdit}><span style={styles.cutLabel}>{asAsked ? `Now edit ${initialFrom?.join(', ')}` : 'Edit another tag'}</span></button>}<button style={offer > 0 || nextHere || asAsked ? quietBtn : primaryBtn} onClick={close}>Close</button>{nextHere && <button style={offer > 0 ? quietBtn : primaryBtn} disabled={busy} onClick={fixNext}>{next.label}</button>}</>
+      foot = <>{p.state === 'done' && toPutBack(p) > 0 && <button style={quietBtn} title="Puts every photo's tags back as they were. You can also undo it later from Edit a tag in FlickrFetch… on the Tags screen, until another edit finishes." onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Undo this edit</button>}{retry && <button style={quietBtn} disabled={busy} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Try Undo again</button>}{(asAsked || !nextHere) && <button style={{ ...(asAsked ? primaryBtn : quietBtn), ...styles.cutBtn }} title={asAsked ? 'Back to the edit you opened this for.' : undefined} onClick={newEdit}><span style={styles.cutLabel}>{asAsked ? `Now edit ${initialFrom?.join(', ')}` : 'Edit another tag'}</span></button>}<button style={offer > 0 || nextHere || asAsked ? quietBtn : primaryBtn} onClick={close}>Close</button>{nextHere && <button style={offer > 0 ? quietBtn : primaryBtn} disabled={busy} onClick={fixNext}>{next.label}</button>}</>
     } else if (clearing && p.clearing) {
       const midway = p.clearing.midway
       const canGiveUp = midway === (p.clearing.blocked ?? 0)   // no photo is midway, or a Resume has already failed on the one that is
@@ -497,6 +513,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   const typedHere = (step === 'choose' || step === 'preview') && (!!fromDraft || !!toDraft || from.join('\u0000') !== (initialFrom ?? []).join('\u0000') || to.join('\u0000') !== (initialTo ?? []).join('\u0000'))
   const keep = typedHere   // Undo stays available later from Edit tag on the Tags screen, so it no longer holds the card open (Clara, 3.38 fix pass)
   const escape = (): void => { if (fromDraft || toDraft) { setFromDraft(''); setToDraft(''); return } if (!keep) close() }
+  if (renaming) return <RenameCard tag={fromAll[0]} to={toAll} onClose={opened => { if (opened) close(); else setRenaming(false) }} />
   return (
     <Dialog label={title} size="medium" onClose={escape} onBackdrop={keep ? () => undefined : close} cardStyle={{ padding: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
       <div style={styles.head}><h2 style={headingDialog}>{title}</h2><CloseButton onClick={close} /></div>
@@ -540,6 +557,7 @@ const styles: Record<string, React.CSSProperties> = {
   queueHead: { fontSize: 12, fontWeight: 700, color: 'var(--ff-navy)' },
   queueRow: { display: 'flex', alignItems: 'baseline', gap: 8 },
   queueText: { flex: 1, minWidth: 0, overflowWrap: 'anywhere' },
+  renameOffer: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 },
   runRow: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   queueRows: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 6 * 22, overflowY: 'auto' },
   queueLine: { flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },

@@ -15,10 +15,14 @@ import { doubledWord, withoutRepeat } from '../shared/titleSpelling'
 import { planLine, NOT_FLAGGED } from '../shared/planLine'
 import { decodeEntities } from '../shared/description'
 import { isGarbled, repairWhole, lostHalfGuesses } from '../shared/garbled'
-import { oddReason, LOOKALIKE_REASONS, splitSpellings, reasonMatches } from '../shared/oddTags'
+import { oddReason, withoutStrayQuote, LOOKALIKE_REASONS, splitSpellings, reasonMatches } from '../shared/oddTags'
 import { oddTable, oddPhotos, readSpellings } from './oddCounts'
-import { flickrCall, onScanFinished } from './tagIndex'
-import { AUTO_ODD_MAX, TWO_CAPS, coversList, otherCountLine, type CountScope } from '../shared/oddTags'
+import { flickrCall, onScanFinished, scanRunning } from './tagIndex'
+import { requestLog } from './flickr'
+import { flickrAnswer, settledSpellings } from './renameOnFlickr'
+import { COUNT_PACE_MS, TWO_CAPS, type CountScope } from '../shared/oddTags'
+import { offersFlickr } from '../shared/renameNames'
+import { AutoCounter, type HoldReason, type ListScope } from './autoCount'
 import { loadToken } from './auth'
 import { loadSettings } from './settings'
 import { photoCards } from './photoCards'
@@ -27,6 +31,7 @@ import { detectMissingTags, missingSettings } from './missingTags'
 import { detectPlaceTags, placePrivacy, confirmPlaceTag, confirmedPlaceTags } from './placeTags'
 import { detectPlurals } from './pluralTags'
 import { detectNameVariants } from './nameVariants'
+import { brokenNamesSlowly, type BrokenResult } from './brokenNames'
 import { detectPossessives } from './possessiveTags'
 import { askSpelling, availableSpellLanguages, spellKey, spellLanguages, type SpellVerdict } from './spellChecker'
 import { acceptTitleWord, titleTypoWords, unacceptTitleWord } from './titleSpelling'
@@ -58,7 +63,7 @@ export function looksLikeName(display: string): boolean {
   const long = (display.match(/\p{L}+/gu) ?? []).filter(w => w.length > 3)
   return long.length >= 3 && long.filter(w => w[0] !== w[0].toLowerCase()).length / long.length >= 0.6
 }
-export const AUDIT_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'notwin', 'noaccent', 'junk', 'pairs', 'lookalike', 'runon', 'sentence', 'spelling', 'usedonce', 'generic', 'numbers', 'filename', 'missing', 'placetag', 'plural', 'variant', 'possessive', 'twocaps']
+export const AUDIT_CATEGORIES: AuditCategory[] = ['glued', 'several', 'typo', 'notwin', 'noaccent', 'junk', 'pairs', 'lookalike', 'runon', 'broken', 'sentence', 'spelling', 'usedonce', 'generic', 'numbers', 'filename', 'missing', 'placetag', 'plural', 'variant', 'possessive', 'twocaps']
 
 // ── Detection ────────────────────────────────────────────────────────────────
 
@@ -130,7 +135,7 @@ function gluePieces(token: string): string[] | null {
 function tidyJunk(raw: string): string {
   let t = decodeEntities(raw)
   t = repairWhole(t) ?? t
-  t = t.replace(/["“”`]/g, '').replace(/^#+|#+$/g, '').trim()
+  t = withoutStrayQuote(t.replace(/["“”`]/g, '').replace(/^#+|#+$/g, '').trim())
   t = t.replace(/^[^\p{L}\p{N}([¿¡]+/u, '').replace(/[:;,\-–—/\\]+$/, '').trim()
   return straightTag(t)   // lookalike characters become what FlickrFetch saves anyway (3.36): straight marks, hyphens, one-piece accents
 }
@@ -157,7 +162,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
   const sentenceStrong = sentenceMin + SENTENCE_STEP
   const out: Draft[] = []
   const add = (t: TagRecord, category: AuditCategory, replacement: string, evidence: string, confidence: AuditConfidence, display?: string): void => {
-    out.push({ category, tag: t.name, display: display ?? t.display, count: t.count, confidence, replacement, evidence, spellings: t.raws.slice(0, 6) })
+    out.push({ category, tag: t.name, display: display ?? t.display, count: t.count, confidence, replacement, evidence, spellings: t.raws.slice(0, 6), ...(t.raws.length > 6 ? { moreSpellings: t.raws.length - 6 } : {}) })
   }
   // A name Flickr made long ago may keep a final ς where today's form (and cleanTag) has σ: either finds the tag (code review 3.36)
   const sigma = (n: string): string => n.replace(/ς/g, 'σ')
@@ -475,7 +480,7 @@ const PAIR_FINE: ReadonlySet<AuditCategory> = new Set<AuditCategory>(['plural', 
 // Checks whose answer depends on a rule or a list you can edit (or on other tags), so a plan item for one drops off the plan only when the tag itself is gone
 export const RULE_DEPENDENT: ReadonlySet<AuditCategory> = new Set<AuditCategory>(['glued', 'runon', 'plural', 'variant', 'possessive', 'generic', 'sentence', 'several'])
 
-let cache: { builtFor: number; words: string; computedAt: number; findings: Finding[]; ids: Map<string, number>; raws: Map<string, string[]>; missingIds: Map<string, string[]>; missingSuggestions: number; placeIds: Map<string, string[]>; variantIds: Map<string, string[]> } | null = null
+let cache: { builtFor: number; words: string; computedAt: number; findings: Finding[]; ids: Map<string, number>; raws: Map<string, string[]>; missingIds: Map<string, string[]>; missingSuggestions: number; placeIds: Map<string, string[]>; brokenIds: Map<string, string[]>; variantIds: Map<string, string[]> } | null = null
 
 function loadTagRecords(db: Database.Database): TagRecord[] {
   const byId = new Map<number, TagRecord>()
@@ -497,6 +502,37 @@ function indexStamp(db: Database.Database): number | null {
 // The tag-by-tag findings depend only on the tag list and the generic words; the missing-tag findings also depend on albums, titles and
 // their own numbers. They are kept apart so changing one number does not rerun every check.
 let baseCache: { stamp: number; words: string; drafts: Draft[]; records: TagRecord[]; variantIds: Map<string, string[]> } | null = null
+// Names broken into pieces (#690) takes most of a second on a big library, so it is worked out a little at a time after each update, never while a screen
+// waits, and kept with the library for the next start. Until the new answer is in, the list shows the one from before the update.
+export const BROKEN_RULE = 4   // raise when the rule changes, so a saved answer is worked out again
+let broken: { stamp: number; result: BrokenResult } | null = null
+let brokenJob: { stamp: number; stop: boolean; failed?: boolean } | null = null
+const brokenOff = (): boolean => ruleState(loadSettings().cleanupRules, 'tags:broken') === 'off'
+export function brokenNames(db: Database.Database, stamp: number): { stamp: number; result: BrokenResult } | null {
+  if (brokenOff()) return null
+  if (!broken) {
+    try {
+      const saved = JSON.parse((db.prepare("SELECT value FROM tag_index_meta WHERE key = 'broken_names'").get() as { value: string } | undefined)?.value ?? 'null') as { rule: number; stamp: number; result: BrokenResult } | null
+      if (saved && saved.rule === BROKEN_RULE) broken = { stamp: saved.stamp, result: saved.result }
+    } catch { /* worked out again */ }
+  }
+  if (broken?.stamp !== stamp && brokenJob?.stamp !== stamp) {
+    if (brokenJob) brokenJob.stop = true
+    const job: { stamp: number; stop: boolean; failed?: boolean } = { stamp, stop: false }
+    brokenJob = job
+    void brokenNamesSlowly(db, () => job.stop || db !== getDb()).then(result => {
+      if (!result || job.stop || db !== getDb()) return
+      broken = { stamp, result }
+      db.prepare("INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES ('broken_names', ?)").run(JSON.stringify({ rule: BROKEN_RULE, stamp, result }))
+      brokenJob = null
+      countWindow()?.webContents.send('audit:spelling')   // the tag lists are read again
+    }).catch(err => { job.failed = true; logError('Names broken into pieces', err) })   // the job stays, so a failure is not tried again until the next update
+  }
+  return broken
+}
+const brokenPending = (): boolean => !!brokenJob && !brokenJob.failed && !broken && !brokenOff()
+onDatabaseChange(() => { if (brokenJob) brokenJob.stop = true; broken = null; brokenJob = null })
+
 let missingCache: { stamp: number; key: string; result: ReturnType<typeof detectMissingTags> } | null = null
 let placeCache: { stamp: number; key: string; result: ReturnType<typeof detectPlaceTags> } | null = null
 onDatabaseChange(() => { cache = null; baseCache = null; missingCache = null; placeCache = null })   // another account's data is never answered from these
@@ -675,7 +711,8 @@ function currentFindings(db: Database.Database): Finding[] | null {
   const missingKey = `${missingSettings().key}|${albumsStamp}|${JSON.stringify(loadSettings().albumFit ?? {})}`
   const fromTitles = titleTypoWords(db)
   const placeKey = `${placePrivacy()}|${JSON.stringify(confirmedPlaceTags(db))}`
-  const fullKey = `${wordsKey}|${missingKey}|${placeKey}|${spellKey()}|${spellAnswered}|${fromTitles.map(w => w.key).join(',')}`
+  const pieces = brokenNames(db, stamp)
+  const fullKey = `${wordsKey}|${missingKey}|${placeKey}|${pieces?.stamp ?? (brokenPending() ? 'wait' : 'off')}|${spellKey()}|${spellAnswered}|${fromTitles.map(w => w.key).join(',')}`
   if (cache && cache.builtFor === stamp && cache.words === fullKey) return cache.findings
   const states = new Map<string, StateRow>()
   for (const s of db.prepare('SELECT * FROM tag_audit_state').all() as StateRow[]) states.set(`${s.tag_name}|${s.category}`, s)
@@ -699,7 +736,11 @@ function currentFindings(db: Database.Database): Finding[] | null {
   const fineTwins = new Set([...states.values()].filter(s => s.status === 'fine' && sharesFine(s.category)).map(s => twinKey(s.category, s.tag_name)))
   const finePairs = new Set([...states.values()].filter(s => s.status === 'fine' && PAIR_FINE.has(s.category)).map(s => `${s.category}|${pairKey(s.tag_name, s.replacement ?? '')}`))
   const pairFine = (d: { category: AuditCategory; tag: string; replacement: string }): boolean => PAIR_FINE.has(d.category) && finePairs.has(`${d.category}|${pairKey(d.tag, d.replacement)}`)
-  const findings: Finding[] = withSpelling([...drafts, ...titleTypoTags(records, drafts, fromTitles), ...missing.drafts, ...places.drafts].map(d => {
+  // A tag Names broken into pieces lists stays out of the two accent lists until it's fixed or marked fine, so their fix doesn't copy a broken tag
+  // (Dana, #690). One you planned or marked there already stays there.
+  const brokenTags = new Set((pieces?.result.drafts ?? []).filter(d => (d.broken.kind === 'cut' || d.broken.kind === 'wrong') && states.get(`${d.tag}|broken`)?.status !== 'fine').map(d => d.tag.slice(d.broken.kind.length + 1)))
+  const listed = drafts.filter(d => !((d.category === 'notwin' || d.category === 'noaccent') && brokenTags.has(d.tag) && !states.has(`${d.tag}|${d.category}`)))
+  const findings: Finding[] = withSpelling([...listed, ...titleTypoTags(records, drafts, fromTitles), ...missing.drafts, ...places.drafts, ...(pieces?.result.drafts ?? [])].map(d => {
     const s = states.get(`${d.tag}|${d.category}`)
     return { ...d, status: (s ? s.status : fineTwins.has(twinKey(d.category, d.tag)) || pairFine(d) ? 'fine' : 'open') as AuditStatus, replacement: (d.category === 'pairs' ? '' : s?.replacement) || d.replacement }   // a pair's fix is always its own spelling straightened: one saved by the first 3.36 build may be a squashed name (UAT 3.36)
   }), spellingVerdicts(db, drafts))
@@ -711,6 +752,7 @@ function currentFindings(db: Database.Database): Finding[] | null {
   const dropped: StateRow[] = []
   for (const s of states.values()) {
     if (s.status !== 'plan' || live.has(`${s.tag_name}|${s.category}`)) continue
+    if (s.category === 'broken' && !pieces) continue   // not worked out yet, or switched off: its absence proves nothing
     if (RULE_DEPENDENT.has(s.category) && names.has(s.tag_name)) continue
     if (PARKED.has(s.category) && plannedUnderOtherNumbers(db, s.tag_name, s.category)) continue   // the numbers (or the place check's privacy choice) changed since it was parked: its absence proves nothing
     drop.run(s.tag_name, s.category)
@@ -718,7 +760,7 @@ function currentFindings(db: Database.Database): Finding[] | null {
   }
   // What a plan item or a tag fixed elsewhere looked like, kept for good so the checks can be calibrated (#322). Never lets a failure here stop the checks.
   try { noteCorrections(db, drafts.map(d => ({ tag: d.tag, category: d.category, display: d.display, suggested: d.replacement, count: d.count })), names, wordsKey, dropped) } catch (err) { logError('Failed to log corrections', err) }
-  cache = { builtFor: stamp, words: fullKey, computedAt: Date.now(), findings, ids: new Map(records.map(r => [r.name, r.id])), raws: new Map(records.map(r => [r.name, rawsOf(r)])), missingIds: missing.photoIds, missingSuggestions: missing.suggestions, placeIds: places.photoIds, variantIds: baseCache.variantIds }
+  cache = { builtFor: stamp, words: fullKey, computedAt: Date.now(), findings, ids: new Map(records.map(r => [r.name, r.id])), raws: new Map(records.map(r => [r.name, rawsOf(r)])), missingIds: missing.photoIds, missingSuggestions: missing.suggestions, placeIds: places.photoIds, variantIds: baseCache.variantIds, brokenIds: new Map(pieces?.result.photoIds ?? []) }
   return findings
 }
 
@@ -787,8 +829,11 @@ export const oddSpellingsOf = (tag: string, category?: AuditCategory): string[] 
 const photoUrl = (id: string): string => { const owner = ownerNsid(); return owner ? `https://www.flickr.com/photos/${owner}/${id}` : `https://www.flickr.com/photo.gne?id=${id}` }
 function linked(db: Database.Database, f: Finding): AuditFinding {
   const n = narrowOdd(db, f)
-  return { ...n.finding, flickrUrl: n.finding.odd && n.unread.length === 0 && n.ids.length > 0 ? photoUrl(n.ids[0]) : tagUrl(f.tag) }
+  if (f.category === 'broken') return { ...n.finding, flickrUrl: '' }   // several tags, so there is no one page for them
+  return { ...n.finding, flickrUrl: n.finding.odd && n.unread.length === 0 && n.ids.length > 0 ? photoUrl(n.ids[0]) : tagUrl(f.tag), ...onFlickr(db, f) }
 }
+// Sent with each row, so a page of 100 doesn't ask 100 questions (Clara, 3.40 M4)
+const onFlickr = (db: Database.Database, f: { tag: string; category: AuditCategory; unflagged?: boolean }): { onFlickr?: { ok: boolean; message: string } } => (offersFlickr(f.category) ? { onFlickr: flickrAnswer(db, f.tag) } : {})
 
 /** Which photos a count reads: the counted checks' (Odd characters, Two capitals, One-word 's), or Lookalike characters' (owner, 3.38: Flickr keeps
  *  listing a spelling after the last photo loses it, so reading a Lookalike row's photos clears it when none has the spelling). */
@@ -810,78 +855,68 @@ function lookalikeWork(db: Database.Database): { rows: number; ids: string[]; ta
   return { rows: tags.length, ids: [...ids], tags }
 }
 
-// Rows still to be counted (open or on the plan), and the photos that reading them would take, in the list's order
+// Rows still to be counted (open or on the plan), and the photos that reading them would take
 function oddWork(scope: CountScope = 'counted'): { rows: number; ids: string[] } {
   const db = auditDb()
   if (scope === 'lookalike') return lookalikeWork(db)
-  const ids = new Set<string>()
-  let rows = 0
+  const waiting: string[][] = []
   for (const f of currentFindings(db) ?? []) {
     if (!COUNTED.has(f.category) || !inScope(scope, f.category) || f.status === 'fine') continue
     const { unread } = narrowOdd(db, f)
-    if (unread.length) { rows++; unread.forEach(i => ids.add(i)) }
+    if (unread.length) waiting.push(unread)
   }
-  return { rows, ids: [...ids] }
+  waiting.sort((a, b) => a.length - b.length)   // the rows with the fewest photos to read first, so most rows are right soonest (#704)
+  return { rows: waiting.length, ids: [...new Set(waiting.flat())] }
 }
 
-let counting: OddProgress = { running: false, done: 0, total: 0, message: '' }
-let stopCounting = false
-let countingScope: CountScope = 'counted'   // which list the running (or last) count is for, so each list shows only its own (owner, 3.38)
-onDatabaseChange(() => { stopCounting = true; counting = { running: false, done: 0, total: 0, message: '' } })
-
-export function oddStatus(scope: CountScope = 'counted'): OddCountStatus {
-  const work = counting.running ? { rows: 0, ids: [] as string[] } : oddWork(scope)   // not worked out again for every photo read
-  const mine = coversList(countingScope, scope)
-  // Another list's count running: this one's own work is shown, and the bar says the other is busy
-  if (counting.running && !mine) return { running: true, done: counting.done, total: counting.total, message: '', rows: oddWork(scope).rows, toRead: oddWork(scope).ids.length, scope: countingScope }
-  return { ...counting, message: mine ? counting.message : '', rows: work.rows, toRead: counting.running ? counting.total - counting.done : work.ids.length, scope: countingScope }
-}
-
-const COUNT_PACE_MS = 1000   // about one photo a second, as edits are paced: the viewing key's hourly allowance is shared
-
-// #456: a few photos to read (they changed on Flickr since they were counted, often from your own tag fixes) are read by themselves after an
-// update, about a second each, so the Count button is only for big batches. More than AUTO_ODD_MAX waits for the button.
-/** After an update: counts the odd spellings again when only a few photos need reading. True when it started. */
-export function autoOddCount(getWindow: () => BrowserWindow | null): boolean {
-  if (counting.running || !loadToken()) return false
-  let n = 0
-  try { n = oddWork().ids.length } catch { return false }   // no library list yet
-  if (n === 0 || n > AUTO_ODD_MAX) return false
-  return startOddCount(getWindow).ok
-}
-
-export function startOddCount(getWindow: () => BrowserWindow | null, scope: CountScope = 'counted'): { ok: true } | { ok: false; message: string } {
-  if (counting.running) return coversList(countingScope, scope) ? { ok: true } : { ok: false, message: otherCountLine(countingScope, scope) }
-  const token = loadToken()
-  if (!token) return { ok: false, message: 'Sign in to Flickr first.' }
-  const db = auditDb()
-  const { ids } = oddWork(scope)
-  if (ids.length === 0) return { ok: true }
-  const checking = scope === 'lookalike' ? lookalikeWork(db).tags : []   // the Lookalike rows this check is for, to say afterward how many cleared
-  stopCounting = false
-  countingScope = scope
-  counting = { running: true, done: 0, total: ids.length, message: '' }
-  const tell = (p: OddProgress): void => { if (db !== getDb()) return; counting = p; getWindow()?.webContents.send('audit:oddProgress', oddStatus()) }
-  const waiting = uncountedOddRows(db).filter(r => inScope(scope, r.category))   // the rows this count is for, to say afterward which turned out to have nothing to fix (3.26)
-  void readSpellings(db, ids, {
-    paceMs: COUNT_PACE_MS, stopped: () => stopCounting, progress: tell,
+// Counting runs by itself after every library update, one list after another (#704, owner, 3.40). What may hold it is registered by the part of the app that
+// needs Flickr first (a tag edit, a download); a library update holds it too.
+const holds: (() => HoldReason)[] = [() => (scanRunning() ? 'update' : '')]
+export function holdCounting(why: () => HoldReason): void { holds.push(why) }
+holdCounting(() => (requestLog.backgroundShouldWait() ? 'limit' : ''))
+/** Signing out: no photo is read with the account being left (Vera, 3.40 H3). */
+export const stopCounting = (): void => counter.reset()
+let countWindow: () => BrowserWindow | null = () => null
+const workOf = (scope: CountScope): { rows: number; ids: string[] } => { try { return oddWork(scope) } catch { return { rows: 0, ids: [] } } }   // no library list yet
+interface CountSnapshot { tags: string[]; rows: ReturnType<typeof uncountedOddRows> }
+const counter = new AutoCounter({
+  work: scope => ruleState(loadSettings().cleanupRules, `tags:${scope}`) === 'off' ? [] : workOf(scope).ids,   // a list you switched off isn't worth Flickr's time
+  read: (ids, opts) => readSpellings(auditDb(), ids, {
+    ...opts, paceMs: COUNT_PACE_MS,
     read: async photoId => {
+      const token = loadToken()
+      if (!token) throw new Error('Signed out')
       const data = await flickrCall(token, 'flickr.photos.getInfo', { photo_id: photoId })
       return ((data.photo as { tags?: { tag?: { raw?: string }[] } } | undefined)?.tags?.tag ?? []).map(t => String(t.raw ?? '')).filter(Boolean)
     }
-  }).then(final => {
-    if (final.running || db !== getDb()) return
-    let gone = ''
+  }),
+  // The rows a count is for, to say afterward which turned out to have nothing to fix (3.26)
+  before: (scope): CountSnapshot => { const db = auditDb(); return { tags: scope === 'lookalike' ? lookalikeWork(db).tags : [], rows: uncountedOddRows(db).filter(r => inScope(scope, r.category)) } },
+  note: (scope: ListScope, was) => {
+    const db = auditDb(), { tags, rows } = was as CountSnapshot
     try {
       if (scope === 'lookalike') {
         const all = currentFindings(db) ?? []
-        const cleared = checking.filter(tag => { const f = all.find(x => x.category === 'lookalike' && x.tag === tag); return !f || lookalikeGone(db, f) }).length
-        gone = lookalikeClearedNote(cleared, checking.length - cleared)
-      } else { const left = waiting.filter(r => leftNothing(db, r.tag, r.category)); gone = nothingLeftNote(left.map(r => r.spelling), waiting.length - left.length) }
-    } catch (err) { logError('Odd spellings note', err) }   // never turns a finished count into a failed one
-    if (gone) tell({ ...final, message: [gone, final.message].filter(Boolean).join(' ') })
-  }).catch(err => { logError('Counting odd spellings stopped', err); tell({ running: false, done: counting.done, total: counting.total, message: "Couldn't finish counting. What was read is kept." }) })
-  return { ok: true }
+        const cleared = tags.filter(tag => { const f = all.find(x => x.category === 'lookalike' && x.tag === tag); return !f || lookalikeGone(db, f) }).length
+        return lookalikeClearedNote(cleared, tags.length - cleared)
+      }
+      const left = rows.filter(r => leftNothing(db, r.tag, r.category))
+      return nothingLeftNote(left.map(r => r.spelling), rows.length - left.length)
+    } catch (err) { logError('Odd spellings note', err); return '' }   // never turns a finished count into a failed one
+  },
+  signedIn: () => !!loadToken(),
+  holdReason: () => { for (const h of holds) { const why = h(); if (why) return why } return '' },
+  changed: () => { countWindow()?.webContents.send('audit:oddProgress', { running: counter.running }) },
+  failed: err => logError('Counting odd spellings stopped', err),
+  sleep: ms => new Promise(r => setTimeout(r, ms))
+})
+onDatabaseChange(() => counter.reset())
+
+export function oddStatus(scope: CountScope = 'counted'): OddCountStatus {
+  const first = counter.status(scope, null)
+  if (first.running) return first   // not worked out again for every photo read
+  const { rows, ids } = workOf(scope)
+  return counter.status(scope, { rows, toRead: ids.length })
 }
 
 /** Odd characters rows still open and not fully counted, with the odd spelling each is about ('girl) */
@@ -899,9 +934,9 @@ function leftNothing(db: Database.Database, tag: string, category?: AuditCategor
 }
 /** What a Lookalike check says when it's done. */
 export function lookalikeClearedNote(cleared: number, kept = 0): string {
-  if (cleared === 0) return 'Checked. Every spelling in this list is still on at least one photo.'
-  const gone = `Checked. ${cleared.toLocaleString('en-US')} row${cleared === 1 ? ' was for a spelling' : 's were for spellings'} no photo uses anymore, so ${cleared === 1 ? 'it was' : 'they were'} removed.`
-  return kept > 0 ? `${gone} The other ${kept.toLocaleString('en-US')} still ${kept === 1 ? 'has photos' : 'have photos'} with ${kept === 1 ? 'its' : 'their'} spelling. Press Edit tag… to fix ${kept === 1 ? 'it' : 'them'}.` : gone
+  if (cleared === 0) return ''   // counted by itself, so there is nothing to report (#704)
+  const gone = `Counted. ${cleared.toLocaleString('en-US')} row${cleared === 1 ? ' was for a spelling' : 's were for spellings'} no photo uses anymore, so ${cleared === 1 ? 'it was' : 'they were'} removed.`
+  return kept > 0 ? `${gone} The other ${kept.toLocaleString('en-US')} still ${kept === 1 ? 'has photos' : 'have photos'} with ${kept === 1 ? 'its' : 'their'} spelling. Press Edit in FlickrFetch… to fix ${kept === 1 ? 'it' : 'them'}.` : gone
 }
 /** Why rows disappeared after counting (Wally, 8 Dec: "running count odd spellings made it go away. i dont understand what just happened") */
 // Says how many rows left and how many are still to fix, with an example (3.39 UAT: "Counted. No photo has Church” anymore…" was hard to follow)
@@ -929,8 +964,12 @@ function shownFindings(db: Database.Database): Finding[] | null {
   const all = currentFindings(db)
   if (!all) return null
   const done: Finding[] = []
+  const settled = settledSpellings(db)
   const shown = all.filter(f => {
     if (f.status === 'fine') return true
+    // Put right on Flickr's page: the spellings stay listed on Flickr with no photo left on them, so the row goes until a new one turns up (#660, Clara M6)
+    const put = f.category === 'spelling' ? settled.get(f.tag) : undefined
+    if (put && (cache?.raws.get(f.tag) ?? f.spellings).every(r => put.has(r))) { if (f.status === 'plan') done.push(f); return false }
     if (f.category === 'lookalike') return !lookalikeGone(db, f)   // Flickr keeps a spelling listed after the last photo loses it (flickr-quirks 11b, Dana 3.38)
     if (!COUNTED.has(f.category)) return true   // Odd characters, Two capitals and One-word 's alike: a counted spelling no photo has leaves (3.39: Vice PResident stayed)
     const n = narrowOdd(db, f)
@@ -970,7 +1009,7 @@ export function auditSummary(): AuditSummary {
       fine: mine.filter(f => f.status === 'fine').length
     }
   })
-  return { computedAt: cache?.computedAt ?? 0, hasIndex: true, rows }
+  return { computedAt: cache?.computedAt ?? 0, hasIndex: true, rows, ...(brokenPending() ? { pending: ['broken' as AuditCategory] } : {}) }
 }
 
 // Every finding in one list (a type and status, plus any filter text)
@@ -995,13 +1034,15 @@ function matchingRows(q: AuditExportQuery): Finding[] {
     !needle || searchFold(f.display).includes(needle) || searchFold(f.replacement).includes(needle) || searchFold(f.evidence ?? '').includes(needle)
   let rows: Finding[]
   rows = findings.filter(f => f.category === q.category && f.status === q.status && match(f))
-  if (q.reason && (q.category === 'junk' || q.category === 'lookalike')) rows = rows.filter(f => reasonMatches(f.evidence, q.reason!))   // Odd characters, one kind of problem or one group of kinds (#455)
+  if (q.reason && (q.category === 'junk' || q.category === 'lookalike' || q.category === 'broken')) rows = rows.filter(f => reasonMatches(f.evidence, q.reason!))   // Odd characters, one kind of problem or one group of kinds (#455)
   if (q.category === 'spelling' && q.reason !== 'all') rows = rows.filter(f => isCapsOnly(f) === (q.reason === 'caps'))   // Typed more than one way: capitals-only rows only when asked for (3.35 review)
-  return sortFindings(rows.map(f => narrowOdd(db, f).finding), q.sort)
+  const sorted = sortFindings(rows.map(f => narrowOdd(db, f).finding), q.sort)
+  // Names broken into pieces: Also broken on filters to one name, so the row that is that name comes before rows that only contain it (Tess, 3.40)
+  return needle && q.category === 'broken' ? [...sorted.filter(f => searchFold(f.display) === needle), ...sorted.filter(f => searchFold(f.display) !== needle)] : sorted
 }
 
 // Every check can be On, Optional or Off (Tune checks), including the cosmetic spelling check, which is Optional by default
-const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'several', 'junk', 'pairs', 'lookalike', 'runon', 'sentence', 'spelling', 'twocaps', 'plural', 'variant', 'possessive', 'missing', 'placetag', 'generic', 'numbers', 'filename', 'usedonce']
+const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'several', 'junk', 'pairs', 'lookalike', 'runon', 'broken', 'sentence', 'spelling', 'twocaps', 'plural', 'variant', 'possessive', 'missing', 'placetag', 'generic', 'numbers', 'filename', 'usedonce']
 
 // The numbers behind the dashboard: how many tags and photos are affected, and how the work is going
 export function auditOverview(): AuditOverview {
@@ -1024,6 +1065,7 @@ export function auditOverview(): AuditOverview {
       for (const f of mine) {
         const n = narrowOdd(db, f)
         if (n.finding.odd && n.unread.length === 0) { for (const i of n.ids) putPhoto.run(i); continue }
+        if (f.category === 'broken') { for (const i of cache?.brokenIds.get(f.tag) ?? []) putPhoto.run(i); continue }   // only the row's own photos (#690)
         const id = ids.get(f.tag); if (id !== undefined) fillPick.run(id)
       }
     })()
@@ -1089,13 +1131,15 @@ export function auditList(q: AuditListQuery): AuditListPage {
   const all = matchingRows({ ...q, reason: q.category === 'spelling' ? 'all' : undefined })
   // Odd characters has seven kinds of problem; the menu shows how many rows each has and can show just one
   let reasons: Record<string, number> | undefined
-  if (q.category === 'junk' || q.category === 'lookalike') { reasons = {}; for (const f of all) reasons[f.evidence] = (reasons[f.evidence] ?? 0) + 1 }
+  if (q.category === 'junk' || q.category === 'lookalike' || q.category === 'broken') { reasons = {}; for (const f of all) reasons[f.evidence] = (reasons[f.evidence] ?? 0) + 1 }
   if (q.category === 'spelling') { const caps = all.filter(isCapsOnly).length; reasons = { other: all.length - caps, caps } }
   const rows = q.reason || q.category === 'spelling' ? matchingRows(q) : all
   const offset = Math.max(q.offset, 0)
   const page = rows.slice(offset, offset + Math.min(Math.max(q.limit, 1), 500))
   const db = auditDb()
-  return { rows: page.map(f => linked(db, f)), total: rows.length, ...(reasons ? { reasons } : {}) }
+  // Also broken names only rows this view has, so its links never lead to an empty list (Clara, 3.40 S8)
+  const here = q.category === 'broken' ? new Set((shownFindings(db) ?? []).filter(f => f.category === 'broken' && f.status === q.status).map(f => f.display)) : null
+  return { rows: page.map(f => linked(db, f)).map(f => (here && f.broken ? { ...f, broken: { ...f.broken, also: f.broken.also.filter(a => here.has(a)) } } : f)), total: rows.length, ...(reasons ? { reasons } : {}) }
 }
 
 // Every row of the list, with no page limit, for export
@@ -1129,6 +1173,8 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
   }
   const findings = currentFindings(db) ?? []
   const finding = findings.find(f => f.tag === req.tag && f.category === req.category)
+  // Marking a cut or joined tag fine, or taking that back, moves it in or out of the accent lists. Any other mark changes no list, so nothing is worked out again
+  if (finding?.broken && (finding.broken.kind === 'cut' || finding.broken.kind === 'wrong') && (finding.status === 'fine') !== (req.status === 'fine')) queueMicrotask(() => { cache = null })
   if (!finding) {
     // Planned, and no longer found: it can still be taken off the plan, or marked fine
     if (req.status === 'open') db.prepare("DELETE FROM tag_audit_state WHERE tag_name = ? AND category = ? AND status = 'plan'").run(req.tag, req.category)
@@ -1185,6 +1231,7 @@ export function auditPhotoIds(tag: string, category?: AuditCategory): string[] {
   const db = auditDb()
   if (category === 'missing') { currentFindings(db); return cache?.missingIds.get(tag) ?? [] }
   if (category === 'placetag') { currentFindings(db); return cache?.placeIds.get(tag) ?? [] }
+  if (category === 'broken') { currentFindings(db); return cache?.brokenIds.get(tag) ?? [] }   // only the row's own photos, never every photo with a piece (Vera W3)
   if (category === 'variant') { currentFindings(db); const ids = cache?.variantIds.get(tag); if (ids) return ids }   // the row's own photos: the rare form alone (#691, Clara 1.5)
   if (category && COUNTED.has(category)) { const odd = oddPhotoIds(tag, category); if (odd) return odd }
   return (db.prepare('SELECT tp.photo_id FROM tag_photo tp JOIN tag_names n ON n.id = tp.tag_id WHERE n.name = ? ORDER BY tp.photo_id DESC').all(tag) as { photo_id: string }[]).map(r => r.photo_id)
@@ -1208,10 +1255,12 @@ export function auditPlan(): AuditPlanRow[] {
     const now = f ? linked(db, f) : undefined   // an oddly typed tag shows what has been counted since it was parked
     const display = s.display ?? s.tag_name, count = now?.count ?? s.photo_count ?? 0
     return {
-      category: s.category, tag: s.tag_name, display, count, replacement: s.replacement ?? '', flickrUrl: now?.flickrUrl ?? tagUrl(s.tag_name),
+      category: s.category, tag: s.tag_name, display, count, replacement: s.replacement ?? '', flickrUrl: s.category === 'broken' ? '' : now?.flickrUrl ?? tagUrl(s.tag_name),
       line: planLine(display, s.replacement ?? '', count, s.category, false, !!now?.odd && now.odd.unread > 0) + (gone.has(`${s.tag_name}|${s.category}`) ? ` (${NOT_FLAGGED.toLowerCase()})` : ''),
       ...(gone.has(`${s.tag_name}|${s.category}`) ? { unflagged: true } : {}),
-      ...(now?.odd ? { odd: now.odd } : {})
+      ...(now?.odd ? { odd: now.odd } : {}),
+      spellings: cache?.raws.get(s.tag_name) ?? [],
+      ...onFlickr(db, { tag: s.tag_name, category: s.category })
     }
   })
 }
@@ -1220,7 +1269,7 @@ export function auditPlan(): AuditPlanRow[] {
 function planForExport(): AuditPlanRow[] {
   const rows = auditPlan().filter(r => !r.unflagged)   // to-dos only: lines no longer flagged are in the plan's Done section (3.37)
   const db = auditDb()
-  return rows.map(r => ({ ...r, flickrUrl: r.odd && r.odd.unread === 0 && r.odd.found > 0 ? r.flickrUrl : linkOut(db, r.tag, r.display, r.flickrUrl) }))
+  return rows.map(r => ({ ...r, flickrUrl: r.category === 'broken' || (r.odd && r.odd.unread === 0 && r.odd.found > 0) ? r.flickrUrl : linkOut(db, r.tag, r.display, r.flickrUrl) }))
 }
 
 export function planText(): string {
@@ -1240,28 +1289,12 @@ export function listCsvRows(q: AuditExportQuery): string[][] {
   const db = auditDb()
   return rows.map(r => [r.confidence, csvCell(r.display), String(r.count), csvCell(r.replacement),
     csvCell(r.odd && r.odd.unread > 0 ? `${r.evidence} (not counted yet: the photo count includes photos spelled normally)` : r.evidence),
-    csvCell(r.odd && r.odd.unread === 0 && r.odd.found > 0 ? r.flickrUrl : linkOut(db, r.tag, r.display, r.flickrUrl))])
+    csvCell(r.category === 'broken' || (r.odd && r.odd.unread === 0 && r.odd.found > 0) ? r.flickrUrl : linkOut(db, r.tag, r.display, r.flickrUrl))])
 }
 
 /** Tags the Tags screen and the viewer mark as Separate tag (#617, smoke test 3.38): only a tag whose straightened twin is also one of your tags, the
  *  same rule as Same words in two tags, and only while that row is still open there. A long dash or curly mark with no twin splits nothing, and a pair
  *  you marked fine stays unmarked, so "Fix it in Health Check" always lands on a row. Flickr names; most are plain ASCII and skipped at once. */
-/** The tags listed in Names you usually write another way and not marked fine, for the tag menu's Fix in Health Check (#691, Clara 2.1). Uses the
- *  check's own answer when Health Check has worked it out; otherwise works out just this check (about half a second), once per library list. */
-let variantCache: { stamp: number; tags: { tag: string; replacement: string }[] } | null = null
-export function variantTags(db: Database.Database = auditDb()): string[] {
-  const stamp = indexStamp(db)
-  if (stamp === null) return []
-  const rows = baseCache && baseCache.stamp === stamp
-    ? baseCache.drafts.filter(d => d.category === 'variant').map(d => ({ tag: d.tag, replacement: d.replacement }))
-    : variantCache && variantCache.stamp === stamp ? variantCache.tags : (variantCache = { stamp, tags: detectNameVariants(db).drafts.map(d => ({ tag: d.tag, replacement: d.replacement })) }).tags
-  // Only a tag the list shows when it opens (Open): one on the plan or marked fine would open a list that doesn't show it (Clara C2)
-  const settled = (db.prepare("SELECT tag_name, replacement, status FROM tag_audit_state WHERE category = 'variant' AND status IN ('fine', 'plan')").all() as { tag_name: string; replacement: string | null; status: string }[])
-  const fine = new Set(settled.filter(r => r.status === 'fine').map(r => pairKey(r.tag_name, r.replacement ?? '')))
-  const planned = new Set(settled.filter(r => r.status === 'plan').map(r => r.tag_name))
-  return rows.filter(r => !fine.has(pairKey(r.tag, r.replacement)) && !planned.has(r.tag)).map(r => r.tag)
-}
-
 export function separateTags(db: Database.Database = auditDb()): string[] {
   let rows: { name: string }[]
   try { rows = db.prepare('SELECT name FROM tag_names').all() as { name: string }[] } catch { return [] }
@@ -1282,14 +1315,20 @@ export function separateTags(db: Database.Database = auditDb()): string[] {
 export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
   spellWindow = getWindow
   ipcMain.handle('spelling:languages', async () => ({ available: await availableSpellLanguages(), chosen: spellLanguages() }))
-  onScanFinished(() => { autoOddCount(getWindow) })
+  countWindow = getWindow
+  onScanFinished(() => counter.afterUpdate())
+  onScanFinished(() => { const db = auditDb(), stamp = indexStamp(db); if (stamp !== null) brokenNames(db, stamp) })   // ready before Health Check is opened (#690)
   ipcMain.handle('audit:summary', () => auditSummary())
   ipcMain.handle('audit:separateTags', () => separateTags())
-  ipcMain.handle('audit:variantTags', () => { try { return variantTags() } catch { return [] } })
   ipcMain.handle('audit:overview', () => auditOverview())
   ipcMain.handle('audit:list', (_event, q: AuditListQuery) => auditList(q))
-  ipcMain.handle('audit:set', (_event, req: AuditSetRequest) => auditSet(req))
-  ipcMain.handle('audit:photoIds', (_event, tag: string, category?: AuditCategory) => (typeof tag === 'string' ? auditPhotoIds(tag, category === 'missing' || category === 'placetag' ? category : countedCheck(category)) : []))
+  // Only a mark the app has, on a check it has (Vera, 3.40 H4)
+  ipcMain.handle('audit:set', (_event, req: AuditSetRequest) => {
+    const ok = typeof req?.tag === 'string' && req.tag.length <= 2000 && AUDIT_CATEGORIES.includes(req.category) && ['open', 'plan', 'fine'].includes(req.status)
+      && (req.replacement === undefined || (typeof req.replacement === 'string' && req.replacement.length <= 5000))
+    return ok ? auditSet(req) : []
+  })
+  ipcMain.handle('audit:photoIds', (_event, tag: string, category?: AuditCategory) => (typeof tag === 'string' ? auditPhotoIds(tag, category && AUDIT_CATEGORIES.includes(category) ? category : undefined) : []))   // every check, so a row that has its own photos never falls back to its tag's (3.40)
   // No country or state tag: confirm the tag for a place (or forget it, so the row asks again), and list the confirmed ones (#303)
   ipcMain.handle('audit:confirmPlaceTag', (_event, place: unknown, tag: unknown) => { if (typeof place !== 'string' || !/^(country|state):/.test(place) || (tag !== null && typeof tag !== 'string')) return; confirmPlaceTag(auditDb(), place, typeof tag === 'string' ? tag.slice(0, 200) : null); cache = null })
   ipcMain.handle('audit:placeTags', () => confirmedPlaceTags(auditDb()))
@@ -1297,8 +1336,9 @@ export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('photos:cards', (_event, ids: string[]) => (Array.isArray(ids) ? photoCards(ids) : []))
   ipcMain.handle('audit:missingStats', () => missingStats())
   ipcMain.handle('audit:oddStatus', (_e, scope?: unknown) => oddStatus(countScope(scope)))
-  ipcMain.handle('audit:oddStart', (_e, scope?: unknown) => startOddCount(getWindow, countScope(scope)))
-  ipcMain.handle('audit:oddStop', () => { stopCounting = true })
+  ipcMain.handle('audit:oddStart', () => counter.ensure())   // a counted list was opened
+  ipcMain.handle('audit:oddStop', () => counter.stop())
+  ipcMain.handle('audit:oddSeen', (_e, scope?: unknown) => counter.seen(countScope(scope)))
   ipcMain.handle('audit:plan', () => auditPlan())
   ipcMain.handle('audit:saveListCsv', (_event, q: AuditExportQuery) => saveCsvFile(getWindow, `tag-audit-${q.category}-${q.status}.csv`, LIST_CSV_HEADER, listCsvRows(q)))
 }

@@ -196,7 +196,7 @@ export function previewReplace(photoTags: Iterable<readonly string[]>, from: rea
 }
 
 /** Said when an edit limited to the oddly spelled photos cannot be limited, because some photo needs counting again. Nothing is widened to the whole tag. */
-export const NOT_COUNTED = 'The photos with this spelling need counting again. Close this, press Count odd spellings, then try again. Nothing was changed.'
+export const NOT_COUNTED = 'FlickrFetch is still counting which photos have this spelling. Nothing was changed. Close this and try again when the count is done.'
 
 /** What a replace would do when it is limited to the photos counted with an odd spelling (#338): each of them changes, unless the one new tag is the only odd spelling there is. */
 export function previewTyped(photos: number, spellings: readonly string[], to: readonly string[]): TagEditPreview {
@@ -221,18 +221,18 @@ export const VERY_LONG_RUN_MINUTES = 60
 export const RESPELL_MAX_PHOTOS = 200
 /** A time in plain words: minutes up to an hour and a half, then hours ("about 4 hours"). */
 export const timeWord = (minutes: number): string => minutes < 90 ? countOf(minutes, 'minute') : `${Math.round(minutes / 6) / 10} hours`
-/** The notice on the preview for a run that takes a while (over LONG_RUN_MINUTES): the time, and that it can be paused and undone. Null for a short run. */
-export function longRunNotice(photos: number): string | null {
+/** The notice on the preview for a run that takes a while (over LONG_RUN_MINUTES): the time, that it can be paused, and that it can be undone when it can (`noUndo`: another line says it can't). Null for a short run. */
+export function longRunNotice(photos: number, noUndo = false): string | null {
   const minutes = editMinutes(photos)
   if (minutes <= LONG_RUN_MINUTES) return null
-  return `This is a long run: about ${timeWord(minutes)}. You can pause it and it picks up where it left off, and Undo this edit puts every photo back.`
+  return `This is a long edit: about ${timeWord(minutes)}. You can pause it, and it picks up where it left off.${noUndo ? '' : ' To put the old tag back afterward, press Undo this edit.'}`
 }
 /** From an hour up, the run button also says "anyway", so a long run takes a deliberate click. */
 export const isVeryLongRun = (photos: number): boolean => editMinutes(photos) >= VERY_LONG_RUN_MINUTES
 export function respellTooBig(respell: boolean | undefined, photos: number): string | null {
   if (!respell || photos <= RESPELL_MAX_PHOTOS) return null
-  return `This only changes how the tag is spelled, and FlickrFetch would have to read all ${photosWord(photos)} that have it, about ${timeWord(editMinutes(photos))}, to find the ones that differ. `
-    + `That is too many for one run (the limit is ${RESPELL_MAX_PHOTOS}). Open the photos that need it, then use Edit this tag on this photo only… in each tag's menu, or change it on Flickr.`
+  return `Only the capitals, spacing or punctuation change, so FlickrFetch would have to read all ${photosWord(photos)} to find the ones that differ, about ${timeWord(editMinutes(photos))}. `
+    + `Its limit for that is ${RESPELL_MAX_PHOTOS}.`
 }
 
 /** The from tags that are also in the to list (by clean form): they stay on the photos, and the card says so. */

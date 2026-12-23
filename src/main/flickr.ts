@@ -153,6 +153,7 @@ async function editRefused(tokenData: FlickrTokenData): Promise<StopEdit> {
 
 interface EditInfo {
   owner?: { nsid?: string }
+  dates?: { lastupdate?: number | string }
   title?: { _content?: string }
   description?: { _content?: string }
   tags?: { tag?: { id?: string; raw?: string; _content?: string; machine_tag?: number | string; author?: string }[] }
@@ -188,12 +189,13 @@ export async function getTagsForEdit(photoId: string, tokenData: FlickrTokenData
 }
 
 /** The same, with whose photo it is, so a tag edit never writes to someone else's photo (Vera, 3.38). */
-export async function getTagsAndOwnerForEdit(photoId: string, tokenData: FlickrTokenData): Promise<{ tags: EditableTag[]; owner: string }> {
+export async function getTagsAndOwnerForEdit(photoId: string, tokenData: FlickrTokenData): Promise<{ tags: EditableTag[]; owner: string; lastUpdate: number }> {
   const info = await getInfoForEdit(photoId, tokenData)
   const tags = info.tags?.tag
   return {
     tags: Array.isArray(tags) ? tags.map(t => ({ raw: String(t.raw ?? ''), machine: Number(t.machine_tag) === 1, author: String(t.author ?? ''), id: String(t.id ?? ''), clean: String(t._content ?? '') })).filter(t => t.raw !== '') : [],
-    owner: String(info.owner?.nsid ?? '')
+    owner: String(info.owner?.nsid ?? ''),
+    lastUpdate: Number(info.dates?.lastupdate) || 0
   }
 }
 

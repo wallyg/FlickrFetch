@@ -6,12 +6,12 @@ import { quietBtn, doThisBtn } from '../ui/kit'
 // the rows down. It says how many are ticked (and, for tags, how many photos), and offers Add to plan (or Remove from plan), the ticked photos in
 // Flickr's organizer (FlickrFetch changes nothing itself), Select all shown and Clear selection. Esc clears the ticks when no box is open on top.
 
-export type TrayUnit = 'photo' | 'album' | 'tag'
+export type TrayUnit = 'photo' | 'album' | 'tag' | 'name'   // name: Names broken into pieces, a row is several tags (#690)
 const plural = (n: number, word: string): string => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`
 
 /** What the tray says it holds: "3 photos selected", "2 albums selected", "3 tags selected · 2,400 photos". */
 export function trayCount(count: number, unit: TrayUnit, photos?: number | null): string {
-  if (unit === 'tag') return `${plural(count, 'tag')} selected${photos === undefined || photos === null ? '' : ` · ${plural(photos, 'photo')}`}`
+  if (unit === 'tag' || unit === 'name') return `${plural(count, unit)} selected${photos === undefined || photos === null ? '' : ` · ${plural(photos, 'photo')}`}`
   return `${plural(count, unit)} selected`
 }
 /** The organizer button: how many photos it opens, when that is known. */

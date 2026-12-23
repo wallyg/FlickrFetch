@@ -14,7 +14,7 @@ import type { PrivacyFilter } from '../components/PhotoGridShared'
 import BatchEditButton from '../components/BatchEditButton'
 import AddTagCard from '../components/AddTagCard'
 import EditTagCard, { type PhotoSelection } from '../components/EditTagCard'
-import { OPEN_TAG_CHECK } from '../ui/openTagCheck'
+import { OPEN_TAG_CHECK, type TagCheckAsk } from '../ui/openTagCheck'
 import { collectionAlbums } from '../../shared/collections'
 import type { FlickrUser, FlickrPhoto, FlickrAlbum, FlickrCollection, FlickrSet, BatchProgress, TagMode, MapArrival, AlbumFitPhoto, AuditCategory } from '../../shared/types'
 import PhotoGrid from '../components/PhotoGrid'
@@ -51,7 +51,7 @@ function IconBtn({ label, onClick, children, badge, badgeNote, showLabel }: { la
   const [hovered, setHovered] = React.useState(false)
   const named = badge && badgeNote ? `${label} · ${badgeNote}` : label
   return (
-    <div style={{ position: 'relative' }}>
+    <div style={{ position: 'relative', flexShrink: 0 }}>
       <button
         style={{ ...styles.iconButton, ...(showLabel ? styles.iconButtonLabeled : {}) }}
         aria-label={named}
@@ -70,6 +70,9 @@ function IconBtn({ label, onClick, children, badge, badgeNote, showLabel }: { la
     </div>
   )
 }
+
+type Room = 'small' | 'middle' | 'wide'
+const roomFor = (width: number): Room => (width < 660 ? 'small' : width < 960 ? 'middle' : 'wide')   // changes only at the steps, so resizing the window doesn't redraw the page each time
 
 type MainView = 'photostream' | 'tags' | 'cleanup' | 'onthisday' | 'timeline' | 'map' | 'albums' | 'album-detail' | 'collections' | 'collection-detail' | 'photo-detail'
 
@@ -133,9 +136,13 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [tight, setTight] = useState(typeof window !== 'undefined' && window.innerWidth < 860)
   // Under 660 px the top bar is full: History and Settings show only their icons (the name appears on hover) so the account button stays on screen.
   // With the words the bar needs about 630 to 650 px (measured from the owner's screenshots at 564 and 764 pt).
-  const [compactHeader, setCompactHeader] = useState(typeof window !== 'undefined' && window.innerWidth < 660)
+  // With the tag-edit button there too it needs about 300 px more, so they go to icons sooner (Clara, 3.40)
+  const [room, setRoom] = useState<Room>(typeof window !== 'undefined' ? roomFor(window.innerWidth) : 'wide')
+  const [pillShown, setPillShown] = useState(false)
+  const compactHeader = room === 'small' || (room === 'middle' && pillShown)
+  const snug = room === 'small' && pillShown ? { padding: '0 8px' } : {}   // the narrowest window: less space around the name and the two tabs, so the button keeps a few words
   useEffect(() => {
-    const watch = (): void => { setTight(window.innerWidth < 860); setCompactHeader(window.innerWidth < 660) }
+    const watch = (): void => { setTight(window.innerWidth < 860); setRoom(roomFor(window.innerWidth)) }
     window.addEventListener('resize', watch)
     return () => window.removeEventListener('resize', watch)
   }, [])
@@ -219,9 +226,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     <button style={styles.selectButton} title="Type a tag and see the photos first. Every other tag stays, and Undo can take it off again." onClick={() => setAddTo({ ids: [...ids], clear })}>{`Add a tag to ${countOf(ids.size, 'photo')}…`}</button>
   )
   // Fix in Health Check, from a tag's menu (#617): goes to Health Check and opens that tag list
-  const [tagCheckRequest, setTagCheckRequest] = useState<{ category: AuditCategory; nonce: number } | null>(null)
+  const [tagCheckRequest, setTagCheckRequest] = useState<(TagCheckAsk & { nonce: number }) | null>(null)
   useEffect(() => {
-    const open = (e: Event): void => { const category = (e as CustomEvent<AuditCategory>).detail; setCleanupVisited(true); setView('cleanup'); setTagCheckRequest(r => ({ category, nonce: (r?.nonce ?? 0) + 1 })) }
+    const open = (e: Event): void => { const ask = (e as CustomEvent<TagCheckAsk>).detail; setCleanupVisited(true); setView('cleanup'); setTagCheckRequest(r => ({ ...ask, nonce: (r?.nonce ?? 0) + 1 })) }
     window.addEventListener(OPEN_TAG_CHECK, open)
     return () => window.removeEventListener(OPEN_TAG_CHECK, open)
   }, [])
@@ -735,31 +742,31 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     <div style={styles.container}>
       <header style={styles.header}>
         <div style={styles.headerLeft}>
-          <span style={styles.wordmark}>
+          <span style={{ ...styles.wordmark, ...snug }}>
             <span style={{ color: 'var(--ff-blue)' }}>Flickr</span><span style={{ color: 'var(--ff-pink)' }}>Fetch</span>
           </span>
           <div style={styles.headerDivider} />
           <div style={styles.modeTabs}>
             <button
-              style={{ ...styles.modeTab, ...(appMode === 'you' ? styles.modeTabActive : {}) }}
+              style={{ ...styles.modeTab, ...snug, ...(appMode === 'you' ? styles.modeTabActive : {}) }}
               onClick={() => setAppMode('you')}
             >My Flickr</button>
             <button
-              style={{ ...styles.modeTab, ...(appMode === 'discover' ? styles.modeTabActive : {}) }}
+              style={{ ...styles.modeTab, ...snug, ...(appMode === 'discover' ? styles.modeTabActive : {}) }}
               onClick={() => setAppMode('discover')}
             >Discover</button>
           </div>
         </div>
-        <div style={styles.headerActions}>
+        <div style={{ ...styles.headerActions, ...snug }}>
           {/* Tag edits running, queued, stuck or just finished, on every screen (Clara's 3.38 queue review) */}
-          <TagEditPill />
+          <TagEditPill onShown={setPillShown} />
           <IconBtn label="History" onClick={() => setShowHistory(true)} showLabel={!compactHeader}>
             <Icon name="clock" size={18} />
           </IconBtn>
           <IconBtn label="Settings" onClick={() => openSettings()} badge={!!updateVersion} badgeNote={updateVersion ? `FlickrFetch ${updateVersion} is available` : undefined} showLabel={!compactHeader}>
             <Icon name="cog" size={18} />
           </IconBtn>
-          <div style={{ position: 'relative' }}>
+          <div style={{ position: 'relative', flexShrink: 0 }}>
             <button style={styles.avatarBtn} onClick={() => setShowAvatarPopover(o => !o)} aria-label={`Account menu for ${displayName}${upkeepNote ? ' · App health has a note' : ''}`} aria-haspopup="menu" aria-expanded={showAvatarPopover}>
               {upkeepNote && <span style={styles.upkeepDot} title="App health has a note" />}
               <img
@@ -1358,6 +1365,7 @@ const styles: Record<string, React.CSSProperties> = {
   headerLeft: {
     display: 'flex',
     alignItems: 'stretch',
+    flexShrink: 0,
   },
   wordmark: {
     fontSize: '22px',
@@ -1565,7 +1573,7 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     gap: '8px',
     padding: '0 16px',
-    flexShrink: 0,              // the account button must never be pushed off the edge
+    minWidth: 0,                // the account button must never be pushed off the edge: only the tag-edit button inside gives way
   },
   iconButton: {
     backgroundColor: 'transparent',

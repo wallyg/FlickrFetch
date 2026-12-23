@@ -69,7 +69,7 @@ export default function PhotoTagsCard({ photoId, onClose }: { photoId: string; o
     if (runId === null || p.runId !== runId) return
     if (p.state === 'done' && (step === 'saving')) { setResult(p); if (p.changed > 0) changed.current = true; setStep('saved') }
     if (p.state === 'undone' && step === 'undoing') { setResult(p); changed.current = true; setStep('undone') }
-    if ((p.state === 'paused' || p.state === 'stopped') && (step === 'saving' || step === 'undoing')) { setMessage(p.message || 'The save stopped partway. Open Edit tag… from a tag’s menu to resume or undo it.'); setStep('failed') }
+    if ((p.state === 'paused' || p.state === 'stopped') && (step === 'saving' || step === 'undoing')) { setMessage(p.message || 'The save stopped partway. To resume or undo it, press Tag edit paused at the top of the main window.'); setStep('failed') }
   }), [runId, step])
   // In case the one-photo run finished before its first word reached this card
   useEffect(() => {

@@ -421,7 +421,10 @@ export interface TagLetterGroup {
 }
 
 // ── Tag audit (read-only report of likely tag problems) ──────────────────────
-export type AuditCategory = 'glued' | 'typo' | 'notwin' | 'noaccent' | 'junk' | 'lookalike' | 'runon' | 'sentence' | 'spelling' | 'usedonce' | 'generic' | 'numbers' | 'filename' | 'missing' | 'plural' | 'possessive' | 'several' | 'placetag' | 'twocaps' | 'pairs' | 'variant'   // variant: a name you usually write another way, Theatre beside your usual Theater (#691). pairs: the same words in two Flickr tags, one with a lookalike character (#605). twocaps: a word typed with two capitals at the start, "Pearl HArbor" (#391). placetag: photos in a country or US state without your tag for it (#303); the row is the place. several: several of your tags typed as one tag (#496). missing: a tag that photos probably lack (the row is the tag to add; its photos are the ones missing it)
+/** Names broken into pieces (#690): how the name broke, the broken tags, the names likely meant, and other rows on the same photos. */
+export type BrokenKind = 'split' | 'cut' | 'wrong' | 'loose'
+export interface AuditBroken { kind: BrokenKind; tags: string[]; meant: string[]; half?: boolean; left?: string; also: string[] }   // meant is empty when nothing on the photos supports a name; half: only one of a cut tag's two names was found; left: words of a wrongly joined tag that aren't a name of yours
+export type AuditCategory = 'broken' | 'glued' | 'typo' | 'notwin' | 'noaccent' | 'junk' | 'lookalike' | 'runon' | 'sentence' | 'spelling' | 'usedonce' | 'generic' | 'numbers' | 'filename' | 'missing' | 'plural' | 'possessive' | 'several' | 'placetag' | 'twocaps' | 'pairs' | 'variant'   // variant: a name you usually write another way, Theatre beside your usual Theater (#691). pairs: the same words in two Flickr tags, one with a lookalike character (#605). twocaps: a word typed with two capitals at the start, "Pearl HArbor" (#391). placetag: photos in a country or US state without your tag for it (#303); the row is the place. several: several of your tags typed as one tag (#496). missing: a tag that photos probably lack (the row is the tag to add; its photos are the ones missing it)
 export type AuditStatus = 'open' | 'plan' | 'fine'   // there is no 'fixed': a plan item whose problem is gone drops off the plan (#220)
 export type AuditConfidence = 'high' | 'medium' | 'low'
 
@@ -433,13 +436,16 @@ export interface AuditFinding {
   confidence: AuditConfidence
   replacement: string     // what to replace the tag with: a comma list (it may include the original, to keep it)
   evidence: string
-  spellings: string[]
+  spellings: string[]     // the first six ways it's typed
+  moreSpellings?: number  // how many more there are
   status: AuditStatus
   flickrUrl: string       // this tag's page on your Flickr account (a handy place to fix it by hand)
   clues?: AuditClue[]     // Photos missing a tag: how many of the photos each clue points to
   place?: AuditPlace      // No country or state tag: the place, its learned tags, and whether you confirmed the one to add (#303)
   odd?: AuditOdd          // Odd characters, where the tag is also typed normally
+  broken?: AuditBroken    // Names broken into pieces: the broken tags and what was likely meant (#690)
   unflagged?: boolean     // in your plan, though the check no longer flags it
+  onFlickr?: { ok: boolean; message: string }   // Edit on Flickr… for this row: offered, or why it's off; missing where the list doesn't have it (#660)
   word?: string           // Possible typos and Tags run together: the word put to the Mac's spell checker in your spelling languages (#406)
   twin?: string           // Possible typos: the clean name of the tag it looks like a slip for
   fromTitles?: string     // Possible typos: the word is flagged in your titles too (its key); marking the tag fine accepts it there (#483)
@@ -447,7 +453,13 @@ export interface AuditFinding {
 // Flickr counts a tag typed oddly ("MoMA:") and normally ("MoMA") as one, so the odd photos are counted by reading each one (#338). `found` photos are
 // known to carry an odd spelling and `unread` are still to be read; once none are, the row's count is `found`, else it is the whole tag's (`tagCount`).
 export interface AuditOdd { spellings: string[]; tagCount: number; found: number; unread: number }
-export interface OddCountStatus { running: boolean; done: number; total: number; message: string; rows: number; toRead: number; scope?: 'counted' | 'lookalike' | 'junk' | 'twocaps' | 'possessive' }   // scope: which list the running (or last) count is for   // rows and toRead: Odd characters rows not yet counted, and the photos that would be read for them
+// running, done, total: this list being counted now. rows and toRead: its rows not yet counted, and the photos to read for them. behind and ahead: another
+// list is being counted first, with this many photos still to read before this one's turn. held: counting waits for something else that needs Flickr.
+// stopped: nothing more is counted until the next library update ('you', or why).
+export interface OddCountStatus {
+  running: boolean; done: number; total: number; message: string; rows: number; toRead: number
+  behind?: 'lookalike' | 'junk' | 'twocaps' | 'possessive'; ahead?: number; held?: 'edit' | 'update' | 'download' | 'limit'; stopped?: string; signedOut?: boolean
+}
 export type OddProgress = Pick<OddCountStatus, 'running' | 'done' | 'total' | 'message'>
 // habit: a tag it always travels with (top: the most common one); album; titlePlace: the place its title starts with; near: photos taken right beside it; titleName: the title contains the tag's name
 /** No country or state tag (#303): a place and the tags learned for it. `tags[0]` is the most used; `share` is the suggested tag's share of the place's photos. */
@@ -455,7 +467,7 @@ export interface AuditPlace { key: string; name: string; level: 'country' | 'sta
 export interface AuditClue { key: 'pair' | 'habit' | 'album' | 'titlePlace' | 'near' | 'titleName' | 'titleArea'; n: number; top?: string }   // titleArea: the area its title names is one of your tags, on most of that place's photos (#370), enough on its own   // pair: a tag habit both ways, enough on its own (#304)
 
 export interface AuditSummaryRow { category: AuditCategory; open: number; plan: number; fine: number }
-export interface AuditSummary { computedAt: number; hasIndex: boolean; rows: AuditSummaryRow[] }
+export interface AuditSummary { computedAt: number; hasIndex: boolean; rows: AuditSummaryRow[]; pending?: AuditCategory[] }   // pending: checks still being worked out, so an empty list doesn't say it's all clear (#690)
 
 export type AuditSort = 'suggested' | 'unsure' | 'most' | 'fewest' | 'alpha' | 'alphaDesc' | 'longest'   // longest: Sentence tags, most letters and digits first (#403)   // suggested = strongest suspicion first (today's order); unsure = the same turned over: the least sure first
 
@@ -489,6 +501,8 @@ export interface AuditPlanRow {
   line: string            // "Replace "Kantō" with Kantō, Kanto (1,133 photos)"
   odd?: AuditOdd
   unflagged?: boolean     // the check no longer flags it
+  onFlickr?: { ok: boolean; message: string }   // as on a Health Check row
+  spellings?: string[]    // every way the tag is typed, when known
 }
 
 // ── Metadata health (photos with missing or weak metadata) ───────────────────
@@ -949,7 +963,7 @@ export interface Leftovers { missing: number; listed: number | null; cannotSearc
 /** The photos a run left alone because they carry someone else's tags, and the names of those tags (a few, for the finished screen). */
 export interface LeftAlone { ids: string[]; tags: string[] }
 /** What an edit would do, worked out from the local tag list before anything is sent to Flickr. */
-export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number; bothForms?: number; respell?: boolean; typedOnly?: boolean; needsCount?: boolean; selected?: number; others?: number; oldForms?: string[] }   // selected: photos picked in Select photos (#560); others: photos with the tag outside the selection, which keep it; oldForms: other tags on these photos that Flickr still keeps under an old name, which a change can split (#616)   // needsCount: limited to the oddly typed photos, and one needs counting again, so nothing is offered. respell: the edit only changes how a tag is spelled, so every photo that has it is read and only those with another spelling change. typedOnly: limited to the photos counted with an odd spelling (#338)
+export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number; bothForms?: number; respell?: boolean; typedOnly?: boolean; needsCount?: boolean; noUndo?: string; selected?: number; others?: number; oldForms?: string[] }   // selected: photos picked in Select photos (#560); others: photos with the tag outside the selection, which keep it; oldForms: other tags on these photos that Flickr still keeps under an old name, which a change can split (#616)   // needsCount: limited to the oddly typed photos, and one needs counting again, so nothing is offered. respell: the edit only changes how a tag is spelled, so every photo that has it is read and only those with another spelling change. typedOnly: limited to the photos counted with an odd spelling (#338)
 
 /** What kind of tag edit a run is (3.38): a tag on every photo that has it (or one photo, from the viewer's tag menu), a tag on the photos picked in Select photos (#560), or one photo's whole tag list (#559). */
 export type TagEditKind = '' | 'selected' | 'photo' | 'add'   // add: one tag put on picked photos from a Health Check finding (#412)
@@ -957,7 +971,11 @@ export type TagEditKind = '' | 'selected' | 'photo' | 'add'   // add: one tag pu
 export interface TagEditWaiting { id: number; label: string; from: string[]; to: string[]; kind: TagEditKind; photos: number | null; message?: string; limited?: boolean }   // limited: only the photos counted with an odd spelling (#681)
 export interface TagEditQueue { waiting: TagEditWaiting[]; dropped: TagEditWaiting[] }
 /** The last finished edit that changed photos, so Undo stays reachable after the card is closed (#500). */
-export interface TagEditLast { runId: number; label: string; changed: number; at: number; kind: TagEditKind }
+export interface TagEditLast { runId: number; label: string; changed: number; at: number; kind: TagEditKind; undoOff?: string }   // undoOff: why Undo is off (a tag was renamed on Flickr since, #660)
+/** Whether a tag can be changed on Flickr's own page (#660). 'no': not this tag, and why; 'wait': an edit of it comes first. opened: its page was opened and
+ *  no update has settled it yet, so an edit of it in FlickrFetch can't be undone. */
+export type RenameOffer = { ok: true; tag: string; shown: string; photos: number; account: string; opened?: boolean } | { ok: false; kind: 'no' | 'wait'; message: string; opened?: boolean }
+export type RenameReply = { ok: true } | { ok: false; message: string }
 /** Starting an edit: it started (runId), or it was added to the waiting list behind `ahead` edits. */
 export type TagEditStartReply = { ok: true; runId: number; queued?: undefined } | { ok: true; queued: number; ahead: number; runId?: undefined; already?: boolean; heldBy?: 'paused' } | { ok: false; message: string }
 /** A photo's tags as Flickr has them now, for the viewer's Edit this photo's tags… (#559): your own tags (machine tags are kept but not shown), and any added by someone else. */

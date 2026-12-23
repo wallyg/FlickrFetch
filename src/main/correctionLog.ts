@@ -19,7 +19,7 @@ export const SOURCE_OUTSIDE = 'outside the app, or the tag was removed'
 // Checks that stop flagging a tag for reasons other than a fix (a rule or number changed, the tag got more photos), so for these a tag counts as
 // corrected only when it is gone altogether. 'missing' is not logged at all: its answer moves with the album scan, not with a correction.
 const NEEDS_TAG_GONE: ReadonlySet<string> = new Set(['glued', 'several', 'runon', 'sentence', 'plural', 'variant', 'possessive', 'generic', 'usedonce', 'typo', 'noaccent'])   // typo and noaccent compare photo counts, so they also stop flagging a tag that merely gained photos
-const NOT_LOGGED: ReadonlySet<string> = new Set(['missing'])
+const NOT_LOGGED: ReadonlySet<string> = new Set(['missing', 'broken'])   // broken: its rows are about several tags, and its answer moves with your other tags (#690), so only a row you planned is noted, for the plan's Done group
 
 export interface Flagged { tag: string; category: string; display: string; suggested: string; count: number }
 export interface PlanDropped { tag_name: string; category: string; replacement: string | null; display: string | null; photo_count: number | null }
@@ -90,7 +90,7 @@ export function noteCorrections(db: Database.Database, flagged: Flagged[], tagNa
   db.transaction(() => {
     // A plan item that dropped off: what you put in the plan is what you used
     for (const p of planDropped) {
-      if (NOT_LOGGED.has(p.category)) continue
+      if (p.category === 'missing') continue
       const prev = seen.get(`${p.tag_name}|${p.category}`)
       write(p.category, p.tag_name, p.display ?? prev?.display ?? null, prev?.suggested ?? null, p.replacement ?? '', SOURCE_PLAN, p.photo_count ?? prev?.photo_count ?? null)
     }

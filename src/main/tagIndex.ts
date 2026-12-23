@@ -384,7 +384,7 @@ async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenDat
   return true
 }
 
-/** A tag Flickr's list of spellings left out still gets a typed form, from the photos FlickrFetch has read one by one (Count odd spellings), so the
+/** A tag Flickr's list of spellings left out still gets a typed form, from the photos FlickrFetch has read one by one (oddCounts.ts), so the
  *  Tags screen never shows only the squashed name when a spelling is known (#561). Local only, no Flickr calls. */
 export function fillFromPhotoReads(db: Database.Database): number {
   const missing = db.prepare('SELECT id, name FROM tag_names WHERE display IS NULL AND photo_count > 0').all() as { id: number; name: string }[]

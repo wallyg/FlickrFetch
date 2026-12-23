@@ -1,5 +1,6 @@
 import SeparateTagName from '../ui/SeparateTagName'
 import { isSeparateTag, useSeparateTags } from '../ui/separateTags'
+import RenameCard from './RenameCard'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
 import { countOf } from '../../shared/counts'
@@ -59,8 +60,8 @@ function spellingTip(row: TagRow): string {
   return `Typed ${row.variants} ways:\n${shown.map(s => `• ${s}`).join('\n')}${more > 0 ? `\n…and ${more} more` : ''}`
 }
 
-// With two or more rows ticked a row's menu is off: its lines work on one tag, and the Edit tag… and View photos buttons at the bottom work on the ticked ones
-const SEVERAL_TICKED = 'This menu works on one tag, and several are selected. Use Edit tag… or Open in FlickrFetch in the bar at the bottom, or press Clear selection there.'
+// With two or more rows ticked a row's menu is off: its lines work on one tag, and the Edit in FlickrFetch… and Open in FlickrFetch buttons at the bottom work on the ticked ones
+const SEVERAL_TICKED = 'This menu works on one tag, and several are selected. Use Edit in FlickrFetch… or Open in FlickrFetch in the bar at the bottom, or press Clear selection there.'
 
 export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsPanelProps): React.JSX.Element {
   const { status, progress, scanError, scanning, startScan, startFullRescan } = useTagScan()
@@ -87,6 +88,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
 
   // Selection (kept when the filter changes, so tags can be gathered from several letters)
   const [selected, setSelected] = useState<Map<string, string>>(new Map())   // clean name → display
+  const [renameTag, setRenameTag] = useState<string | null>(null)   // the Edit on Flickr card, open for this tag (#660)
   const [editCard, setEditCard] = useState<EditTagStart | null>(null)   // the Edit tag card, open with these tags to replace, or to delete (#311, #309)
   const [selectMode, setSelectMode] = useState<TagMode>('any')
   const { show: showInViewer, peekNode } = useTagPeek()
@@ -365,7 +367,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
         )}
         <span style={{ flex: 1 }} />
         <span style={styles.count}>{row.count.toLocaleString()} photo{row.count === 1 ? '' : 's'}</span>
-        <TagMenu where="tags" tag={row.display} count={row.count} offNote={selected.size >= 2 ? SEVERAL_TICKED : undefined} onShow={() => onViewPhotos([row.display], 'any')} onEdit={setEditCard} onRemoveSome={() => onViewPhotos([row.display], 'any', true)} />
+        <TagMenu where="tags" tag={row.display} count={row.count} offNote={selected.size >= 2 ? SEVERAL_TICKED : undefined} onShow={() => onViewPhotos([row.display], 'any')} onEdit={setEditCard} onFlickr={() => setRenameTag(row.display)} onRemoveSome={() => onViewPhotos([row.display], 'any', true)} />
       </div>
     )
   }
@@ -407,7 +409,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
           <label style={styles.checkLabel} title={"Machine tags look like camera:make=canon.\nApps add them."}>
             <input type="checkbox" checked={includeMachine} onChange={e => setIncludeMachine(e.target.checked)} /> Machine tags
           </label>
-          <button style={styles.editBtn} onClick={() => setEditCard({ from: [...selected.values()] })} title={"Replace a tag with other tags, on every photo that has it.\nYou see what will change first, and can undo it."}>Edit tag…</button>
+          <button style={styles.editBtn} onClick={() => setEditCard({ from: [...selected.values()] })} title={"Replace a tag with other tags, on every photo that has it.\nYou see what will change first, and can undo it."}>Edit a tag in FlickrFetch…</button>
         </div>
       </div>
 
@@ -491,7 +493,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
               <button style={styles.linkBtn} onClick={() => setSelected(new Map())}>Clear selection</button>
               <button style={styles.secondaryBtn} onClick={() => void copyTags('ticked', () => [...selected.values()])} title="Copies the names of the selected tags, separated by commas.">Copy</button>
               <BatchEditButton key={`${selectMode}|${[...selected.keys()].join('|')}`} style={matchCount === 0 ? { ...styles.organizerBtn, ...offLook } : styles.organizerBtn} noteHost={noteHost} off={matchCount === 0 ? `Nothing to open. ${noPhotosLine(selected.size, selectMode)}.` : undefined} getIds={() => libraryPhotoIds([...selected.keys()].map(k => [k]), selectMode)} />
-              <button style={styles.secondaryBtn} onClick={() => setEditCard({ from: [...selected.values()] })} title={"Replace the selected tags with other tags, or delete them, on every photo that has them.\nYou see what will change first."}>Edit tag…</button>
+              <button style={styles.secondaryBtn} onClick={() => setEditCard({ from: [...selected.values()] })} title={"Replace the selected tags with other tags, or delete them, on every photo that has them.\nYou see what will change first.\nTo edit on Flickr, select one tag and use its menu."}>Edit in FlickrFetch…</button>
               {/* Stays on when the library list counts none (#387): the list may be out of date, and this asks Flickr */}
               <button style={styles.primaryBtn} title={matchCount === 0 ? `${noPhotosLine(selected.size, selectMode)} in your library list, but it may be out of date. This asks Flickr.` : 'Shows these photos here in FlickrFetch.'} onClick={viewTicked}>Open in FlickrFetch</button>
             </div>
@@ -499,6 +501,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
         </div>
       )}
       {peekNode}
+      {renameTag && <RenameCard tag={renameTag} onClose={() => setRenameTag(null)} />}
       {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} onClose={edited => { setEditCard(null); if (edited) untickEdited(edited) }} />}
     </div>
   )

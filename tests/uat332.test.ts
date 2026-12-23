@@ -89,7 +89,7 @@ test('one search bar for names, and Health Check\'s filter on the list\'s count 
   for (const f of ['AuditPanel', 'HealthPanel', 'AlbumsPanel']) {
     const p = read(`src/renderer/components/${f}.tsx`)
     assert.doesNotMatch(p, /<RailHead>Filter<\/RailHead>/, `${f}: the filter left the rail`)
-    assert.match(p, /<ListHead filter=\{<input ref=\{filterRef\} style=\{\{ \.\.\.filterInput, width: 240, minWidth: 160 \}\}/, `${f}: the filter is on the count line, and Cmd+F still finds it`)
+    assert.match(p, /<ListHead filter=\{(<span [^\n]*?>)?<input ref=\{filterRef\} style=\{\{ \.\.\.filterInput, width: 240, minWidth: 160/, `${f}: the filter is on the count line, and Cmd+F still finds it`)
   }
 })
 

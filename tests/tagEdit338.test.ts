@@ -167,7 +167,7 @@ test('a tag Flickr keeps apart is marked, with a note that says why and where to
   assert.equal(separateNote('Musée d\u2019Orsay'), "Flickr keeps this apart from Musée d'Orsay because of its curly apostrophe, so a search for one misses photos with the other. Fix it in Health Check › Tags.")
   assert.deepEqual(separateParts('a\u2013b'), ['a', '\u2013', 'b'])
   assert.equal(separateReason('Cafe\u0301'), 'an accent typed apart from its letter')
-  assert.match(src('renderer/components/TagMenu.tsx'), /label: 'Fix in Health Check', rule: true, onClick: \(\) => openTagCheck\('pairs'\)/)
+  assert.match(src('renderer/components/TagMenu.tsx'), /label: 'Open in Health Check', onClick: \(\) => openTagCheck\('pairs'\)/)
 })
 
 test('the mark goes only on a tag whose twin is also one of your tags, and not once the pair is marked fine (#617, smoke test 3.38)', () => {
@@ -265,16 +265,11 @@ test('every progress update carries the edit\'s name, so the pill and progress s
 })
 
 test('Lookalike characters can check its rows\' photos, so spellings no photo has anymore leave the list (owner, 3.38)', async () => {
-  const { ghostLine } = await import('../src/shared/oddTags')
   const { lookalikeClearedNote, countScope } = await import('../src/main/tagAudit')
-  assert.equal(ghostLine(43, 300), '43 rows may be out of date. Flickr can keep listing a spelling after no photo uses it anymore. Press Check photos to look at the 300 photos these rows cover (about 5 minutes). Nothing changes on Flickr. Rows with no photos left are removed from the list.')
-  assert.match(ghostLine(1, 1), /^1 row may be out of date\. .* look at the photo this row covers/)
-  assert.equal(lookalikeClearedNote(40, 3), 'Checked. 40 rows were for spellings no photo uses anymore, so they were removed. The other 3 still have photos with their spelling. Press Edit tag… to fix them.')
-  assert.equal(lookalikeClearedNote(1), 'Checked. 1 row was for a spelling no photo uses anymore, so it was removed.')
-  assert.equal(lookalikeClearedNote(0), 'Checked. Every spelling in this list is still on at least one photo.')
+  assert.equal(lookalikeClearedNote(40, 3), 'Counted. 40 rows were for spellings no photo uses anymore, so they were removed. The other 3 still have photos with their spelling. Press Edit in FlickrFetch… to fix them.')
+  assert.equal(lookalikeClearedNote(1), 'Counted. 1 row was for a spelling no photo uses anymore, so it was removed.')
+  assert.equal(lookalikeClearedNote(0), '')
   assert.equal(countScope('lookalike'), 'lookalike'); assert.equal(countScope('anything else'), 'counted'); assert.equal(countScope(undefined), 'counted')
-  const panel = src('renderer/components/AuditPanel.tsx')
-  assert.match(panel, /<button style=\{styles\.primaryBtn\} onClick=\{startCount\}>Check photos<\/button>/)
 })
 
 test('an edit\'s name is remembered per library, so another account\'s run with the same number never shows it (3.38 code review)', () => {
@@ -306,16 +301,4 @@ test('Pause and Stop sit under the running edit\'s bar, not below the queue; the
   const card = src('renderer/components/EditTagCard.tsx')
   assert.match(card, /\{\(going \|\| \(left > 0 && p\.undone === 0\)\) && <div style=\{styles\.runRow\}>[\s\S]{0,200}You can close this\. It keeps going\.[\s\S]{0,200}<button key="pause-resume"[^\n]{0,160}?>Pause<\/button>[\s\S]{0,400}<button key="stop"[^\n]{0,160}?>Stop<\/button>/)
   assert.match(card, /foot = going\n\s*\? <button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
-})
-
-test('each list shows only its own count, and another list\'s count is mentioned only when this list has photos waiting (#682, #683)', async () => {
-  const { otherCountLine, coversList } = await import('../src/shared/oddTags')
-  assert.equal(otherCountLine('junk', 'lookalike'), 'Count odd spellings is running for Odd characters. Press Check photos here when it finishes.')
-  assert.equal(otherCountLine('lookalike', 'twocaps'), 'Check photos is running for Lookalike characters. Press Count odd spellings here when it finishes.')
-  assert.equal(coversList('counted', 'twocaps'), true, 'the all-three recount counts for each counted list')
-  assert.equal(coversList('junk', 'twocaps'), false)
-  const main = src('main/tagAudit.ts')
-  assert.match(main, /if \(counting\.running\) return coversList\(countingScope, scope\) \? \{ ok: true \} : \{ ok: false, message: otherCountLine\(countingScope, scope\) \}/)
-  const panel = src('renderer/components/AuditPanel.tsx')
-  assert.match(panel, /\(otherRunning && oddCount\.toRead > 0\)/, 'the other count is mentioned only when this list has photos waiting')
 })

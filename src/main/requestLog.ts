@@ -7,11 +7,17 @@ export type { RequestStats }
 
 const HOUR_MS = 3600 * 1000
 
+export const BACKGROUND_LIMIT = 3000      // of about 3,600: the rest stays free for browsing
+export const BACKGROUND_RESUME = 2500
+export const SLOW_DOWN_REST_MS = 15 * 60_000
+
 export class RequestLog {
   private times: number[] = []
   private methods = new Map<string, number>()
   private total = 0
   private slow = 0
+  private slowAt = 0
+  private full = false
 
   record(url: string, now = Date.now()): void {
     this.total++
@@ -21,7 +27,16 @@ export class RequestLog {
     this.methods.set(method, (this.methods.get(method) ?? 0) + 1)
   }
 
-  recordSlowDown(): void { this.slow++ }
+  recordSlowDown(now = Date.now()): void { this.slow++; this.slowAt = now }
+
+  /** Whether work nobody is waiting for (counting, #704) should wait: Flickr said slow down in the last 15 minutes, or this computer has sent most of an
+   *  hour's requests. Once full it stays so until there's real room again, so the work doesn't start and stop at the edge (Vera, 3.40 W1). */
+  backgroundShouldWait(now = Date.now()): boolean {
+    if (this.slowAt && now - this.slowAt < SLOW_DOWN_REST_MS) return true
+    const used = this.times.filter(t => now - t < HOUR_MS).length
+    this.full = used >= (this.full ? BACKGROUND_RESUME : BACKGROUND_LIMIT)
+    return this.full
+  }
 
   stats(now = Date.now()): RequestStats {
     this.times = this.times.filter(t => now - t < HOUR_MS)

@@ -46,7 +46,7 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
   // A report stays open once visited (just hidden), so it keeps its place: Summary or Lists, the chosen list, the scroll
   const [seen, setSeen] = useState({ tags: false, photos: false, albums: false, backup: false })
   const goTo = (v: View): void => { setView(v); if (v !== 'overview') setSeen(s => ({ ...s, [v]: true })) }
-  useEffect(() => { if (tagCheckRequest) { setTagReq({ category: tagCheckRequest.category, nonce: tagCheckRequest.nonce }); goTo('tags') } }, [tagCheckRequest?.nonce])
+  useEffect(() => { if (tagCheckRequest) { setTagReq(tagCheckRequest); goTo('tags') } }, [tagCheckRequest?.nonce])
   // The front page opens one list in a report: a counter makes each request new
   const [tagReq, setTagReq] = useState<{ category: AuditCategory; nonce: number } | null>(null)
   const [photoReq, setPhotoReq] = useState<{ condition: HealthCondition; year?: string; nonce: number } | null>(null)
@@ -114,7 +114,7 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
     '',
     'Each audit can be Off, a Warning or an Issue (change them in Tune checks).',
     '',
-    'Health Check never changes anything unless you choose to. Fix things with Edit tag… and Edit, or on Flickr, then press Update to refresh the snapshot.',
+    'Health Check never changes anything unless you choose to. Fix things with Edit in FlickrFetch… and Edit, or on Flickr, then press Update to refresh the snapshot.',
     '',
     view === 'tags' ? 'Tags: checked against your library list.'
       : view === 'photos' ? 'Photos: edit titles and descriptions and add tags to untagged photos here; add locations on Flickr, then press Update.'

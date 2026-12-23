@@ -190,18 +190,6 @@ test('#457: one tag inside the other writes the rule into place-rules.txt, addin
   assert.equal(read(file, 'utf8'), '# Place rules\nLondon > England, UK, United Kingdom, Europe  # checked 9 Dec\nUK > England, Europe\nAquidneck island > Rhode Island\n')
 })
 
-// ---- #456 ----
-
-test('#456: a few photos to read are counted by themselves after an update; a big batch waits for the button', () => {
-  const a = src('src/main/tagAudit.ts')
-  assert.match(a, /if \(n === 0 \|\| n > AUTO_ODD_MAX\) return false/)
-  assert.match(a, /onScanFinished\(\(\) => \{ autoOddCount\(getWindow\) \}\)/)
-  assert.match(src('src/main/tagIndex.ts'), /\.then\(\(\) => \{ if \(!cancelRequested\) setTimeout\(\(\) => afterScan\.forEach/)
-  const p = src('src/renderer/components/AuditPanel.tsx')
-  assert.match(p, /FlickrFetch recounts \$\{oddCount\.rows === 1 \? 'it' : 'them'\} the next time it checks Flickr for changes \(Update\)\./)
-  assert.match(p, />Count now<\/button>/)
-})
-
 test('photos wait while the save window walks videos: the window opens first, and the download bar says why', () => {
   const i = src('src/main/index.ts')
   const wait = i.slice(i.indexOf('async function waitIfPaused'))

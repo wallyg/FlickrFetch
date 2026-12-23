@@ -9,6 +9,7 @@ import DescriptionView from './DescriptionView'
 import MoreMenu from '../ui/MoreMenu'
 import BatchEditButton from './BatchEditButton'
 import TagMenu from './TagMenu'
+import RenameCard, { type FlickrEditStart } from './RenameCard'
 import { useTagPeek } from './useTagPeek'
 import { joinViewers, type ViewerSeat } from '../ui/viewerStack'
 import { searchMisses, listNames, editNames } from '../../shared/tags'
@@ -210,12 +211,12 @@ interface PhotoDetailProps {
 
 // A tag on one of your own photos: the name still shows the photos with that tag; a small arrow beside it (shown when the tag is pointed at or has focus), or a
 // right-click, opens the tag menu (#310).
-function ViewerTag({ tag, photo, onTagClick, onEdit }: { tag: string; photo: { id: string; tags: string[] }; onTagClick: (tag: string) => void; onEdit: (start: EditTagStart) => void }): React.JSX.Element {
+function ViewerTag({ tag, photo, onTagClick, onEdit, onFlickr }: { tag: string; photo: { id: string; tags: string[] }; onTagClick: (tag: string) => void; onEdit: (start: EditTagStart) => void; onFlickr: (start: FlickrEditStart) => void }): React.JSX.Element {
   const [hover, setHover] = useState(false)
   useSeparateTags()   // redraws when the Separate tag list is read again
   const [signal, setSignal] = useState(0)
   const { show: showInViewer, peekNode } = useTagPeek()
-  // How many of your photos have the tag, from the library list, so the menu says "Edit this tag on all 12 photos…" (3.32 UAT: it never did here)
+  // How many of your photos have the tag, from the library list, so the menu says how many an edit reaches (3.32 UAT: it never did here)
   const [count, setCount] = useState<number | undefined>(undefined)
   useEffect(() => {
     let live = true
@@ -231,7 +232,7 @@ function ViewerTag({ tag, photo, onTagClick, onEdit }: { tag: string; photo: { i
       {/* A tag Flickr keeps apart is marked here too, with its label and note (#617); the button keeps its own job */}
       <button style={separate ? { ...styles.tagButton, ...styles.tagSeparate } : styles.tagButton} title={separate ? undefined : `Show photos tagged "${tag}"`} aria-label={separate ? `${tag}, separate tag. ${separateNote(tag)} Shows photos tagged ${tag}.` : undefined} onClick={showTag}>{separate ? <SeparateTagName tag={tag} /> : tag}</button>
       {peekNode}
-      <TagMenu where="viewer" tag={tag} photo={photo} count={count} faded={!hover} openSignal={signal} onShow={() => onTagClick(tag)} onEdit={onEdit} />
+      <TagMenu where="viewer" tag={tag} photo={photo} count={count} faded={!hover} openSignal={signal} onShow={() => onTagClick(tag)} onEdit={onEdit} onFlickr={() => onFlickr({ tag, onPhoto: count ?? 0 })} />
     </span>
   )
 }
@@ -242,6 +243,7 @@ export default function PhotoDetail({
   useSeparateTags(true)   // which of your tags get the Separate tag mark, read again as a photo opens (#617)
   const [sizes, setSizes] = useState<PhotoSize[]>([])
   const [info, setInfo] = useState<PhotoInfo | null>(null)
+  const [flickrCard, setFlickrCard] = useState<FlickrEditStart | null>(null)   // Edit on Flickr… (#660): kept here and not by the tag, which is gone once it worked
   const [editCard, setEditCard] = useState<EditTagStart | null>(null)   // the Edit tag card, opened from a tag's menu (#310)
   const [editAllTags, setEditAllTags] = useState(false)   // Edit this photo's tags… (#559)
   const [exif, setExif] = useState<CameraExif | null>(null)
@@ -323,8 +325,8 @@ export default function PhotoDetail({
   }, [])
 
   // When the Edit tag card closes, read this photo's tags again, so a change made from a tag's menu shows here
-  const closeEditCard = (): void => {
-    setEditCard(null)
+  const closeEditCard = (): void => { setEditCard(null); setFlickrCard(null); readTagsAgain() }
+  const readTagsAgain = (): void => {
     const id = photo.id
     void window.flickrAPI.getPhotoDetail(id).then(r => { if (shownId.current === id) setInfo(r.info) }).catch(() => undefined)
   }
@@ -766,7 +768,7 @@ export default function PhotoDetail({
                     ? (discoverMode
                       // Someone else's photo (#542): the tag only shows their photos with it; no menu, since Edit, Delete and the organizer are for your own photos
                       ? <button key={tag} style={styles.tagButton} title={`Show ${info?.ownerName ? `${info.ownerName}’s` : 'their'} photos tagged "${tag}"`} onClick={() => onTagClick(tag)}>{tag}</button>
-                      : <ViewerTag key={tag} tag={tag} photo={{ id: photo.id, tags: info.tags }} onTagClick={onTagClick} onEdit={setEditCard} />)
+                      : <ViewerTag key={tag} tag={tag} photo={{ id: photo.id, tags: info.tags }} onTagClick={onTagClick} onEdit={setEditCard} onFlickr={setFlickrCard} />)
                     : <span key={tag} style={styles.tag}>{tag}</span>
                   )}</div>
                 : <p style={{ ...styles.fieldValue, margin: 0, color: 'var(--ff-text-secondary)' }}>No tags</p>
@@ -917,6 +919,7 @@ export default function PhotoDetail({
           )}
         </div>
       </div>
+      {flickrCard && <RenameCard {...flickrCard} onClose={closeEditCard} />}
       {editCard && <EditTagCard initialFrom={editCard.from} initialTo={editCard.to} startDeleting={editCard.deleting} onlyPhoto={editCard.photo} onClose={closeEditCard} />}
       {editAllTags && <PhotoTagsCard photoId={photo.id} onClose={() => { setEditAllTags(false); closeEditCard() }} />}
       {editText && <EditTextCard target={{ photoId: photo.id, title, thumbUrl: photo.thumbnailUrl, dateTaken: photo.dateTaken }} focus={editText} offerTitle={editText === 'title'} onClose={() => setEditText(null)} />}

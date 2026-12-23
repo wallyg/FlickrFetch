@@ -21,6 +21,16 @@ export default function OnThisDayCard({ refreshKey, onOpen }: { refreshKey: numb
   const wrapRef = useRef<HTMLDivElement | null>(null)
   const cueRef = useRef<HTMLButtonElement | null>(null)
 
+  // How much room the card takes at the bottom, for the back-to-top arrow to sit above it. Measured, because the card gets taller in a narrow window
+  const sizes = useRef<ResizeObserver | null>(null)
+  const cardRef = useCallback((el: HTMLDivElement | null) => {
+    sizes.current?.disconnect(); sizes.current = null
+    const root = document.documentElement.style
+    if (!el) { root.removeProperty('--ff-day-card-lift'); return }
+    sizes.current = new ResizeObserver(() => root.setProperty('--ff-day-card-lift', `${el.offsetHeight + 8}px`))
+    sizes.current.observe(el)
+  }, [])
+
   const load = useCallback(() => { void window.flickrAPI.getTodaySummary().then(v => { setS(v); setHidden(v.cardHidden) }) }, [])
   useEffect(() => { load() }, [load, refreshKey])
   // An app left open past midnight, or Settings changed: look again when the window gets focus
@@ -63,7 +73,7 @@ export default function OnThisDayCard({ refreshKey, onOpen }: { refreshKey: numb
   const date = `${MONTHS[s.month - 1]} ${s.day}`
 
   return (
-    <div style={styles.card} role="status">
+    <div ref={cardRef} style={styles.card} role="status">
       <div style={styles.calendar} aria-hidden="true">
         <div style={styles.calMonth}>{MONTHS[s.month - 1].slice(0, 3).toUpperCase()}</div>
         <div style={styles.calDay}>{s.day}</div>

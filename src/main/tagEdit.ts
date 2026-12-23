@@ -6,12 +6,13 @@ import { requireEditing } from './editing'
 import { loadToken } from './auth'
 import { ownerNsid } from './owner'
 import { getTagsAndOwnerForEdit, setPhotoTags, addPhotoTags, removePhotoTag, TAG_LIMIT_MESSAGE, ownPhotoIdsWithTag } from './flickr'
-import { rememberSpellings } from './oddCounts'
+import { rememberSpellings, savedAround } from './oddCounts'
 import { TagEditor, StopEdit, TagLimitError, PER_TAG_NOTE, OTHERS_TAGS_NOTE, NOT_CARRIED_NOTE, type EditStore, type EditRow, type EditFlickr, type ClearRow } from './tagEditRun'
 import { cleanTag, editNames, keepCaseForm, listNames } from '../shared/tags'
 import { findLeftovers, canSearchFor, type Pick } from './leftoverTags'
 import { previewReplace, previewTyped, needsListUpdate, listUpdateKey, leftAloneTags, respellNeeded, respellTooBig, NOT_COUNTED, applyPhotoEdit, editLabel, quotedTags, MAX_TAGS_PER_PHOTO, toPutBack } from '../shared/tagEdit'
-import { oddPhotoIds, oddSpellingsOf, countedCheck, addTarget } from './tagAudit'
+import { oddPhotoIds, oddSpellingsOf, countedCheck, addTarget, holdCounting } from './tagAudit'
+import { namesTag, renamedSince, renamedDuring, undoOff, undoOffDuring, noUndoLater, ensureRenameTable } from './renameOnFlickr'
 import { refreshAfterChange, onScanFinished, lastScanStartedAt } from './tagIndex'
 import type { AuditCategory, TagEditPreview, TagEditProgress, TagEditState, LeftAlone, Leftovers, TagEditKind, TagEditQueue, TagEditWaiting, TagEditLast, TagEditStartReply, PhotoTagsForEdit, FlickrTokenData, NeighborTags } from '../shared/types'
 import { logError } from './logSafe'
@@ -218,6 +219,11 @@ export function previewOnPhotos(from: string[], photoIds: string[]): TagEditPrev
 // accented capital, or a Greek final ς, from before about 2008) and that is also on photos outside the edit then becomes two tags. Found from the
 // library list, no Flickr calls; the preview names them so they can be changed on all their photos first. (None were left in the owner's library, 19 Dec.)
 const OLD_FORM = /\p{Lu}|ς/u
+/** Says beforehand that this edit can't be undone, while a change to one of its tags on Flickr may still be going on (Vera, 3.40 N1). */
+export function withNoUndo(p: TagEditPreview, tags: readonly string[]): TagEditPreview {
+  const shown = renamedDuring(db(), Date.now(), tags)
+  return shown ? { ...p, noUndo: noUndoLater(shown) } : p
+}
 function withOldForms(p: TagEditPreview, photos: Map<string, string[]>): TagEditPreview {
   const onRun = new Map<string, number>()
   for (const names of photos.values()) for (const n of names) if (OLD_FORM.test(n)) onRun.set(n, (onRun.get(n) ?? 0) + 1)
@@ -339,18 +345,24 @@ export async function pauseTagEditForSignOut(message = SIGNED_OUT_MESSAGE, waitM
 }
 
 export const NOT_YOURS_NOTE = 'This photo belongs to someone else, so it was left alone.'
+// The spellings a photo has after a change, kept for the counted lists (#704). Only a help for them: it never gets in an edit's way
+function keepSpellings(photoId: string, raws: readonly string[], fits?: { from: number; to: number }): void {
+  try { rememberSpellings(db(), photoId, raws, fits) } catch { /* the photo is read again by a count */ }
+}
 const flickrSide: EditFlickr = {
   async getTags(photoId) {
     let token
     try { token = requireEditing() } catch (err) { throw new StopEdit(err instanceof Error ? err.message : 'Editing is off.') }
-    const { tags, owner } = await getTagsAndOwnerForEdit(photoId, token)
+    const { tags, owner, lastUpdate } = await getTagsAndOwnerForEdit(photoId, token)
     const me = ownerNsid()
     if (!owner || !me || owner !== me) throw new Error(NOT_YOURS_NOTE)   // never written to unless it is certainly yours (Vera, 3.38 W5); counted as couldn't be changed
-    try { rememberSpellings(db(), photoId, tags.map(t => t.raw)) } catch { /* only a help for the counted lists */ }
+    keepSpellings(photoId, tags.map(t => t.raw), lastUpdate ? { from: lastUpdate, to: lastUpdate } : undefined)
     return tags
   },
   async setTags(photoId, tags) {
-    return setPhotoTags(photoId, tags, editToken())
+    const started = Date.now()
+    await setPhotoTags(photoId, tags, editToken())
+    keepSpellings(photoId, tags, savedAround(started, Date.now()))
   },
   async addTags(photoId, tags) {
     try { await addPhotoTags(photoId, tags, editToken()) } catch (err) { throw err instanceof Error && err.message === TAG_LIMIT_MESSAGE ? new TagLimitError(err.message) : err }
@@ -458,7 +470,7 @@ type Reply = { ok: true; runId: number } | { ok: false; message: string }
  *  Not while a photo may have a tag added by clearing: that one is finished first, unless a Resume has already failed to take the tag off. */
 export function finishRunHere(runId: number): { ok: true; runId: number } | { ok: false; message: string } {
   const info = dbStore.getRun(runId)
-  if (!info || !['paused', 'stopped'].includes(info.state)) return { ok: false, message: 'This edit has already finished or is running again. Close this and open Edit tag to see where it is.' }
+  if (!info || !['paused', 'stopped'].includes(info.state)) return { ok: false, message: 'This edit has already finished or is running again. Close this and open it again to see where it is.' }
   const c = dbStore.counts(runId)
   const blocked = c.clearing?.blocked ?? 0
   if ((c.clearing?.midway ?? 0) > blocked) return { ok: false, message: 'One photo may still have the added tag. Choose Resume to take it off first.' }
@@ -596,7 +608,26 @@ export function laterTouched(runId: number): boolean {
   return !!db().prepare(`SELECT 1 FROM tag_edit_row a JOIN tag_edit_row b ON b.photo_id = a.photo_id AND b.run_id > a.run_id
     WHERE a.run_id = ? AND a.status IN ${CARRIES} AND b.status IN ('changed', 'unsure', 'writing', 'undofailed', 'undone') LIMIT 1`).get(runId)
 }
-export const LATER_TOUCHED = 'A later edit changed some of the same photos, so this one can’t be undone cleanly. Nothing was changed. Undo the later edit first, or change these tags with Edit tag.'
+export const LATER_TOUCHED = 'A later edit changed some of the same photos, so this one can’t be undone cleanly. Nothing was changed. Undo the later edit first, or change these tags with Edit in FlickrFetch….'
+/** Why a finished edit can't be undone because of a rename on Flickr since it began (#660, Vera W2), or ''. A paused or half-undone one can still be
+ *  finished: the rename isn't offered for a tag such an edit names. */
+export function undoOffFor(runId: number): string {
+  const r = db().prepare('SELECT created, state, from_json, to_json FROM tag_edit_run WHERE id = ?').get(runId) as { created: number; state: string; from_json: string; to_json: string } | undefined
+  if (!r) return ''
+  const shown = ['done', 'undone'].includes(r.state) ? renamedSince(db(), r.created) : null
+  if (shown) return undoOff(shown)
+  const during = renamedDuring(db(), r.created, [...JSON.parse(r.from_json) as string[], ...JSON.parse(r.to_json) as string[]])
+  return during ? undoOffDuring(during) : ''
+}
+/** Why a tag can't be renamed on Flickr right now: an edit that names it is running, paused or queued (Vera W2.1). '' when nothing is in the way. */
+export function editInWay(name: string): string {
+  const p = latestProgress()
+  if (p && ['running', 'undoing', 'paused', 'stopped'].includes(p.state) && namesTag([...(p.from ?? []), ...(p.to ?? [])], name)) {
+    return p.state === 'running' || p.state === 'undoing' ? 'An edit with this tag is running. Wait for it to finish first.' : 'An edit with this tag is paused. Resume it and let it finish first.'
+  }
+  const queued = db().prepare("SELECT ask_json FROM tag_edit_queue WHERE state = 'waiting'").all() as { ask_json: string }[]
+  return queued.some(q => { const a = JSON.parse(q.ask_json) as EditAsk; return namesTag([...a.from, ...a.to], name) }) ? 'An edit with this tag is in the queue. Wait for it to finish first, or remove it from the queue.' : ''
+}
 /** The newest edit that changed photos, while it can still be undone: finished, not undone, and nothing after it touched the same photos. */
 export function lastEdit(): TagEditLast | null {
   const r = db().prepare(`SELECT u.id AS id, u.state AS state, COALESCE(u.touched, u.created) AS at FROM tag_edit_run u
@@ -606,7 +637,8 @@ export function lastEdit(): TagEditLast | null {
   const c = dbStore.counts(r.id)
   const n = toPutBack({ ...c, runId: r.id, state: 'done', message: '', done: 0 })
   if (!run || n === 0 || laterTouched(r.id)) return null
-  return { runId: r.id, label: editLabel({ ...run, title: run.kind === 'photo' ? runPhotoTitle(r.id) : undefined }), changed: n, at: r.at, kind: run.kind ?? '' }
+  const off = undoOffFor(r.id)
+  return { runId: r.id, label: editLabel({ ...run, title: run.kind === 'photo' ? runPhotoTitle(r.id) : undefined }), changed: n, at: r.at, kind: run.kind ?? '', ...(off ? { undoOff: off } : {}) }
 }
 
 // ── One photo's whole tag list, from the viewer (#559) ─────────────────────────
@@ -646,7 +678,7 @@ async function photoSave(photoId: string, shown: string[], wanted: string[]): Pr
 
 export const RUNNING_SAME = 'This edit is running now. There’s nothing more to do here.'
 const NOT_IN_LIST = 'This photo isn’t in your library list yet, so nothing was changed. On the Tags screen, press the Library button and choose Update now, then try again.'
-const PAUSED_MESSAGE = 'An earlier tag edit is paused. Nothing was changed. Close this and open Edit tag again to resume or undo it first.'
+const PAUSED_MESSAGE = 'An earlier tag edit is paused. Nothing was changed. To resume or undo it, press Tag edit paused at the top of the main window.'
 /** Starts an edit now, or, asked to, puts it on the waiting list when another edit is running, paused or already waiting (#489). */
 function startOrQueue(a: EditAsk, queue: boolean, getWindow: () => BrowserWindow | null): TagEditStartReply {
   try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
@@ -678,8 +710,9 @@ export const BUSY_MESSAGE = 'Another tag edit is still running. Nothing was chan
 
 export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void {
   onScanFinished(() => updateFinished(getWindow))
+  holdCounting(() => (isBusy() ? 'edit' : ''))   // both read from Flickr, and the edit goes first (#704)
   // What's put on Flickr is saved straight (#485, 3.36): the preview and the run both use the straightened tags, so what you see is what's saved
-  ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string, oddCategory?: unknown): TagEditPreview => previewEdit(from, straightTags(to), oddTag, oddCheck(oddCategory)))
+  ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string, oddCategory?: unknown): TagEditPreview => withNoUndo(previewEdit(from, straightTags(to), oddTag, oddCheck(oddCategory)), [...from, ...straightTags(to)]))
   ipcMain.handle('tagEdit:status', (): TagEditProgress | null => {
     try {
       if (!isBusy() && waitingCount() > 0) startNext(getWindow)   // edits left waiting when the app last closed carry on once the one before them is finished
@@ -731,7 +764,7 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
   ipcMain.handle('tagEdit:previewOnPhotos', (_e, from: unknown, photoIds: unknown): TagEditPreview => {
     const f = stringList(from, 20), ids = cleanPhotoIds(photoIds)
     if (!f || !ids) return { photos: 0, willChange: 0, alreadyHave: 0, selected: 0, others: 0 }
-    return previewOnPhotos(f, inLibrary(ids))
+    return withNoUndo(previewOnPhotos(f, inLibrary(ids)), f)
   })
   ipcMain.handle('tagEdit:countInLibrary', (_e, photoIds: unknown): number => { const ids = cleanPhotoIds(photoIds); try { return ids ? inLibrary(ids).length : 0 } catch { return 0 } })
   ipcMain.handle('tagEdit:neighborTags', (_e, photoId: unknown): NeighborTags => { try { return typeof photoId === 'string' && PHOTO_ID.test(photoId) ? neighborTags(photoId) : { before: null, after: null } } catch { return { before: null, after: null } } })
@@ -757,7 +790,7 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
   // A paused run that has changed no photo can be let go; one that has changed photos keeps Undo, so it cannot be
   ipcMain.handle('tagEdit:discard', (_e, runId: number): Reply => {
     const info = dbStore.getRun(runId)
-    if (!info || !['paused', 'stopped'].includes(info.state)) return { ok: false, message: 'This edit has already finished or is running again. Close this and open Edit tag to see where it is.' }
+    if (!info || !['paused', 'stopped'].includes(info.state)) return { ok: false, message: 'This edit has already finished or is running again. Close this and open it again to see where it is.' }
     const c = dbStore.counts(runId)
     if (c.changed + (c.unsure ?? 0) + (c.cutOff ?? 0) > 0) return { ok: false, message: 'Some photos have changed, or may have, so this edit can’t be discarded. Press Undo this edit to put them back first.' }
     dbStore.setState(runId, 'done')
@@ -813,10 +846,12 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
     if (isBusy()) return { ok: false, message: BUSY_MESSAGE }
     if (typeof runId !== 'number' || !dbStore.getRun(runId)) return { ok: false, message: 'This edit can no longer be found. Nothing was changed.' }
     if (laterTouched(runId)) return { ok: false, message: LATER_TOUCHED }
+    const off = undoOffFor(runId)
+    if (off) return { ok: false, message: off }
     goOn(runId, getWindow, 'undo')
     return { ok: true, runId }
   })
 }
 
 /** Makes sure the tag edit tables exist (a restore from a backup, #578, writes into them). */
-export function ensureTagEditTables(): void { db() }
+export function ensureTagEditTables(): void { ensureRenameTable(db()) }

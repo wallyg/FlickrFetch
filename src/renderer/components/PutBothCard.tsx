@@ -19,17 +19,18 @@ export default function PutBothCard({ a, b, onClose }: { a: string; b: string; o
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [queued, setQueued] = useState(false)
+  const [noUndo, setNoUndo] = useState('')   // Flickr's page was opened for one of the two, and no update has settled it yet (Vera, 3.40 N1)
   const [held, setHeld] = useState(false)   // waiting behind a paused edit: it won't start by itself (code review)
   const [running, setRunning] = useState(false)
   useEffect(() => {
     let alive = true
     void Promise.all(bothEdits(a, b).map(([from, to]) => window.flickrAPI.previewTagEdit(from, to)))
-      .then(([x, y]) => { if (alive) setCounts([x.willChange, y.willChange]) })
+      .then(([x, y]) => { if (alive) { setCounts([x.willChange, y.willChange]); setNoUndo(x.noUndo ?? y.noUndo ?? '') } })
       .catch(() => { if (alive) setMessage('Couldn’t count the photos. Close this and try again.') })
     return () => { alive = false }
   }, [])   // eslint-disable-line react-hooks/exhaustive-deps
   const total = counts ? counts[0] + counts[1] : 0
-  const notice = counts ? longRunNotice(total) : null
+  const notice = counts ? longRunNotice(total, !!noUndo) : null
   const start = async (): Promise<void> => {
     if (!counts || busy) return
     setBusy(true); setMessage('')
@@ -67,7 +68,8 @@ export default function PutBothCard({ a, b, onClose }: { a: string; b: string; o
             </ul>}
             {counts && total === 0 && <span style={styles.ok} role="status">Every photo already has both tags. There’s nothing to do.</span>}
             {counts && counts.map((n, i) => n >= BIG_SIDE && <span key={i} style={styles.warn}>{`This adds “${i === 0 ? b : a}” to ${photosWord(n)}. That’s a lot of photos, so check that it’s what you want.`}</span>)}   {/* the big side said plainly (Clara) */}
-            <span style={styles.hint}>Every other tag stays. This runs as two edits on the Tag edits screen. Undo this edit can take back only the second one, so the tag the first one adds stays.</span>   {/* Undo reaches the newest edit only (Clara, Paige) */}
+            <span style={styles.hint}>Every other tag stays. This runs as two edits on the Tag edits screen.{noUndo ? '' : ' Undo this edit can take back only the second one, so the tag the first one adds stays.'}</span>   {/* Undo reaches the newest edit only (Clara, Paige) */}
+            {noUndo && total > 0 && <span style={styles.warn}>{noUndo.replace('undo this edit', 'undo these edits')}</span>}
             {notice && <span style={styles.hint}>{notice}</span>}
             {message && <div style={styles.error} role="alert">{message}</div>}
           </>}

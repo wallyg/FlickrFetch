@@ -7,6 +7,16 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.40',
+    date: 'December 2026',
+    highlights: [
+      'New list: Names broken into pieces — in Health Check › Tags, finds names that ended up as separate tags, like "Orange" and "County" instead of "Orange County". Each row shows the broken tags, the tags you likely meant and its photos. On a row, open its photos in Flickr\'s organizer, remove the broken tags and add the right ones (Copy puts the right ones on your clipboard, with quotation marks). Fixed photos leave the list after your library\'s next update',
+      'Two ways to edit a tag — Edit in FlickrFetch… and Edit on Flickr… are now side by side on the Tags screen, on a photo\'s page and in Health Check. Edit in FlickrFetch… works through your photos for you, and you can undo it. Edit on Flickr… copies the name you type and opens Flickr\'s page in your browser, where you paste it and press Save. Flickr then renames the tag on your photos. Changing only the capitals works too. FlickrFetch shows the change after your library\'s next update. You can\'t undo a change made on Flickr. Opening its page also ends Undo for tag edits you made in FlickrFetch. Edit on Flickr… is grayed out for tags it can\'t change safely, including any on more than 3,000 photos',
+      'No more counting by hand — Odd characters, Two capitals at the start, One-word tags ending in \'s and Lookalike characters now count their photos by themselves after each library update, so the Count buttons are gone. The shortest count goes first. Counting waits while you edit tags or download, and picks up where it left off. Changing a tag in FlickrFetch no longer starts a recount of its photos',
+      'Odd characters finds more — in Health Check › Tags, the Odd characters list now also finds a stray \' at the end or in the middle of a tag, like Tower\' or Main Street\' Station. Open the list to review them. Normal apostrophes, like the ones in Joe\'s, Sailors\' Memorial and Rockin\', aren\'t listed'
+    ]
+  },
+  {
     version: '3.39',
     date: 'December 2026',
     highlights: [

@@ -1,4 +1,4 @@
-import type { SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, TagEditQueue, TagEditLast, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
+import type { RenameOffer, RenameReply, SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, TagEditQueue, TagEditLast, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
 
 
 // Tells TypeScript about the window.flickrAPI object injected by the preload script
@@ -92,7 +92,6 @@ declare global {
       getBackupPhotos: (query: Omit<BackupQuery, 'offset' | 'limit'>) => Promise<{ id: string; title: string }[]>
       getAuditSummary: () => Promise<AuditSummary>
       getSeparateTags: () => Promise<string[]>
-      getVariantTags: () => Promise<string[]>   // Names you usually write another way, for Fix in Health Check (#691)
       getAuditOverview: () => Promise<AuditOverview>
       listAuditFindings: (query: AuditListQuery) => Promise<AuditListPage>
       setAuditStatus: (req: AuditSetRequest) => Promise<{ tag: string; display: string }[]>
@@ -114,12 +113,13 @@ declare global {
       countInLibrary: (photoIds: string[]) => Promise<number>   // Clara C3
       startAddTag: (findingTag: string, category: 'missing' | 'placetag', photoIds: string[], queue?: boolean) => Promise<TagEditStartReply>
       getOddCountStatus: (scope?: string) => Promise<OddCountStatus>   // a list: junk, twocaps, possessive or lookalike (3.39: each list counts on its own)
-      startOddCount: (scope?: string) => Promise<{ ok: true } | { ok: false; message: string }>
+      startOddCount: () => Promise<void>   // makes sure counting is going (#704): it runs by itself after every library update
+      oddCountSeen: (scope?: string) => Promise<void>
       stopOddCount: () => Promise<void>
       onSpellingChecked: (cb: () => void) => () => void
       onTagSpellingChecked: (cb: () => void) => () => void
       getSpellLanguages: () => Promise<{ available: string[]; chosen: string[] }>
-      onOddCountProgress: (cb: (s: OddCountStatus) => void) => () => void
+      onOddCountProgress: (cb: (s: { running: boolean }) => void) => () => void
       getHealthSummary: () => Promise<HealthSummary>
       getHealthOverview: () => Promise<HealthOverview>
       getLibraryStats: () => Promise<LibraryStats>
@@ -159,6 +159,8 @@ declare global {
       getTagEditQueue: () => Promise<TagEditQueue>
       unqueueTagEdit: (id: number) => Promise<void>
       getLastTagEdit: () => Promise<TagEditLast | null>
+      getRenameOffer: (tag: string) => Promise<RenameOffer>   // Edit on Flickr (#660)
+      openRenamePage: (tag: string, to: string[]) => Promise<RenameReply>
       getPhotoTagsForEdit: (photoId: string) => Promise<PhotoTagsForEdit>
       savePhotoTags: (photoId: string, shown: string[], wanted: string[]) => Promise<TagEditStartReply>
       openTextEdit: (photoId: string) => Promise<TextEditOpen>

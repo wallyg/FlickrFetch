@@ -20,7 +20,7 @@ const lead = React.createElement('button', null, 'Show the photos')
 test('an open row reads: show the photos, the fix, Add to plan, This one is fine, Open', () => {
   assert.deepEqual(buttons({ status: 'open', lead, fix: page('Open on Flickr'), places: [organizer] }), ['Show the photos', 'Open on Flickr', 'Add to plan', 'This one is fine', 'Open'])
   assert.deepEqual(buttons({ status: 'open', fix: organizer, places: [page('Open photo'), page('Open album')] }), ["Open in Flickr's organizer", 'Add to plan', 'This one is fine', 'Open'])
-  assert.deepEqual(buttons({ status: 'open', edit: React.createElement('button', null, 'Edit tag…'), menu: React.createElement('button', null, 'Open') }), ['Edit tag…', 'Add to plan', 'This one is fine', 'Open'])
+  assert.deepEqual(buttons({ status: 'open', edit: React.createElement('button', null, 'Edit in FlickrFetch…'), menu: React.createElement('button', null, 'Open') }), ['Edit in FlickrFetch…', 'Add to plan', 'This one is fine', 'Open'])
 })
 
 test('a planned row is the same, with Remove from plan where Add to plan was', () => {
@@ -29,7 +29,7 @@ test('a planned row is the same, with Remove from plan where Add to plan was', (
 
 test('a row marked fine has Undo and the places to look, with nothing to fix and nothing to unfold', () => {
   assert.deepEqual(buttons({ status: 'fine', lead, fix: page('Open on Flickr'), places: [organizer] }), ['Undo', 'Open'])
-  assert.deepEqual(buttons({ status: 'fine', edit: React.createElement('button', null, 'Edit tag…'), menu: React.createElement('button', null, 'Open') }), ['Undo', 'Open'])
+  assert.deepEqual(buttons({ status: 'fine', edit: React.createElement('button', null, 'Edit in FlickrFetch…'), menu: React.createElement('button', null, 'Open') }), ['Undo', 'Open'])
 })
 
 test('a row with only one place to go has no Open menu, open or fine', () => {

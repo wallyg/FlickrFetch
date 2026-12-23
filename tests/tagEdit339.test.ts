@@ -106,7 +106,7 @@ test('Add tag starts from the finding in the main process; nothing ticked is not
 
 test('the tag menu says Remove for one photo, and offers Remove this tag from some photos… on the Tags screen (#655)', () => {
   const menu = src('renderer/components/TagMenu.tsx')
-  assert.match(menu, /label: 'Remove this tag from some photos…', onClick: onRemoveSome/)
+  assert.match(menu, /label: 'Remove this tag from some photos…', rule: true, onClick: onRemoveSome/)
   assert.match(src('renderer/pages/MainPage.tsx'), /if \(select\) \{ setPhotostreamSelectMode\(true\); setRemoveHint\(tags\[0\] \?\? null\) \}/)
 })
 
@@ -323,7 +323,7 @@ test('Names you usually write another way: its own list, place, words and photos
   assert.match(audit, /const PAIR_FINE: ReadonlySet<AuditCategory> = new Set<AuditCategory>\(\['plural', 'variant'\]\)/)
   assert.match(audit, /'plural', 'variant', 'possessive', 'generic', 'sentence', 'several'\]\)/, 'a planned row stays when only the rule stops flagging it')
   assert.match(src('shared/tagEdit.ts'), /ONE_NAME_CHECKS[^\n]*'variant'/, 'a usual way with a comma stays one tag')
-  assert.match(src('renderer/components/TagMenu.tsx'), /else if \(where !== 'health' && isVariantTag\(tag\)\) items\.push\(\{ key: 'fixCheck', label: 'Fix in Health Check'/)
+  assert.doesNotMatch(src('renderer/components/TagMenu.tsx'), /isVariantTag|isBrokenTag|Fix in Health Check'/, 'only a tag with a label of its own points to its list (3.40 UAT)')
 })
 
 test('3.39 screenshot pass: the Add card never repeats a refused tag, its error is read out, a long viewer name stays short, one background on the Tags box (Clara D1, D2, D4; #676)', () => {
@@ -335,11 +335,10 @@ test('3.39 screenshot pass: the Add card never repeats a refused tag, its error 
   assert.doesNotMatch(src('renderer/ui/TagBox.tsx'), /opened: \{[^}]*backgroundColor/, 'one background property, so React never mixes them (#676)')
 })
 
-test('the new list\'s empty state is true after every row is fixed too, and Fix in Health Check only points at rows the list shows (Clara C2, C3)', () => {
+test('the new list\'s empty state is true after every row is fixed too (Clara C2)', () => {
   const panel = src('renderer/components/AuditPanel.tsx')
   assert.match(panel, /variant: 'Nothing here needs a look right now\. This check learns your usual way/)
   assert.match(panel, /<EmptyList clear title="Nothing to review">\{NEVER_FOUND\[category\]\}<\/EmptyList>/)
-  assert.match(src('main/tagAudit.ts'), /return rows\.filter\(r => !fine\.has\(pairKey\(r\.tag, r\.replacement\)\) && !planned\.has\(r\.tag\)\)\.map\(r => r\.tag\)/)
 })
 
 test('Clara C1, C4, C5: a fix box names its tag, the notes beside the boxes share one width, and the photo strip says Uncheck like the Add card', () => {

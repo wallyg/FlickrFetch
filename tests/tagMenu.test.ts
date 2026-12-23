@@ -13,22 +13,21 @@ import { planLine, cutLong, PLAN_TAG_MAX } from '../src/shared/planLine'
 
 const src = (p: string): string => readFileSync(join(process.cwd(), p), 'utf8')
 
-test('a tag on the Tags screen offers the three Open lines, then Edit and Delete on every photo with it', () => {
+test('a tag on the Tags screen offers the three Open lines, then the two ways to edit it and Delete on every photo with it', () => {
   assert.deepEqual(tagMenuLines('tags', 12, false, true), [
-    'Open in FlickrFetch', 'Open on Flickr', "Open in Flickr's organizer", 'Edit this tag on all 12 photos…', 'Delete this tag from all 12 photos…'
+    'Open in FlickrFetch', 'Open on Flickr', "Open in Flickr's organizer", 'Edit in FlickrFetch…', 'Edit on Flickr…', 'Delete this tag from all 12 photos…'
   ])
-  assert.equal(tagMenuLines('tags', 1, false, true)[3], 'Edit this tag on its 1 photo…')
-  // on a photo, with only that photo carrying the tag, the "all" pair would repeat "this photo only" (Paige, 3.32)
-  assert.deepEqual(tagMenuLines('viewer', 1, true, true).slice(3), ['Edit this tag on this photo only…', 'Remove this tag from this photo…'])
+  // on a photo, with only that photo carrying the tag, "this photo only" would repeat the pair (Clara, 3.40)
+  assert.deepEqual(tagMenuLines('viewer', 1, true, true).slice(3), ['Edit in FlickrFetch…', 'Edit on Flickr…', 'Remove this tag from this photo…'])
 })
 
 test('a tag in the photo viewer adds the lines for this photo', () => {
   assert.deepEqual(tagMenuLines('viewer', undefined, true, true), [
-    'Open in FlickrFetch', 'Open on Flickr', "Open in Flickr's organizer", 'Edit this tag on every photo that has it…', 'Edit this tag on this photo only…', 'Remove this tag from this photo…', 'Delete this tag from every photo that has it…'
+    'Open in FlickrFetch', 'Open on Flickr', "Open in Flickr's organizer", 'Edit in FlickrFetch…', 'Edit on Flickr…', 'Edit this tag on this photo only…', 'Remove this tag from this photo…', 'Delete this tag from every photo that has it…'
   ])
 })
 
-test('under a button that already says Open the lines drop the verb, and the Edit lines are the Edit tag… button beside it', () => {
+test('under a button that already says Open the lines drop the verb, and the Edit lines are the buttons beside it', () => {
   assert.deepEqual(tagMenuLines('health', 5, false, true), ['In FlickrFetch', 'On Flickr', "In Flickr's organizer"])
 })
 
@@ -54,16 +53,16 @@ test('the ⋯ on a Tags row is always shown (it was hover-only and nobody found 
 test('with two or more tags ticked the menu on a row is off, with a note that says why, and still shows', () => {
   const row = src('src/renderer/components/TagsPanel.tsx')
   assert.match(row, /offNote=\{selected\.size >= 2 \? SEVERAL_TICKED : undefined\}/)
-  assert.match(row, /const SEVERAL_TICKED = 'This menu works on one tag, and several are selected\. Use Edit tag… or Open in FlickrFetch in the bar at the bottom, or press Clear selection there\.'/)
+  assert.match(row, /const SEVERAL_TICKED = 'This menu works on one tag, and several are selected\. Use Edit in FlickrFetch… or Open in FlickrFetch in the bar at the bottom, or press Clear selection there\.'/)
   const menu = src('src/renderer/ui/MoreMenu.tsx')
   assert.match(menu, /onClick=\{\(\) => \{ if \(!offNote\) setOpen\(o => !o\) \}\}/)   // pressing it does nothing, and (not being a disabled button) the press still never reaches the row
   assert.match(menu, /aria-disabled=\{offNote \? true : undefined\}/)
 })
 
-test('the bar under the ticked tags has Edit tag… beside Open in FlickrFetch, working on all of them', () => {
+test('the bar under the ticked tags has Edit in FlickrFetch… beside Open in FlickrFetch, working on all of them', () => {
   const row = src('src/renderer/components/TagsPanel.tsx')
   const bar = row.slice(row.indexOf('style={styles.trayActions}'))
-  assert.match(bar, /setEditCard\(\{ from: \[\.\.\.selected\.values\(\)\] \}\)\} title=[^>]*>Edit tag…<\/button>\s*(?:\{\/\*[^\n]*\*\/\}\s*)?<button [^\n]*onClick=\{viewTicked\}>Open in FlickrFetch/)
+  assert.match(bar, /setEditCard\(\{ from: \[\.\.\.selected\.values\(\)\] \}\)\} title=[^>]*>Edit in FlickrFetch…<\/button>\s*(?:\{\/\*[^\n]*\*\/\}\s*)?<button [^\n]*onClick=\{viewTicked\}>Open in FlickrFetch/)
 })
 
 test('both lines that leave the app for the browser carry the arrow, so the menu does not show it on one line only', () => {
@@ -73,16 +72,16 @@ test('both lines that leave the app for the browser carry the arrow, so the menu
   assert.match(src('src/renderer/ui/MoreMenu.tsx'), /it\.external && <span aria-hidden/)
 })
 
-test('a Health Check finding row has Edit tag… and Open ▾, and its old View photos and organizer buttons are gone from the row', () => {
+test('a Health Check finding row has the two ways to edit and Open ▾, and its old View photos and organizer buttons are gone from the row', () => {
   const audit = src('src/renderer/components/AuditPanel.tsx')
-  const row = audit.slice(audit.indexOf('<button style={doThisBtn} title="Change this tag on your photos'), audit.indexOf('<TagMenu where="health"') + 200)
-  assert.match(row, />Edit tag…<\/button>/)
+  const row = audit.slice(audit.indexOf('<EditPair f={f}'), audit.indexOf('<TagMenu where="health"') + 200)
+  assert.match(row, /onFlickr=\{\(\) => setFlickrCard\(flickrStart\(f, drafts\[key\] \?\? f\.replacement\)\)\}/)
   assert.doesNotMatch(row, />View photos</)
   assert.doesNotMatch(row, /<BatchEditButton/)
   assert.doesNotMatch(row, /Open on Flickr/)
 })
 
-test('a fix of nothing opens Edit tag on Delete, and a fix with tags fills the with box', () => {
+test('a fix of nothing opens the edit card on Delete, and a fix with tags fills the with box', () => {
   const audit = src('src/renderer/ui/tagFinding.ts')
   assert.match(audit, /to\.length === 0 \? \{ from: \[f\.display\], deleting: true, \.\.\.typed \} : \{ from: \[f\.display\], to, \.\.\.typed \}/)
   assert.match(audit, /fixTags\(fix, f\.category\)/)
@@ -125,11 +124,11 @@ test('a video opened from On This Day or the Timeline keeps its media type all t
   assert.match(src('src/renderer/components/CameraRoll.tsx'), /dateTaken: p\.dateTaken, media: p\.media \}/)
 })
 
-// ── Capital-letter and spacing findings keep Edit tag…, with a limit on how many photos one spelling-only run may read ──
-test('every Typed more than one way finding has a working Edit tag…, whatever kind it is', () => {
+// ── Capital-letter and spacing findings keep an edit, with a limit on how many photos one spelling-only run may read ──
+test('every Typed more than one way finding has a way to edit it, whatever kind it is', () => {
   const audit = src('src/renderer/components/AuditPanel.tsx')
   assert.doesNotMatch(audit, /CASE_ONLY_NOTE|aria-disabled/)
-  assert.match(audit, /<button style=\{doThisBtn\} title="Change this tag on your photos on Flickr/)
+  assert.match(audit, /: <>\s+<EditPair f=\{f\}/)
   assert.match(src('src/main/tagAudit.ts'), /lowers\.size === 1 \? CASE_ONLY_KIND/)   // the check's own wording is unchanged
 })
 
@@ -180,7 +179,7 @@ test('a missing-tag plan line says it adds the tag, not that it replaces one', (
   assert.ok(!planLine('Louvre', '', 12, 'missing').includes('Replace'))
 })
 
-test('a plan row is a title line and an action line: Edit tag…, the Open menu and a labeled Remove from plan, with no bare close mark', () => {
+test('a plan row is a title line and an action line: the two ways to edit, the Open menu and a labeled Remove from plan, with no bare close mark', () => {
   const panel = src('src/renderer/components/PlanBox.tsx')
   assert.match(panel, /style=\{styles\.planActs\}/)
   assert.match(panel, /Remove from plan<\/button>/)
@@ -282,6 +281,6 @@ test('a parked missing tag stays on the plan when the numbers behind the check c
   assert.match(audit, /PARKED\.has\(s\.category\) && plannedUnderOtherNumbers\(db, s\.tag_name, s\.category\)\) continue/)
   assert.match(audit, /PARKED\.has\(req\.category\) && req\.status === 'plan'/)
   assert.match(audit, /const PARKED = new Set<AuditCategory>\(\['missing', 'placetag'\]\)/)
-  assert.match(src('src/renderer/components/TagMenu.tsx'), /<MoreMenu onOpen=\{readEditing\}/)
+  assert.match(src('src/renderer/components/TagMenu.tsx'), /<MoreMenu onOpen=\{\(\) => \{ readEditing\(\); setAsked/)
   assert.match(src('src/renderer/ui/MoreMenu.tsx'), /if \(open\) onOpen\?\.\(\)/)
 })

@@ -1,18 +1,49 @@
 import { cleanTag } from './tags'
 import { isGarbled, hasWebCode, hasLostHalf } from './garbled'
 import { hasCurlyApostrophe, hasHidden, hasLongDash, hasSeparateAccent } from './straighten'
-import type { AuditOdd } from './types'
+import type { AuditOdd, OddCountStatus } from './types'
 
 // The tag check Odd characters, and the words for its counts (#338). Flickr ignores most keyboard punctuation, so "MoMA:" and "MoMA" are one tag to it
 // and its photo count covers both. The library list knows which spellings you have used and which photos have the tag, but not which photo has which
 // spelling, so the odd ones are counted by reading each photo (oddCounts.ts).
+
+// A single quote after a word is an apostrophe when the word ends in s, x or z (Sailors' Memorial), in "in" (Rockin') or is one of these short forms (Man o' War,
+// Marie de' Medici, Pok Ta' Pok, 6'). Anywhere else it is the end of a quoted name with its start gone: Tower', Main Street' Station (#709)
+const SHORT_FORM = /^(?:o|ol|n|d|de|l|th|an|po|lil|mo|ye|ca|\d+)$/i
+const MID_WORD_MIN = 3   // inside a tag only a longer word counts: names like Pok Ta' Pok keep theirs
+/** Where a single quote with no partner sits in this spelling, or -1. */
+export function strayQuoteAt(raw: string): number {
+  const s = raw.trimEnd()
+  const twice = s.indexOf("''")
+  if (twice > 0) return twice
+  for (let i = 1; i < s.length; i++) {
+    if (s[i] !== "'" || (i + 1 < s.length && s[i + 1] !== ' ')) continue
+    if (/(?:^|[\s(])'/.test(s.slice(0, i))) continue                       // it has an opening partner: 'Tim' Horton
+    const word = s.slice(0, i).split(/\s+/).pop() ?? ''
+    if (/[.?!,)]$/.test(word)) return i                                    // Trucking Co.' and Making?'
+    if (/[sxz]$/i.test(word) || /in$/i.test(word) && word.length > 3 || SHORT_FORM.test(word)) continue
+    if (i === s.length - 1 || word.length >= MID_WORD_MIN) return i
+  }
+  return -1
+}
+/** The spelling without its stray single quotes. When only words already in the name follow the quote (Main Street Station' Main), they go too. */
+export function withoutStrayQuote(raw: string): string {
+  let s = raw
+  for (let at = strayQuoteAt(s); at >= 0; at = strayQuoteAt(s)) {
+    const before = s.slice(0, at), after = s.slice(at + 1)
+    const has = new Set(before.toLowerCase().split(/\s+/))
+    const rest = after.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    s = after.startsWith(' ') && rest.length > 0 && rest.every(w => has.has(w)) ? before : before + after
+  }
+  return s
+}
 
 /** What is odd about one typed spelling, or null when nothing is. */
 export function oddReason(raw: string): string | null {
   const s = raw.trim()
   if (isGarbled(raw) || hasLostHalf(raw)) return 'garbled characters'
   if (hasWebCode(raw)) return 'code in place of a character (like &amp;)'
-  if (/["“”`]/.test(raw)) return 'stray quote mark'
+  if (/["“”`]/.test(raw) || strayQuoteAt(raw) >= 0) return 'stray quote mark'
   // Lookalike characters (3.36, #484): to Flickr each makes a tag of its own, which people typing the usual spelling never find
   if (hasCurlyApostrophe(raw)) return 'curly apostrophe'
   if (hasLongDash(raw)) return 'long dash'
@@ -67,11 +98,10 @@ export function oddCountLabel(o: AuditOdd): string {
   return o.found > 0 ? `At least ${photos(o.found)} spelled ${spelled} · ${rest}` : `Up to ${photos(o.unread)} · ${rest}`
 }
 
-/** How long reading this many photos takes, at about one a second. */
-export const readTime = (count: number): string => count < 90 ? 'about a minute' : `about ${n(Math.round(count / 60))} minutes`
-
-/** #456: this many photos or fewer to read are counted by themselves after an update; more wait for Count odd spellings */
-export const AUTO_ODD_MAX = 50
+/** Counting reads about 40 photos a minute: at most 2,400 of the roughly 3,600 requests Flickr allows a key in an hour. It also waits when this computer
+ *  nears that limit or Flickr asks to slow down (requestLog.backgroundShouldWait, #704). */
+export const COUNT_PACE_MS = 1500
+export const readTime = (count: number): string => count < 60 ? 'about a minute' : `about ${n(Math.round(count * COUNT_PACE_MS / 60_000))} minutes`
 
 /** A word typed with two capitals at the start, like RIte or NEw (Two capitals at the start). All-capital words like A&A or NYC don't match. */
 export const TWO_CAPS = /^[A-Z][A-Z][a-z]{2,}$/
@@ -89,19 +119,22 @@ export function twoCapsHint(text: string): string {
   return text.split(/\s+/).filter(w => TWO_CAPS.test(w)).map(w => `${w.slice(0, 2)}: two capitals at the start`).join('; ')
 }
 
-/** Which list a count is for: one counted list, all three at once (the automatic recount after an update), or Lookalike characters' Check photos. */
+/** Which list a count is for; 'counted' is every counted list but Lookalike characters together (only for totals). */
 export type CountScope = 'counted' | 'lookalike' | 'junk' | 'twocaps' | 'possessive'
-const LIST_NAME: Record<CountScope, string> = { counted: 'the tag lists', lookalike: 'Lookalike characters', junk: 'Odd characters', twocaps: 'Two capitals at the start', possessive: "One-word tags ending in 's" }
-/** Whether a running count is this list's own (the all-three recount counts for each of the three). */
-export const coversList = (running: CountScope, here: CountScope): boolean => running === here || (running === 'counted' && here !== 'lookalike')
-/** Said on a list, with photos of its own to read, while another list's count runs (#682, #683). */
-export function otherCountLine(running: CountScope, here: CountScope): string {
-  const verb = (s: CountScope): string => (s === 'lookalike' ? 'Check photos' : 'Count odd spellings')
-  return `${verb(running)} is running for ${LIST_NAME[running]}. Press ${verb(here)} here when it finishes.`
-}
+const LIST_NAME: Record<CountScope, string> = { counted: 'the other tag lists', lookalike: 'Lookalike characters', junk: 'Odd characters', twocaps: 'Two capitals at the start', possessive: "One-word tags ending in 's" }
 
-/** The Lookalike characters bar (owner, 3.38): rows whose photos haven't been read may be for spellings no photo has anymore. */
-export function ghostLine(rows: number, photos: number): string {
-  const one = rows === 1
-  return `${rows.toLocaleString('en-US')} row${one ? '' : 's'} may be out of date. Flickr can keep listing a spelling after no photo uses it anymore. Press Check photos to look at the ${photos === 1 ? 'photo' : `${photos.toLocaleString('en-US')} photos`} ${one ? 'this row covers' : 'these rows cover'} (${readTime(photos)}). Nothing changes on Flickr. Rows with no photos left are removed from the list.`
+/** The one line above a counted list (#704): what counting is doing about this list, or '' when there is nothing to say. */
+export function countLine(s: OddCountStatus): string {
+  const HELD = { edit: 'a tag edit is running', update: 'your library updates', download: 'photos download', limit: 'FlickrFetch stays under Flickr\'s hourly limit' }
+  const left = `${photos(s.toRead)} left to check`
+  if (s.running) return s.held
+    ? `Counting is waiting while ${HELD[s.held]} (${left}). It continues by itself.`
+    : `FlickrFetch is checking photos on Flickr to correct the numbers here: ${n(s.done)} of ${n(s.total)} checked, ${readTime(s.toRead)} left. Until then, some numbers aren't final. You can keep working.`
+  if (s.toRead === 0) return ''
+  if (s.signedOut) return `Some numbers here aren't final. Sign in to Flickr so FlickrFetch can check ${photos(s.toRead)} and correct them.`
+  if (s.stopped) return s.stopped === 'you' ? `Counting is stopped, with ${left}. It starts again after the next library update.` : s.stopped
+  const AFTER = { edit: 'the tag edit finishes', update: 'your library update finishes', download: 'the download finishes', limit: 'Flickr\'s hourly limit allows it' }
+  if (s.behind && s.held) return `Some numbers here aren't final until FlickrFetch checks ${s.toRead === 1 ? '1 more photo' : `${n(s.toRead)} more photos`}. It will do that by itself when ${AFTER[s.held]}.`   // no promised time while it's held (Clara S13)
+  if (s.behind) return `Some numbers here aren't final until FlickrFetch checks this list's ${photos(s.toRead)}. That starts by itself after ${LIST_NAME[s.behind]}, in ${readTime(s.ahead ?? 0)}.`
+  return `Some numbers here aren't final until FlickrFetch checks ${photos(s.toRead)} on Flickr. That happens by itself after the next library update.`
 }
