@@ -12,7 +12,7 @@ import { privacyFlagsFrom } from '../shared/privacy'
 import { decodeEntities } from '../shared/description'
 import { titleMatcher, checksTitles } from '../shared/titleSearch'
 import { RequestLog, MAX_SLOW_DOWN_RETRIES, slowDownWaitMs, isSlowDown } from './requestLog'
-import type { SignInCheck, FlickrTokenData, FlickrUser, FlickrPhoto, PhotoPage, PhotoSize, PhotoInfo, FlickrAlbum, AlbumPage, FlickrCollection, FlickrSet, CameraExif, PhotoSearchParams, DiscoverUser, DiscoverContact, DiscoverGroup } from '../shared/types'
+import type { SignInCheck, FlickrTokenData, FlickrUser, FlickrPhoto, PhotoPage, PhotoSize, PhotoInfo, TheirTag, FlickrAlbum, AlbumPage, FlickrCollection, FlickrSet, CameraExif, PhotoSearchParams, DiscoverUser, DiscoverContact, DiscoverGroup } from '../shared/types'
 
 // Every Flickr call goes through this client: a request that gets no answer for 30 seconds fails instead of hanging
 const http = axios.create({ timeout: 30000 })
@@ -156,7 +156,7 @@ interface EditInfo {
   dates?: { lastupdate?: number | string }
   title?: { _content?: string }
   description?: { _content?: string }
-  tags?: { tag?: { id?: string; raw?: string; _content?: string; machine_tag?: number | string; author?: string }[] }
+  tags?: { tag?: { id?: string; raw?: string; _content?: string; machine_tag?: number | string; author?: string; authorname?: string }[] }
 }
 
 /** One photo as Flickr has it now, asked with the editing sign-in, so what is about to be changed is what is read. */
@@ -183,19 +183,33 @@ async function getInfoForEdit(photoId: string, tokenData: FlickrTokenData): Prom
   }
 }
 
+/** The tags on a photo that someone other than its owner added (#657). A tag with no author isn't listed: it can't be told whose it is. Machine tags are left out. */
+export function theirTags(tags: unknown, owner: string): TheirTag[] {
+  if (!owner || !Array.isArray(tags)) return []
+  return (tags as { raw?: string; author?: string; authorname?: string; machine_tag?: number | string }[])
+    .filter(t => t.raw && t.author && t.author !== owner && Number(t.machine_tag) !== 1)
+    .map(t => ({ tag: String(t.raw), by: String(t.author), name: plainName(t.authorname) }))
+}
+/** Another member's name, safe to show in a sentence: no hidden or direction-changing characters, at most 60 letters (Vera, 3.41 H3). */
+export const plainName = (v: unknown): string => {
+  const s = [...String(v ?? '').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').replace(/\s+/g, ' ').trim()]
+  return s.length > 60 ? `${s.slice(0, 59).join('')}…` : s.join('')
+}
+
 /** Every tag on a photo as Flickr has it: the spelling it was given, machine tags included, and who added it. Editing needs all of them, because writing a list replaces the whole list. */
 export async function getTagsForEdit(photoId: string, tokenData: FlickrTokenData): Promise<EditableTag[]> {
   return (await getTagsAndOwnerForEdit(photoId, tokenData)).tags
 }
 
 /** The same, with whose photo it is, so a tag edit never writes to someone else's photo (Vera, 3.38). */
-export async function getTagsAndOwnerForEdit(photoId: string, tokenData: FlickrTokenData): Promise<{ tags: EditableTag[]; owner: string; lastUpdate: number }> {
+export async function getTagsAndOwnerForEdit(photoId: string, tokenData: FlickrTokenData): Promise<{ tags: EditableTag[]; owner: string; lastUpdate: number; theirs: TheirTag[] }> {
   const info = await getInfoForEdit(photoId, tokenData)
   const tags = info.tags?.tag
   return {
     tags: Array.isArray(tags) ? tags.map(t => ({ raw: String(t.raw ?? ''), machine: Number(t.machine_tag) === 1, author: String(t.author ?? ''), id: String(t.id ?? ''), clean: String(t._content ?? '') })).filter(t => t.raw !== '') : [],
     owner: String(info.owner?.nsid ?? ''),
-    lastUpdate: Number(info.dates?.lastupdate) || 0
+    lastUpdate: Number(info.dates?.lastupdate) || 0,
+    theirs: theirTags(tags, String(info.owner?.nsid ?? ''))
   }
 }
 
@@ -433,6 +447,8 @@ export async function getPhotoInfo(photoId: string, tokenData: FlickrTokenData):
     license: photo.license ?? '0',
     isPrivate,
     isPublic: photo.visibility?.ispublic === 1,
+    // On your own photos only: which tags someone else added (#657). Nothing is kept for other people's photos (Vera, 3.41)
+    ...(tokenData.nsid && photo.owner?.nsid === tokenData.nsid && theirTags(rawTags, tokenData.nsid).length ? { theirTags: theirTags(rawTags, tokenData.nsid) } : {}),
     ownerNsid: String(photo.owner?.nsid ?? ''),   // whose photo it is: Find by photo ID opens someone else's photo as Discover does (#435)
     media: photo.media === 'video' ? 'video' : 'photo',
     ...(Number(photo.dates?.posted) > 0 ? { datePosted: Number(photo.dates.posted) } : {}),

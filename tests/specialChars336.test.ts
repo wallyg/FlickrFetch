@@ -68,7 +68,7 @@ test('changing a lookalike tag to its straight spelling moves its photos to anot
 test('the Edit tag card shows the tags as they\'ll be saved, with a note when they were straightened', () => {
   const card = src('src/renderer/components/EditTagCard.tsx')
   assert.match(card, /straightNote\(/)
-  assert.match(card, /chips\(toAll\.map\(straightTag\)\)/)
+  assert.match(card, /chips\(straightAfter\)/)
 })
 
 test('the Edit title and description boxes say when Save will straighten what\'s in them', () => {

@@ -15,6 +15,7 @@ import { joinViewers, type ViewerSeat } from '../ui/viewerStack'
 import { searchMisses, listNames, editNames } from '../../shared/tags'
 import EditTagCard, { type EditTagStart } from './EditTagCard'
 import PhotoTagsCard from './PhotoTagsCard'
+import TheirTags from './TheirTags'
 import SeparateTagName from '../ui/SeparateTagName'
 import { separateNote } from '../../shared/separateTag'
 import { isSeparateTag, useSeparateTags } from '../ui/separateTags'
@@ -242,7 +243,8 @@ export default function PhotoDetail({
 }: PhotoDetailProps): React.JSX.Element {
   useSeparateTags(true)   // which of your tags get the Separate tag mark, read again as a photo opens (#617)
   const [sizes, setSizes] = useState<PhotoSize[]>([])
-  const [info, setInfo] = useState<PhotoInfo | null>(null)
+  const [readInfo, setInfo] = useState<PhotoInfo | null>(null)
+  const info = readInfo?.id === photo.id ? readInfo : null   // never the last photo's details for a moment on the next one (Tess, 3.41)
   const [flickrCard, setFlickrCard] = useState<FlickrEditStart | null>(null)   // Edit on Flickr… (#660): kept here and not by the tag, which is gone once it worked
   const [editCard, setEditCard] = useState<EditTagStart | null>(null)   // the Edit tag card, opened from a tag's menu (#310)
   const [editAllTags, setEditAllTags] = useState(false)   // Edit this photo's tags… (#559)
@@ -331,6 +333,10 @@ export default function PhotoDetail({
     void window.flickrAPI.getPhotoDetail(id).then(r => { if (shownId.current === id) setInfo(r.info) }).catch(() => undefined)
   }
 
+  // Tags someone else added to your photo sit on their own line under yours (#657)
+  const theirTags = (!discoverMode && info?.theirTags) || []
+  const ownTags = info ? info.tags.filter(t => !theirTags.some(x => x.tag === t)) : []
+
   // Fetch sizes + info when photo changes
   useEffect(() => {
     let cancelled = false
@@ -412,6 +418,8 @@ export default function PhotoDetail({
       const inside = [...rootRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), a[href], input, select, textarea, video[controls], [tabindex="0"]')].filter(el => el.getClientRects().length > 0)
       if (inside.length > 0) {
         const at = inside.indexOf(document.activeElement as HTMLElement)
+        // On something Tab doesn't stop at, like a result that was just said, the browser goes to the next one after it (Clara, 3.41)
+        if (at === -1 && document.activeElement !== rootRef.current && rootRef.current.contains(document.activeElement)) return
         if (at === -1 || (e.shiftKey && at === 0) || (!e.shiftKey && at === inside.length - 1)) { e.preventDefault(); inside[e.shiftKey ? inside.length - 1 : 0].focus() }
       }
       return
@@ -763,16 +771,17 @@ export default function PhotoDetail({
                 {info.tags.length > 0 && <CopyButton what="tags" text={info.tags.join(', ')} />}
                 {!discoverMode && <button style={{ ...doThisSmallBtn, marginLeft: 8 }} aria-label="Edit this photo's tags" title="Edit this photo's tags: add, remove or retype any of them, then save the whole list to Flickr." onClick={() => setEditAllTags(true)}>Edit</button>}
               </div>
-              {info.tags.length > 0
-                ? <div style={styles.tagWrap}>{info.tags.map(tag => onTagClick
+              {ownTags.length > 0
+                ? <div style={styles.tagWrap}>{ownTags.map(tag => onTagClick
                     ? (discoverMode
                       // Someone else's photo (#542): the tag only shows their photos with it; no menu, since Edit, Delete and the organizer are for your own photos
                       ? <button key={tag} style={styles.tagButton} title={`Show ${info?.ownerName ? `${info.ownerName}’s` : 'their'} photos tagged "${tag}"`} onClick={() => onTagClick(tag)}>{tag}</button>
                       : <ViewerTag key={tag} tag={tag} photo={{ id: photo.id, tags: info.tags }} onTagClick={onTagClick} onEdit={setEditCard} onFlickr={setFlickrCard} />)
                     : <span key={tag} style={styles.tag}>{tag}</span>
                   )}</div>
-                : <p style={{ ...styles.fieldValue, margin: 0, color: 'var(--ff-text-secondary)' }}>No tags</p>
+                : <p style={{ ...styles.fieldValue, margin: 0, color: 'var(--ff-text-secondary)' }}>{theirTags.length > 0 ? 'No tags of your own' : 'No tags'}</p>
               }
+              {!discoverMode && onTagClick && <TheirTags tagStyle={styles.tagButton} key={photo.id} photoId={photo.id} tags={theirTags} onTagClick={onTagClick} onChanged={readTagsAgain} />}
             </div>
           )}
 

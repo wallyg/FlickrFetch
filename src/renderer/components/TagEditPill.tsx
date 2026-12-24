@@ -19,7 +19,7 @@ export function pillState(p: TagEditProgress | null): { text: string; icon: 'on'
   const queued = p.waiting ? ` · ${p.waiting.toLocaleString('en-US')} queued` : ''   // edits lined up behind it (#489)
   const stuck = p.dropped ? ` · ${p.dropped.toLocaleString('en-US')} couldn't start` : ''   // kept short beside the rest (Paige)
   if (p.state === 'undoing') return { text: `Putting tags back · ${p.undone.toLocaleString('en-US')} of ${photosWord(p.undone + toPutBack(p))}${queued}${stuck}`, icon: 'on' }
-  if (p.state === 'running') return { text: `Editing tags · ${p.done.toLocaleString('en-US')} of ${photosWord(p.total)}${queued}${stuck}`, icon: 'on' }
+  if (p.state === 'running') return { text: `${p.kind === 'others' ? 'Removing tags' : 'Editing tags'} · ${p.done.toLocaleString('en-US')} of ${photosWord(p.total)}${queued}${stuck}`, icon: 'on' }
   if (GOING.includes(p.state)) return { text: `${p.state === 'stopped' ? 'Tag edit stopped' : 'Tag edit paused'}${queued}${stuck}`, icon: 'paused' }
   // Finished: between two queued edits, while the library list updates, the queue is still there (3.38 UAT)
   if (p.waiting) return { text: `Tag edits${queued} · next starts in a moment${stuck}`, icon: 'soon' }

@@ -61,9 +61,11 @@ export function describeSize(sizes: PhotoSize[], downloadSize: DownloadSize = 'o
 export function writeSidecar(filePath: string, info: PhotoInfo, settings: MetadataSettings): void {
   if (!settings.writeSidecarJson) return
   try {
+    // Who added a tag is never saved: another member's account and name don't belong in your files (Vera, 3.41)
+    const { theirTags: _notSaved, ...own } = info
     const record = shouldSkipGps(info, settings)
-      ? { ...info, latitude: null, longitude: null, locationName: undefined }
-      : info
+      ? { ...own, latitude: null, longitude: null, locationName: undefined }
+      : own
     writeFileSync(`${filePath}.json`, JSON.stringify(record, null, 2), 'utf-8')
   } catch (err) {
     logError(`Sidecar JSON write failed`, err)

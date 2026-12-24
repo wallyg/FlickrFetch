@@ -81,7 +81,7 @@ export default function PhotoTagsCard({ photoId, onClose }: { photoId: string; o
   const wanted = addTypedTags(tags, parseTypedEntry(draft)).list
   // Only tags you type are straightened; one already on the photo goes back as Flickr has it, so a long dash in a place's own name isn't rewritten (smoke test 3.38)
   const line = changeLine(shown, savedForm(shown, wanted))
-  const total = wanted.length + machine
+  const total = wanted.length + machine + others.length   // Flickr counts everyone's tags (flickr-quirks, Editing 9)
   const over = total - MAX_TAGS_PER_PHOTO
   const note = wanted.filter(t => !shown.includes(t)).map(t => straightNote(t, 'tag')).find(Boolean)
 
@@ -120,11 +120,11 @@ export default function PhotoTagsCard({ photoId, onClose }: { photoId: string; o
       <>
         <TagBox tags={tags} onChange={setTags} draft={draft} onDraft={setDraft} placeholder="Type or paste tags" ariaLabel="This photo's tags" autoFocus disabled={step === 'saving'} style={{ minHeight: 96 }} />
         <span style={styles.hint}>Add, remove or retype any tag. Press Save tags to send the whole list to Flickr. Nothing changes until then.</span>
-        {others.length > 0 && <span style={styles.hint}>Added by other Flickr members, so FlickrFetch won't change them: {others.join(', ')}. You can remove them on Flickr.</span>}
+        {others.length > 0 && <span style={styles.hint}>Added by other people, so they can't be changed here: {others.join(', ')}. To remove one, close this, point at that tag, press its arrow and choose Remove.</span>}
         {note && <span style={styles.hint}>{note}</span>}
         {line ? <span style={styles.change} role="status">{line}</span> : <span style={styles.hint} role="status">No changes yet.</span>}
         {waitNote && <div style={styles.warn} role="status">{waitNote}</div>}
-        {over > 0 && <div style={styles.error} role="alert">Flickr allows up to 75 tags on a photo. This list has {total}. Remove {over} to save.</div>}
+        {over > 0 && <div style={styles.error} role="alert">Flickr allows up to 75 tags on a photo. This photo would have {total} {total === 1 ? 'tag' : 'tags'}{others.length > 0 ? ', including other people’s' : ''}. Remove {over} to save.</div>}
         {message && <div style={styles.error} role="alert">{message}</div>}
       </>
     )

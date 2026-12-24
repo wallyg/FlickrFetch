@@ -1,4 +1,4 @@
-import { replaceOnPhoto, applyPhotoEdit, MAX_TAGS_PER_PHOTO, QUOTE_NOTE, quotedTags } from '../shared/tagEdit'
+import { replaceOnPhoto, applyPhotoEdit, keepsAndAdds, addPace, MAX_TAGS_PER_PHOTO, QUOTE_NOTE, quotedTags } from '../shared/tagEdit'
 import { undoPlan } from '../shared/tagUndo'
 import { sameTag, cleanTag } from '../shared/tags'
 import { perTagPlan, reached, hasOthersTags, idBelongsTo, type LiveTag } from '../shared/perTag'
@@ -17,7 +17,22 @@ export interface EditableTag { raw: string; machine: boolean; author: string; id
 // On a photo with someone else's tags, a change is made one tag at a time (3.38 fix pass, Vera's review). While its row says 'writing' with this note,
 // Resume works out what's left from the photo itself, and Finish here waits for it (W2, W3).
 export const PER_TAG_NOTE = 'Changing one tag at a time'
-export const HALFWAY_MESSAGE = 'One photo is partway through its change. Press Resume to finish it.'   // a photo between taking off a spelling and adding the new one (Vera N2)
+/** A photo between taking off a spelling and adding the new one (Vera N2). It names the tag that isn't on the photo right now (#730). */
+export const halfwayMessage = (tag: string, press = 'Resume'): string => `An edit stopped partway, so one photo is missing the tag \u201c${tag}\u201d. Press ${press} to finish it.`
+/** A Resume couldn't finish this photo: Finish here may now give up on it (Vera, 3.41). */
+export const TRIED_NOTE = 'Changing one tag at a time: Resume could not finish it'
+/** A tag taken off so its new spelling can go on, and that spelling. Written down before the tag comes off and cleared only once the photo is seen with one of
+ *  the two again, so whatever happens in between, an edit that ends can name a tag a photo is without (Vera, 3.41). */
+export type Lost = [tag: string, as: string]
+const SHOW_WAIT_MS = 2000   // Flickr can take a moment to show a tag it has just said OK to
+// Removing a tag someone else added (#657, 3.41): its own kind of edit, never part of another one
+export const THEIRS_GONE_NOTE = 'No longer has this tag from that person, so nothing was changed.'
+export const THEIRS_STAYS_NOTE = 'Flickr still shows the tag on this photo.'
+/** An edit that takes nothing off: an Add, one that keeps its tags and adds others, or a photo's own list saved with only new tags (#698). */
+const addsOnly = (run: { from: string[]; to: string[]; kind?: string }): boolean => run.kind === 'add' || (!run.kind && keepsAndAdds(run.from, run.to)) || (run.kind === 'photo' && run.from.length === 0 && run.to.length > 0)
+/** Which of these words the photo has in no spelling. */
+const missingFrom = (tags: readonly LiveTag[], words: readonly string[]): string[] => words.filter(w => !tags.some(t => t.raw === w || sameTag(t.raw, w) || (!!t.clean && t.clean === cleanTag(w))))
+const KINDS: readonly string[] = ['', 'selected', 'photo', 'add', 'others']
 export const OTHERS_NEW_NOTE = 'Changed. The new tag on this photo is one someone else added.'   // H4: the new spelling was already on the photo, added by another member
 export const NO_OWNER_NOTE = "Couldn't tell which Flickr account is signed in, so nothing was changed. Sign out and back in, then try again."
 /** Flickr said the photo has 75 tags, the most it allows (addTags is all or nothing, so nothing changed). */
@@ -33,6 +48,7 @@ export const STUCK_MESSAGE = 'One photo may still have the added tag. Resume tak
 
 /** Thrown by the Flickr side when the whole run should stop (sign-in taken back, no permission, Flickr asking us to slow down), not just this photo. */
 export class StopEdit extends Error {}
+class HalfwayStop extends StopEdit { constructor(readonly tag: string) { super(halfwayMessage(tag)) } }
 
 // kind 'photo' (#559): from is the tags taken off one photo's list, to the tags put on; applied to the photo's tags as they are when it's written
 export interface EditRunInfo { id: number; from: string[]; to: string[]; state: TagEditState; kind?: TagEditKind }
@@ -40,12 +56,15 @@ export interface EditStore {
   createRun(from: string[], to: string[], photoIds: string[], kind?: TagEditKind): number
   getRun(runId: number): EditRunInfo | null
   nextRow(runId: number): EditRow | null                      // the next photo still to do (pending, or left half-done in 'writing')
-  saveRow(runId: number, row: EditRow): void
+  saveRow(runId: number, row: EditRow): void                 // never touches what missing() keeps
+  missing(runId: number, photoId: string): Lost[]
+  setMissing(runId: number, photoId: string, list: Lost[]): void
   undoRows(runId: number): EditRow[]                         // every photo that carries the edit, or may: changed, undofailed, unsure, or left in 'writing'
-  counts(runId: number): { total: number; changed: number; skipped: number; tooMany: number; failed: number; undone: number; undoFailed?: number; unsure?: number; cutOff?: number; notReached?: number; othersTags?: number; notCarried?: number; clearing?: ClearCounts }   // othersTags: how many of the skipped carry tags added by someone else
+  counts(runId: number): { total: number; changed: number; skipped: number; tooMany: number; failed: number; undone: number; undoFailed?: number; unsure?: number; cutOff?: number; notReached?: number; missing?: string[]; missingAs?: { unsure: number; undoFailed: number }; othersTags?: number; notCarried?: number; clearing?: ClearCounts }   // othersTags: how many of the skipped carry tags added by someone else
   setState(runId: number, state: TagEditState, message?: string): void
   nextClearRow(runId: number): ClearRow | null                // a photo cut off in the middle ('adding') first, then the ones still to do
   saveClearRow(runId: number, row: ClearRow): void
+  theirsOn?(runId: number, photoId: string): { tag: string; author: string }[]   // the tags a run may take off this photo, and who added each: fixed when it was confirmed (kind 'others')
 }
 export interface EditFlickr {
   getTags(photoId: string): Promise<EditableTag[]>
@@ -88,6 +107,9 @@ export class TagEditor {
     this.flag = null; this.message = ''
     this.store.setState(runId, 'running')
     this.emit(runId)
+    // Someone else's tags take a read on each side of every removal, and an add takes three calls a photo, so a long one goes slower (Vera, 3.41)
+    const info = this.store.getRun(runId)
+    const pace = info?.kind === 'others' ? 2 : info && addsOnly(info) ? addPace(this.store.counts(runId).total) : 1
     try {
       for (;;) {
         const row = this.store.nextRow(runId)
@@ -99,7 +121,7 @@ export class TagEditor {
         else if (leftover) await this.clearOne(runId, leftover)
         this.emit(runId)
         // At least one pace per photo, and one more for each extra change sent (clearing sends two; one tag at a time can send three)
-        const wait = this.opts.paceMs * Math.max(1, this.writes - w0) - (this.now() - started)
+        const wait = this.opts.paceMs * pace * Math.max(1, this.writes - w0) - (this.now() - started)
         if (wait > 0) await this.sleep(wait)
       }
     } catch (err) {
@@ -111,6 +133,11 @@ export class TagEditor {
   }
 
   private async one(runId: number, row: EditRow): Promise<void> {
+    this.at(runId, row.photoId)
+    await this.oneRow(runId, row)
+    await this.settle()
+  }
+  private async oneRow(runId: number, row: EditRow): Promise<void> {
     const run = this.store.getRun(runId)
     if (!run) return
     const save = (r: Partial<EditRow> & { status: RowStatus }): void => this.store.saveRow(runId, { photoId: row.photoId, before: row.before, after: row.after, ...r })
@@ -119,14 +146,19 @@ export class TagEditor {
     const halfDone = row.status === 'writing' && !!row.before && !!row.after
     try { tags = await this.flickr.getTags(row.photoId) } catch (err) {
       if (err instanceof StopEdit) throw err
+      if (halfDone && this.here.lost.length > 0) { save({ status: 'writing', note: TRIED_NOTE }); throw new HalfwayStop(this.here.lost[0][0]) }   // without its tag: never "done"
       save({ status: halfDone ? 'unsure' : 'failed', note: err instanceof Error ? err.message : "Couldn't read this photo's tags." })
       return
     }
     const owner = this.opts.ownerNsid
     if (!owner) { save({ status: halfDone ? 'unsure' : 'failed', note: NO_OWNER_NOTE }); return }   // never written to when it can't be told whose it is (W5)
-    if (run.kind === 'add') { await this.oneAdd(runId, row, run, this.live(tags)); return }
+    // A kind this version doesn't know is never run as an ordinary edit (Vera, 3.41 W2)
+    if (!KINDS.includes(run.kind ?? '')) { save({ status: 'failed', note: "This version of FlickrFetch doesn't know this kind of edit, so nothing was changed." }); return }
+    if (run.kind === 'others') { await this.oneOthers(runId, row, this.live(tags)); return }
+    // An edit that keeps its tags and only adds others is an add: the photo's other tags are never sent, so Flickr can't split one of them in two (#698)
+    if (addsOnly(run)) { await this.oneAdd(runId, row, run, this.live(tags)); return }
     // Saving the whole list would erase tags other people added (flickr-quirks, Editing 9), so those photos are changed one tag at a time
-    if (hasOthersTags(tags, owner) || (row.status === 'writing' && row.note === PER_TAG_NOTE)) { await this.onePerTag(runId, row, run, this.live(tags)); return }
+    if (hasOthersTags(tags, owner) || (row.status === 'writing' && (row.note === PER_TAG_NOTE || row.note === TRIED_NOTE))) { await this.onePerTag(runId, row, run, this.live(tags)); return }
     const current = tags.map(t => t.raw)
     // Picking up a photo that was left half-done: the write may or may not have gone through
     if (row.status === 'writing' && row.after && sameList(row.after, current)) { save({ status: 'changed' }); return }
@@ -177,24 +209,29 @@ export class TagEditor {
     const adds = perTagPlan(tags, target, owner).adds
     if (adds.length > 0) {
       this.writes++
-      try { await this.flickr.addTags(photoId, adds) } catch (err) { if (err instanceof TagLimitError) return { ok: false, limit: true, note: 'Would pass 75 tags.' }; throw err }
+      try { await this.flickr.addTags(photoId, adds) } catch (err) { if (err instanceof TagLimitError) return { ok: false, limit: true, note: 'Would pass 75 tags.' }; if (this.here.lost.length === 0 || err instanceof StopEdit) throw err }
       tags = await this.read(photoId)
       for (const m of perTagPlan(tags, target, owner).adds) {
         const twin = tags.find(t => !t.machine && !target.includes(t.raw) && (sameTag(t.raw, m) || (!!t.clean && t.clean === cleanTag(m))))
-        if (!twin) return { ok: false, note: `Flickr wouldn't save the spelling “${m}”, so this photo wasn't changed.` }
+        if (!twin) {
+          // Not on the photo in any spelling: Flickr may only be slow to show it, so it is waited for and tried once more. On a photo picked up after a
+          // stop that is already without the old spelling, that one goes back if this one won't, and if neither shows the run pauses again (Vera, 3.41)
+          const now = await this.addAndSee(photoId, [m])
+          if (now) { tags = now; continue }
+          for (const [old, as] of [...this.here.lost]) if (as === m && !(await this.addAndSee(photoId, [old]))) throw new HalfwayStop(old)
+          return { ok: false, note: `Flickr wouldn't save the spelling “${m}”, so this photo wasn't changed.` }
+        }
         if (twin.author !== owner) return { ok: false, note: `Someone else added this tag to this photo as “${twin.raw}”, so it wasn't changed.` }
+        this.mark([twin.raw, m])   // written down first
         await this.removeOne(photoId, twin)
-        // Between taking off the old spelling and adding the new one the photo is without the tag: the add is tried twice, and if it won't go on,
-        // the old spelling goes back. If even that fails, the run pauses with the photo marked, and Resume finishes it (Vera N2)
-        if (!(await this.addSafely(photoId, [m]))) {
-          if (!(await this.addSafely(photoId, [twin.raw]))) throw new StopEdit(HALFWAY_MESSAGE)
+        // Between taking off the old spelling and adding the new one the photo is without the tag: the add is tried twice, and if it doesn't show up on
+        // the photo, the old spelling goes back. If even that doesn't show, the run pauses with the photo marked, and Resume finishes it (Vera N1, N2, #730)
+        const now = await this.addAndSee(photoId, [m])
+        if (!now) {
+          if (!(await this.addAndSee(photoId, [twin.raw]))) throw new HalfwayStop(twin.raw)
           return { ok: false, note: `Flickr wouldn't save the spelling “${m}”, so this photo wasn't changed.` }
         }
-        tags = await this.read(photoId)
-        if (!tags.some(t => t.raw === m)) {   // the add was ignored, so the tag taken off wasn't Flickr's twin: put it back and stop (Vera N1)
-          if (!tags.some(t => t.raw === twin.raw) && !(await this.addSafely(photoId, [twin.raw]))) throw new StopEdit(HALFWAY_MESSAGE)
-          return { ok: false, note: `Flickr wouldn't save the spelling “${m}”, so this photo wasn't changed.` }
-        }
+        tags = now
       }
       // Nothing comes off until every new spelling is on the photo (Vera N1)
       if (perTagPlan(tags, target, owner).adds.length > 0) return { ok: false, note: `Flickr wouldn't save the new spelling, so this photo wasn't changed.` }
@@ -203,6 +240,109 @@ export class TagEditor {
     for (const t of removes) await this.removeOne(photoId, t)
     if (removes.length > 0) tags = await this.read(photoId)
     return reached(tags, target, owner) ? { ok: true, tags } : { ok: false, note: "This photo's tags didn't come out as planned. Press Undo this edit to put them back." }
+  }
+
+  // ── The tags this photo is without right now (#730) ──
+  private here: { runId: number; photoId: string; lost: Lost[] } = { runId: 0, photoId: '', lost: [] }
+  private at(runId: number, photoId: string): void { this.here = { runId, photoId, lost: this.store.missing(runId, photoId) } }
+  private keepLost(lost: Lost[]): void { this.here.lost = lost; this.store.setMissing(this.here.runId, this.here.photoId, lost) }
+  private mark(l: Lost): void { if (!this.here.lost.some(x => x[0] === l[0])) this.keepLost([...this.here.lost, l]) }
+  /** These tags were added and are seen on the photo: the ones they stand for are no longer missing. */
+  private clearSeen(added: readonly string[]): void {
+    const left = this.here.lost.filter(([tag, as]) => !added.some(t => t === tag || t === as))
+    if (left.length !== this.here.lost.length) this.keepLost(left)
+  }
+  /** Looks for the missing tags. Two reads a moment apart must both show one before it counts as there, since Flickr can still show a tag just taken off. */
+  private async settle(): Promise<void> {
+    for (let look = 0; look < 2 && this.here.lost.length > 0; look++) {
+      if (look) await this.sleep(SHOW_WAIT_MS)
+      let now: LiveTag[]
+      try { now = await this.read(this.here.photoId) } catch { return }   // not known: it stays written down
+      const there = (l: Lost): boolean => missingFrom(now, l).length < 2
+      if (!this.here.lost.some(there)) return
+      if (look) this.keepLost(this.here.lost.filter(l => !there(l)))
+    }
+  }
+
+  /** Adds tags and looks: done only when a read shows every one under the owner's own account, since Flickr can say OK to a tag that never appears
+   *  (flickr-quirks, Editing 12) and someone else's copy isn't ours (#730). Looks twice, then tries once more. Null when they didn't go on. */
+  private async addAndSee(photoId: string, tags: string[], anySpelling = false): Promise<LiveTag[] | null> {
+    for (let tries = 0; tries < 2; tries++) {
+      this.writes++
+      try { await this.flickr.addTags(photoId, tags) } catch (err) { if (err instanceof StopEdit) throw err }   // it may have gone through all the same: look
+      for (let look = 0; look < 2; look++) {
+        if (look) await this.sleep(SHOW_WAIT_MS)
+        let now: LiveTag[]
+        try { now = await this.read(photoId) } catch (err) { if (err instanceof StopEdit) throw err; continue }
+        if (tags.every(t => now.some(x => x.author === this.opts.ownerNsid && (x.raw === t || (anySpelling && !!x.clean && x.clean === cleanTag(t)))))) { this.clearSeen(tags); return now }
+      }
+    }
+    return null
+  }
+
+  /** Takes off one tag another member added. Only an edit of kind 'others' comes here, for a tag on its fixed list, by the id read from this photo just now
+   *  (Vera, 3.41 rules 1 and 5). */
+  private async removeTheirs(photoId: string, t: LiveTag, author: string): Promise<void> {
+    if (!this.opts.ownerNsid || !author || t.author !== author || author === this.opts.ownerNsid || t.machine || !idBelongsTo(t.id, photoId)) throw new Error("Couldn't be sure whose tag this is, so nothing was changed.")
+    this.writes++
+    await this.flickr.removeTag(photoId, t.id)
+  }
+
+  /** One photo of a run that takes off tags someone else added. Each one is read again just before and just after, and only a tag seen to be gone counts.
+   *  The log's "before" is the words this run took off, which is what Put back as my tags adds. */
+  private async oneOthers(runId: number, row: EditRow, live: LiveTag[]): Promise<void> {
+    const list = this.store.theirsOn?.(runId, row.photoId) ?? []
+    const save = (status: RowStatus, words: string[], note?: string): void => this.store.saveRow(runId, { photoId: row.photoId, status, ...(words.length ? { before: words, after: [] } : {}), note })
+    const on = (tags: LiveTag[], w: { tag: string; author: string }): LiveTag | undefined => tags.find(t => t.raw === w.tag && t.author === w.author && !t.machine)
+    // Picked up after a stop: a word written down before its removal and now gone was taken off by this run
+    const off = (row.status === 'writing' ? row.before ?? [] : []).filter(w => !live.some(t => t.raw === w))
+    let note = '', stays = 0, now = live, fresh = true
+    for (const w of list) {
+      if (off.includes(w.tag)) continue
+      if (!fresh) now = await this.read(row.photoId)
+      const t = on(now, w)
+      if (!t) { note ||= THEIRS_GONE_NOTE; continue }
+      save('writing', [...off, w.tag])   // written down before it comes off, so a stop in the middle is known
+      fresh = false
+      try {
+        await this.removeTheirs(row.photoId, t, w.author)
+      } catch (err) {
+        if (err instanceof StopEdit) throw err
+        note = err instanceof Error ? err.message : "Couldn't take this tag off."   // it may have gone through all the same: look
+      }
+      let gone = false
+      for (let look = 0; look < 2 && !gone; look++) {
+        if (look) await this.sleep(SHOW_WAIT_MS)
+        try { now = await this.read(row.photoId) } catch (err) {
+          if (err instanceof StopEdit) throw err
+          if (look) { save('unsure', [...off, w.tag], "Flickr gave no answer, so it isn't known whether the tag came off."); return }
+          continue
+        }
+        gone = !on(now, w)
+        fresh = true
+      }
+      if (gone) off.push(w.tag); else { stays++; note ||= THEIRS_STAYS_NOTE }
+      save('writing', off)
+    }
+    if (off.length > 0) save('changed', off, stays ? note || THEIRS_STAYS_NOTE : undefined)
+    else save(stays ? 'failed' : 'skipped', [], note || THEIRS_GONE_NOTE)
+  }
+
+  /** Put back as my tags: adds the words a run took off, under the owner's own name. It only ever adds, and leaves out a word that is on the photo again. */
+  private async putBackAsMine(row: EditRow, save: (r: Partial<EditRow> & { status: RowStatus }) => void, cannot: (note: string) => void, live: LiveTag[]): Promise<void> {
+    const same = (t: LiveTag, w: string): boolean => t.raw === w || sameTag(t.raw, w) || (!!t.clean && t.clean === cleanTag(w))
+    const words = (row.before ?? []).filter(w => !live.some(t => same(t, w)))
+    if (words.length === 0) {
+      // All there already. Only when they're yours is that "put back"; if one is someone else's, say so, or that it never came off (Vera)
+      if ((row.before ?? []).every(w => live.some(t => same(t, w) && t.author === this.opts.ownerNsid))) save({ status: 'undone' })
+      else if (row.status === 'writing' || row.status === 'unsure') save({ status: 'failed', before: undefined, after: undefined, note: THEIRS_STAYS_NOTE })
+      else cannot('Someone else added this tag to the photo again, so it wasn’t added as yours.')
+      return
+    }
+    if (quotedTags(words).length > 0) { cannot(`${QUOTE_NOTE}.`); return }
+    if (live.length + words.length > MAX_TAGS_PER_PHOTO) { cannot('Would pass 75 tags.'); return }
+    if (await this.addAndSee(row.photoId, words, true)) save({ status: 'undone' })
+    else cannot(`Flickr wouldn't put ${words.length === 1 ? 'the tag' : 'the tags'} back on this photo.`)
   }
 
   /** Adds tags, trying once more after a plain failure. False when they didn't go on (a StopEdit from Flickr still stops the run). */
@@ -224,6 +364,8 @@ export class TagEditor {
     const owner = this.opts.ownerNsid
     const wanted = run.to.filter(t => t.trim())
     const current = live.map(t => t.raw)
+    // An edit that keeps a tag and adds another reaches only photos that still have the tag (#698)
+    if (row.status !== 'writing' && run.from.length > 0 && !current.some(t => run.from.some(f => sameTag(t, f)))) { save({ status: 'skipped', note: NOT_CARRIED_NOTE }); return }
     const has = (tags: LiveTag[], tag: string): LiveTag | undefined => tags.find(t => t.raw === tag || sameTag(t.raw, tag) || (!!t.clean && t.clean === cleanTag(tag)))
     const resumed = row.status === 'writing'
     if (wanted.length === 0) { save({ status: 'failed', note: "No tag was given, so nothing was changed." }); return }
@@ -233,7 +375,9 @@ export class TagEditor {
     const quoted = quotedTags(missing)
     if (quoted.length > 0) { save({ status: 'skipped', note: `${QUOTE_NOTE}: ${quoted.join(', ')}.` }); return }   // #394
     if (live.length + missing.length > MAX_TAGS_PER_PHOTO) { save({ status: 'toomany', note: 'Would pass 75 tags.' }); return }
-    save({ status: 'writing', before, after: [...before, ...missing.filter(t => !before.includes(t))], note: PER_TAG_NOTE })
+    // Kept with every 'unsure' below, or Undo would have nothing to go by; on a Resume it also names the tags that went on before the stop (Vera, 3.41)
+    const log = { before, after: [...before, ...wanted.filter(t => !before.some(b => b === t || sameTag(b, t)))] }
+    save({ status: 'writing', ...log, note: PER_TAG_NOTE })
     const landed = (now: LiveTag[]): string[] => missing.filter(t => has(now, t))
     const done = (now: LiveTag[], got: string[]): void => {
       const theirs = got.some(t => has(now, t)!.author !== owner)
@@ -246,12 +390,18 @@ export class TagEditor {
       let now: LiveTag[] | null = null
       try { now = await this.read(row.photoId) } catch (again) { if (again instanceof StopEdit) throw again }
       if (now && landed(now).length) { done(now, landed(now)); return }
-      save(now ? { status: 'failed', before: undefined, after: undefined, note: `Flickr wouldn't add ${missing.length === 1 ? 'the tag' : 'the tags'} to this photo.` } : { status: 'unsure', note: `Flickr gave no answer, so it isn't known whether ${missing.length === 1 ? 'the tag' : 'the tags'} went on.` })
+      save(now ? { status: 'failed', before: undefined, after: undefined, note: `Flickr wouldn't add ${missing.length === 1 ? 'the tag' : 'the tags'} to this photo.` } : { status: 'unsure', ...log, note: `Flickr gave no answer, so it isn't known whether ${missing.length === 1 ? 'the tag' : 'the tags'} went on.` })
       return
     }
-    const now = await this.read(row.photoId)
+    // One failed look must not stop the whole run (code review, 3.41): this photo is marked as not known, and Undo checks it
+    let now: LiveTag[]
+    try { now = await this.read(row.photoId) } catch (err) {
+      if (err instanceof StopEdit) throw err
+      save({ status: 'unsure', ...log, note: `Flickr gave no answer, so it isn't known whether ${missing.length === 1 ? 'the tag' : 'the tags'} went on. Press Undo this edit to take off any that did.` })
+      return
+    }
     const got = landed(now)
-    if (got.length === 0) { save({ status: 'unsure', note: `${missing.length === 1 ? "The tag didn't" : "The tags didn't"} show up on the photo after saving. Press Undo this edit to take off any that went on.` }); return }
+    if (got.length === 0) { save({ status: 'unsure', ...log, note: `${missing.length === 1 ? "The tag didn't" : "The tags didn't"} show up on the photo after saving. Press Undo this edit to take off any that went on.` }); return }
     done(now, got)
   }
 
@@ -265,6 +415,9 @@ export class TagEditor {
       // Picked up after a stop: the logged change is applied to the photo as it is now, so a tag added on Flickr since stays (W2, Vera N3)
       before = row.before
       target = applyPhotoEdit(current, row.before.filter(t => !row.after!.includes(t)), row.after.filter(t => !row.before!.includes(t))).next
+      // Stopped by an older FlickrFetch, which wrote nothing down: an old spelling is off and its new one isn't on
+      const adds = perTagPlan(live, target, owner).adds
+      for (const old of missingFrom(live, before.filter(t => !target.includes(t)))) { const as = adds.find(a => sameTag(a, old)); if (as) this.mark([old, as]) }
     }
     else {
       const edit = run.kind === 'photo' ? applyPhotoEdit(current, run.from, run.to) : replaceOnPhoto(current, run.from, run.to)
@@ -287,25 +440,35 @@ export class TagEditor {
     }
     const resumed = row.status === 'writing'
     save({ status: 'writing', before, after: target, note: PER_TAG_NOTE })   // logged before the first change, so a stop in the middle is picked up from the photo itself
-    const w0 = this.writes
+    const w0 = this.writes, hadLost = this.here.lost.length > 0
     try {
       const r = await this.perTag(row.photoId, target, resumed ? undefined : live)
       if (r.ok) {
+        this.clearSeen(target)
         const viaOthers = target.some(t => !before.includes(t) && r.tags.some(x => x.raw === t && x.author !== owner))
         save({ status: 'changed', before, after: target, note: viaOthers ? OTHERS_NEW_NOTE : undefined })
         return
       }
+      const wasLost = this.here.lost.length > 0
+      await this.settle()
+      if (this.here.lost.length > 0) throw new HalfwayStop(this.here.lost[0][0])   // left without a tag: never "done", so the run pauses and names it
       let wrote = resumed || this.writes > w0 + (r.limit ? 1 : 0)
-      if (wrote && !resumed) { try { if (reached(await this.read(row.photoId), before, owner)) wrote = false } catch (again) { if (again instanceof StopEdit) throw again } }   // put back as it was
+      if (wrote && (!resumed || wasLost || hadLost)) { try { if (reached(await this.read(row.photoId), before, owner)) wrote = false } catch (again) { if (again instanceof StopEdit) throw again } }   // put back as it was
       if (!wrote) save({ status: r.limit ? 'toomany' : 'failed', before: undefined, after: undefined, note: r.note })
       else save({ status: 'unsure', before, after: target, note: r.note })
     } catch (err) {
+      if (err instanceof HalfwayStop && resumed) save({ status: 'writing', before, after: target, note: TRIED_NOTE })   // Resume couldn't finish it: Finish here may give up
       if (err instanceof StopEdit) throw err   // stays 'writing': Resume works out what's left
       const note = err instanceof Error ? err.message : "Couldn't save this photo's tags."
       let now: LiveTag[] | null = null
       try { now = await this.read(row.photoId) } catch (again) { if (again instanceof StopEdit) throw again }
-      if (now && reached(now, target, owner)) save({ status: 'changed', before, after: target, note: undefined })
-      else if (now && !resumed && reached(now, before, owner)) save({ status: 'failed', before: undefined, after: undefined, note })
+      if (now && reached(now, target, owner)) { this.clearSeen(target); save({ status: 'changed', before, after: target, note: undefined }); return }
+      await this.settle()
+      if (this.here.lost.length > 0) {
+        if (resumed) save({ status: 'writing', before, after: target, note: TRIED_NOTE })
+        throw new HalfwayStop(this.here.lost[0][0])
+      }
+      if (now && !resumed && reached(now, before, owner)) save({ status: 'failed', before: undefined, after: undefined, note })
       else save({ status: 'unsure', before, after: target, note })
     }
   }
@@ -376,13 +539,18 @@ export class TagEditor {
       this.store.setState(runId, 'undone')   // a photo that could not be put back stays marked, and Undo can be tried again for it
     } catch (err) {
       if (!(err instanceof StopEdit)) throw err
-      this.message = err.message
-      this.store.setState(runId, 'stopped', err.message)
+      this.message = err instanceof HalfwayStop ? halfwayMessage(err.tag, 'Undo this edit') : err.message   // an Undo has no Resume
+      this.store.setState(runId, 'stopped', this.message)
     }
     this.emit(runId)
   }
 
   private async putBack(runId: number, row: EditRow): Promise<void> {
+    this.at(runId, row.photoId)
+    await this.putBackRow(runId, row)
+    await this.settle()   // what it is still without stays written down, whatever the photo is marked as
+  }
+  private async putBackRow(runId: number, row: EditRow): Promise<void> {
     const save = (r: Partial<EditRow> & { status: RowStatus }): void => this.store.saveRow(runId, { ...row, note: undefined, ...r })
     const mayNotHave = row.status === 'writing' || row.status === 'unsure'
     // One that cannot be put back keeps its log. If it was never certain the edit reached it, it stays that way.
@@ -394,12 +562,20 @@ export class TagEditor {
       cannot(err instanceof Error ? err.message : "Couldn't read this photo's tags.")
       return
     }
+    const run = this.store.getRun(runId)
+    if (!KINDS.includes(run?.kind ?? '')) { cannot("This version of FlickrFetch doesn't know this kind of edit, so nothing was changed."); return }
+    if (run?.kind === 'others') {
+      if (!this.opts.ownerNsid) { cannot(NO_OWNER_NOTE); return }
+      await this.putBackAsMine(row, save, cannot, this.live(tags))
+      return
+    }
     const plan = undoPlan(tags.map(t => t.raw), row.before, row.after)
+    if (plan.kind === 'nothing' && this.here.lost.length > 0) { await this.settle(); if (this.here.lost.length > 0) { cannot("Couldn't put this photo's tags back."); return } }
     if (plan.kind === 'nothing') { save(mayNotHave ? { status: 'failed', before: undefined, after: undefined, note: 'Was not saved.' } : { status: 'undone' }); return }
     if (plan.kind === 'toomany') { cannot('Would pass 75 tags.'); return }
     const owner = this.opts.ownerNsid
     if (!owner) { cannot(NO_OWNER_NOTE); return }
-    if (hasOthersTags(tags, owner) || this.store.getRun(runId)?.kind === 'add') {
+    if (hasOthersTags(tags, owner) || (!!run && addsOnly(run))) {
       // Put back one tag at a time, so other people's tags stay; one of theirs is never taken off (W6). An Add is always undone this way: only the tag
       // it put on comes off, by its id, and only if it's yours (Vera, 3.39 W2)
       const live = this.live(tags), current = live.map(t => t.raw)
@@ -408,7 +584,7 @@ export class TagEditor {
       if (quotedTags(plan.next.filter(t => !current.includes(t))).length > 0) { cannot(`${QUOTE_NOTE}.`); return }   // #394
       try {
         const r = await this.perTag(row.photoId, plan.next, live)
-        if (r.ok) save({ status: 'undone' }); else cannot(r.note)
+        if (r.ok) { this.clearSeen(plan.next); save({ status: 'undone' }) } else cannot(r.note)
       } catch (err) {
         if (err instanceof StopEdit) throw err
         cannot(err instanceof Error ? err.message : "Couldn't put this photo's tags back.")

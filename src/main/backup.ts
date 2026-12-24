@@ -181,6 +181,8 @@ export function restoreTables(db: Database.Database, b: Backup, signedIn: string
     // Their photos are read again: the list keeps its last refreshed time, marked as needing a refresh, so the tab refreshes itself on opening (code review)
     if (tableExists(db, 'kept_person')) db.prepare('UPDATE kept_person SET refreshed_at = MIN(COALESCE(refreshed_at, 1), ?)').run(Date.now() - 2 * 86400000)
     if (tableExists(db, 'tag_edit_run')) db.prepare("UPDATE tag_edit_run SET state = 'stopped', message = 'Brought back from a backup, so it can''t be resumed or undone from FlickrFetch.' WHERE state IN ('running', 'paused', 'undoing')").run()
+    // A removal of someone else's tags has no list after a restore: run numbers start over, so an old list must never meet a restored run (Vera, 3.41 H4)
+    if (tableExists(db, 'tag_edit_theirs')) db.prepare('DELETE FROM tag_edit_theirs').run()
   })()
   return { tables, skipped }
 }

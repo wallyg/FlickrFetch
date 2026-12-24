@@ -30,7 +30,7 @@ export default function PutBothCard({ a, b, onClose }: { a: string; b: string; o
     return () => { alive = false }
   }, [])   // eslint-disable-line react-hooks/exhaustive-deps
   const total = counts ? counts[0] + counts[1] : 0
-  const notice = counts ? longRunNotice(total, !!noUndo) : null
+  const notice = counts ? longRunNotice(total, !!noUndo, true) : null
   const start = async (): Promise<void> => {
     if (!counts || busy) return
     setBusy(true); setMessage('')
@@ -78,7 +78,7 @@ export default function PutBothCard({ a, b, onClose }: { a: string; b: string; o
         {queued
           ? <button style={primaryBtn} onClick={() => onClose(true)}>Close</button>
           : <><button style={quietBtn} onClick={() => onClose(false)}>Cancel</button>
-            <button style={{ ...primaryBtn, opacity: can ? 1 : 0.5 }} disabled={!can} onClick={() => void start()}>{`Put both on ${photosWord(total)}${isVeryLongRun(total) ? ' anyway' : ''}`}</button></>}
+            <button style={{ ...primaryBtn, opacity: can ? 1 : 0.5 }} disabled={!can} onClick={() => void start()}>{`Put both on ${photosWord(total)}${isVeryLongRun(total, true) ? ' anyway' : ''}`}</button></>}
       </div>
     </Dialog>
   )

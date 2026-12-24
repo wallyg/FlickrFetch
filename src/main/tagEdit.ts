@@ -7,14 +7,15 @@ import { loadToken } from './auth'
 import { ownerNsid } from './owner'
 import { getTagsAndOwnerForEdit, setPhotoTags, addPhotoTags, removePhotoTag, TAG_LIMIT_MESSAGE, ownPhotoIdsWithTag } from './flickr'
 import { rememberSpellings, savedAround } from './oddCounts'
-import { TagEditor, StopEdit, TagLimitError, PER_TAG_NOTE, OTHERS_TAGS_NOTE, NOT_CARRIED_NOTE, type EditStore, type EditRow, type EditFlickr, type ClearRow } from './tagEditRun'
+import { TagEditor, StopEdit, TagLimitError, PER_TAG_NOTE, OTHERS_TAGS_NOTE, NOT_CARRIED_NOTE, type Lost, type EditStore, type EditRow, type EditFlickr, type ClearRow } from './tagEditRun'
 import { cleanTag, editNames, keepCaseForm, listNames } from '../shared/tags'
+import { isNsid } from '../shared/nsid'
 import { findLeftovers, canSearchFor, type Pick } from './leftoverTags'
-import { previewReplace, previewTyped, needsListUpdate, listUpdateKey, leftAloneTags, respellNeeded, respellTooBig, NOT_COUNTED, applyPhotoEdit, editLabel, quotedTags, MAX_TAGS_PER_PHOTO, toPutBack } from '../shared/tagEdit'
+import { previewReplace, previewTyped, needsListUpdate, listUpdateKey, leftAloneTags, respellNeeded, respellTooBig, NOT_COUNTED, applyPhotoEdit, editLabel, quotedTags, MAX_TAGS_PER_PHOTO, toPutBack, keepsAndAdds } from '../shared/tagEdit'
 import { oddPhotoIds, oddSpellingsOf, countedCheck, addTarget, holdCounting } from './tagAudit'
 import { namesTag, renamedSince, renamedDuring, undoOff, undoOffDuring, noUndoLater, ensureRenameTable } from './renameOnFlickr'
 import { refreshAfterChange, onScanFinished, lastScanStartedAt } from './tagIndex'
-import type { AuditCategory, TagEditPreview, TagEditProgress, TagEditState, LeftAlone, Leftovers, TagEditKind, TagEditQueue, TagEditWaiting, TagEditLast, TagEditStartReply, PhotoTagsForEdit, FlickrTokenData, NeighborTags } from '../shared/types'
+import type { AuditCategory, TagEditPreview, TagEditProgress, TagEditState, LeftAlone, Leftovers, TagEditKind, QueuedEdit, TagEditQueue, TagEditWaiting, TagEditLast, TagEditStartReply, PhotoTagsForEdit, FlickrTokenData, NeighborTags } from '../shared/types'
 import { logError } from './logSafe'
 
 // Tag edits (#311): the saved log of each run (what every photo's tags were, and became), the preview from the local tag list, and the
@@ -55,6 +56,15 @@ function db(): Database.Database {
       run_id INTEGER,
       message TEXT NOT NULL DEFAULT ''
     );
+    -- Tags someone else added that a run may take off, fixed when it was confirmed (#657). Its own table, so the run's from and to stay empty (an older
+    -- FlickrFetch finds nothing to do) and it is never in a backup. The account is cleared once the run is finished: Undo needs only the words (Vera).
+    CREATE TABLE IF NOT EXISTS tag_edit_theirs (
+      run_id INTEGER NOT NULL,
+      photo_id TEXT NOT NULL,
+      tag TEXT NOT NULL,
+      author TEXT NOT NULL,
+      PRIMARY KEY (run_id, photo_id, tag)
+    ) WITHOUT ROWID;
   `)
   // Edits of a selection or of one photo's whole list (3.38)
   if (!(d.prepare('PRAGMA table_info(tag_edit_run)').all() as { name: string }[]).some(c => c.name === 'kind')) d.exec("ALTER TABLE tag_edit_run ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
@@ -71,6 +81,8 @@ function db(): Database.Database {
       ALTER TABLE tag_edit_row ADD COLUMN clear_before TEXT;
       ALTER TABLE tag_edit_row ADD COLUMN clear_note TEXT NOT NULL DEFAULT '';`)
   }
+  // The tags a photo is without in the middle of a change, kept apart from its status and note so nothing overwrites them (#730, Vera 3.41)
+  if (!(d.prepare('PRAGMA table_info(tag_edit_row)').all() as { name: string }[]).some(c => c.name === 'missing')) d.exec("ALTER TABLE tag_edit_row ADD COLUMN missing TEXT NOT NULL DEFAULT ''")
   // Once for each database opened: a finished run's photos that were never reached are marked so (#518: Discard and Undo of a paused run left them "pending")
   if (repairedFor !== dbGeneration()) {
     repairedFor = dbGeneration()
@@ -107,6 +119,13 @@ export const dbStore: EditStore = {
     db().prepare('UPDATE tag_edit_row SET status = ?, before_json = ?, after_json = ?, note = ? WHERE run_id = ? AND photo_id = ?')
       .run(row.status, row.before ? JSON.stringify(row.before) : null, row.after ? JSON.stringify(row.after) : null, row.note ?? '', runId, row.photoId)
   },
+  missing(runId, photoId) {
+    const r = db().prepare('SELECT missing FROM tag_edit_row WHERE run_id = ? AND photo_id = ?').get(runId, photoId) as { missing: string } | undefined
+    return r?.missing ? JSON.parse(r.missing) as Lost[] : []
+  },
+  setMissing(runId, photoId, list) {
+    db().prepare('UPDATE tag_edit_row SET missing = ? WHERE run_id = ? AND photo_id = ?').run(list.length ? JSON.stringify(list) : '', runId, photoId)
+  },
   undoRows(runId) {
     return (db().prepare("SELECT photo_id, status, before_json, after_json, note FROM tag_edit_row WHERE run_id = ? AND status IN ('changed', 'undofailed', 'unsure', 'writing') ORDER BY seq").all(runId) as Parameters<typeof rowOf>[0][]).map(rowOf)
   },
@@ -115,6 +134,8 @@ export const dbStore: EditStore = {
     const n = (s: string): number => rows.find(r => r.status === s)?.n ?? 0
     const others = (db().prepare("SELECT COUNT(*) AS n FROM tag_edit_row WHERE run_id = ? AND status = 'skipped' AND note LIKE ?").get(runId, `${OTHERS_TAGS_NOTE}%`) as { n: number }).n
     const notCarried = (db().prepare("SELECT COUNT(*) AS n FROM tag_edit_row WHERE run_id = ? AND status = 'skipped' AND note = ?").get(runId, NOT_CARRIED_NOTE) as { n: number }).n
+    // Photos left without a tag they had (#730): the tag is named wherever the edit is shown
+    const lost = db().prepare("SELECT status, missing FROM tag_edit_row WHERE run_id = ? AND missing != ''").all(runId) as { status: string; missing: string }[]
     const clears = db().prepare("SELECT clear_state AS s, COUNT(*) AS n FROM tag_edit_row WHERE run_id = ? AND clear_state != '' GROUP BY clear_state").all(runId) as { s: string; n: number }[]
     const c = (s: string): number => clears.find(r => r.s === s)?.n ?? 0
     const blocked = (db().prepare("SELECT COUNT(*) AS n FROM tag_edit_row WHERE run_id = ? AND clear_state = 'adding' AND clear_note != ''").get(runId) as { n: number }).n
@@ -122,12 +143,18 @@ export const dbStore: EditStore = {
     const clearing = clears.length ? { total: clears.reduce((a, r) => a + r.n, 0), cleared: c('cleared'), left: c('left'), failed: c('failed'), midway: c('adding'), dropped: c('dropped'),
       ...(blocked ? { blocked } : {}), ...(stuckIds.length ? { stuck: stuckIds.length, stuckIds } : {}) } : undefined
     return { total: rows.reduce((a, r) => a + r.n, 0), changed: n('changed') + n('undofailed'), skipped: n('skipped'), tooMany: n('toomany'), failed: n('failed'), undone: n('undone'),
-      undoFailed: n('undofailed'), unsure: n('unsure'), cutOff: n('writing'), notReached: n('dropped'), othersTags: others, notCarried, clearing }
+      undoFailed: n('undofailed'), unsure: n('unsure'), cutOff: n('writing'), notReached: n('dropped'), othersTags: others, notCarried, clearing, ...(lost.length ? { missing: lost.flatMap(r => (JSON.parse(r.missing) as Lost[]).map(l => l[0])), missingAs: { unsure: lost.filter(r => ['unsure', 'writing'].includes(r.status)).length, undoFailed: lost.filter(r => r.status === 'undofailed').length } } : {}) }
+  },
+  theirsOn(runId, photoId) {
+    return db().prepare("SELECT tag, author FROM tag_edit_theirs WHERE run_id = ? AND photo_id = ? AND author != '' ORDER BY tag").all(runId, photoId) as { tag: string; author: string }[]
   },
   setState(runId, state, message) {
     db().prepare('UPDATE tag_edit_run SET state = ?, message = ?, touched = ? WHERE id = ?').run(state, message ?? '', Date.now(), runId)
     // A run that has finished (or been undone) never comes back to the photos it didn't reach, so they are not left "pending" (#518)
-    if (state === 'done' || state === 'undone') db().prepare("UPDATE tag_edit_row SET status = 'dropped' WHERE run_id = ? AND status = 'pending'").run(runId)
+    if (state === 'done' || state === 'undone') {
+      db().prepare("UPDATE tag_edit_row SET status = 'dropped' WHERE run_id = ? AND status = 'pending'").run(runId)
+      db().prepare("UPDATE tag_edit_theirs SET author = '' WHERE run_id = ?").run(runId)
+    }
     if (state === 'running' || state === 'undoing') db().prepare('UPDATE tag_edit_run SET seen = 0 WHERE id = ?').run(runId)   // going again, so its next result is new
   },
   nextClearRow(runId) {
@@ -180,6 +207,7 @@ function libraryNames(tags: readonly string[]): string[] {
 function needsRespell(from: string[], to: string[]): boolean {
   // Only the same Flickr tag can be respelled. A lookalike character that made another tag moves the photos instead (3.36); one Flickr kept inside the
   // plain tag is a respelling of it, found from the tag the spelling is filed under (3.38 UAT)
+  if (keepsAndAdds(from, to)) return false   // only adds: the tags it keeps stay as each photo has them (#698)
   const fromKey = new Set(from.map(keepCaseForm))
   const fromNames = new Set(libraryNames(from))
   const d = db()
@@ -198,6 +226,9 @@ const oddCheck = countedCheck
 
 /** The tags an edit puts on photos, as they're saved to Flickr (#485): straight marks, hyphens, one-piece accents, no hidden marks. */
 export const straightTags = (to: readonly string[]): string[] => (Array.isArray(to) ? to : []).map(t => straightTag(String(t))).filter(t => t.trim() !== '')
+
+/** The same, but a tag the edit keeps stays exactly as it's typed on the photos: straightening it would turn an add into a retyping (#698, Vera). */
+export const straightKept = (from: readonly string[], to: readonly string[]): string[] => (Array.isArray(from) && Array.isArray(to) && keepsAndAdds(from, to) ? to.flatMap(t => (from.includes(t) ? [t] : straightTags([t]))) : straightTags(to))
 
 export function previewEdit(from: string[], to: string[], oddTag?: string, oddCategory?: AuditCategory): TagEditPreview {
   const typed = typedPhotos(oddTag, oddCategory)
@@ -285,11 +316,14 @@ export function tagsOnPhotos(photoIds: string[]): { tag: string; photos: number 
 }
 
 // ── What an edit is asked to do, worked out when its turn comes (#489) ─────────
-export interface EditAsk { from: string[]; to: string[]; onlyPhotoId?: string; photoIds?: string[]; oddTag?: string; oddCategory?: AuditCategory; photo?: boolean; add?: boolean }   // add: put to[0] on photoIds (#412)
-const kindOf = (a: EditAsk): TagEditKind => (a.add ? 'add' : a.photo ? 'photo' : a.photoIds ? 'selected' : '')
+export interface EditAsk { from: string[]; to: string[]; onlyPhotoId?: string; photoIds?: string[]; oddTag?: string; oddCategory?: AuditCategory; photo?: boolean; add?: boolean; theirs?: { by: string; items: [string, string][] } }   // add: put to[0] on photoIds (#412)
+const kindOf = (a: EditAsk): TagEditKind => (a.theirs ? 'others' : a.add ? 'add' : a.photo ? 'photo' : a.photoIds ? 'selected' : '')
 /** The photos an edit goes over, from the library list as it is now (a waiting edit sees what the edits before it changed). */
 const NO_PHOTOS = 'No photos have that tag in your library list.'
-function photosFor(a: EditAsk): { ids: string[] } | { message: string } {
+export const ALL_HAVE = 'Every photo with this tag already has the new one, so there’s nothing to change.'
+export function photosFor(a: EditAsk): { ids: string[] } | { message: string } {
+  // Someone else's tags: only the photos on the fixed list that are still in your library list; never widened (Vera, 3.41 rules 3 and 4)
+  if (a.theirs) { const ids = inLibrary([...new Set(a.theirs.items.map(i => i[0]))]); return ids.length ? { ids } : { message: 'None of these photos are in your library list now, so nothing was changed.' } }
   if (a.photo || a.onlyPhotoId) return a.onlyPhotoId ? { ids: [a.onlyPhotoId] } : { message: 'No photo was given. Nothing was changed.' }   // one photo: the run reads its real tags first
   // Add tag: the photos picked, still in your library list; never widened to anything else (Vera, 3.39 W1). Each one is read before the tag goes on.
   if (a.add) { const ids = a.photoIds ? inLibrary(a.photoIds) : []; return ids.length ? { ids } : { message: 'None of these photos are in your library list now, so nothing was changed.' } }
@@ -300,11 +334,31 @@ function photosFor(a: EditAsk): { ids: string[] } | { message: string } {
   }
   const typed = typedPhotos(a.oddTag, a.oddCategory)
   if (a.oddTag && !typed) return { message: NOT_COUNTED }   // never widen a limited edit to the whole tag
-  const ids = typed ?? [...photosCarrying(libraryNames(a.from)).keys()]
+  const carrying = typed ? null : photosCarrying(libraryNames(a.from))
+  let ids = typed ?? [...carrying!.keys()]
   if (ids.length === 0) return { message: NO_PHOTOS }
+  // An edit that only adds goes over the photos that lack one of its tags, not every photo with the kept one (#698)
+  if (carrying && keepsAndAdds(a.from, a.to)) {
+    const want = a.to.filter(t => !a.from.includes(t)).map(cleanTag)
+    ids = ids.filter(id => { const has = new Set(carrying.get(id)); return !want.every(t => has.has(t)) || !a.from.every(f => editNames(f).some(n => has.has(n))) })
+    if (ids.length === 0) return { message: ALL_HAVE }
+  }
   const tooBig = typed ? null : respellTooBig(needsRespell(a.from, a.to), ids.length)   // the card checks this too; the engine does not rely on it
   return tooBig ? { message: tooBig } : { ids }
 }
+
+/** Makes the run for an ask, with its fixed list when it takes off someone else's tags. */
+export function makeRun(a: EditAsk, ids: string[]): number {
+  const runId = dbStore.createRun(a.from, a.to, ids, kindOf(a))
+  if (a.theirs) {
+    const by = a.theirs.by, items = a.theirs.items, mine = new Set(ids)
+    const d = db(), add = d.prepare('INSERT OR IGNORE INTO tag_edit_theirs (run_id, photo_id, tag, author) VALUES (?, ?, ?, ?)')
+    d.transaction(() => { for (const [photo, tag] of items) if (mine.has(photo)) add.run(runId, photo, tag, by) })()
+  }
+  return runId
+}
+/** The words a run of someone else's tags takes off, for its name. */
+const theirWords = (runId: number): string[] => { try { return (db().prepare('SELECT tag, COUNT(*) AS n FROM tag_edit_theirs WHERE run_id = ? GROUP BY tag ORDER BY n DESC, tag').all(runId) as { tag: string }[]).map(r => r.tag) } catch { return [] } }
 
 // ── The run in progress ──────────────────────────────────────────────────────
 
@@ -418,7 +472,7 @@ export function runLabel(p: { runId: number; from?: string[]; to?: string[]; kin
   const key = `${dbGeneration()}:${p.runId}`
   const known = runLabels.get(key)
   if (known !== undefined) return known
-  const label = editLabel({ from: p.from ?? [], to: p.to ?? [], kind: p.kind, title: p.kind === 'photo' ? runPhotoTitle(p.runId) : undefined })
+  const label = editLabel({ from: p.from ?? [], to: p.to ?? [], kind: p.kind, title: p.kind === 'photo' ? runPhotoTitle(p.runId) : undefined, words: p.kind === 'others' ? theirWords(p.runId) : undefined })
   if (runLabels.size > 50) runLabels.clear()
   runLabels.set(key, label)
   return label
@@ -436,11 +490,12 @@ function editorFor(getWindow: () => BrowserWindow | null): TagEditor {
   })
 }
 
-export function latestProgress(): TagEditProgress | null {
+/** How the newest edit (or the one going now) stands; or, given its number, one edit. */
+export function latestProgress(only?: number): TagEditProgress | null {
   const d = db()
   // The run going now, if there is one (an Undo of the last edit can be older than a later run that changed nothing, #500); otherwise the newest
   const going = current && ['running', 'undoing'].includes(dbStore.getRun(current.runId)?.state ?? '') ? current.runId : null
-  const run = (going !== null ? d.prepare('SELECT id, message, seen FROM tag_edit_run WHERE id = ?').get(going) : d.prepare('SELECT id, message, seen FROM tag_edit_run ORDER BY id DESC LIMIT 1').get()) as { id: number; message: string; seen: number } | undefined
+  const run = ((only ?? going) !== null ? d.prepare('SELECT id, message, seen FROM tag_edit_run WHERE id = ?').get(only ?? going) : d.prepare('SELECT id, message, seen FROM tag_edit_run ORDER BY id DESC LIMIT 1').get()) as { id: number; message: string; seen: number } | undefined
   if (!run) return null
   let info = dbStore.getRun(run.id)
   if (!info) return null
@@ -461,7 +516,7 @@ export function latestProgress(): TagEditProgress | null {
   const unseen = (info.state === 'done' || info.state === 'undone') && !run.seen
   return { runId: run.id, state: info.state, message: run.message, unseen, ...c, done: c.changed + c.skipped + c.tooMany + c.failed + (c.unsure ?? 0), removing: info.to.length === 0, from: info.from, to: info.to,
     ...(info.kind ? { kind: info.kind } : {}), waiting: waitingCount(), dropped: droppedCount(), nextSoon: !!waitingForUpdate && waitingCount() > 0,
-    label: editLabel({ from: info.from, to: info.to, kind: info.kind, title: info.kind === 'photo' ? runPhotoTitle(run.id) : undefined }) }
+    label: editLabel({ from: info.from, to: info.to, kind: info.kind, title: info.kind === 'photo' ? runPhotoTitle(run.id) : undefined, words: info.kind === 'others' ? theirWords(run.id) : undefined }) }
 }
 
 type Reply = { ok: true; runId: number } | { ok: false; message: string }
@@ -500,7 +555,7 @@ const isBusy = (): boolean => !!current && ['running', 'undoing'].includes(dbSto
  *  cannotSearch: nothing was found, but one of the tags is one the search cannot be asked about, so that says nothing. */
 async function leftoversOf(runId: number): Promise<{ missing: number; picks: Pick[]; cannotSearch?: boolean }> {
   const run = dbStore.getRun(runId)
-  if (!run || run.to.length > 0 || run.state !== 'done') return { missing: 0, picks: [] }
+  if (!run || run.kind === 'others' || run.to.length > 0 || run.state !== 'done') return { missing: 0, picks: [] }
   const missing = notCarriedIds(runId)
   if (missing.length === 0) return { missing: 0, picks: [] }
   const token = loadToken()
@@ -521,10 +576,16 @@ function goOn(runId: number, getWindow: () => BrowserWindow | null, way: 'run' |
   void ended.then(() => {
     if (dbGeneration() !== opened) return
     const run = dbStore.getRun(runId)
-    if (run?.kind === 'photo' && run.state === 'done') markSeen(runId)   // the viewer shows its own result, so the Edit tag card doesn't open on it
+    if (run && shownInViewer(runId, run)) markSeen(runId)   // the viewer shows its own result, so the Edit tag card doesn't open on it
     if (run?.state === 'done' || run?.state === 'undone') startNextAfter(runId, getWindow)   // a Stop, a pause or a failure holds the line
   }).catch(err => logError('Could not start the next tag edit', err))
 }
+
+/** Whether the photo's page has already said how an edit ended: a saved tag list, or a removal (or its Put back) that worked. Undo of a saved list runs from
+ *  the Edit tag card, which may be closed by then, so the top bar says that one (code review, 3.41). */
+export const shownInViewer = (runId: number, run: { kind?: string; state: TagEditState }): boolean => (run.kind === 'photo' ? run.state === 'done' : run.kind === 'others' && ['done', 'undone'].includes(run.state) && othersWorked(runId, run.state))
+/** Whether a removal (or its Put back) did what was asked. One that didn't isn't marked seen: the photo it was on may be closed by now, so the top bar says it (Clara, 3.41). */
+export const othersWorked = (runId: number, state: TagEditState): boolean => { const c = dbStore.counts(runId); return (state === 'undone' ? c.undone : c.changed) === c.total }
 
 // ── Waiting edits (#489) ───────────────────────────────────────────────────────
 // Kept in the account's own database, so quitting keeps them and signing out can't run them against another library. Each is worked out when its
@@ -541,7 +602,7 @@ const runPhotoTitle = (runId: number): string | undefined => {
   try { return photoTitle((db().prepare('SELECT photo_id FROM tag_edit_row WHERE run_id = ? LIMIT 1').get(runId) as { photo_id: string } | undefined)?.photo_id) } catch { return undefined }
 }
 /** Two asks that would do the same thing: the same tags, the same photos (Clara, 3.38: a fix queued twice later looked like a failure). */
-const sameAsk = (a: EditAsk, b: EditAsk): boolean => JSON.stringify([a.from, a.to, a.onlyPhotoId ?? '', a.photoIds ?? [], a.oddTag ?? '', a.photo ?? false]) === JSON.stringify([b.from, b.to, b.onlyPhotoId ?? '', b.photoIds ?? [], b.oddTag ?? '', b.photo ?? false])
+const sameAsk = (a: EditAsk, b: EditAsk): boolean => JSON.stringify([a.from, a.to, a.onlyPhotoId ?? '', a.photoIds ?? [], a.oddTag ?? '', a.photo ?? false, a.theirs ?? null]) === JSON.stringify([b.from, b.to, b.onlyPhotoId ?? '', b.photoIds ?? [], b.oddTag ?? '', b.photo ?? false, b.theirs ?? null])
 /** What's running and queued, for the quit check (Clara, 3.38): null when no tag edit is running. undoing: an Undo is putting tags back. */
 export function tagEditRunning(): { done: number; total: number; queued: number; undoing: boolean } | null {
   try {
@@ -575,11 +636,13 @@ function startNext(getWindow: () => BrowserWindow | null): void {
       const found = photosFor(a)
       if ('message' in found) {
         // Nothing left to change because an earlier edit took care of it: that's done, not a failure, so it leaves the list quietly (Clara, 3.38)
-        d.prepare("UPDATE tag_edit_queue SET state = ?, message = ? WHERE id = ?").run(found.message === NO_PHOTOS ? 'removed' : 'dropped', found.message, item.id)
+        d.prepare("UPDATE tag_edit_queue SET state = ?, message = ? WHERE id = ?").run(found.message === NO_PHOTOS || found.message === ALL_HAVE ? 'removed' : 'dropped', found.message, item.id)
+        if (a.theirs) forgetWho(item.id, a)
         continue
       }
-      const runId = dbStore.createRun(a.from, a.to, found.ids, kindOf(a))
+      const runId = makeRun(a, found.ids)
       d.prepare("UPDATE tag_edit_queue SET state = 'started', run_id = ? WHERE id = ?").run(runId, item.id)
+      if (a.theirs) forgetWho(item.id, a)
       goOn(runId, getWindow)
       return
     }
@@ -593,18 +656,33 @@ export function tagEditQueue(): TagEditQueue {
   const rows = db().prepare("SELECT id, ask_json, state, photos, message FROM tag_edit_queue WHERE state IN ('waiting', 'dropped') ORDER BY id").all() as { id: number; ask_json: string; state: string; photos: number | null; message: string }[]
   const item = (r: (typeof rows)[number]): TagEditWaiting => {
     const a = JSON.parse(r.ask_json) as EditAsk
-    return { id: r.id, label: editLabel({ ...a, kind: kindOf(a), title: a.photo ? photoTitle(a.onlyPhotoId) : undefined }), from: a.from, to: a.to, kind: kindOf(a), photos: r.photos, ...(r.message ? { message: r.message } : {}), ...(a.oddTag ? { limited: true } : {}) }
+    return { id: r.id, label: editLabel({ ...a, kind: kindOf(a), title: a.photo ? photoTitle(a.onlyPhotoId) : undefined, words: a.theirs ? [...new Set(a.theirs.items.map(i => i[1]))] : undefined }), from: a.from, to: a.to, kind: kindOf(a), photos: r.photos, ...(r.message ? { message: r.message } : {}), ...(a.oddTag ? { limited: true } : {}) }
   }
   return { waiting: rows.filter(r => r.state === 'waiting').map(item), dropped: rows.filter(r => r.state === 'dropped').map(item) }
 }
+/** What became of one queued edit, so the photo's page can show its result (Clara, 3.41). */
+export function queuedEdit(id: number): QueuedEdit | null {
+  const r = db().prepare('SELECT state, run_id, message FROM tag_edit_queue WHERE id = ?').get(id) as { state: QueuedEdit['state']; run_id: number | null; message: string | null } | undefined
+  return r ? { state: r.state, message: r.message ?? '', progress: r.run_id ? latestProgress(r.run_id) : null } : null
+}
 /** Takes a waiting edit off the list (it changes nothing), or lets go of one that couldn't start. */
-const unqueue = (id: number): void => { db().prepare("UPDATE tag_edit_queue SET state = 'removed' WHERE id = ? AND state IN ('waiting', 'dropped')").run(id) }
+const unqueue = (id: number): void => {
+  const r = db().prepare('SELECT ask_json FROM tag_edit_queue WHERE id = ?').get(id) as { ask_json: string } | undefined
+  if (db().prepare("UPDATE tag_edit_queue SET state = 'removed' WHERE id = ? AND state IN ('waiting', 'dropped')").run(id).changes === 0 || !r) return
+  const a = JSON.parse(r.ask_json) as EditAsk
+  if (a.theirs) forgetWho(id, a)
+}
+/** A queue row is kept for good, so the other member's account comes out of it once it has started or been removed (Vera, 3.41 H2). */
+function forgetWho(queueId: number, a: EditAsk): void {
+  if (a.theirs) db().prepare('UPDATE tag_edit_queue SET ask_json = ? WHERE id = ?').run(JSON.stringify({ ...a, theirs: { ...a.theirs, by: '' } }), queueId)
+}
 
 // ── Undo of the last edit after the card is closed (#500) ──────────────────────
 const CARRIES = "('changed', 'unsure', 'writing', 'undofailed')"
 /** Whether an edit made after this one changed any of the same photos. Undo works tag by tag, so undoing an older edit under a newer one would leave
  *  a mix of both (Vera, 3.38): only an edit nothing later has touched can be undone. */
 export function laterTouched(runId: number): boolean {
+  if (dbStore.getRun(runId)?.kind === 'others') return false   // Put back as my tags only adds words the photo doesn't have, after reading it (Vera, 3.41)
   return !!db().prepare(`SELECT 1 FROM tag_edit_row a JOIN tag_edit_row b ON b.photo_id = a.photo_id AND b.run_id > a.run_id
     WHERE a.run_id = ? AND a.status IN ${CARRIES} AND b.status IN ('changed', 'unsure', 'writing', 'undofailed', 'undone') LIMIT 1`).get(runId)
 }
@@ -612,6 +690,7 @@ export const LATER_TOUCHED = 'A later edit changed some of the same photos, so t
 /** Why a finished edit can't be undone because of a rename on Flickr since it began (#660, Vera W2), or ''. A paused or half-undone one can still be
  *  finished: the rename isn't offered for a tag such an edit names. */
 export function undoOffFor(runId: number): string {
+  if (dbStore.getRun(runId)?.kind === 'others') return ''   // it only adds: nothing a rename did is undone (Vera, 3.41)
   const r = db().prepare('SELECT created, state, from_json, to_json FROM tag_edit_run WHERE id = ?').get(runId) as { created: number; state: string; from_json: string; to_json: string } | undefined
   if (!r) return ''
   const shown = ['done', 'undone'].includes(r.state) ? renamedSince(db(), r.created) : null
@@ -622,11 +701,11 @@ export function undoOffFor(runId: number): string {
 /** Why a tag can't be renamed on Flickr right now: an edit that names it is running, paused or queued (Vera W2.1). '' when nothing is in the way. */
 export function editInWay(name: string): string {
   const p = latestProgress()
-  if (p && ['running', 'undoing', 'paused', 'stopped'].includes(p.state) && namesTag([...(p.from ?? []), ...(p.to ?? [])], name)) {
+  if (p && ['running', 'undoing', 'paused', 'stopped'].includes(p.state) && namesTag([...(p.from ?? []), ...(p.to ?? []), ...(p.kind === 'others' ? theirWords(p.runId) : [])], name)) {
     return p.state === 'running' || p.state === 'undoing' ? 'An edit with this tag is running. Wait for it to finish first.' : 'An edit with this tag is paused. Resume it and let it finish first.'
   }
   const queued = db().prepare("SELECT ask_json FROM tag_edit_queue WHERE state = 'waiting'").all() as { ask_json: string }[]
-  return queued.some(q => { const a = JSON.parse(q.ask_json) as EditAsk; return namesTag([...a.from, ...a.to], name) }) ? 'An edit with this tag is in the queue. Wait for it to finish first, or remove it from the queue.' : ''
+  return queued.some(q => { const a = JSON.parse(q.ask_json) as EditAsk; return namesTag([...a.from, ...a.to, ...(a.theirs?.items.map(i => i[1]) ?? [])], name) }) ? 'An edit with this tag is in the queue. Wait for it to finish first, or remove it from the queue.' : ''
 }
 /** The newest edit that changed photos, while it can still be undone: finished, not undone, and nothing after it touched the same photos. */
 export function lastEdit(): TagEditLast | null {
@@ -638,7 +717,7 @@ export function lastEdit(): TagEditLast | null {
   const n = toPutBack({ ...c, runId: r.id, state: 'done', message: '', done: 0 })
   if (!run || n === 0 || laterTouched(r.id)) return null
   const off = undoOffFor(r.id)
-  return { runId: r.id, label: editLabel({ ...run, title: run.kind === 'photo' ? runPhotoTitle(r.id) : undefined }), changed: n, at: r.at, kind: run.kind ?? '', ...(off ? { undoOff: off } : {}) }
+  return { runId: r.id, label: editLabel({ ...run, title: run.kind === 'photo' ? runPhotoTitle(r.id) : undefined, words: run.kind === 'others' ? theirWords(r.id) : undefined }), changed: n, at: r.at, kind: run.kind ?? '', ...(off ? { undoOff: off } : {}) }
 }
 
 // ── One photo's whole tag list, from the viewer (#559) ─────────────────────────
@@ -676,6 +755,13 @@ async function photoSave(photoId: string, shown: string[], wanted: string[]): Pr
   return { ask: { from: remove, to: add, onlyPhotoId: photoId, photo: true } }
 }
 
+/** The one photo and word of a removal, checked: a real photo number, a whole word, no machine tag, and none with a straight double quote, since that
+ *  couldn't be put back. One tag on one photo is all the screen ever asks for, so that is all this takes (Vera, 3.41 rules 2, 3 and 8). */
+export function theirItem(photoId: unknown, tag: unknown): [string, string] | null {
+  if (typeof photoId !== 'string' || !PHOTO_ID.test(photoId) || typeof tag !== 'string' || !tag.trim() || tag.length > 300) return null
+  return tag.includes('"') || (tag.includes(':') && tag.includes('=')) ? null : [photoId, tag]
+}
+
 export const RUNNING_SAME = 'This edit is running now. There’s nothing more to do here.'
 const NOT_IN_LIST = 'This photo isn’t in your library list yet, so nothing was changed. On the Tags screen, press the Library button and choose Update now, then try again.'
 const PAUSED_MESSAGE = 'An earlier tag edit is paused. Nothing was changed. To resume or undo it, press Tag edit paused at the top of the main window.'
@@ -700,7 +786,7 @@ function startOrQueue(a: EditAsk, queue: boolean, getWindow: () => BrowserWindow
   }
   const found = photosFor(a)
   if ('message' in found) return { ok: false, message: found.message }
-  const runId = dbStore.createRun(a.from, a.to, found.ids, kindOf(a))
+  const runId = makeRun(a, found.ids)
   goOn(runId, getWindow)
   return { ok: true, runId }
 }
@@ -712,7 +798,7 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
   onScanFinished(() => updateFinished(getWindow))
   holdCounting(() => (isBusy() ? 'edit' : ''))   // both read from Flickr, and the edit goes first (#704)
   // What's put on Flickr is saved straight (#485, 3.36): the preview and the run both use the straightened tags, so what you see is what's saved
-  ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string, oddCategory?: unknown): TagEditPreview => withNoUndo(previewEdit(from, straightTags(to), oddTag, oddCheck(oddCategory)), [...from, ...straightTags(to)]))
+  ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string, oddCategory?: unknown): TagEditPreview => { const t = straightKept(from, to); return withNoUndo(previewEdit(from, t, oddTag, oddCheck(oddCategory)), [...from, ...t]) })
   ipcMain.handle('tagEdit:status', (): TagEditProgress | null => {
     try {
       if (!isBusy() && waitingCount() > 0) startNext(getWindow)   // edits left waiting when the app last closed carry on once the one before them is finished
@@ -724,7 +810,7 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
     if (!f || !t || f.length === 0) return { ok: false, message: "Couldn't start the edit. Nothing was changed. Close this and try again." }
     if (onlyPhotoId !== undefined && onlyPhotoId !== null && onlyPhotoId !== '' && (typeof onlyPhotoId !== 'string' || !PHOTO_ID.test(onlyPhotoId))) return { ok: false, message: "Couldn't start the edit. Nothing was changed. Close this and try again." }
     if (typeof onlyPhotoId === 'string' && onlyPhotoId && inLibrary([onlyPhotoId]).length === 0) return { ok: false, message: NOT_IN_LIST }   // Vera W5
-    const ask: EditAsk = { from: f, to: straightTags(t), ...(typeof onlyPhotoId === 'string' && onlyPhotoId ? { onlyPhotoId } : {}), ...(typeof oddTag === 'string' && oddTag ? { oddTag, oddCategory: oddCheck(oddCategory) } : {}) }
+    const ask: EditAsk = { from: f, to: straightKept(f, t), ...(typeof onlyPhotoId === 'string' && onlyPhotoId ? { onlyPhotoId } : {}), ...(typeof oddTag === 'string' && oddTag ? { oddTag, oddCategory: oddCheck(oddCategory) } : {}) }
     return startOrQueue(ask, queue === true, getWindow)
   })
   // Remove a tag from only the photos picked in Select photos (#560): its own call, so a missing or broken list can never become every photo with the tag
@@ -761,6 +847,14 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
     if (mine.length === 0) return { ok: false, message: ids.length === 1 ? NOT_IN_LIST : 'None of the selected photos are in your library list. Nothing was changed.' }
     return startOrQueue({ from: [], to: tags, photoIds: mine, add: true }, queue === true, getWindow)
   })
+  // Take off one tag someone else added to one photo (#657): its own call and its own kind. Before the removal the run reads the photo again and checks that
+  // it's yours and that the tag is still that person's (Vera, 3.41)
+  ipcMain.handle('tagEdit:startRemoveTheirs', (_e, by: unknown, photoId: unknown, tag: unknown, queue?: unknown): TagEditStartReply => {
+    const item = theirItem(photoId, tag)
+    if (typeof by !== 'string' || !isNsid(by) || by === ownerNsid() || !ownerNsid() || !item) return { ok: false, message: "Couldn't tell which tag to remove. Nothing was changed. Close the photo, open it again and try once more." }
+    if (inLibrary([item[0]]).length === 0) return { ok: false, message: NOT_IN_LIST }
+    return startOrQueue({ from: [], to: [], theirs: { by, items: [item] } }, queue === true, getWindow)
+  })
   ipcMain.handle('tagEdit:previewOnPhotos', (_e, from: unknown, photoIds: unknown): TagEditPreview => {
     const f = stringList(from, 20), ids = cleanPhotoIds(photoIds)
     if (!f || !ids) return { photos: 0, willChange: 0, alreadyHave: 0, selected: 0, others: 0 }
@@ -770,6 +864,7 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
   ipcMain.handle('tagEdit:neighborTags', (_e, photoId: unknown): NeighborTags => { try { return typeof photoId === 'string' && PHOTO_ID.test(photoId) ? neighborTags(photoId) : { before: null, after: null } } catch { return { before: null, after: null } } })
   ipcMain.handle('tagEdit:tagsOnPhotos', (_e, photoIds: unknown) => { const ids = cleanPhotoIds(photoIds); try { return ids ? tagsOnPhotos(inLibrary(ids)) : [] } catch { return [] } })
   ipcMain.handle('tagEdit:queue', (): TagEditQueue => { try { return tagEditQueue() } catch { return { waiting: [], dropped: [] } } })
+  ipcMain.handle('tagEdit:queuedEdit', (_e, id: unknown): QueuedEdit | null => { try { return typeof id === 'number' ? queuedEdit(id) : null } catch { return null } })
   ipcMain.handle('tagEdit:unqueue', (_e, id: unknown) => {
     if (typeof id === 'number') { try { unqueue(id) } catch (err) { logError('Could not take the edit off the list', err) } }
     try { const p = latestProgress(); if (p) getWindow()?.webContents.send('tagEdit:progress', p) } catch { /* no database open */ }

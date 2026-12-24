@@ -252,7 +252,7 @@ test('a finished run starts one quiet update of the tag list, a few seconds late
 // ── A photo left alone because of someone else's tags is said plainly, with a way on ──
 test('the finished screen tells photos that were already right from photos with someone else\'s tags, and says what to do', () => {
   // Since 3.38 a photo is only left alone when the tag being changed is one someone else added (FlickrFetch never removes their tags)
-  const theirs = '1 photo left alone: someone else added this tag to it, and FlickrFetch never removes other people\'s tags. You can change those tags on Flickr.'
+  const theirs = '1 photo left alone: someone else added this tag to it, and edits change only your own tags. To remove it, open the photo in FlickrFetch, point at the tag, press its arrow and choose Remove.'
   assert.deepEqual(finishLines(prog({ changed: 0, skipped: 1, othersTags: 1 })), ['No photos changed.', theirs])
   assert.deepEqual(finishLines(prog({ changed: 2, skipped: 3, othersTags: 1 })).slice(1), ['2 photos already have the right spelling.', theirs])
   assert.deepEqual(finishLines(prog({ changed: 5, skipped: 2, othersTags: 0 })).slice(1), ['2 photos already have the right spelling.'])
@@ -360,9 +360,9 @@ test('a run over 10 minutes gets a plain notice with its time; from an hour up t
 })
 test('the card shows the notice in the warning look and adds anyway to the button, but never for one photo', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
-  assert.match(card, /const notice = scope \? null : longRunNotice\(preview\.willChange, !!preview\.noUndo\)/)
+  assert.match(card, /const notice = scope \? null : longRunNotice\(preview\.willChange, !!preview\.noUndo, adding\)/)
   assert.match(card, /notice && !tooBig && <div style=\{styles\.warn\} role="note">/)
-  assert.match(card, /!scope && isVeryLongRun\(preview\.willChange\) \? ' anyway' : ''/)
+  assert.match(card, /!scope && isVeryLongRun\(preview\.willChange, adding\) \? ' anyway' : ''/)
   assert.match(card, /warn: \{[^}]*var\(--ff-warning-text\)[^}]*var\(--ff-warning-bg\)/)
 })
 
@@ -395,7 +395,7 @@ test('signing out pauses a running edit before the database closes', () => {
 // ── The buttons under a run (#389, #349) ──
 test('a paused or stopped run that changed photos offers Finish here between Undo all and Resume; clearing offers it unless a tag may be on a photo that Resume has not yet tried', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
-  assert.match(card, />Undo this edit<\/button>\}\{changedSome && finishHere\}[\s\S]*?>Discard<\/button>\}<button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
+  assert.match(card, />\{undoWords\(p\.kind\)\}<\/button>\}\{changedSome && finishHere\}[\s\S]*?>Discard<\/button>\}<button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
   assert.match(card, /<button key="pause-resume" style=\{\{ \.\.\.primaryBtn, opacity: busy \? 0\.5 : 1 \}\} disabled=\{busy\} onClick=\{\(\) => act\(\(\) => window\.flickrAPI\.resumeTagEdit\(p\.runId\)\)\}>Resume<\/button>/, 'Resume sits where Pause was, under the bar (Clara, 3.38)')
   assert.match(card, /const canGiveUp = midway === \(p\.clearing\.blocked \?\? 0\)/)
   assert.match(card, /\{canGiveUp && finishHere\}<button style=\{quietBtn\} onClick=\{close\}>Close/)

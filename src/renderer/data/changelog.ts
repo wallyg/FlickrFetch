@@ -7,6 +7,15 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.41',
+    date: 'December 2026',
+    highlights: [
+      'Tags other people added — anyone on Flickr can add tags to your public photos if your Flickr settings allow it. Open one of your photos, and any tags other people added now sit on their own line under yours, with who added them. To remove one, point at it, press the arrow that appears and choose Remove. Your other photos with that tag keep it. Changed your mind? Press Put back as my tag: it comes back as your own tag, because Flickr can\'t put it back under the other person\'s name',
+      'Adding a tag and keeping the old one — edits like Put both on every photo now leave the photo\'s other tags alone. Before, an older tag could sometimes be split in two',
+      'Fixed — if changing a tag\'s spelling leaves a photo without the tag, the edit now pauses and tells you which tag is missing. Press Resume to finish it'
+    ]
+  },
+  {
     version: '3.40',
     date: 'December 2026',
     highlights: [

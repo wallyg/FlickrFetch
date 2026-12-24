@@ -231,6 +231,7 @@ export interface PhotoInfo {
   isPrivate: boolean
   isPublic?: boolean   // visible to everyone (from Flickr's visibility); used to warn before downloading an original while signed out (#421)
   ownerNsid?: string   // the photo owner's account (#435)
+  theirTags?: TheirTag[]   // on your own photos: which of the tags someone else added (#657). They are in `tags` too
   media?: 'photo' | 'video'
   // Filled in for a viewer opened from a list that doesn't carry them (On This Day, the Timeline, the Map, a photo found by its ID) (3.32 UAT)
   datePosted?: number   // uploaded, Unix seconds
@@ -934,6 +935,8 @@ export interface TagEditProgress {
   undone: number
   undoFailed?: number         // photos an Undo could not put back (counted in changed: they still carry the edit)
   unsure?: number             // saves Flickr never confirmed, and could not be checked
+  missing?: string[]          // tags that photos are without right now, because an edit or its Undo couldn't finish them (#730)
+  missingAs?: { unsure: number; undoFailed: number }   // how those photos are also counted, so each is said once
   notReached?: number         // photos given up on with Finish here (#389)
   cutOff?: number             // a photo the run was cut off in the middle of saving
   unseen?: boolean            // finished, and the finished screen has not been closed yet, so it is shown when the card opens
@@ -966,10 +969,14 @@ export interface LeftAlone { ids: string[]; tags: string[] }
 export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number; bothForms?: number; respell?: boolean; typedOnly?: boolean; needsCount?: boolean; noUndo?: string; selected?: number; others?: number; oldForms?: string[] }   // selected: photos picked in Select photos (#560); others: photos with the tag outside the selection, which keep it; oldForms: other tags on these photos that Flickr still keeps under an old name, which a change can split (#616)   // needsCount: limited to the oddly typed photos, and one needs counting again, so nothing is offered. respell: the edit only changes how a tag is spelled, so every photo that has it is read and only those with another spelling change. typedOnly: limited to the photos counted with an odd spelling (#338)
 
 /** What kind of tag edit a run is (3.38): a tag on every photo that has it (or one photo, from the viewer's tag menu), a tag on the photos picked in Select photos (#560), or one photo's whole tag list (#559). */
-export type TagEditKind = '' | 'selected' | 'photo' | 'add'   // add: one tag put on picked photos from a Health Check finding (#412)
+export type TagEditKind = '' | 'selected' | 'photo' | 'add' | 'others'   // add: one tag put on picked photos from a Health Check finding (#412); others: tags someone else added, taken off (#657)
+/** A tag another Flickr member added to one of your photos: the word as typed, their account and their name ('' when Flickr gives none). */
+export interface TheirTag { tag: string; by: string; name: string }
 /** A tag edit waiting its turn (#489), or one that couldn't start when its turn came (message says why). photos: about how many, from the library list. */
 export interface TagEditWaiting { id: number; label: string; from: string[]; to: string[]; kind: TagEditKind; photos: number | null; message?: string; limited?: boolean }   // limited: only the photos counted with an odd spelling (#681)
 export interface TagEditQueue { waiting: TagEditWaiting[]; dropped: TagEditWaiting[] }
+/** One queued edit, by its number: still waiting, started (with how it stands), couldn't start, or taken off the list. */
+export interface QueuedEdit { state: 'waiting' | 'started' | 'dropped' | 'removed'; message: string; progress: TagEditProgress | null }
 /** The last finished edit that changed photos, so Undo stays reachable after the card is closed (#500). */
 export interface TagEditLast { runId: number; label: string; changed: number; at: number; kind: TagEditKind; undoOff?: string }   // undoOff: why Undo is off (a tag was renamed on Flickr since, #660)
 /** Whether a tag can be changed on Flickr's own page (#660). 'no': not this tag, and why; 'wait': an edit of it comes first. opened: its page was opened and

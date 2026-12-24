@@ -30,6 +30,7 @@ export interface TagMenuProps {
   offNote?: string                              // when given, the menu is off and this says why (several tags are ticked on the Tags screen)
   onRemoveSome?: () => void                     // Remove this tag from some photos… (#655): opens the tag's photos with Select photos on
   onFlickr?: () => void                         // Edit on Flickr… (#660): opens its card. Given wherever onEdit is
+  onRemoveTheirs?: { label: string; note: string; off?: string; go: () => void }   // someone else added this tag to your photo: the one change offered is taking it off (#657)
   showOwn?: boolean                             // In FlickrFetch always shows the row's own photos (onShow), never the whole tag (#691)
 }
 
@@ -42,7 +43,7 @@ function useEditingOn(): [boolean, () => void] {
   return [on, read]
 }
 
-export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flickrUrl, getIds, faded, openSignal, offNote, onRemoveSome, onFlickr, showOwn }: TagMenuProps): React.JSX.Element {
+export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flickrUrl, getIds, faded, openSignal, offNote, onRemoveSome, onFlickr, showOwn, onRemoveTheirs }: TagMenuProps): React.JSX.Element {
   const [editingOn, readEditing] = useEditingOn()
   const { show: showInViewer, peekNode } = useTagPeek()
   const [asked, setAsked] = useState(0)   // asked again as the menu opens, since an edit of the tag may have started or finished
@@ -71,6 +72,7 @@ export default function TagMenu({ tag, where, onShow, onEdit, count, photo, flic
   // A tag Flickr keeps apart from its usual spelling (#617) carries the Separate tag label, so someone looks here: its list is where it's fixed. Broken tags
   // and names written another way have no label, so nobody would (owner and Clara, 3.40 UAT): their lists are how those are found
   if (where !== 'health' && isSeparateTag(tag)) items.push({ key: 'openCheck', label: 'Open in Health Check', onClick: () => openTagCheck('pairs') })
+  if (onRemoveTheirs) items.push({ key: 'removeTheirs', label: onRemoveTheirs.label, note: onRemoveTheirs.off ?? `${onRemoveTheirs.note}${editingOn ? '' : ' You’ll be asked to turn on editing first.'}`, disabled: !!onRemoveTheirs.off, rule: true, onClick: onRemoveTheirs.go })
   if (onEdit && where !== 'health') {
     const from = [tag]
     const onlyOne = count === 1 && !!photo   // one photo has the tag: "this photo only" would be the same as the pair, so tagMenuLines leaves it out

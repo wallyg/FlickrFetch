@@ -1,17 +1,23 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { cleanTag } from '../src/shared/tags'
-import { TagEditor, StopEdit, TagLimitError, NOT_CARRIED_NOTE, STUCK_MESSAGE, OTHERS_TAGS_NOTE, NO_OWNER_NOTE, PER_TAG_NOTE, HALFWAY_MESSAGE, type EditStore, type EditRow, type EditFlickr, type EditableTag, type EditRunInfo, type ClearRow } from '../src/main/tagEditRun'
+import { TagEditor, StopEdit, TagLimitError, NOT_CARRIED_NOTE, STUCK_MESSAGE, OTHERS_TAGS_NOTE, NO_OWNER_NOTE, PER_TAG_NOTE, THEIRS_STAYS_NOTE, THEIRS_GONE_NOTE, halfwayMessage, TRIED_NOTE, type Lost, type EditStore, type EditRow, type EditFlickr, type EditableTag, type EditRunInfo, type ClearRow } from '../src/main/tagEditRun'
 import type { TagEditState, TagEditProgress } from '../src/shared/types'
 
 // Running a tag edit across photos (#311): the log, Undo, stopping and picking up again.
 
-function memoryStore(): EditStore & { rows: Map<string, EditRow>; clears: Map<string, ClearRow>; state: () => TagEditState } {
+function memoryStore(theirs: Record<string, { tag: string; author: string }[]> = {}): EditStore & { rows: Map<string, EditRow>; lost: Map<string, Lost[]>; clears: Map<string, ClearRow>; state: () => TagEditState } {
   const rows = new Map<string, EditRow>()
   const clears = new Map<string, ClearRow>()
+  const lost = new Map<string, Lost[]>()
   let info: EditRunInfo | null = null
   return {
-    rows, clears,
+    rows, clears, lost,
+    missing: (_r, id) => lost.get(id) ?? [],
+    setMissing(_r, id, list) { if (list.length) lost.set(id, list); else lost.delete(id) },
+    theirsOn: (_r, photoId) => theirs[photoId] ?? [],
     nextClearRow() { const open = [...clears.values()]; const r = open.find(c => c.state === 'adding') ?? open.find(c => c.state === 'todo'); return r ? { ...r } : null },
     saveClearRow(_r, row) { clears.set(row.photoId, { ...row }) },
     state: () => info?.state ?? 'done',
@@ -519,7 +525,7 @@ test('if even putting the old spelling back fails, the run pauses with the photo
   const ed = editor(store, flickr, { onProgress: p => seen.push(p) })
   await ed.run(id)
   assert.equal(store.state(), 'paused')
-  assert.equal(seen[seen.length - 1].message, HALFWAY_MESSAGE)
+  assert.equal(seen[seen.length - 1].message, halfwayMessage('ff trial'))
   assert.equal(store.rows.get('1')?.status, 'writing'); assert.equal(store.rows.get('1')?.note, PER_TAG_NOTE)
   down = false; flickr.removeTag = remove
   await ed.run(id)
@@ -617,4 +623,355 @@ test('a several-tag add cut off after only some went on logs every tag it put on
   assert.deepEqual([...(store.rows.get('1')?.after ?? [])].sort(), ['nyc', 'pier', 'river'])
   await ed.undo(id)
   assert.deepEqual(who(flickr, '1'), ['nyc:me'], 'both added tags come off, the photo\'s own tag stays')
+})
+
+// ── #730: a tag put back must be seen on the photo ─────────────────────────────────────────────────────────────────────
+
+test('Flickr says OK to the put-back but the tag never shows: the run pauses, names the missing tag, and Resume finishes it (#730)', async () => {
+  const store = memoryStore(); const id = store.createRun(['ff trial'], ['FF Trial'], ['1'])
+  const flickr = fakeFlickr({ '1': [tag('ff trial'), theirs('t')] })
+  const add = flickr.addTags.bind(flickr)
+  let deaf = true
+  flickr.addTags = async (p, t) => { if (deaf && flickr.removes.length > 0) return; await add(p, t) }   // OK, and nothing happens
+  const seen: TagEditProgress[] = []
+  const ed = editor(store, flickr, { onProgress: p => seen.push(p) })
+  await ed.run(id)
+  assert.equal(store.state(), 'paused')
+  assert.equal(seen[seen.length - 1].message, halfwayMessage('ff trial'))
+  assert.equal(store.rows.get('1')?.status, 'writing')
+  deaf = false
+  await ed.run(id)
+  assert.equal(store.rows.get('1')?.status, 'changed')
+  assert.deepEqual(who(flickr, '1').sort(), ['FF Trial:me', 't:someone'])
+})
+
+test('a tag Flickr is only slow to show is waited for, not added twice (#730)', async () => {
+  const store = memoryStore(); const id = store.createRun(['ff trial'], ['FF Trial'], ['1'])
+  const flickr = fakeFlickr({ '1': [tag('ff trial'), theirs('t')] })
+  const get = flickr.getTags.bind(flickr)
+  let late = 1
+  flickr.getTags = async p => { const now = await get(p); return flickr.removes.length > 0 && late-- > 0 ? now.filter(t => t.raw !== 'FF Trial') : now }
+  await editor(store, flickr).run(id)
+  assert.equal(store.rows.get('1')?.status, 'changed')
+  assert.deepEqual(flickr.adds.filter(a => a[1].includes('FF Trial')).length, 2, 'the first add Flickr ignored, and the one after the old spelling came off')
+})
+
+// ── #698: an edit that keeps its tag and adds another ──────────────────────────────────────────────────────────────────
+
+test('keeping a tag and adding another never sends the photo\'s other tags, and Undo takes off only the added one (#698)', async () => {
+  const store = memoryStore(); const id = store.createRun(['Theatre'], ['Theatre', 'Theater'], ['1', '2', '3', '4'])
+  const flickr = fakeFlickr({ '1': [tag('Theatre'), tag('Musée d’Orsay')], '2': [tag('Theatre'), tag('Theater')], '3': [tag('other')], '4': [tag('theatre'), theirs('t')] })
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.deepEqual(flickr.sets, [], 'never a whole-list save')
+  assert.deepEqual(flickr.removes, [])
+  assert.deepEqual(['1', '2', '3', '4'].map(p => store.rows.get(p)?.status), ['changed', 'skipped', 'skipped', 'changed'])
+  assert.equal(store.rows.get('3')?.note, NOT_CARRIED_NOTE)
+  assert.deepEqual(who(flickr, '4').sort(), ['Theater:me', 't:someone', 'theatre:me'], 'the kept tag stays as this photo spells it')
+  await ed.undo(id)
+  assert.deepEqual(flickr.sets, [])
+  assert.deepEqual(who(flickr, '1'), ['Theatre:me', 'Musée d’Orsay:me'])
+  assert.deepEqual(who(flickr, '2'), ['Theatre:me', 'Theater:me'])
+})
+
+test('a failed look after the tag went on doesn\'t stop the run: that photo is not known, the rest go on, and Undo takes the tag off (code review, 3.41)', async () => {
+  const store = memoryStore(); const id = store.createRun(['Theatre'], ['Theatre', 'Theater'], ['1', '2'])
+  const flickr = fakeFlickr({ '1': [tag('Theatre')], '2': [tag('Theatre')] })
+  const read = flickr.getTags.bind(flickr); let down = true
+  flickr.getTags = async p => { if (down && p === '1' && flickr.adds.length > 0) throw new Error('timeout'); return read(p) }
+  await editor(store, flickr).run(id)
+  assert.equal(store.state(), 'done')
+  assert.equal(store.rows.get('1')?.status, 'unsure'); assert.equal(store.rows.get('2')?.status, 'changed')
+  down = false
+  await editor(store, flickr).undo(id)
+  assert.deepEqual(['1', '2'].map(p => flickr.photos[p].map(t => t.raw)), [['Theatre'], ['Theatre']])
+})
+
+test('an add Flickr took but shows late, or never answered about, keeps its log, so Undo really takes the tag off (3.41)', async () => {
+  for (const how of ['late', 'no answer'] as const) {
+    const store = memoryStore(); const id = store.createRun(['Theatre'], ['Theatre', 'Theater'], ['1'])
+    const flickr = fakeFlickr({ '1': [tag('Theatre')] })
+    const read = flickr.getTags.bind(flickr), put = flickr.addTags.bind(flickr); let down = true
+    flickr.getTags = async p => { const now = await read(p); if (!down || flickr.adds.length === 0) return now; if (how === 'late') return now.filter(t => t.raw !== 'Theater'); throw new Error('timeout') }
+    if (how === 'no answer') flickr.addTags = async (p, t) => { await put(p, t); throw new Error('timeout') }
+    await editor(store, flickr).run(id)
+    assert.equal(store.rows.get('1')?.status, 'unsure', how)
+    down = false
+    await editor(store, flickr).undo(id)
+    assert.deepEqual(flickr.photos['1'].map(t => t.raw), ['Theatre'], how)
+  }
+})
+
+test('an add resumed after only some tags went on names them all in its log, so Undo takes off every one (Vera, 3.41)', async () => {
+  const store = memoryStore(); const id = store.createRun([], ['one', 'two'], ['1'], 'add')
+  store.saveRow(id, { photoId: '1', status: 'writing', before: ['old'], after: ['old', 'one', 'two'], note: PER_TAG_NOTE })
+  const flickr = fakeFlickr({ '1': [tag('old'), tag('one')] })
+  const read = flickr.getTags.bind(flickr); let down = true
+  flickr.getTags = async p => { if (down && flickr.adds.length > 0) throw new Error('timeout'); return read(p) }
+  await editor(store, flickr).run(id)
+  assert.deepEqual([store.rows.get('1')?.status, store.rows.get('1')?.after], ['unsure', ['old', 'one', 'two']])
+  down = false
+  await editor(store, flickr).undo(id)
+  assert.deepEqual(flickr.photos['1'].map(t => t.raw), ['old'])
+})
+
+test('a photo\'s own list saved with only new tags sends only those (#698)', async () => {
+  const store = memoryStore(); const id = store.createRun([], ['new'], ['1'], 'photo')
+  const flickr = fakeFlickr({ '1': [tag('old name')] })
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.deepEqual([flickr.sets, flickr.adds], [[], [['1', ['new']]]])
+  await ed.undo(id)
+  assert.deepEqual(who(flickr, '1'), ['old name:me']); assert.deepEqual(flickr.sets, [])
+})
+
+// ── #657: taking off tags someone else added (Vera, 3.41) ──────────────────────────────────────────────────────────────
+
+const X = 'someone'
+const removal = (list: Record<string, [string, string][]>): { store: ReturnType<typeof memoryStore>; id: number } => {
+  const store = memoryStore(Object.fromEntries(Object.entries(list).map(([p, l]) => [p, l.map(([t, author]) => ({ tag: t, author }))])))
+  return { store, id: store.createRun([], [], Object.keys(list), 'others') }
+}
+
+test('takes off only the listed tags from that person; yours, machine tags and everyone else\'s stay, and no whole list is ever sent', async () => {
+  const { store, id } = removal({ '1': [['w 1360', X], ['nice', X]] })
+  const flickr = fakeFlickr({ '1': [tag('mine'), theirs('w 1360'), theirs('nice'), theirs('unlisted'), tag('third', { author: 'other' }), tag('geo:lat=1', { machine: true, author: X })] })
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.equal(store.rows.get('1')?.status, 'changed')
+  assert.deepEqual(who(flickr, '1').sort(), ['geo:lat=1:someone', 'mine:me', 'third:other', 'unlisted:someone'])
+  assert.deepEqual([flickr.sets, flickr.adds], [[], []])
+  await ed.undo(id)   // Put back as my tags: they come back as the owner's
+  assert.equal(store.rows.get('1')?.status, 'undone')
+  assert.deepEqual(who(flickr, '1').sort(), ['geo:lat=1:someone', 'mine:me', 'nice:me', 'third:other', 'unlisted:someone', 'w 1360:me'])
+  assert.deepEqual(flickr.sets, []); assert.equal(flickr.removes.length, 2)
+})
+
+for (const [name, now] of [
+  ['is now one of your own tags', tag('word')], ['is now a different person\'s', tag('word', { author: 'other' })],
+  ['has another spelling now', theirs('Word')], ['is gone', null]
+] as [string, EditableTag | null][]) {
+  test(`nothing is removed when the tag ${name}`, async () => {
+    const { store, id } = removal({ '1': [['word', X]] })
+    const flickr = fakeFlickr({ '1': [tag('k'), ...(now ? [now] : [])] })
+    await editor(store, flickr).run(id)
+    assert.deepEqual([flickr.sets, flickr.adds, flickr.removes], [[], [], []])
+    assert.equal(store.rows.get('1')?.status, 'skipped'); assert.equal(store.rows.get('1')?.note, THEIRS_GONE_NOTE)
+  })
+}
+
+test('Flickr says OK but the tag stays: not counted as removed, and there is nothing to put back', async () => {
+  const { store, id } = removal({ '1': [['word', X]] })
+  const flickr = fakeFlickr({ '1': [theirs('word')] })
+  flickr.removeTag = async () => undefined
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.equal(store.rows.get('1')?.status, 'failed'); assert.equal(store.rows.get('1')?.note, THEIRS_STAYS_NOTE)
+  assert.equal(store.rows.get('1')?.before, undefined)
+  await ed.undo(id)
+  assert.deepEqual(flickr.adds, [])
+})
+
+test('an empty list, or a run whose list is gone (after a restore), changes nothing', async () => {
+  const { store, id } = removal({ '1': [], '2': [['word', '']] })
+  const flickr = fakeFlickr({ '1': [theirs('word')], '2': [theirs('word'), tag('word2', { author: '' })] })
+  await editor(store, flickr).run(id)
+  assert.deepEqual([flickr.sets, flickr.adds, flickr.removes], [[], [], []])
+})
+
+for (let k = 1; k <= 7; k++) {
+  test(`stopped after call ${k}: Resume finishes exactly the listed tags, and Put back returns exactly those`, async () => {
+    const { store, id } = removal({ '1': [['a', X], ['b', X]] })
+    const flickr = fakeFlickr({ '1': [tag('mine'), theirs('a'), theirs('b'), theirs('c')] })
+    let calls = 0, armed = true
+    const trip = (): void => { if (++calls === k && armed) { armed = false; throw new StopEdit('slow down') } }
+    const get = flickr.getTags.bind(flickr), remove = flickr.removeTag.bind(flickr)
+    flickr.getTags = async p => { const r = await get(p); trip(); return r }
+    flickr.removeTag = async (p, t) => { await remove(p, t); trip() }
+    const ed = editor(store, flickr)
+    await ed.run(id)
+    if (store.state() === 'paused') await ed.run(id)
+    assert.equal(store.rows.get('1')?.status, 'changed')
+    assert.deepEqual(who(flickr, '1').sort(), ['c:someone', 'mine:me'])
+    assert.deepEqual([...(store.rows.get('1')?.before ?? [])].sort(), ['a', 'b'])
+    await ed.undo(id)
+    if (store.rows.get('1')?.status !== 'undone') await ed.undo(id)   // a stop that lands inside the put-back: pressing it again finishes it
+    assert.equal(store.rows.get('1')?.status, 'undone')
+    assert.deepEqual(who(flickr, '1').sort(), ['a:me', 'b:me', 'c:someone', 'mine:me'])
+    assert.deepEqual(flickr.sets, [])
+  })
+}
+
+test('Put back leaves out a word that is on the photo again, and leaves a full photo alone', async () => {
+  const { store, id } = removal({ '1': [['a', X], ['b', X]], '2': [['a', X]] })
+  const flickr = fakeFlickr({ '1': [theirs('a'), theirs('b')], '2': [theirs('a')] })
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  flickr.photos['1'] = [theirs('a')]
+  flickr.photos['2'] = Array.from({ length: 75 }, (_, i) => tag(`t${i}`))
+  await ed.undo(id)
+  assert.deepEqual(who(flickr, '1').sort(), ['a:someone', 'b:me'])
+  assert.deepEqual(flickr.adds, [['1', ['b']]])
+  assert.equal(store.rows.get('2')?.status, 'undofailed')
+})
+
+test('a kind of edit this version doesn\'t know changes nothing (Vera W2)', async () => {
+  const store = memoryStore(); const id = store.createRun(['x'], [], ['1'], 'later' as never)
+  const flickr = fakeFlickr({ '1': [tag('x'), theirs('t')] })
+  await editor(store, flickr).run(id)
+  assert.deepEqual([flickr.sets, flickr.adds, flickr.removes], [[], [], []]); assert.equal(store.rows.get('1')?.status, 'failed')
+})
+
+test('only one place can take off someone else\'s tag, and only for that kind of edit (Vera, 3.41 rule 1)', () => {
+  const code = readFileSync(join(process.cwd(), 'src/main/tagEditRun.ts'), 'utf8')
+  assert.equal(code.split('this.removeTheirs(').length - 1, 1)
+  assert.equal(code.split('this.oneOthers(').length - 1, 1)
+  assert.match(code, /if \(run\.kind === 'others'\) \{ await this\.oneOthers\(/)
+  const others = code.slice(code.indexOf('private async oneOthers('), code.indexOf('/** Adds tags, trying once more after a plain failure.'))
+  assert.ok(others.length > 500); assert.doesNotMatch(others, /setTags|removeOne/)
+})
+
+// ── Vera's code check of 3.41 ──────────────────────────────────────────────────────────────────────────────────────────
+
+const deafAfterRemove = (flickr: ReturnType<typeof fakeFlickr>): { hears: (t: string[]) => boolean } => {
+  const ears = { hears: (_t: string[]) => false }, add = flickr.addTags.bind(flickr)
+  flickr.addTags = async (p, t) => { if (flickr.removes.length > 0 && !ears.hears(t)) return; await add(p, t) }
+  return ears
+}
+test('a Resume that Flickr still ignores pauses again and names the tag; a photo without its tag is never called done (must-fix 3)', async () => {
+  const store = memoryStore(); const id = store.createRun(['ff trial'], ['FF Trial'], ['1'])
+  const flickr = fakeFlickr({ '1': [tag('ff trial'), theirs('t')] })
+  const ears = deafAfterRemove(flickr), ed = editor(store, flickr)
+  await ed.run(id); await ed.run(id)
+  assert.equal(store.state(), 'paused')
+  assert.equal(store.rows.get('1')?.status, 'writing'); assert.equal(store.rows.get('1')?.note, TRIED_NOTE); assert.deepEqual(store.lost.get('1'), [['ff trial', 'FF Trial']])
+  ears.hears = t => t.includes('ff trial')   // the new spelling still won't go on, but the old one does
+  await ed.run(id)
+  assert.equal(store.state(), 'done'); assert.equal(store.rows.get('1')?.status, 'failed')
+  assert.deepEqual(who(flickr, '1').sort(), ['ff trial:me', 't:someone']); assert.equal(store.lost.size, 0)
+})
+test('a Resume whose read fails keeps the photo marked as missing its tag (must-fix 3)', async () => {
+  const store = memoryStore(); const id = store.createRun(['ff trial'], ['FF Trial'], ['1'])
+  const flickr = fakeFlickr({ '1': [tag('ff trial'), theirs('t')] })
+  deafAfterRemove(flickr)
+  const ed = editor(store, flickr), get = flickr.getTags.bind(flickr)
+  await ed.run(id)
+  let reads = 0
+  flickr.getTags = async p => { if (++reads > 1) throw new Error('offline'); return get(p) }
+  await ed.run(id)
+  assert.equal(store.state(), 'paused'); assert.equal(store.rows.get('1')?.status, 'writing')
+})
+test('an Undo that leaves a photo without the tag says so, and never says Resume (must-fix 3)', async () => {
+  const store = memoryStore(); const id = store.createRun(['ff trial'], ['FF Trial'], ['1'])
+  const flickr = fakeFlickr({ '1': [tag('ff trial'), theirs('t')] })
+  const seen: TagEditProgress[] = [], ed = editor(store, flickr, { onProgress: p => seen.push(p) })
+  await ed.run(id)
+  deafAfterRemove(flickr)
+  await ed.undo(id)
+  assert.equal(store.state(), 'stopped'); assert.equal(seen[seen.length - 1].message, halfwayMessage('FF Trial', 'Undo this edit'))
+  await ed.undo(id)
+  assert.equal(store.lost.get('1')?.length, 1)
+})
+test('the second tag on a photo is read again after the first comes off: one that changed hands meanwhile stays', async () => {
+  const { store, id } = removal({ '1': [['a', X], ['b', X]] })
+  const flickr = fakeFlickr({ '1': [theirs('a'), theirs('b')] })
+  const remove = flickr.removeTag.bind(flickr)
+  flickr.removeTag = async (p, t) => { await remove(p, t); flickr.photos['1'] = [tag('b')] }
+  await editor(store, flickr).run(id)
+  assert.deepEqual(who(flickr, '1'), ['b:me']); assert.equal(flickr.removes.length, 1)
+  assert.deepEqual(store.rows.get('1')?.before, ['a'])
+})
+test('a removal that fails, one with no answer, a tag id from another photo and no signed-in account all leave the tags alone and say what is known', async () => {
+  const one = (): ReturnType<typeof removal> => removal({ '1': [['a', X]] })
+  let { store, id } = one(), flickr = fakeFlickr({ '1': [theirs('a')] }, { failRemove: () => new Error('timed out') })
+  await editor(store, flickr).run(id)
+  assert.equal(store.rows.get('1')?.status, 'failed'); assert.deepEqual(who(flickr, '1'), ['a:someone']);
+  ({ store, id } = one()); flickr = fakeFlickr({ '1': [theirs('a')] })
+  const get = flickr.getTags.bind(flickr); let reads = 0
+  flickr.getTags = async p => { if (++reads > 1) throw new Error('offline'); return get(p) }
+  await editor(store, flickr).run(id)
+  assert.equal(store.rows.get('1')?.status, 'unsure');
+  ({ store, id } = one()); flickr = fakeFlickr({ '1': [tag('a', { author: X, id: '9-2-5' })] })
+  await editor(store, flickr).run(id)
+  assert.deepEqual(flickr.removes, []); assert.equal(store.rows.get('1')?.status, 'failed');
+  ({ store, id } = one()); flickr = fakeFlickr({ '1': [theirs('a')] })
+  await new TagEditor(store, flickr, { ownerNsid: '', paceMs: 0, sleep: async () => undefined }).run(id)
+  assert.deepEqual(flickr.removes, []); assert.equal(store.rows.get('1')?.note, NO_OWNER_NOTE)
+})
+test('Put back that Flickr ignores isn\'t called done, and a tag someone else added again isn\'t called yours', async () => {
+  for (const again of [false, true]) {
+    const { store, id } = removal({ '1': [['a', X]] })
+    const flickr = fakeFlickr({ '1': [theirs('a')] }), ed = editor(store, flickr)
+    await ed.run(id)
+    if (again) flickr.photos['1'] = [theirs('a')]; else flickr.addTags = async () => undefined
+    await ed.undo(id)
+    assert.equal(store.rows.get('1')?.status, 'undofailed')
+  }
+})
+test('a word Flickr trims counts as put back', async () => {
+  const { store, id } = removal({ '1': [['b ', X]] })
+  const flickr = fakeFlickr({ '1': [theirs('b ')] }), ed = editor(store, flickr)
+  await ed.run(id)
+  const add = flickr.addTags.bind(flickr)
+  flickr.addTags = (p, t) => add(p, t.map(x => x.trim()))
+  await ed.undo(id)
+  assert.equal(store.rows.get('1')?.status, 'undone')
+})
+
+// Vera's recheck: four ways an edit could end without naming a tag the photo is without
+const halfway = (): { store: ReturnType<typeof memoryStore>; id: number; flickr: ReturnType<typeof fakeFlickr>; ed: TagEditor } => {
+  const store = memoryStore(), id = store.createRun(['ff trial'], ['FF Trial'], ['1'])
+  const flickr = fakeFlickr({ '1': [tag('ff trial'), theirs('t')] })
+  return { store, id, flickr, ed: editor(store, flickr) }
+}
+const isLost = (f: ReturnType<typeof fakeFlickr>): boolean => !f.photos['1'].some(t => cleanTag(t.raw) === 'fftrial')
+
+test('an Undo stopped between taking off and adding has the tag written down (recheck 1)', async () => {
+  const { store, id, flickr, ed } = halfway()
+  await ed.run(id)
+  const n = flickr.removes.length, add = flickr.addTags.bind(flickr)
+  flickr.addTags = async (p, t) => { if (flickr.removes.length > n) throw new StopEdit('slow down'); await add(p, t) }
+  await ed.undo(id)
+  assert.ok(isLost(flickr)); assert.equal(store.lost.get('1')?.[0][0], 'FF Trial')
+  flickr.addTags = add
+  await ed.undo(id)
+  assert.equal(store.rows.get('1')?.status, 'undone'); assert.equal(store.lost.size, 0); assert.ok(!isLost(flickr))
+})
+test('the removal works but its answer is lost and every later read fails: the run pauses and names the tag (recheck 2)', async () => {
+  const { store, id, flickr, ed } = halfway()
+  const remove = flickr.removeTag.bind(flickr), get = flickr.getTags.bind(flickr)
+  let down = false
+  flickr.removeTag = async (p, t) => { await remove(p, t); down = true; throw new Error('timed out') }
+  flickr.getTags = async p => { if (down) throw new Error('offline'); return get(p) }
+  await ed.run(id)
+  assert.ok(isLost(flickr)); assert.equal(store.state(), 'paused'); assert.equal(store.lost.size, 1)
+})
+test('a Resume that can\'t read the photo at all pauses again, and Finish here may then give up (recheck 3)', async () => {
+  const { store, id, flickr, ed } = halfway()
+  deafAfterRemove(flickr)
+  await ed.run(id)
+  const get = flickr.getTags.bind(flickr)
+  flickr.getTags = async () => { throw new Error('offline') }
+  await ed.run(id)
+  assert.equal(store.state(), 'paused'); assert.equal(store.rows.get('1')?.status, 'writing'); assert.equal(store.rows.get('1')?.note, TRIED_NOTE)
+  flickr.getTags = get
+})
+test('an Undo that fails keeps the missing tag written down, whatever reason it gives (recheck 4)', async () => {
+  const { store, id, flickr, ed } = halfway()
+  deafAfterRemove(flickr)
+  await ed.run(id)
+  flickr.getTags = async () => { throw new Error('offline') }
+  await ed.undo(id)
+  assert.equal(store.rows.get('1')?.note, 'offline'); assert.equal(store.lost.get('1')?.[0][0], 'ff trial')
+})
+test('a removal Flickr is slow to show doesn\'t clear the log of a photo that lost its tag', async () => {
+  const { store, id, flickr, ed } = halfway()
+  const remove = flickr.removeTag.bind(flickr), get = flickr.getTags.bind(flickr)
+  let old: EditableTag[] | null = null
+  flickr.removeTag = async (p, t) => { old = [...flickr.photos[p]]; await remove(p, t); throw new Error('timed out') }
+  flickr.addTags = async () => undefined
+  let staleReads = 2
+  flickr.getTags = async p => (old && staleReads-- > 0 ? old.map(t => withId(p, t)) : get(p))
+  await ed.run(id)
+  assert.ok(isLost(flickr)); assert.equal(store.lost.size, 1); assert.ok(store.rows.get('1')?.before)
 })
