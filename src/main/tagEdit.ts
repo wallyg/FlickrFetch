@@ -68,6 +68,8 @@ function db(): Database.Database {
   `)
   // Edits of a selection or of one photo's whole list (3.38)
   if (!(d.prepare('PRAGMA table_info(tag_edit_run)').all() as { name: string }[]).some(c => c.name === 'kind')) d.exec("ALTER TABLE tag_edit_run ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
+  // Whether a run goes only over the photos counted with an odd spelling (#740): kept with the run, so a Resume and an Undo know it too
+  if (!(d.prepare('PRAGMA table_info(tag_edit_run)').all() as { name: string }[]).some(c => c.name === 'limited')) d.exec('ALTER TABLE tag_edit_run ADD COLUMN limited INTEGER NOT NULL DEFAULT 0')
   // When a run last changed state, so the corrections log can tell which run did something since it last looked (added after 3.17)
   if (!(d.prepare('PRAGMA table_info(tag_edit_run)').all() as { name: string }[]).some(c => c.name === 'touched')) d.exec('ALTER TABLE tag_edit_run ADD COLUMN touched INTEGER')
   // Whether a finished run's result has been seen (#349, added in 3.22). Runs finished before then are counted as seen.
@@ -100,16 +102,16 @@ const rowOf = (r: { photo_id: string; status: string; before_json: string | null
 })
 
 export const dbStore: EditStore = {
-  createRun(from, to, photoIds, kind = '') {
+  createRun(from, to, photoIds, kind = '', limited = false) {
     const d = db()
-    const id = Number(d.prepare('INSERT INTO tag_edit_run (created, from_json, to_json, state, kind) VALUES (?, ?, ?, ?, ?)').run(Date.now(), JSON.stringify(from), JSON.stringify(to), 'paused', kind).lastInsertRowid)
+    const id = Number(d.prepare('INSERT INTO tag_edit_run (created, from_json, to_json, state, kind, limited) VALUES (?, ?, ?, ?, ?, ?)').run(Date.now(), JSON.stringify(from), JSON.stringify(to), 'paused', kind, limited ? 1 : 0).lastInsertRowid)
     const add = d.prepare("INSERT INTO tag_edit_row (run_id, photo_id, seq, status) VALUES (?, ?, ?, 'pending')")
     d.transaction(() => photoIds.forEach((p, i) => add.run(id, p, i)))()
     return id
   },
   getRun(runId) {
-    const r = db().prepare('SELECT id, from_json, to_json, state, kind FROM tag_edit_run WHERE id = ?').get(runId) as { id: number; from_json: string; to_json: string; state: string; kind: string } | undefined
-    return r ? { id: r.id, from: JSON.parse(r.from_json) as string[], to: JSON.parse(r.to_json) as string[], state: r.state as TagEditState, ...(r.kind ? { kind: r.kind as TagEditKind } : {}) } : null
+    const r = db().prepare('SELECT id, from_json, to_json, state, kind, limited FROM tag_edit_run WHERE id = ?').get(runId) as { id: number; from_json: string; to_json: string; state: string; kind: string; limited: number } | undefined
+    return r ? { id: r.id, from: JSON.parse(r.from_json) as string[], to: JSON.parse(r.to_json) as string[], state: r.state as TagEditState, ...(r.kind ? { kind: r.kind as TagEditKind } : {}), ...(r.limited ? { limited: true } : {}) } : null
   },
   nextRow(runId) {
     const r = db().prepare("SELECT photo_id, status, before_json, after_json, note FROM tag_edit_row WHERE run_id = ? AND status IN ('pending', 'writing') ORDER BY seq LIMIT 1").get(runId) as Parameters<typeof rowOf>[0] | undefined
@@ -227,8 +229,9 @@ const oddCheck = countedCheck
 /** The tags an edit puts on photos, as they're saved to Flickr (#485): straight marks, hyphens, one-piece accents, no hidden marks. */
 export const straightTags = (to: readonly string[]): string[] => (Array.isArray(to) ? to : []).map(t => straightTag(String(t))).filter(t => t.trim() !== '')
 
-/** The same, but a tag the edit keeps stays exactly as it's typed on the photos: straightening it would turn an add into a retyping (#698, Vera). */
-export const straightKept = (from: readonly string[], to: readonly string[]): string[] => (Array.isArray(from) && Array.isArray(to) && keepsAndAdds(from, to) ? to.flatMap(t => (from.includes(t) ? [t] : straightTags([t]))) : straightTags(to))
+/** The same, but a tag the edit keeps stays exactly as it's typed on the photos: straightening it would turn an add into a retyping (#698, Vera).
+ *  Not in an edit limited to the oddly spelled photos, which is a retyping (#740). */
+export const straightKept = (from: readonly string[], to: readonly string[], limited = false): string[] => (!limited && Array.isArray(from) && Array.isArray(to) && keepsAndAdds(from, to) ? to.flatMap(t => (from.includes(t) ? [t] : straightTags([t]))) : straightTags(to))
 
 export function previewEdit(from: string[], to: string[], oddTag?: string, oddCategory?: AuditCategory): TagEditPreview {
   const typed = typedPhotos(oddTag, oddCategory)
@@ -349,7 +352,7 @@ export function photosFor(a: EditAsk): { ids: string[] } | { message: string } {
 
 /** Makes the run for an ask, with its fixed list when it takes off someone else's tags. */
 export function makeRun(a: EditAsk, ids: string[]): number {
-  const runId = dbStore.createRun(a.from, a.to, ids, kindOf(a))
+  const runId = dbStore.createRun(a.from, a.to, ids, kindOf(a), !!a.oddTag)
   if (a.theirs) {
     const by = a.theirs.by, items = a.theirs.items, mine = new Set(ids)
     const d = db(), add = d.prepare('INSERT OR IGNORE INTO tag_edit_theirs (run_id, photo_id, tag, author) VALUES (?, ?, ?, ?)')
@@ -798,7 +801,7 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
   onScanFinished(() => updateFinished(getWindow))
   holdCounting(() => (isBusy() ? 'edit' : ''))   // both read from Flickr, and the edit goes first (#704)
   // What's put on Flickr is saved straight (#485, 3.36): the preview and the run both use the straightened tags, so what you see is what's saved
-  ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string, oddCategory?: unknown): TagEditPreview => { const t = straightKept(from, to); return withNoUndo(previewEdit(from, t, oddTag, oddCheck(oddCategory)), [...from, ...t]) })
+  ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string, oddCategory?: unknown): TagEditPreview => { const t = straightKept(from, to, !!oddTag); return withNoUndo(previewEdit(from, t, oddTag, oddCheck(oddCategory)), [...from, ...t]) })
   ipcMain.handle('tagEdit:status', (): TagEditProgress | null => {
     try {
       if (!isBusy() && waitingCount() > 0) startNext(getWindow)   // edits left waiting when the app last closed carry on once the one before them is finished
@@ -810,7 +813,7 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
     if (!f || !t || f.length === 0) return { ok: false, message: "Couldn't start the edit. Nothing was changed. Close this and try again." }
     if (onlyPhotoId !== undefined && onlyPhotoId !== null && onlyPhotoId !== '' && (typeof onlyPhotoId !== 'string' || !PHOTO_ID.test(onlyPhotoId))) return { ok: false, message: "Couldn't start the edit. Nothing was changed. Close this and try again." }
     if (typeof onlyPhotoId === 'string' && onlyPhotoId && inLibrary([onlyPhotoId]).length === 0) return { ok: false, message: NOT_IN_LIST }   // Vera W5
-    const ask: EditAsk = { from: f, to: straightKept(f, t), ...(typeof onlyPhotoId === 'string' && onlyPhotoId ? { onlyPhotoId } : {}), ...(typeof oddTag === 'string' && oddTag ? { oddTag, oddCategory: oddCheck(oddCategory) } : {}) }
+    const ask: EditAsk = { from: f, to: straightKept(f, t, typeof oddTag === 'string' && !!oddTag), ...(typeof onlyPhotoId === 'string' && onlyPhotoId ? { onlyPhotoId } : {}), ...(typeof oddTag === 'string' && oddTag ? { oddTag, oddCategory: oddCheck(oddCategory) } : {}) }
     return startOrQueue(ask, queue === true, getWindow)
   })
   // Remove a tag from only the photos picked in Select photos (#560): its own call, so a missing or broken list can never become every photo with the tag

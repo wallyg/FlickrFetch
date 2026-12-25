@@ -9,7 +9,7 @@ export const SR_ONLY: React.CSSProperties = { position: 'absolute', width: 1, he
 export default function StatusDot({ issue, size = 8 }: { issue: boolean; size?: number }): React.JSX.Element {
   const color = issue ? 'var(--ff-error-ink)' : 'var(--ff-warning)'
   return (
-    <span style={{ display: 'inline-flex', flex: 'none', alignSelf: 'center' }}>
+    <span style={{ position: 'relative', display: 'inline-flex', flex: 'none', alignSelf: 'center' }}>   {/* relative: the hidden word stays with its dot, or a long list of dots makes the whole screen taller (#695) */}
       <i aria-hidden="true" style={{ width: size, height: size, borderRadius: '50%', boxSizing: 'border-box', display: 'inline-block', ...(issue ? { background: color } : { border: `2px solid ${color}`, background: 'transparent' }) }} />
       <span style={SR_ONLY}>{issue ? 'Issue' : 'Warning'}</span>
     </span>

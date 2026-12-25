@@ -105,11 +105,11 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
 
   const fromAll = withDraft(from, fromDraft)
   const toAll = deleting ? [] : withDraft(to, toDraft)
-  const straightAfter = toAll.map(t => (keepsAndAdds(fromAll, toAll) && fromAll.includes(t) ? t : straightTag(t)))   // as the main process saves them: a kept tag stays as it is
-  const adding = !deleting && keepsAndAdds(fromAll, toAll)   // sent as an add, which goes slower on a long run (#698)
   // The limit to the oddly typed photos holds only while the tag being replaced is the one the card was opened with
   const asOpened = !scope && !!typed && fromAll.length === 1 && fromAll[0] === initialFrom?.[0]
   const limit = asOpened && typed.counted ? typed.tag : undefined
+  const adding = !deleting && !limit && keepsAndAdds(fromAll, toAll)   // sent as an add, which goes slower on a long run (#698); never when it fixes the odd spelling too (#740)
+  const straightAfter = toAll.map(t => (adding && fromAll.includes(t) ? t : straightTag(t)))   // as the main process saves them: a tag an add keeps stays as it is
   // Edit on Flickr instead… (#660, Clara F8 and M8): offered where a long run is announced, or refused because only the typing changes, for one tag on every photo
   const [renaming, setRenaming] = useState(false)
   const renameFits = step === 'preview' && !scope && !selection && !limit && !deleting && fromAll.length === 1 && toAll.length > 0 && !!preview && (longRunNotice(preview.willChange, false, adding) !== null || respellTooBig(preview.respell, preview.photos) !== null)

@@ -26,3 +26,10 @@ export function appended<T extends { photoId: string }>(rows: T[], more: T[]): T
   const have = new Set(rows.map(r => r.photoId))
   return [...rows, ...more.filter(r => !have.has(r.photoId))]
 }
+
+/** The saved rows left after a library update (#741): the ones that were on screen when it finished go, as on every other Health Check list, except those
+ *  `stays` keeps. A row saved after the update waits for the next one. The same map when nothing goes. */
+export function afterUpdate<T>(kept: Map<string, Held<T>>, due: ReadonlySet<string>, stays: (id: string) => boolean): Map<string, Held<T>> {
+  const left = [...kept].filter(([id]) => !due.has(id) || stays(id))
+  return left.length === kept.size ? kept : new Map(left)
+}

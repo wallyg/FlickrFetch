@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
+import { pictures, type Pictures } from '../ui/nextPicture'
 import { primaryBtn, putAsideBtn, smallBtn, doThisSmallBtn, headingCard, linkBtn } from '../ui/kit'
 import Icon from '../ui/Icon'
 import FindBar from '../ui/FindBar'
@@ -194,6 +195,7 @@ function CopyMenu({ items, resetKey }: { items: CopyChoice[]; resetKey: string }
 
 interface PhotoDetailProps {
   photo: FlickrPhoto
+  nextPhoto?: FlickrPhoto   // the one Next goes to, when it is loaded: its picture is made ready ahead of time (#736)
   index: number
   total: number
   hasMore: boolean
@@ -239,7 +241,7 @@ function ViewerTag({ tag, photo, onTagClick, onEdit, onFlickr }: { tag: string; 
 }
 
 export default function PhotoDetail({
-  photo, index, total, hasMore, canGoPrev, canGoNext, onPrev, onNext, onClose, sourceName, discoverMode = false, onTagClick, onDateClick
+  photo, nextPhoto, index, total, hasMore, canGoPrev, canGoNext, onPrev, onNext, onClose, sourceName, discoverMode = false, onTagClick, onDateClick
 }: PhotoDetailProps): React.JSX.Element {
   useSeparateTags(true)   // which of your tags get the Separate tag mark, read again as a photo opens (#617)
   const [sizes, setSizes] = useState<PhotoSize[]>([])
@@ -248,8 +250,13 @@ export default function PhotoDetail({
   const [flickrCard, setFlickrCard] = useState<FlickrEditStart | null>(null)   // Edit on Flickr… (#660): kept here and not by the tag, which is gone once it worked
   const [editCard, setEditCard] = useState<EditTagStart | null>(null)   // the Edit tag card, opened from a tag's menu (#310)
   const [editAllTags, setEditAllTags] = useState(false)   // Edit this photo's tags… (#559)
-  const [exif, setExif] = useState<CameraExif | null>(null)
-  const [previewUrl, setPreviewUrl] = useState(photo.thumbnailUrl)
+  // The picture and camera belong to one photo and are used only for that one, as with the details above (#736). The next photo's large picture is often loaded already.
+  const readyPictures = useRef<Pictures | null>(null)
+  const ahead = (readyPictures.current ??= pictures())
+  const [readExif, setExif] = useState<{ id: string; exif: CameraExif } | null>(null)
+  const exif = readExif?.id === photo.id ? readExif.exif : null
+  const [picture, setPicture] = useState<{ id: string; url: string } | null>(null)
+  const previewUrl = picture?.id === photo.id ? picture.url : ahead.ready(photo.thumbnailUrl) ?? photo.thumbnailUrl
   const [loadingDetail, setLoadingDetail] = useState(true)
   const [detailFailed, setDetailFailed] = useState(false)   // the details didn't load: say so, with Try again (Clara, 3.32 review)
   const [detailTry, setDetailTry] = useState(0)
@@ -266,6 +273,23 @@ export default function PhotoDetail({
   const [videoStreamUrl, setVideoStreamUrl] = useState<string | null>(null)
   const [videoResolving, setVideoResolving] = useState(false)
   const [videoError, setVideoError] = useState<string | null>(null)
+  // A new photo starts clean before anything is drawn, so the last photo's video, sizes or download line never shows with it, even for a moment (#736)
+  const [cleanFor, setCleanFor] = useState(photo.id)
+  if (cleanFor !== photo.id) {
+    setCleanFor(photo.id)
+    setLoadingDetail(true)
+    setDetailFailed(false)
+    setSizes([])
+    setInfo(null)
+    setVideoPlaying(false)
+    setVideoStreamUrl(null)
+    setVideoResolving(false)
+    setVideoError(null)
+    setDownloadState('idle')
+    setSavedPath(null)
+    setDownloadError(null)
+    setLastDownloadedAt(null)
+  }
   const scrollAreaRef = useRef<HTMLDivElement>(null)
   const dragStartX = useRef<number | null>(null)
   const dragStartWidth = useRef<number>(PANEL_DEFAULT)
@@ -340,20 +364,8 @@ export default function PhotoDetail({
   // Fetch sizes + info when photo changes
   useEffect(() => {
     let cancelled = false
-    setLoadingDetail(true)
+    setLoadingDetail(true)   // Try again starts here too
     setDetailFailed(false)
-    setSizes([])
-    setInfo(null)
-    setExif(null)
-    setPreviewUrl(photo.thumbnailUrl)
-    setVideoPlaying(false)
-    setVideoStreamUrl(null)
-    setVideoResolving(false)
-    setVideoError(null)
-    setDownloadState('idle')
-    setSavedPath(null)
-    setDownloadError(null)
-    setLastDownloadedAt(null)
 
     window.flickrAPI.getPhotoRecord(photo.id)
       .then(rec => { if (!cancelled) setLastDownloadedAt(rec ? rec.lastDownloadedAt : null) })
@@ -364,13 +376,13 @@ export default function PhotoDetail({
         if (cancelled) return
         setSizes(s)
         setInfo(i)
-        setExif(e)
+        setExif({ id: photo.id, exif: e })
         const preview =
           s.find(sz => sz.label === 'Large') ||
           s.find(sz => sz.label === 'Medium 800') ||
           s.find(sz => sz.label === 'Medium 640') ||
           s.filter(sz => sz.media === 'photo')[0]
-        if (preview) setPreviewUrl(preview.source)
+        if (preview) setPicture({ id: photo.id, url: preview.source })
         // A video's saved picture can be black, saved before Flickr finished making it (#546): keep the fresh one, so its tile fixes itself
         const square = s.find(sz => sz.label.toLowerCase() === 'large square') ?? s.find(sz => sz.label === 'Square')   // Flickr's size names
         if (!discoverMode && photo.media === 'video' && square && square.source !== photo.thumbnailUrl) void window.flickrAPI.freshVideoThumb(photo.id, square.source).catch(() => undefined)
@@ -381,6 +393,21 @@ export default function PhotoDetail({
       })
     return () => { cancelled = true }
   }, [photo.id, checkScrollFade, detailTry])
+
+  // This photo's large picture, then the next one's (#736). A short wait first, so holding an arrow key down doesn't load every photo it passes.
+  const nextThumb = nextPhoto?.thumbnailUrl ?? ''
+  useEffect(() => {
+    let live = true
+    const thumb = photo.thumbnailUrl
+    const timer = setTimeout(() => {
+      void ahead.prepare(thumb).then(url => {
+        if (!live) return
+        if (url) setPicture(now => (now?.id === photo.id ? now : { id: photo.id, url }))   // only over the thumbnail: the details may have picked a better size already
+        if (nextThumb) void ahead.prepare(nextThumb)
+      })
+    }, 150)
+    return () => { live = false; clearTimeout(timer) }
+  }, [photo.id, photo.thumbnailUrl, nextThumb, ahead])
 
   // Subscribe to download progress
   useEffect(() => {
@@ -561,16 +588,18 @@ export default function PhotoDetail({
     if (!bestVideoSource || videoResolving) return
     setVideoResolving(true)
     setVideoError(null)
+    const videoOf = photo.id   // a video that loads after you moved on never plays on the next photo's page
     try {
       const url = await window.flickrAPI.resolveVideoUrl(bestVideoSource)
+      if (videoOf !== shownId.current) return
       setVideoStreamUrl(url)
       setVideoPlaying(true)
     } catch {
-      setVideoError('Couldn\'t load the video.')
+      if (videoOf === shownId.current) setVideoError('Couldn\'t load the video.')
     } finally {
-      setVideoResolving(false)
+      if (videoOf === shownId.current) setVideoResolving(false)
     }
-  }, [bestVideoSource, videoResolving])
+  }, [bestVideoSource, videoResolving, photo.id])
 
   return (
     <div ref={rootRef} style={styles.container}>

@@ -120,6 +120,7 @@ export default function DiscoverExplore({ onDownload }: Props): React.JSX.Elemen
       <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
         <PhotoDetail
           photo={detailPhoto}
+          nextPhoto={photos[detailIndex + 1]}
           index={detailIndex}
           total={photos.length}
           hasMore={page < pages}

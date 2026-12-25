@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import RowActions from '../src/renderer/components/RowActions'
-import { appended, nextUnsaved, withSaved, type Held } from '../src/shared/textWalk'
+import { afterUpdate, appended, nextUnsaved, withSaved, type Held } from '../src/shared/textWalk'
 import { textFieldOf } from '../src/shared/textEdit'
 import { HEALTH_CONDITIONS } from '../src/shared/healthChecks'
 
@@ -18,6 +18,14 @@ test('a saved photo stays where it was after the list is read again without it',
   assert.equal(ids(withSaved(rows('a', 'c', 'e'), new Map([held('d', 3), held('b', 1)]))), 'abcde')
   assert.equal(ids(withSaved(rows('a', 'b'), new Map([held('b', 1)]))), 'ab', 'one the list still has is not drawn twice')
   assert.equal(ids(withSaved(rows(), new Map([held('z', 7)]))), 'z')
+})
+
+test('a library update takes the saved rows off, but not one saved after it or one that has something to say (#741)', () => {
+  const kept = new Map([held('a', 0), held('b', 1), held('c', 2)])
+  assert.deepEqual([...afterUpdate(kept, new Set(['a', 'b']), id => id === 'b').keys()], ['b', 'c'])
+  assert.equal(afterUpdate(kept, new Set(), () => false), kept)
+  const panel = readFileSync(join(process.cwd(), 'src/renderer/components/HealthPanel.tsx'), 'utf8')
+  assert.match(panel, /readFor !== due\.key \|\| editText \|\| addTags\) return/, 'waits for the new list, and for an open card to close')
 })
 
 test('Save and next goes to the next photo not saved yet, and copes with one that left the list', () => {
@@ -44,4 +52,11 @@ test('a row just saved has what the save left, the button to edit again and Open
     places: [{ line: 'In FlickrFetch', button: 'x', inApp: true }, { line: 'On Flickr', button: 'y' }]
   }))
   assert.deepEqual([...html.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m => m[1].replace(/<[^>]+>/g, '').trim()), ['Undo', 'Edit title…', 'Open'])
+})
+
+test('a screen can never slide up out of its frame (#695)', () => {
+  const main = readFileSync(join(process.cwd(), 'src/renderer/pages/MainPage.tsx'), 'utf8')
+  for (const name of ['tabPane', 'tabPaneHidden']) assert.match(main, new RegExp(`  ${name}: \\{[^}]*overflow: 'clip'`), `${name} clips`)
+  const dot = readFileSync(join(process.cwd(), 'src/renderer/ui/StatusDot.tsx'), 'utf8')
+  assert.match(dot, /position: 'relative', display: 'inline-flex'/, 'the hidden word stays with its dot')
 })

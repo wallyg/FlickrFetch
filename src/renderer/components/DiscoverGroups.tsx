@@ -311,6 +311,7 @@ export default function DiscoverGroups({ findActive = true }: { findActive?: boo
         <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
           <PhotoDetail
             photo={filteredPoolPhotos[detailIndex]}
+            nextPhoto={filteredPoolPhotos[detailIndex + 1]}
             index={detailIndex}
             total={filteredPoolPhotos.length}
             hasMore={poolPage < poolPages}

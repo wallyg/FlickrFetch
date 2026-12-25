@@ -44,7 +44,7 @@ export default function PhotoPeek({ photos, start, sourceName, hasMore = false, 
   return (
     <div data-ff-viewer role="dialog" aria-modal="true" aria-label={sourceName} style={{ position: 'fixed', inset: 0, zIndex: 'var(--ff-z-dialog)', background: 'var(--ff-surface)' }}>
       <PhotoDetail
-        photo={asFlickrPhoto(photo)} index={at} total={photos.length} hasMore={hasMore}
+        photo={asFlickrPhoto(photo)} nextPhoto={photos[at + 1] && asFlickrPhoto(photos[at + 1])} index={at} total={photos.length} hasMore={hasMore}
         canGoPrev={at > 0} canGoNext={at < photos.length - 1 || hasMore}
         onPrev={() => setIndex(Math.max(0, at - 1))} onNext={() => void next()} onClose={onClose} sourceName={sourceName}
         discoverMode={notMine}

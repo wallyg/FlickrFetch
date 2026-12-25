@@ -59,6 +59,17 @@ test('a kept tag with a long dash or a curly mark stays as typed, so the edit is
   assert.deepEqual(straightKept(['a'], ['Joe’s']), ['Joe\'s'])
 })
 
+test('an edit limited to the oddly spelled photos is remembered as one, through a pause or a wait in the queue, and never counts as only adding (#740)', () => {
+  const limited = makeRun({ from: ['Theatre'], to: ['Theatre', 'NYC'], oddTag: 'theatre' }, ['1'])
+  assert.equal(dbStore.getRun(limited)?.limited, true)
+  assert.equal(dbStore.getRun(makeRun({ from: ['Theatre'], to: ['Theatre', 'NYC'] }, ['1']))?.limited, undefined)
+  assert.deepEqual(straightKept(['Joe’s'], ['Joe’s', 'NYC'], true), ['Joe\'s', 'NYC'], 'its own name is saved straight, as before 3.41')
+  const main = src('main/tagEdit.ts'), card = src('renderer/components/EditTagCard.tsx')
+  assert.ok(main.includes('straightKept(from, to, !!oddTag)')); assert.ok(main.includes("straightKept(f, t, typeof oddTag === 'string' && !!oddTag)"))
+  assert.ok(card.includes('const adding = !deleting && !limit && keepsAndAdds(fromAll, toAll)'))
+  getDb()!.exec('DELETE FROM tag_edit_row; DELETE FROM tag_edit_run')
+})
+
 test('the list is fixed when the run is made, only for photos in the library, and the account is cleared once it is done (Vera rules 3 and 12)', () => {
   const ask = { from: [], to: [], theirs: { by: BY, items: [['1', 'w 1360'], ['3', 'nice'], ['999', 'w 1360']] as [string, string][] } }
   const found = photosFor(ask)

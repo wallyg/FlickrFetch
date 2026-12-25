@@ -21,7 +21,7 @@ function memoryStore(theirs: Record<string, { tag: string; author: string }[]> =
     nextClearRow() { const open = [...clears.values()]; const r = open.find(c => c.state === 'adding') ?? open.find(c => c.state === 'todo'); return r ? { ...r } : null },
     saveClearRow(_r, row) { clears.set(row.photoId, { ...row }) },
     state: () => info?.state ?? 'done',
-    createRun(from, to, ids, kind) { info = { id: 1, from, to, state: 'paused', ...(kind ? { kind } : {}) }; ids.forEach(id => rows.set(id, { photoId: id, status: 'pending' })); return 1 },
+    createRun(from, to, ids, kind, limited) { info = { id: 1, from, to, state: 'paused', ...(kind ? { kind } : {}), ...(limited ? { limited } : {}) }; ids.forEach(id => rows.set(id, { photoId: id, status: 'pending' })); return 1 },
     getRun() { return info },
     nextRow() { return [...rows.values()].find(r => r.status === 'pending' || r.status === 'writing') ?? null },
     saveRow(_r, row) { rows.set(row.photoId, row) },
@@ -672,6 +672,33 @@ test('keeping a tag and adding another never sends the photo\'s other tags, and 
   assert.deepEqual(flickr.sets, [])
   assert.deepEqual(who(flickr, '1'), ['Theatre:me', 'Musée d’Orsay:me'])
   assert.deepEqual(who(flickr, '2'), ['Theatre:me', 'Theater:me'])
+})
+
+test('fixing an odd spelling and adding a tag in one edit does both, and Undo puts both back, on photos with and without other people\'s tags (#740)', async () => {
+  const store = memoryStore(); const id = store.createRun(['Brooklyn'], ['Brooklyn', 'NYC'], ['1', '2'], '', true)
+  const flickr = fakeFlickr({ '1': [tag('BRooklyn'), tag('bridge')], '2': [tag('BRooklyn'), theirs('t')] })
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.deepEqual(['1', '2'].map(p => store.rows.get(p)?.status), ['changed', 'changed'])
+  assert.deepEqual(who(flickr, '1').sort(), ['Brooklyn:me', 'NYC:me', 'bridge:me'])
+  assert.deepEqual(who(flickr, '2').sort(), ['Brooklyn:me', 'NYC:me', 't:someone'])
+  await ed.undo(id)
+  assert.deepEqual(who(flickr, '1').sort(), ['BRooklyn:me', 'bridge:me'])
+  assert.deepEqual(who(flickr, '2').sort(), ['BRooklyn:me', 't:someone'])
+})
+
+test('a spelling fix that also adds a tag never sends the photo\'s whole list, whether or not the spelling was already right, and neither does its Undo (#740, #698)', async () => {
+  const store = memoryStore(); const id = store.createRun(['Joe\'s'], ['Joe\'s', 'NYC'], ['1', '2'], '', true)
+  const flickr = fakeFlickr({ '1': [tag('Joe\'s'), tag('Old Name')], '2': [tag('JOe\'s'), tag('Old Name')] })
+  const ed = editor(store, flickr)
+  await ed.run(id)
+  assert.deepEqual(who(flickr, '1').sort(), ['Joe\'s:me', 'NYC:me', 'Old Name:me'])
+  assert.deepEqual(who(flickr, '2').sort(), ['Joe\'s:me', 'NYC:me', 'Old Name:me'])
+  assert.deepEqual(flickr.removes.map(r => r[0]), ['2'], 'nothing comes off a photo whose spelling was right')
+  await ed.undo(id)
+  assert.deepEqual(who(flickr, '1').sort(), ['Joe\'s:me', 'Old Name:me'])
+  assert.deepEqual(who(flickr, '2').sort(), ['JOe\'s:me', 'Old Name:me'])
+  assert.deepEqual(flickr.sets, [])
 })
 
 test('a failed look after the tag went on doesn\'t stop the run: that photo is not known, the rest go on, and Undo takes the tag off (code review, 3.41)', async () => {

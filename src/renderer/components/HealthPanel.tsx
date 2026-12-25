@@ -31,7 +31,7 @@ import SuggestedChange from './SuggestedChange'
 import { titleChanges } from '../../shared/titleDiff'
 import { backgroundSaves, markOf, useTextNews } from '../ui/textBus'
 import { textFieldOf } from '../../shared/textEdit'
-import { appended, nextUnsaved, withSaved, type Held } from '../../shared/textWalk'
+import { appended, nextUnsaved, withSaved, afterUpdate, type Held } from '../../shared/textWalk'
 import { doThisBtn, putAsideBtn } from '../ui/kit'
 import { useFineReasons, reasonLine } from '../ui/useFineReasons'
 
@@ -155,21 +155,28 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   }, [offAsked, stateOf])
   const turnOn = (c: HealthCondition): void => { const d = ruleById(`photos:${c}`)?.defaultState ?? 'optional'; onTurnOn?.(`photos:${c}`, d === 'off' ? 'optional' : d) }
 
+  const refreshRef = useRef(refreshKey)
+  refreshRef.current = refreshKey
+  const editsLeft = useRef(false)   // a tag edit was running, paused or waiting when the list was last read (#741)
+  const [readFor, setReadFor] = useState(refreshKey)   // the library update the list on screen was last read after (#741)
   const loadRows = useCallback(async (offset: number): Promise<void> => {
     if (condition === 'duplicates') { setRows([]); setTotal(0); setLoading(false); return }   // groups are read by DuplicatesList
-    const req = ++requestRef.current
+    const req = ++requestRef.current, after = refreshRef.current
     if (offset === 0) setLoading(true)
     setFailed(false)
     const key = [condition, status, year, typed, sort, reason].join('|')
     const limit = offset === 0 && loaded.current.key === key ? Math.min(500, Math.max(PAGE, loaded.current.count)) : PAGE
     try {
       const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined, offset, limit })
+      const left = offset === 0 && Object.keys(addedRef.current).length > 0 && await Promise.all([window.flickrAPI.getTagEditQueue(), window.flickrAPI.getTagEditStatus()])
+        .then(([q, now]) => q.waiting.length > 0 || (!!now && now.state !== 'done' && now.state !== 'undone')).catch(() => false)
       if (req !== requestRef.current) return
       loaded.current.key = key
       setRows(prev => (offset === 0 ? page.rows : appended(prev, page.rows)))
       setTotal(page.total)
       setReasons(page.reasons)
       setLoading(false)
+      if (offset === 0) { editsLeft.current = left; setReadFor(after) }
     } catch {
       if (req !== requestRef.current) return
       setFailed(true); setLoading(false)
@@ -227,6 +234,27 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
 
   const textField = textFieldOf(condition)
   const tagsList = condition === 'tags' && status !== 'fine'   // No tags: Add tags… is the row's main button (#145)
+  // Rows fixed here stay while you work down the list and go at the next library update, as on every other list (#741). They wait for the list to be read
+  // again, and for an open Edit title or Add tags card to close, so it doesn't lose its place. One with something to say about its save stays, and so does one
+  // given tags that aren't on it yet because a tag edit is still running or waiting.
+  const dueRows = useRef<{ key: number; ids: Set<string> } | null>(null)
+  useEffect(() => { dueRows.current = { key: refreshKey, ids: new Set([...(dueRows.current?.ids ?? []), ...keptRef.current.keys()]) } }, [refreshKey])
+  useEffect(() => {
+    const due = dueRows.current
+    if (!due || readFor !== due.key || editText || addTags) return
+    dueRows.current = null
+    const listed = new Set(rowsRef.current.map(r => r.photoId))
+    const next = afterUpdate(keptRef.current, due.ids, id => {
+      const mark = textField ? markOf(id) : undefined
+      return !!mark?.note || mark?.sure === false || (!!addedRef.current[id] && listed.has(id) && editsLeft.current)
+    })
+    if (next === keptRef.current) return
+    const gone = [...keptRef.current.keys()].filter(id => !next.has(id))
+    keep(next)
+    setAdded(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !gone.includes(id))))
+    setPublicNote(n => (n && gone.includes(n.photoId) ? null : n))
+    setSelected(prev => (gone.some(id => prev.has(id) && !listed.has(id)) ? new Set([...prev].filter(id => !gone.includes(id) || listed.has(id))) : prev))
+  }, [readFor, refreshKey, editText, addTags, textField])
   const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(settle.current), [])
   useTextNews(news => {

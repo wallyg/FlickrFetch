@@ -735,6 +735,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
         <PhotoDetail
           photo={currentPhotos[detailIndex]}
+          nextPhoto={currentPhotos[detailIndex + 1]}
           index={detailIndex}
           total={currentPhotos.length}
           hasMore={hasMore}

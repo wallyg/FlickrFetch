@@ -1259,6 +1259,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           <div style={view === 'photo-detail' ? styles.tabPane : styles.tabPaneHidden}>
             <PhotoDetail
               photo={detailPhoto}
+              nextPhoto={detailPhotos[photoDetailIndex! + 1]}
               index={photoDetailIndex!}
               total={detailPhotos.length}
               hasMore={detailHasMore}
@@ -1668,15 +1669,16 @@ const styles: Record<string, React.CSSProperties> = {
     overflow: 'hidden',
     position: 'relative'
   },
+  // clip, not hidden: a hidden overflow can still be scrolled by code or by moving keyboard focus, and nobody can scroll it back (#695)
   tabPane: {
     position: 'absolute',
     inset: 0,
-    overflow: 'hidden'
+    overflow: 'clip'
   },
   tabPaneHidden: {
     position: 'absolute',
     inset: 0,
-    overflow: 'hidden',
+    overflow: 'clip',
     display: 'none'
   },
   overflowBtn: {

@@ -28,8 +28,12 @@ const SHOW_WAIT_MS = 2000   // Flickr can take a moment to show a tag it has jus
 // Removing a tag someone else added (#657, 3.41): its own kind of edit, never part of another one
 export const THEIRS_GONE_NOTE = 'No longer has this tag from that person, so nothing was changed.'
 export const THEIRS_STAYS_NOTE = 'Flickr still shows the tag on this photo.'
-/** An edit that takes nothing off: an Add, one that keeps its tags and adds others, or a photo's own list saved with only new tags (#698). */
-const addsOnly = (run: { from: string[]; to: string[]; kind?: string }): boolean => run.kind === 'add' || (!run.kind && keepsAndAdds(run.from, run.to)) || (run.kind === 'photo' && run.from.length === 0 && run.to.length > 0)
+/** An edit that takes nothing off: an Add, one that keeps its tags and adds others, or a photo's own list saved with only new tags (#698). One limited to
+ *  the oddly spelled photos never is: "Brooklyn" there stands for the photos typed "BRooklyn", so their spelling is fixed too (#740). */
+const addsOnly = (run: { from: string[]; to: string[]; kind?: string; limited?: boolean }): boolean => run.kind === 'add' || (!run.kind && !run.limited && keepsAndAdds(run.from, run.to)) || (run.kind === 'photo' && run.from.length === 0 && run.to.length > 0)
+/** A spelling fix that also adds a tag, on the oddly spelled photos (#740): each photo is changed one tag at a time, and never by its whole list, which could split
+ *  an older tag in two (#698). A photo whose spelling was right already (a "Joe's" row) only gets the new tag. */
+const respellsAndAdds = (run: { from: string[]; to: string[]; kind?: string; limited?: boolean }): boolean => !run.kind && !!run.limited && keepsAndAdds(run.from, run.to)
 /** Which of these words the photo has in no spelling. */
 const missingFrom = (tags: readonly LiveTag[], words: readonly string[]): string[] => words.filter(w => !tags.some(t => t.raw === w || sameTag(t.raw, w) || (!!t.clean && t.clean === cleanTag(w))))
 const KINDS: readonly string[] = ['', 'selected', 'photo', 'add', 'others']
@@ -51,9 +55,10 @@ export class StopEdit extends Error {}
 class HalfwayStop extends StopEdit { constructor(readonly tag: string) { super(halfwayMessage(tag)) } }
 
 // kind 'photo' (#559): from is the tags taken off one photo's list, to the tags put on; applied to the photo's tags as they are when it's written
-export interface EditRunInfo { id: number; from: string[]; to: string[]; state: TagEditState; kind?: TagEditKind }
+// limited: goes only over the photos counted with an odd spelling, from a Health Check row (#740)
+export interface EditRunInfo { id: number; from: string[]; to: string[]; state: TagEditState; kind?: TagEditKind; limited?: boolean }
 export interface EditStore {
-  createRun(from: string[], to: string[], photoIds: string[], kind?: TagEditKind): number
+  createRun(from: string[], to: string[], photoIds: string[], kind?: TagEditKind, limited?: boolean): number
   getRun(runId: number): EditRunInfo | null
   nextRow(runId: number): EditRow | null                      // the next photo still to do (pending, or left half-done in 'writing')
   saveRow(runId: number, row: EditRow): void                 // never touches what missing() keeps
@@ -158,7 +163,7 @@ export class TagEditor {
     // An edit that keeps its tags and only adds others is an add: the photo's other tags are never sent, so Flickr can't split one of them in two (#698)
     if (addsOnly(run)) { await this.oneAdd(runId, row, run, this.live(tags)); return }
     // Saving the whole list would erase tags other people added (flickr-quirks, Editing 9), so those photos are changed one tag at a time
-    if (hasOthersTags(tags, owner) || (row.status === 'writing' && (row.note === PER_TAG_NOTE || row.note === TRIED_NOTE))) { await this.onePerTag(runId, row, run, this.live(tags)); return }
+    if (hasOthersTags(tags, owner) || respellsAndAdds(run) || (row.status === 'writing' && (row.note === PER_TAG_NOTE || row.note === TRIED_NOTE))) { await this.onePerTag(runId, row, run, this.live(tags)); return }
     const current = tags.map(t => t.raw)
     // Picking up a photo that was left half-done: the write may or may not have gone through
     if (row.status === 'writing' && row.after && sameList(row.after, current)) { save({ status: 'changed' }); return }
@@ -575,7 +580,7 @@ export class TagEditor {
     if (plan.kind === 'toomany') { cannot('Would pass 75 tags.'); return }
     const owner = this.opts.ownerNsid
     if (!owner) { cannot(NO_OWNER_NOTE); return }
-    if (hasOthersTags(tags, owner) || (!!run && addsOnly(run))) {
+    if (hasOthersTags(tags, owner) || (!!run && (addsOnly(run) || respellsAndAdds(run)))) {
       // Put back one tag at a time, so other people's tags stay; one of theirs is never taken off (W6). An Add is always undone this way: only the tag
       // it put on comes off, by its id, and only if it's yours (Vera, 3.39 W2)
       const live = this.live(tags), current = live.map(t => t.raw)
