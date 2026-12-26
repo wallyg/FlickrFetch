@@ -116,19 +116,19 @@ test('the line says plainly why a save did not go through', () => {
 
 test('every title or description save goes through the one-at-a-time line, and quitting asks while one is on its way', () => {
   const edit = read('src/main/textEdit.ts')
-  assert.match(edit, /ipcMain\.handle\('textEdit:save'[^\n]*\n\s*textSaves\.run\(/)
+  assert.match(edit, /ipcMain\.handle\('textEdit:save'[\s\S]{0,700}?textSaves\.run\(/)
   const main = read('src/main/index.ts')
   assert.match(main, /app\.on\('before-quit'[\s\S]*textSaves\.pending[\s\S]*Quit when saved/)
 })
 
-test('the card says what was filled in, then the title on Flickr on its own line, counts saves, and says nothing about a save opened again (UAT 3.24)', () => {
+test('the card shows the title on Flickr on one line under the box, never says the change twice, counts saves, and says nothing about a save opened again (UAT 3.24)', () => {
   const card = read('src/renderer/components/EditTextCard.tsx')
-  assert.match(card, /note="\(filled in above\)"/)
+  assert.doesNotMatch(card, /filled in above\)|not filled in|Fix filled in above|sendLine/, 'the box shows the change; nothing repeats it (3.42 UAT)')
   assert.match(card, /<span style=\{styles\.onFlickrLabel\}>On Flickr now:<\/span>/)
   assert.doesNotMatch(card, /Filled in above\. /, 'the old run-together sentence is gone')
   assert.match(card, /saved to Flickr<\/span>/)
   assert.match(card, /if \(last\?\.photoId === e\.photoId\) setLast\(null\)/)
-  assert.match(read('src/renderer/components/SuggestedChange.tsx'), />Suggested fix:</)
+  assert.match(read('src/renderer/components/SuggestedChange.tsx'), /'Suggested fix:'/)
 })
 
 test('idle waits for every save on its way, and a closed card forgets its saves once they settle (review of 3.24)', async () => {

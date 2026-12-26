@@ -153,8 +153,8 @@ test('a tag with a word Misspelled title flags is a Possible typo too, with the 
   assert.match(audit, /if \(req\.status === 'fine' && finding\.fromTitles\) \{[^\n]*\n    try \{ acceptTitleWord\(db, finding\.fromTitles\); db\.prepare\('INSERT OR REPLACE INTO tag_index_meta \(key, value\) VALUES \(\?, \?\)'\)\.run\(titleOkKey\(req\.tag\), finding\.fromTitles\)/)
   assert.match(audit, /if \(req\.status === 'open' && req\.category === 'typo'\) \{[\s\S]{0,400}unacceptTitleWord\(db, word\)[\s\S]{0,200}const findings = currentFindings\(db\)/, 'Undo takes the title word back before the row is looked up, so the row comes back (review fix)')
   const titles = readFileSync('src/main/titleSpelling.ts', 'utf8')
-  assert.match(titles, /const words = \[\.\.\.s\.flagged\.values\(\)\]\.filter\(f => !ok\.has\(f\.key\)\)/, 'a word accepted in titles is not offered to the tag check')
-  assert.match(titles, /Your tags also use \$\{rest\.map\(t => `“\$\{t\.word\}” \(\$\{photosOf\(t\.photos\)\}\)`\)\.join\(' and '\)\}\./, 'a title fix names a spelling your tags use (Cemitério)')
+  assert.match(titles, /const words = \[\.\.\.s\.flagged\.values\(\)\]\.filter\(f => !f\.repeat && !ok\.has\(f\.key\)\)/, 'a word accepted in titles is not offered to the tag check')
+  assert.match(titles, /Your tags also use \$\{words\.map\(t => `“\$\{t\.word\}” \(\$\{photosOf\(t\.photos\)\}\)`\)\.join\(' and '\)\}\./, 'a title fix names a spelling your tags use (Cemitério)')
 })
 
 test('names stuck together looks at words of 6 or more letters, so ParkNYC is found; the parts still need 20 photos each (#454)', () => {
@@ -228,7 +228,7 @@ test('when your tags use a spelling more than your titles use theirs, that spell
   assert.equal(out[0].replacement, 'Harrison Square')
   assert.equal(out[0].evidence, 'Horrison is flagged in your titles too: it is in the titles of 1 photo, and your tags use Harrison on 393 photos (Morrison is in 128 titles)')
   const why = readFileSync('src/main/titleSpelling.ts', 'utf8')
-  assert.match(why, /your tags use “\$\{pick\.suggestion\}” on \$\{photosOf\(pick\.fromTags\.photos\)\}, or “\$\{pick\.fromTags\.titleWord\}” is in \$\{count\(pick\.fromTags\.titleUsed\)\} of your titles/, 'the Why line names both spellings')
+  assert.match(why, /could be “\$\{pick\.suggestion\}” \(a tag on[^`]*or “\$\{pick\.fromTags\.titleWord\}” \(in/, 'the Why line names both spellings')
 })
 
 test('#567: a Roman numeral written in capitals is not a typo, nor offered as a fix; everyday words that look like numerals are still checked', () => {

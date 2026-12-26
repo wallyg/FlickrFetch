@@ -10,9 +10,13 @@ const CAMERA_TITLES = [
   /^photo on \d[\d/.-]*(?: at \d{1,2}[.:]\d{2}(?:[.:]\d{2})?(?: ?[ap]m)?)?$/i,
   /^screenshot[ _-]\d{4}-\d{2}-\d{2}(?: at \d{1,2}[.:]\d{2}[.:]\d{2}(?: ?[ap]m)?)?$/i
 ]
+// A camera's own short code and a number: AB1_0123 (#540, 3.42). Capitals only, so a word with a number (Garage_004) is left alone, and never a year.
+// For titles only: a tag like that is often meant.
+const OWN_CODE = /^\p{Lu}{2,3}\d?_(?!(?:19|20)\d{2}$)\d{3,5}$/u
+const isCameraName = (t: string): boolean => CAMERA_TITLES.some(re => re.test(t))
 export function isCameraTitle(title: string): boolean {
   const t = title.trim()
-  return t !== '' && CAMERA_TITLES.some(re => re.test(t))
+  return t !== '' && (isCameraName(t) || OWN_CODE.test(t))
 }
 
 // For tags, a short prefix glued straight to digits is usually a real word (p900 is a camera model, image2013 a year, mov1080 a video size),
@@ -20,7 +24,7 @@ export function isCameraTitle(title: string): boolean {
 const AMBIGUOUS_TAG_PREFIX = /^(?:image|vid|mov|mvi|gp|sam|p)\d/i
 export function isCameraTag(tag: string): boolean {
   const t = tag.trim()
-  return isCameraTitle(t) && !AMBIGUOUS_TAG_PREFIX.test(t)
+  return t !== '' && isCameraName(t) && !AMBIGUOUS_TAG_PREFIX.test(t)
 }
 
 

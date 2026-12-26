@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { cleanTag } from '../src/shared/tags'
+import { alsoAdds, longRunNotice, respellTooBig } from '../src/shared/tagEdit'
 import { TagEditor, StopEdit, TagLimitError, NOT_CARRIED_NOTE, STUCK_MESSAGE, OTHERS_TAGS_NOTE, NO_OWNER_NOTE, PER_TAG_NOTE, THEIRS_STAYS_NOTE, THEIRS_GONE_NOTE, halfwayMessage, TRIED_NOTE, type Lost, type EditStore, type EditRow, type EditFlickr, type EditableTag, type EditRunInfo, type ClearRow } from '../src/main/tagEditRun'
 import type { TagEditState, TagEditProgress } from '../src/shared/types'
 
@@ -1001,4 +1002,44 @@ test('a removal Flickr is slow to show doesn\'t clear the log of a photo that lo
   flickr.getTags = async p => (old && staleReads-- > 0 ? old.map(t => withId(p, t)) : get(p))
   await ed.run(id)
   assert.ok(isLost(flickr)); assert.equal(store.lost.size, 1); assert.ok(store.rows.get('1')?.before)
+})
+
+// ── 3.42 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+test('a tag you add by hand while an edit is stopped partway through a photo is yours: Undo leaves it on (#742)', async () => {
+  for (const others of [false, true]) {
+    const store = memoryStore(); const id = store.createRun(['old'], ['new'], ['1'])
+    const flickr = fakeFlickr({ '1': [tag('old'), tag('k'), ...(others ? [theirs('t')] : [])] })
+    // Stopped after the save was logged and before it was sent
+    store.saveRow(1, { photoId: '1', status: 'writing', before: flickr.photos['1'].map(t => t.raw), after: [...flickr.photos['1'].map(t => t.raw).filter(t => t !== 'old'), 'new'], ...(others ? { note: PER_TAG_NOTE } : {}) })
+    flickr.photos['1'].push(tag('mine'))
+    const ed = editor(store, flickr)
+    await ed.run(id)
+    assert.equal(store.rows.get('1')?.status, 'changed')
+    assert.ok(flickr.photos['1'].some(t => t.raw === 'new') && !flickr.photos['1'].some(t => t.raw === 'old'))
+    await ed.undo(id)
+    assert.deepEqual(flickr.photos['1'].map(t => t.raw).sort(), ['k', 'mine', 'old', ...(others ? ['t'] : [])].sort(), others ? 'one tag at a time' : 'whole list')
+  }
+})
+
+test('a spelling fix that also adds a tag never sends a whole list when the name has a curly mark or a long dash, and neither does its Undo (#743)', async () => {
+  for (const [odd, right] of [['Joe\u2019s', "Joe's"], ['A\u2013B Line', 'A-B Line']]) {
+    const store = memoryStore(); const id = store.createRun([odd], [right, 'NYC'], ['1'], '', true)
+    const flickr = fakeFlickr({ '1': [tag(odd), tag('Old Name')] })
+    const ed = editor(store, flickr)
+    await ed.run(id)
+    assert.deepEqual(who(flickr, '1').sort(), [`${right}:me`, 'NYC:me', 'Old Name:me'].sort())
+    await ed.undo(id)
+    assert.deepEqual(who(flickr, '1').sort(), [`${odd}:me`, 'Old Name:me'].sort())
+    assert.deepEqual(flickr.sets, [], 'never a whole-list save')
+  }
+})
+
+test('a new spelling and a new tag at once: both are said, and over the limit the two are suggested separately (#738)', () => {
+  assert.equal(alsoAdds(['Cemetery'], ['cemetery', 'graveyard']), '“graveyard”')
+  assert.equal(alsoAdds(['Cemetery'], ['cemetery']), '')
+  assert.equal(alsoAdds(['a'], ['A', 'b', 'c', 'd']), '“b”, “c” and “d”')
+  assert.match(respellTooBig(true, 5000, '“graveyard”')!, /You can still add “graveyard”: keep the tag as it's spelled now/)
+  assert.match(longRunNotice(3000, false, true)!, /To take off what it added, press Undo this edit afterward\.$/)
+  assert.match(longRunNotice(3000)!, /put the old tag back/)
 })

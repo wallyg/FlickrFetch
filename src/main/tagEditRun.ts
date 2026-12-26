@@ -1,6 +1,7 @@
 import { replaceOnPhoto, applyPhotoEdit, keepsAndAdds, addPace, MAX_TAGS_PER_PHOTO, QUOTE_NOTE, quotedTags } from '../shared/tagEdit'
 import { undoPlan } from '../shared/tagUndo'
 import { sameTag, cleanTag } from '../shared/tags'
+import { straightTag } from '../shared/straighten'
 import { perTagPlan, reached, hasOthersTags, idBelongsTo, type LiveTag } from '../shared/perTag'
 import type { ClearCounts, TagEditKind, TagEditProgress, TagEditState } from '../shared/types'
 
@@ -33,7 +34,16 @@ export const THEIRS_STAYS_NOTE = 'Flickr still shows the tag on this photo.'
 const addsOnly = (run: { from: string[]; to: string[]; kind?: string; limited?: boolean }): boolean => run.kind === 'add' || (!run.kind && !run.limited && keepsAndAdds(run.from, run.to)) || (run.kind === 'photo' && run.from.length === 0 && run.to.length > 0)
 /** A spelling fix that also adds a tag, on the oddly spelled photos (#740): each photo is changed one tag at a time, and never by its whole list, which could split
  *  an older tag in two (#698). A photo whose spelling was right already (a "Joe's" row) only gets the new tag. */
-const respellsAndAdds = (run: { from: string[]; to: string[]; kind?: string; limited?: boolean }): boolean => !run.kind && !!run.limited && keepsAndAdds(run.from, run.to)
+const respellsAndAdds = (run: { from: string[]; to: string[]; kind?: string; limited?: boolean }): boolean => {
+  if (run.kind || !run.limited) return false
+  // Compared as they are saved: a name with a curly mark or a long dash is straightened first, and is still the same name (#743)
+  const isOld = (t: string): boolean => run.from.some(f => sameTag(straightTag(t), straightTag(f)))
+  return run.to.some(isOld) && run.to.some(t => !isOld(t))
+}
+/** What a half-done photo had before the edit: its first log, and any tag on it now that is in neither logged list. That one was added by hand while the
+ *  edit was stopped, so it isn't the edit's own and Undo leaves it on (#742). */
+const hadBefore = (current: readonly string[], before: readonly string[], after: readonly string[]): string[] =>
+  [...before, ...current.filter(t => ![...before, ...after].some(x => x === t || sameTag(x, t)))]
 /** Which of these words the photo has in no spelling. */
 const missingFrom = (tags: readonly LiveTag[], words: readonly string[]): string[] => words.filter(w => !tags.some(t => t.raw === w || sameTag(t.raw, w) || (!!t.clean && t.clean === cleanTag(w))))
 const KINDS: readonly string[] = ['', 'selected', 'photo', 'add', 'others']
@@ -177,7 +187,7 @@ export class TagEditor {
     if (!edit.changed) { save({ status: 'skipped', before: row.before, after: row.after, note: !carries && !hasAllNew ? NOT_CARRIED_NOTE : 'Already has these tags.' }); return }
     const quoted = quotedTags(edit.next)
     if (quoted.length > 0) { save({ status: 'skipped', note: `${QUOTE_NOTE}: ${quoted.slice(0, 8).join(', ')}.` }); return }   // #394
-    const before = row.status === 'writing' && row.before ? row.before : current   // the first log of a photo is kept: it is what Undo returns to
+    const before = row.status === 'writing' && row.before ? hadBefore(current, row.before, row.after ?? []) : current   // the first log of a photo is kept: it is what Undo returns to
     save({ status: 'writing', before, after: edit.next })      // logged before the write, so a stop in the middle can be picked up or undone
     try { await this.setAll(row.photoId, edit.next) } catch (err) {
       if (err instanceof StopEdit) throw err
@@ -418,7 +428,7 @@ export class TagEditor {
     let before: string[], target: string[]
     if (row.status === 'writing' && row.before && row.after) {
       // Picked up after a stop: the logged change is applied to the photo as it is now, so a tag added on Flickr since stays (W2, Vera N3)
-      before = row.before
+      before = hadBefore(current, row.before, row.after)
       target = applyPhotoEdit(current, row.before.filter(t => !row.after!.includes(t)), row.after.filter(t => !row.before!.includes(t))).next
       // Stopped by an older FlickrFetch, which wrote nothing down: an old spelling is off and its new one isn't on
       const adds = perTagPlan(live, target, owner).adds

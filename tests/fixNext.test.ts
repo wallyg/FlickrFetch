@@ -93,6 +93,7 @@ test('the tag-edit pill sits in the top bar on every screen and says what\'s goi
   assert.equal(pillText(null), '')
   // 3.38: between two queued edits, a queued edit that couldn't start, and a finish nobody saw yet each keep it showing, with an icon and words
   assert.deepEqual(pillState({ ...(base as object), state: 'done', waiting: 3 } as never), { text: 'Tag edits · 3 queued · next starts in a moment', icon: 'soon' })
+  assert.deepEqual(pillState({ ...(base as object), state: 'done', waiting: 1, titlesFirst: true } as never), { text: 'Tag edits · 1 queued · waiting for title fixes', icon: 'soon' })
   assert.deepEqual(pillState({ ...(base as object), state: 'done', dropped: 1 } as never), { text: "1 tag edit couldn't start", icon: 'warning' })
   assert.deepEqual(pillState({ ...(base as object), state: 'done', unseen: true } as never), { text: 'Tag edit finished', icon: 'check' })
   assert.equal(pillText({ ...(base as object), waiting: 2, dropped: 1 } as never), "Editing tags · 120 of 400 photos · 2 queued · 1 couldn't start")
@@ -100,7 +101,7 @@ test('the tag-edit pill sits in the top bar on every screen and says what\'s goi
   assert.equal(newsOf({ ...(base as object) } as never, { ...(base as object), done: 121 } as never), '')
   assert.equal(newsOf({ ...(base as object) } as never, { ...(base as object), state: 'done', label: 'Pairis → Paris', changed: 398 } as never), 'Pairis → Paris finished, 398 photos changed')
   const main = readFileSync('src/renderer/pages/MainPage.tsx', 'utf8')
-  assert.match(main, /<div style=\{\{ \.\.\.styles\.headerActions, \.\.\.snug \}\}>[\s\S]{0,200}<TagEditPill onShown=\{setPillShown\} \/>\s*<IconBtn label="History"/, 'top bar, left of History')
+  assert.match(main, /<div style=\{\{ \.\.\.styles\.headerActions, \.\.\.snug \}\}>[\s\S]{0,200}<TagEditPill onShown=\{setTagPill\} \/>\s*<TitleFixPill onShown=\{setTitlePill\} \/>\s*<IconBtn label="History"/, 'top bar, left of History')
   for (const f of ['CleanupPanel.tsx', 'TagScanParts.tsx']) assert.doesNotMatch(readFileSync(`src/renderer/components/${f}`, 'utf8'), /<TagEditPill/, `${f}: moved to the top bar`)
   const pill = readFileSync('src/renderer/components/TagEditPill.tsx', 'utf8')
   // 3.38 UAT: pressing the pill goes straight to the Tags edits screen (running with Pause and Stop, the queue with Remove), no panel in between

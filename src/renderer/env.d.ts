@@ -57,6 +57,8 @@ declare global {
       getMissingTagStats: () => Promise<MissingTagStats>
       setPublicOk: (tag: string, ok: boolean) => Promise<void>
       getPublicOk: () => Promise<{ name: string; display: string }[]>
+      getAcceptedWords: () => Promise<import('../shared/types').AcceptedWord[]>   // #515
+      forgetAcceptedWord: (key: string) => Promise<number>
       setPublicOkAlbum: (id: string, ok: boolean) => Promise<void>   // #601
       getPublicOkAlbums: () => Promise<{ id: string; title: string }[]>
       confirmPlaceTag: (place: string, tag: string | null) => Promise<void>
@@ -180,6 +182,21 @@ declare global {
       stopTagEdit: () => Promise<void>
       resumeTagEdit: (runId: number) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
       undoTagEdit: (runId: number) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
+      checkAllTitles: (q: import('../shared/types').HealthExportQuery) => Promise<import('../shared/titleBatch').TitlePreviewReply>
+      checkTitles: (photoIds: string[]) => Promise<import('../shared/titleBatch').TitlePreviewReply>
+      checkWord: (word: string, to: string, place?: boolean) => Promise<import('../shared/titleBatch').TitlePreviewReply>
+      checkWordIn: (word: string, to: string, photoIds: string[], place?: boolean) => Promise<import('../shared/titleBatch').TitlePreviewReply>
+      startTitleFixes: (checkId: number, leaveOut: string[], count: number) => Promise<import('../shared/titleBatch').TitleBatchReply>
+      getTitleFixes: () => Promise<import('../shared/titleBatch').TitleBatchProgress | null>
+      pauseTitleFixes: () => Promise<void>
+      stopTitleFixes: () => Promise<void>
+      resumeTitleFixes: (batchId: number) => Promise<import('../shared/titleBatch').TitleBatchReply>
+      finishTitleFixesHere: (batchId: number) => Promise<import('../shared/titleBatch').TitleBatchReply>
+      undoTitleFixes: (batchId: number) => Promise<import('../shared/titleBatch').TitleBatchReply>
+      getTitlesLeft: (batchId: number) => Promise<import('../shared/titleBatch').TitleBatchLeft[]>
+      closeTitleFixes: (batchId: number) => Promise<void>
+      getEarlierTitleFixes: () => Promise<import('../shared/titleBatch').TitleBatchProgress[]>
+      onTitleFixes: (cb: (p: import('../shared/titleBatch').TitleBatchProgress) => void) => () => void
       onTagEditProgress: (cb: (p: TagEditProgress) => void) => () => void
       getEditingStatus: () => Promise<EditingStatus>
       startEditingSignIn: () => Promise<KeyResult>

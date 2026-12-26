@@ -110,7 +110,7 @@ export function RestoreDialog({ onClose }: { onClose: () => void }): React.JSX.E
               {row('Library history', countOf(b.historyDays, 'day'), countOf(c.historyDays, 'day'))}
             </tbody>
           </table>
-          <p style={styles.body}>{b.withLocation ? 'The backup includes where your photos were taken.' : 'The backup leaves out where your photos were taken; Rebuild from scratch reads them again.'} Tag edits in the backup stay in your edit history, but you can&rsquo;t undo them, or finish ones that stopped partway.{b.auditFiles ? ' Its My audits rule files go into a new folder, never over the ones you have.' : ''}</p>
+          <p style={styles.body}>{b.withLocation ? 'The backup includes where your photos were taken.' : 'The backup leaves out where your photos were taken. To read that from Flickr again, choose Rebuild from scratch afterward; the next screen says where it is.'} Tag edits in the backup stay in your edit history, but you can&rsquo;t undo them, or finish ones that stopped partway. If you fixed many titles at once, they stay as they are on Flickr, but you can&rsquo;t undo them all together any more, or resume a fix you paused.{b.auditFiles ? ' Its My audits rule files go into a new folder, never over the ones you have.' : ''}</p>
           {error && <p style={styles.error} role="alert">{error}</p>}
           <div style={styles.actions}>
             <span style={styles.spacer} />

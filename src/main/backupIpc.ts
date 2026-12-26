@@ -19,6 +19,7 @@ import { ensureTagEditTables } from './tagEdit'
 import { ensureAuditTables } from './tagAudit'
 import { ensureFineTables } from './fineReasons'
 import { ensureTitleSpellingTables } from './titleSpelling'
+import { ensureTidyTables } from './titleTidy'
 import { ensurePhotoSizeTable } from './photoSizes'
 import { logError } from './logSafe'
 
@@ -36,7 +37,7 @@ export function ensureAllTables(db: Database.Database): void {
   db.exec(ALBUMS_DDL)
   ensureCorrectionTables(db); ensureFixTables(db); keptTables(db); historyTables(db); ensureTextEditTable(db)
   ensureVideoTable(db); db.exec(FIX_DDL); db.exec(SPEED_DDL)
-  ensureTagEditTables(); ensureAuditTables(); ensureFineTables(); ensureTitleSpellingTables(db); ensurePhotoSizeTable(db)
+  ensureTagEditTables(); ensureAuditTables(); ensureFineTables(); ensureTitleSpellingTables(db); ensureTidyTables(db); ensurePhotoSizeTable(db)
 }
 
 export interface DataBackupDeps {
@@ -111,6 +112,8 @@ export function registerDataBackupIpc(deps: DataBackupDeps): void {
       logError('Backup before restore failed', err)
       return { error: 'Couldn\'t save a copy of what\'s here now, so nothing was restored. Free up space on your Mac, then click Restore again.' }
     }
+    const now = deps.busy()   // something queued may have started while the copy was saved (Vera, 3.42)
+    if (now) return { error: now }
     try {
       ensureAllTables(db)
       restoreTables(db, backup, who.nsid)

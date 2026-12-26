@@ -1,7 +1,7 @@
 {
   "name": "flickr-fetch",
   "productName": "FlickrFetch",
-  "version": "3.41.1",
+  "version": "3.42.0",
   "description": "Mac desktop app to download photos from Flickr",
   "main": "out/main/index.js",
   "scripts": {

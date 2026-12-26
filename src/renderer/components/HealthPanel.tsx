@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
 import { createPortal } from 'react-dom'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
-import type { DuplicateSort, HealthCondition, HealthPhoto, HealthSort, HealthSummary, PlanStatus } from '../../shared/types'
+import type { DuplicateSort, HealthCondition, HealthPhoto, HealthSort, HealthSummary, PlanStatus, WordOffer } from '../../shared/types'
 import HealthOverview from './HealthOverview'
 import { dash, SectionSwitch } from './DashboardParts'
 import RuleRail, { RailHead, RailRow, ListHead, SortBox, EmptyList, ALL_CLEAR_LINE } from './RuleRail'
@@ -28,7 +28,14 @@ import EditTextCard, { type TextTarget } from './EditTextCard'
 import TextUndoLine from './TextUndoLine'
 import AddTagsCard from './AddTagsCard'
 import SuggestedChange from './SuggestedChange'
+import MarkedTitle from './MarkedTitle'
+import { FixAllButton, FixWordButton, sharedWord, TitleCheckCard, TitleFixLine, TitleProgressCard, useFixWait } from './TitleFixes'
+import { useFixBoxOpen, useTitleFixes } from '../ui/titleFixes'
+import { titlesWord, GOING } from '../../shared/titleBatch'
+import type { TitlePreviewReply } from '../../shared/titleBatch'
+import { TIDY_KINDS, TIDY_LABEL } from '../../shared/titleTidy'
 import { titleChanges } from '../../shared/titleDiff'
+import { saidAs } from '../../shared/titleSpelling'
 import { backgroundSaves, markOf, useTextNews } from '../ui/textBus'
 import { textFieldOf } from '../../shared/textEdit'
 import { appended, nextUnsaved, withSaved, afterUpdate, type Held } from '../../shared/textWalk'
@@ -46,12 +53,13 @@ interface HealthPanelProps {
   openRequest?: { condition: HealthCondition; year?: string; nonce: number } | null   // the front page asking for one list
   needsRebuild?: boolean   // the library list was built before 3.6, so some checks cannot count yet
   onShowOnMap?: (lat: number, lon: number) => void   // opens the app's own Map on a suggested place
+  onTuneCheck?: (id: string, part?: string) => void   // opens Settings on one check in Tune checks (#515)
   onTurnOn?: (id: string, state: CleanupRuleState) => void   // switches a check back on, when a link asked for one that is off
 }
 
 // The left column groups the checks by what they are about (Issues first inside each group)
 const PHOTO_GROUPS: { title: string; ids: string[] }[] = [
-  { title: 'Titles and descriptions', ids: ['title', 'titleGarbled', 'titleSpelling', 'titleCurly', 'description', 'descLink', 'descCopy', 'descMarkup', 'descTags'].map(c => `photos:${c}`) },
+  { title: 'Titles and descriptions', ids: ['title', 'titleGarbled', 'titleSpelling', 'titleSpacing', 'titleNumber', 'description', 'descLink', 'descCopy', 'descMarkup', 'descTags'].map(c => `photos:${c}`) },
   { title: 'Tags', ids: ['tags', 'tagsOne', 'tagsMany'].map(c => `photos:${c}`) },
   { title: 'Dates', ids: ['dateFuture', 'dateAfterUpload', 'datePlaceholder'].map(c => `photos:${c}`) },
   { title: 'Who can see it', ids: ['mayBePrivate'].map(c => `photos:${c}`) },
@@ -67,7 +75,7 @@ const INFO = (c: HealthCondition): { name: string; blurb: string } => {
 }
 const CONDITIONS = HEALTH_CONDITIONS
 
-export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, stateOf, openRequest, needsRebuild, onShowOnMap, onTurnOn }: HealthPanelProps): React.JSX.Element {
+export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, stateOf, openRequest, needsRebuild, onShowOnMap, onTurnOn, onTuneCheck }: HealthPanelProps): React.JSX.Element {
   const [summary, setSummary] = useState<HealthSummary | null>(null)
   const [section, setSection] = useState<'overview' | 'lists'>('overview')
   const [condition, setCondition] = useState<HealthCondition>('title')
@@ -103,7 +111,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const keptRef = useRef(kept)
   const keep = (next: Map<string, Held<HealthPhoto>>): void => { keptRef.current = next; setKept(next) }
   const listKey = [condition, status, year, typed, sort, reason, section].join('|')
-  useEffect(() => { keep(new Map()); setAdded({}) }, [listKey])
+  const [emptied, setEmptied] = useState(false)   // rows left this list here since it was opened: then an empty one isn't a search that found nothing (#751)
+  useEffect(() => { keep(new Map()); setAdded({}); setEmptied(false) }, [listKey])
   const loaded = useRef({ key: '', count: 0 })   // how much of this list is loaded, so reading it again keeps your place
   const shown = withSaved(rows, kept)
   const shownRef = useRef(shown)
@@ -175,6 +184,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
       setRows(prev => (offset === 0 ? page.rows : appended(prev, page.rows)))
       setTotal(page.total)
       setReasons(page.reasons)
+      if (reason && page.reasons && !(reason in page.reasons)) setReason('')   // a kind turned off in Tune checks is not in the menu any more
       setLoading(false)
       if (offset === 0) { editsLeft.current = left; setReadFor(after) }
     } catch {
@@ -195,7 +205,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   }
   useEffect(() => { setReason(''); setPublicNote(null) }, [condition, status])
   const reasonMenuLines = useMemo(() => REASON_MENU[condition] && reasons
-    ? reasonLines(reasons, { reasons: REASON_MENU[condition]!.options.map(([k]) => k), labels: Object.fromEntries(REASON_MENU[condition]!.options) }) : [], [condition, reasons])
+    ? reasonLines(reasons, { reasons: REASON_MENU[condition]!.options.map(([k]) => k).filter(k => k in reasons), labels: Object.fromEntries(REASON_MENU[condition]!.options) }) : [], [condition, reasons])
 
   useEffect(() => {
     if (summary && !summary.hasData) return
@@ -208,7 +218,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     if (next === 'fine') askFineReason({ checkId: `photos:${condition}`, key: p.photoId, label: p.title || '(no title)', later: () => void mark(p, 'plan'),
       undo: () => void (async () => { await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition, status: 'open' }); if (p.status === 'plan') await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition, status: 'plan' }); forgetOverview(); await Promise.all([loadRows(0), loadSummary()]) })() })
     forgetOverview()
-    setRows(prev => prev.filter(r => r.photoId !== p.photoId))
+    setRows(prev => prev.filter(r => r.photoId !== p.photoId)); setEmptied(true)
     setSelected(prev => { if (!prev.has(p.photoId)) return prev; const next = new Set(prev); next.delete(p.photoId); return next })   // a photo that left the list is no longer ticked
     setTotal(t => Math.max(0, t - 1))
     // A spelling accepted (or taken back) moves every photo whose title has it, not only this one
@@ -235,13 +245,14 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const textField = textFieldOf(condition)
   const tagsList = condition === 'tags' && status !== 'fine'   // No tags: Add tags… is the row's main button (#145)
   // Rows fixed here stay while you work down the list and go at the next library update, as on every other list (#741). They wait for the list to be read
-  // again, and for an open Edit title or Add tags card to close, so it doesn't lose its place. One with something to say about its save stays, and so does one
+  // again, and for an open Edit title or Add tags card, or the box of a fix of many titles (#751), to close, so nothing goes behind it. One with something to say about its save stays, and so does one
   // given tags that aren't on it yet because a tag edit is still running or waiting.
   const dueRows = useRef<{ key: number; ids: Set<string> } | null>(null)
   useEffect(() => { dueRows.current = { key: refreshKey, ids: new Set([...(dueRows.current?.ids ?? []), ...keptRef.current.keys()]) } }, [refreshKey])
+  const fixBox = useFixBoxOpen()
   useEffect(() => {
     const due = dueRows.current
-    if (!due || readFor !== due.key || editText || addTags) return
+    if (!due || readFor !== due.key || editText || addTags || fixBox) return
     dueRows.current = null
     const listed = new Set(rowsRef.current.map(r => r.photoId))
     const next = afterUpdate(keptRef.current, due.ids, id => {
@@ -250,11 +261,11 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     })
     if (next === keptRef.current) return
     const gone = [...keptRef.current.keys()].filter(id => !next.has(id))
-    keep(next)
+    keep(next); setEmptied(true)
     setAdded(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !gone.includes(id))))
     setPublicNote(n => (n && gone.includes(n.photoId) ? null : n))
     setSelected(prev => (gone.some(id => prev.has(id) && !listed.has(id)) ? new Set([...prev].filter(id => !gone.includes(id) || listed.has(id))) : prev))
-  }, [readFor, refreshKey, editText, addTags, textField])
+  }, [readFor, refreshKey, editText, addTags, textField, fixBox])
   const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(settle.current), [])
   useTextNews(news => {
@@ -274,11 +285,32 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
       totalRef.current = Math.max(0, totalRef.current - 1)
       setRows(rowsRef.current); setTotal(totalRef.current)
     }
+    if (news.many) return   // one of many titles being fixed: the list is read again once, when they end or pause
     // Reading the list, the counts and the plan again waits for a pause, so a run of Save and next does it once at the end, not once for every photo
     clearTimeout(settle.current)
     settle.current = setTimeout(() => { forgetOverview(); void loadRows(0); void loadSummary(); planChanged('photos') }, 1200)
   })
-  const target = (p: HealthPhoto): TextTarget => ({ photoId: p.photoId, title: p.title, thumbUrl: p.thumbUrl, dateTaken: p.dateTaken })
+  // Fix many titles at once (#372): the check, then its progress
+  const [fixing, setFixing] = useState<{ load: () => Promise<TitlePreviewReply> } | 'progress' | null>(null)
+  const fixWait = useFixWait(), fixes = useTitleFixes()
+  const fixGoing = !!fixes && GOING.includes(fixes.state), wasGoing = useRef(fixGoing)
+  useEffect(() => { if (wasGoing.current && !fixGoing) { forgetOverview(); void loadRows(0); void loadSummary(); planChanged('photos') } wasGoing.current = fixGoing }, [fixGoing])
+  const canFixAll = condition === 'titleSpacing' && status === 'open'
+  const fixAll = (): void => setFixing({ load: () => window.flickrAPI.checkAllTitles({ condition, status, search: typed, sort, year: year || undefined, reason: reason || undefined }) })
+  const fixTicked = (): void => { const ids = [...selected]; setFixing({ load: () => window.flickrAPI.checkTitles(ids) }) }
+  // One misspelling in many titles (#594): from a row, every title that has it; from the bar at the bottom, only the ones ticked. A row saved since is left out
+  const canFixWord = condition === 'titleSpelling' && status !== 'fine'
+  const fixWord = (o: WordOffer): void => setFixing({ load: () => window.flickrAPI.checkWord(o.word, o.to, o.place) })
+  const savedRow = (id: string): boolean => kept.has(id) && (markOf(id)?.editId ?? null) !== null
+  const barFix = (): { label: string; run: () => void; wait: string } | undefined => {
+    if (canFixAll) return { label: `Fix ${titlesWord(selected.size)}…`, run: fixTicked, wait: fixWait }
+    if (!canFixWord || !selected.size) return undefined
+    const ticked = shown.filter(r => selected.has(r.photoId) && !savedRow(r.photoId)), found = sharedWord(ticked), ids = ticked.map(r => r.photoId)
+    if ('why' in found) return ticked.length ? { label: `Fix ${titlesWord(ticked.length)}…`, run: () => undefined, wait: found.why } : undefined
+    const { offer, named } = found
+    return { label: `Fix ${named ? `“${saidAs(offer).from}” in ` : ''}${titlesWord(ids.length)}…`, run: () => setFixing({ load: () => window.flickrAPI.checkWordIn(offer.word, offer.to, ids, offer.place) }), wait: fixWait }
+  }
+  const target = (p: HealthPhoto): TextTarget => ({ photoId: p.photoId, title: p.title, thumbUrl: p.thumbUrl, dateTaken: p.dateTaken, ...(condition === 'locTitle' && p.hint ? { note: p.hint } : {}) })
   const walk = {
     next: async (after: string): Promise<TextTarget | null> => {
       const at = shownRef.current.findIndex(r => r.photoId === after)
@@ -356,6 +388,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           walkFrom.current = at
           await mark(shownRef.current[at], 'fine')
         } }} />}
+      {fixing === 'progress' ? <TitleProgressCard onClose={() => setFixing(null)} /> : fixing && <TitleCheckCard load={fixing.load} onClose={() => setFixing(null)} onStarted={() => { setSelected(new Set()); setFixing('progress') }} />}
       {toolbarLeft ? createPortal(sectionSwitch, toolbarLeft) : <div style={dash.switchRow}>{sectionSwitch}</div>}
 
       {section === 'overview' && (
@@ -409,8 +442,11 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             : <SortBox<HealthSort> value={sort} onChange={setSort} options={[
             { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' },
             { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)} count={condition === 'duplicates' || (loading && shown.length === 0) ? '' : `${listCount(total, 'photo', status)}${reason && total > 0 ? ` · Reason: ${reasonChosen(reasonMenuLines, reason)}` : ''}`}
-            selectAll={condition === 'duplicates' ? undefined : { ticked: selected.size, shown: shown.length, onAll: () => setSelected(new Set(shown.map(r => r.photoId))), onNone: () => setSelected(new Set()) }}>{INFO(condition).blurb}</ListHead>
+            selectAll={condition === 'duplicates' ? undefined : { ticked: selected.size, shown: shown.length, onAll: () => setSelected(new Set(shown.map(r => r.photoId))), onNone: () => setSelected(new Set()) }}
+            action={canFixAll && total > 0 ? <FixAllButton total={total} onPress={fixAll} /> : undefined}>{INFO(condition).blurb}</ListHead>
+          {(condition === 'titleSpacing' || condition === 'titleSpelling') && <TitleFixLine />}
 
+          {condition === 'titleSpelling' && status === 'fine' && onTuneCheck && <div style={{ marginBottom: 8 }}><button style={styles.linkBtn} onClick={() => onTuneCheck('photos:titleSpelling', 'accepted')}>See every spelling you said is fine</button></div>}
           {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
           {condition !== 'duplicates' && <div style={styles.list}>
             {failed && shown.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
@@ -419,11 +455,12 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                 : condition === 'titleSpelling' && summary?.spelling === 'checking' ? <EmptyList>Still checking spelling. The list fills in when it's done.</EmptyList>
                 : needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? <EmptyList>This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.</EmptyList>
                 : (k => k === 'clear' ? <EmptyList clear title="Nothing left to review">{ALL_CLEAR_LINE}</EmptyList>
-                : <EmptyList>{k === 'filtered' ? filteredLine({ search, year, reason: !!(REASON_MENU[condition] && reason) }) : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!year || !!(REASON_MENU[condition] && reason))))
+                : <EmptyList>{k === 'filtered' ? filteredLine({ search, year, reason: !!(REASON_MENU[condition] && reason), emptied }) : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!year || !!(REASON_MENU[condition] && reason))))
               : shown.map(p => {
                 // Saved here since you came to this list (#337): the row says so and offers Undo, instead of what the check said about the old text
                 const held = kept.has(p.photoId)
-                const done = held && (markOf(p.photoId)?.editId ?? null) !== null
+                const done = savedRow(p.photoId)
+                const offer = canFixWord && !done && !p.unflagged ? p.words?.[0] : undefined
                 return (
                 <div key={p.photoId} style={{ ...styles.card, ...(selected.has(p.photoId) ? styles.cardOn : {}) }}>
                   <input type="checkbox" style={styles.tick} checked={selected.has(p.photoId)} aria-label={`Select ${p.title || 'this photo'}`}
@@ -432,7 +469,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                   <div style={styles.cardBody}>
                     <div style={faded(p.status)}>
                     <div style={styles.l1}>
-                      <span style={styles.title}>{p.title || '(no title)'}</span>
+                      <span style={styles.title}>{!done && (p.slips || p.endNumber) ? <MarkedTitle title={p.title} kinds={p.slips ?? []} number={p.endNumber} /> : p.title || '(no title)'}</span>
                       {p.kind && !done && <span style={styles.pill}>{p.kind}</span>}
                     </div>
                     <div style={styles.muted}>{p.dateTaken ? `Taken ${p.dateTaken.slice(0, 10)}` : 'No date taken'}{p.tags === undefined ? '' : ` · ${p.tags} tag${p.tags === 1 ? '' : 's'}`}</div>
@@ -455,9 +492,14 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                     <div style={styles.actions}>
                       <RowActions status={p.status} onStatus={next => void mark(p, next)} fineLabel={fineLabel} unflagged={p.unflagged}
                         fix={textField || tagsList ? undefined : photoPage(p)}
-                        edit={textField ? <button style={doThisBtn} onClick={() => setEditText(target(p))}>{textField === 'title' ? 'Edit title…' : 'Edit description…'}</button>
+                        edit={textField ? <>
+                            <button style={p.clue === 'location' ? quietBtn : doThisBtn} aria-label={`${textField === 'title' ? 'Edit title…' : 'Edit description…'} ${p.title || '(no title)'}`} onClick={() => setEditText(target(p))}>{textField === 'title' ? 'Edit title…' : 'Edit description…'}</button>
+                            {offer && offer.photos > 1 && <FixWordButton offer={offer} named={!!p.otherSlip} onPress={() => fixWord(offer)} />}
+                            {/* Far from the place its title names: either can be wrong, and the pin is moved on Flickr. That button is blue only when the photos taken around it say so (#548) */}
+                            {condition === 'locTitle' && <button style={p.clue === 'location' ? doThisBtn : quietBtn} onClick={photoPage(p).go}>Open on Flickr <Icon name="external" /></button>}
+                          </>
                           : tagsList && !added[p.photoId] ? <button style={doThisBtn} onClick={() => setAddTags({ list: shown, at: Math.max(0, shown.findIndex(r => r.photoId === p.photoId)), total: total + (shown.length - rows.length) })}>Add tags…</button> : undefined}
-                        places={textField || tagsList ? [...otherPlaces(p), photoPage(p)] : otherPlaces(p)}
+                        places={condition === 'locTitle' ? otherPlaces(p) : textField || tagsList ? [...otherPlaces(p), photoPage(p)] : otherPlaces(p)}
                         done={done && p.status !== 'fine' ? <TextUndoLine photoId={p.photoId} /> : undefined} />
                     </div>
                     {held && !done && !!textField && <div style={{ marginTop: 8 }}><TextUndoLine photoId={p.photoId} /></div>}
@@ -467,7 +509,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
               ) })}
             {failed && shown.length > 0 && <LoadFailed what="more" onRetry={() => void loadRows(rows.length)} />}
             {rows.length < total && <button style={styles.moreBtn} onClick={() => void loadRows(rows.length)}>Show more ({(total - rows.length).toLocaleString()} left)</button>}
-            <SelectBar count={selected.size} shown={shown.length} ids={() => [...selected]} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(shown.map(r => r.photoId)))} />
+            <SelectBar count={selected.size} shown={shown.length} ids={() => [...selected]} plan={ticksPlan} fix={barFix()} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(shown.map(r => r.photoId)))} />
           </div>}
           <BackToTop />
         </div>
@@ -480,6 +522,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
 // The checks with a Reason menu: its choices, as the main process names them (#368)
 const REASON_MENU: Partial<Record<HealthCondition, { options: [string, string][] }>> = {
   title: { options: [['none', 'No title'], ['camera', 'Camera-file title']] },
+  titleSpacing: { options: TIDY_KINDS.map(k => [k, TIDY_LABEL[k]]) },
   datePlaceholder: { options: [['unknown', 'Date unknown'], ['default', 'Default date (like January 1, 1970)'], ['reset', 'Camera clock reset (January 1)']] }
 }
 

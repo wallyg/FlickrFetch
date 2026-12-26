@@ -73,7 +73,7 @@ test('the Edit tag card shows the tags as they\'ll be saved, with a note when th
 
 test('the Edit title and description boxes say when Save will straighten what\'s in them', () => {
   const card = src('src/renderer/components/EditTextCard.tsx')
-  assert.match(card, /straightNote\(title, 'title'\)/)
+  assert.match(card, /straightTitleNote\(title\)/)
   assert.match(card, /straightNote\(description, 'description'\)/)
 })
 
@@ -153,33 +153,6 @@ test('Same words in two tags is a check of its own: an Issue in the Typos group,
   assert.equal(rule.added, '3.36')
   assert.match(src('src/renderer/components/AuditPanel.tsx'), /pairs: 'Move photos to'/)
   assert.match(src('src/renderer/components/AuditPanel.tsx'), /'typo', 'junk', 'pairs',/)
-})
-
-// #606: Curly quotes or apostrophes in title
-import { whatChanged } from '../src/main/fixRecord'
-import { textFieldOf } from '../src/shared/textEdit'
-import { healthJob } from '../src/shared/planLine'
-
-test('Curly quotes or apostrophes in title: a Warning photo check after Misspelled title, fixed with Edit title', () => {
-  const rule = ruleById('photos:titleCurly')!
-  assert.equal(rule.name, 'Curly quotes or apostrophes in title')
-  assert.equal(rule.defaultState, 'optional')
-  assert.equal(rule.added, '3.36')
-  assert.equal(textFieldOf('titleCurly'), 'title', 'its rows offer Edit title…, not Open on Flickr')
-  assert.match(src('src/renderer/components/HealthPanel.tsx'), /'titleSpelling', 'titleCurly',/)
-  assert.ok(!healthJob('photos:titleCurly', 'x').startsWith('Fix "x"'))
-})
-
-test('a planned curly title that you straighten counts as fixed', () => {
-  const facts = { t: 'Macy’s', d: 0, f: 0, n: 1, loc: '', taken: '2020-01-01', u: 0, priv: 0 }
-  assert.deepEqual(whatChanged('photos:titleCurly', facts, { ...facts, t: "Macy's" }), { before: 'Macy’s', after: "Macy's" })
-})
-
-test('the check finds curly apostrophes and quotes in titles, never the ʻokina, and each row says which and shows the fix', () => {
-  const health = src('src/main/photoHealth.ts')
-  assert.match(health, /case 'titleCurly': return CURLY_TITLE_SQL/)
-  assert.match(health, /curlyKind\(r\.title\)/)
-  assert.match(health, /straightTitle\(r\.title\)/)
 })
 
 // #607: one-piece accents in download file and folder names

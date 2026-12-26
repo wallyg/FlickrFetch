@@ -8,7 +8,7 @@ import type { PhotoText } from '../../shared/types'
 
 /** What is known about the last change made to a photo. editId: what Undo would put back; null once there is nothing of it left to undo. */
 export interface TextMark { editId: number | null; sure: boolean; note: string }
-export interface TextNews { photoId: string; text?: PhotoText; mark?: TextMark; changed?: boolean }   // changed: a save or an Undo just happened, not only something remembered
+export interface TextNews { photoId: string; text?: PhotoText; mark?: TextMark; changed?: boolean; many?: boolean }   // many: one of many titles being fixed, so a list waits for the end before it reads itself again. changed: a save or an Undo just happened, not only something remembered
 
 const marks = new Map<string, TextMark>()
 const listeners = new Set<(n: TextNews) => void>()

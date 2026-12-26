@@ -25,7 +25,7 @@ export const BACKUP_TABLES = [
   'tag_index_meta', 'tag_names', 'tag_raw', 'tag_photo', 'tag_indexed_photo', 'photo_meta',
   'album', 'album_photo', 'album_kind', 'album_fit_state', 'album_health_state', 'photo_health_state',
   'tag_audit_state', 'tag_spell_word', 'tag_correction', 'tag_correction_state', 'tag_finding_seen',
-  'title_spelling_word', 'title_spelling_ok', 'spell_meta', 'fine_reason', 'health_fix', 'health_fix_state', 'health_seen',
+  'title_spelling_word', 'title_spelling_ok', 'title_tidy_fine', 'spell_meta', 'fine_reason', 'health_fix', 'health_fix_state', 'health_seen',
   'tag_edit_run', 'tag_edit_row', 'text_edit', 'tag_flickr_rename',
   'photo_download_record', 'discover_download_record', 'download_place', 'batch_log', 'batch_log_failures', 'download_speed', 'photo_size',
   'video_detail', 'video_fix_check', 'kept_person',
@@ -183,6 +183,8 @@ export function restoreTables(db: Database.Database, b: Backup, signedIn: string
     if (tableExists(db, 'tag_edit_run')) db.prepare("UPDATE tag_edit_run SET state = 'stopped', message = 'Brought back from a backup, so it can''t be resumed or undone from FlickrFetch.' WHERE state IN ('running', 'paused', 'undoing')").run()
     // A removal of someone else's tags has no list after a restore: run numbers start over, so an old list must never meet a restored run (Vera, 3.41 H4)
     if (tableExists(db, 'tag_edit_theirs')) db.prepare('DELETE FROM tag_edit_theirs').run()
+    // The same for fixes of many titles: they name saves by number, and those numbers are now the backup's (Vera, 3.42 rule 21). Each photo's own Undo comes back
+    for (const t of ['title_batch_row', 'title_batch']) if (tableExists(db, t)) db.prepare(`DELETE FROM "${t}"`).run()
   })()
   return { tables, skipped }
 }

@@ -1,7 +1,7 @@
 import type { PhotoText, TextChange, TextField } from './types'
 
 // The photo checks that are about a title, and about a description: their lists and plan lines offer Edit
-const TITLE_CHECKS: readonly string[] = ['title', 'titleGarbled', 'titleSpelling', 'titleCurly']
+const TITLE_CHECKS: readonly string[] = ['title', 'titleGarbled', 'titleSpelling', 'titleSpacing', 'titleNumber', 'locTitle']
 const DESCRIPTION_CHECKS: readonly string[] = ['description', 'descLink', 'descCopy', 'descMarkup', 'descTags']
 /** Which field a photo check's findings are fixed in, or null when it is neither. */
 export const textFieldOf = (condition: string): TextField | null => (TITLE_CHECKS.includes(condition) ? 'title' : DESCRIPTION_CHECKS.includes(condition) ? 'description' : null)
@@ -33,14 +33,9 @@ export const hasChange = (change: TextChange): boolean => change.title !== undef
 /** True when the change would take away a description that is there: the card asks before sending that. */
 export const clearsDescription = (opened: PhotoText, change: TextChange): boolean => change.description === '' && opened.description.trim() !== ''
 
-/** The line in the card that says what Save will send. */
-export function sendLine(change: TextChange): string {
-  const t = change.title, d = change.description
-  if (t !== undefined && d !== undefined) return `The title and the description will be sent to Flickr.${t === '' ? ' The photo will have no title.' : ''}${d === '' ? ' The description will be removed.' : ''}`
-  if (t !== undefined) return t ? "Only the title will be sent to Flickr, because you haven't changed the description." : 'This leaves the photo with no title. The description stays as it is.'
-  if (d !== undefined) return d ? "Only the description will be sent to Flickr, because you haven't changed the title." : 'This removes the description. The title stays as it is.'
-  return 'Nothing changed yet.'
-}
+/** Said under a box the change would leave empty: the only two changes that take something away for good (3.42 UAT: the card no longer says what else is sent). */
+export const NO_TITLE_LEFT = 'This leaves the photo with no title.'
+export const NO_DESCRIPTION_LEFT = 'This removes the description.'
 
 export const CHANGED_SINCE_OPEN = 'This changed on Flickr after the card opened, so nothing was sent. What you typed is still here; saving again replaces what Flickr has now.'
 export const UNDO_LEFT_ALONE = 'Undo left this alone: the text has changed on Flickr since you saved it, so putting the old text back would overwrite that change.'

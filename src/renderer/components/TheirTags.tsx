@@ -115,7 +115,7 @@ export default function TheirTags({ photoId, tags, tagStyle, onTagClick, onChang
     try {
       const r = await window.flickrAPI.startRemoveTheirTags(t.by, photoId, t.tag, true)
       if (!r.ok) change(t.tag, { step: 'failed', message: r.message })
-      else if (r.queued !== undefined) change(t.tag, { step: 'queued', queueId: r.queued, message: r.heldBy === 'paused' ? 'when you resume or finish the paused tag edit' : 'when the tag edits ahead of it finish' })
+      else if (r.queued !== undefined) change(t.tag, { step: 'queued', queueId: r.queued, message: r.heldBy === 'titles' ? 'when the title fixes finish, or when you pause them' : r.heldBy === 'paused' ? 'when you resume or finish the paused tag edit' : 'when the tag edits ahead of it finish' })
       else change(t.tag, { runId: r.runId })
     } catch { change(t.tag, { step: 'failed', message: 'Couldn’t start. Nothing was changed. Check your internet connection, then try again.' }) }
   }

@@ -1,4 +1,5 @@
 import { ipcMain, app } from 'electron'
+import { longEditGoing } from './longEdit'
 import type { BrowserWindow } from 'electron'
 import type Database from 'better-sqlite3'
 import { apiKey } from './credentials'
@@ -6,7 +7,7 @@ import { createHash } from 'crypto'
 import { loadToken } from './auth'
 import { loadSettings } from './settings'
 import { signedGet, clearTagSearchMemory } from './flickr'
-import { getDb, forgetGonePhotos } from './database'
+import { getDb, dbGeneration, forgetGonePhotos } from './database'
 import { foldLatinAccents, cleanTag, listNames } from '../shared/tags'
 import { isGoneFromFlickr } from '../shared/goneFromFlickr'
 import { realWords } from './wordList'
@@ -641,7 +642,7 @@ export const lastScanStartedAt = (): number => scanStartedAt
 let sweepPending = false
 function startQuietSweep(getWindow: () => BrowserWindow | null): void {
   sweepPending = false
-  if (scanning) return
+  if (scanning || longEditGoing('titles')) return
   const tokenData = loadToken()
   if (!tokenData) return
   let db: Database.Database
@@ -658,7 +659,26 @@ function startQuietSweep(getWindow: () => BrowserWindow | null): void {
     .finally(() => { scanning = false; quiet = false; followUp.ended(cancelRequested) })   // an edit's quick Update asked for meanwhile runs now
 }
 
+/** Many titles are being fixed (or put back): no update starts, so none reads a photo halfway, and one runs when that ends or pauses (Vera, 3.42 W4) */
+export const UPDATE_WAITS = 'Titles are being fixed, so the library update will wait. It starts by itself when they finish or you pause them.'
+
+let asked: { mode: 'full' | 'refresh'; opened: number } | null = null   // the Update or Rebuild pressed meanwhile, for this account only
+/** The titles have ended or are paused: runs what was asked for meanwhile, on screen as usual, or else the quiet update. */
+export function updateAfterTitles(getWindow: () => BrowserWindow | null): void {
+  const want = asked
+  asked = null
+  if (!want || want.opened !== dbGeneration()) { refreshAfterChange(getWindow); return }
+  followUp.ask(() => { if (want.opened === dbGeneration()) try { startTagScan(want.mode, getWindow) } catch { /* signed out, or titles are being fixed again: then it waits again */ } })
+}
+
 export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserWindow | null, silent = false, skipAlbums = false): { started: boolean } {
+  if (!scanning && longEditGoing('titles')) {
+    if (!silent) {
+      asked = { mode: asked?.opened === dbGeneration() && asked.mode === 'full' ? 'full' : mode, opened: dbGeneration() }   // a Rebuild asked for isn't turned into an Update by a later press
+      throw new Error(UPDATE_WAITS)
+    }
+    return { started: false }
+  }
   if (scanning) {
     // The user pressed Update or Rebuild while the quiet one was running: let them see it from here on
     if (quiet && !silent) {

@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { TitleBatchLeft, TitleBatchProgress, TitleBatchReply, TitlePreviewReply } from '../shared/titleBatch'
 import type { IpcRendererEvent } from 'electron'
-import type { RenameOffer, RenameReply, SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, QueuedEdit, TagEditQueue, TagEditLast, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, SignOutRunning, SignOutResult, DataBackupInspect, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
+import type { AcceptedWord, RenameOffer, RenameReply, SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, QueuedEdit, TagEditQueue, TagEditLast, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, SignOutRunning, SignOutResult, DataBackupInspect, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
 import type { PixelSize } from '../shared/duplicateSizes'
 
 // Expose a safe, limited API surface to the renderer process.
@@ -120,6 +121,26 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   stopTagEdit: (): Promise<void> => ipcRenderer.invoke('tagEdit:stop'),
   resumeTagEdit: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:resume', runId),
   undoTagEdit: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:undo', runId),
+  // Fix many titles at once (#372, 3.42): the main process works out every line; the window sends the check's number and the photos to leave out
+  checkAllTitles: (q: HealthExportQuery): Promise<TitlePreviewReply> => ipcRenderer.invoke('titleBatch:checkAll', q),
+  checkTitles: (photoIds: string[]): Promise<TitlePreviewReply> => ipcRenderer.invoke('titleBatch:checkSome', photoIds),
+  checkWord: (word: string, to: string, place?: boolean): Promise<TitlePreviewReply> => ipcRenderer.invoke('titleBatch:checkWord', word, to, place),
+  checkWordIn: (word: string, to: string, photoIds: string[], place?: boolean): Promise<TitlePreviewReply> => ipcRenderer.invoke('titleBatch:checkWordSome', word, to, photoIds, place),
+  startTitleFixes: (checkId: number, leaveOut: string[], count: number): Promise<TitleBatchReply> => ipcRenderer.invoke('titleBatch:start', checkId, leaveOut, count),
+  getTitleFixes: (): Promise<TitleBatchProgress | null> => ipcRenderer.invoke('titleBatch:status'),
+  pauseTitleFixes: (): Promise<void> => ipcRenderer.invoke('titleBatch:pause'),
+  stopTitleFixes: (): Promise<void> => ipcRenderer.invoke('titleBatch:stop'),
+  resumeTitleFixes: (batchId: number): Promise<TitleBatchReply> => ipcRenderer.invoke('titleBatch:resume', batchId),
+  finishTitleFixesHere: (batchId: number): Promise<TitleBatchReply> => ipcRenderer.invoke('titleBatch:finishHere', batchId),
+  undoTitleFixes: (batchId: number): Promise<TitleBatchReply> => ipcRenderer.invoke('titleBatch:undo', batchId),
+  getTitlesLeft: (batchId: number): Promise<TitleBatchLeft[]> => ipcRenderer.invoke('titleBatch:left', batchId),
+  closeTitleFixes: (batchId: number): Promise<void> => ipcRenderer.invoke('titleBatch:close', batchId),
+  getEarlierTitleFixes: (): Promise<TitleBatchProgress[]> => ipcRenderer.invoke('titleBatch:earlier'),
+  onTitleFixes: (cb: (p: TitleBatchProgress) => void): (() => void) => {
+    const handler = (_: Electron.IpcRendererEvent, p: TitleBatchProgress): void => cb(p)
+    ipcRenderer.on('titleBatch:progress', handler)
+    return () => ipcRenderer.removeListener('titleBatch:progress', handler)
+  },
   onTagEditProgress: (cb: (p: TagEditProgress) => void): (() => void) => {
     const handler = (_evt: IpcRendererEvent, p: TagEditProgress): void => cb(p)
     ipcRenderer.on('tagEdit:progress', handler)
@@ -225,6 +246,8 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   getMissingTagStats: (): Promise<MissingTagStats> => ipcRenderer.invoke('audit:missingStats'),
   setPublicOk: (tag: string, ok: boolean): Promise<void> => ipcRenderer.invoke('health:publicOk', tag, ok),
   getPublicOk: (): Promise<{ name: string; display: string }[]> => ipcRenderer.invoke('health:publicOkList'),
+  getAcceptedWords: (): Promise<AcceptedWord[]> => ipcRenderer.invoke('health:acceptedWords'),
+  forgetAcceptedWord: (key: string): Promise<number> => ipcRenderer.invoke('health:forgetAccepted', key),
   setPublicOkAlbum: (id: string, ok: boolean): Promise<void> => ipcRenderer.invoke('health:publicOkAlbum', id, ok),
   getPublicOkAlbums: (): Promise<{ id: string; title: string }[]> => ipcRenderer.invoke('health:publicOkAlbums'),
   confirmPlaceTag: (place: string, tag: string | null): Promise<void> => ipcRenderer.invoke('audit:confirmPlaceTag', place, tag),

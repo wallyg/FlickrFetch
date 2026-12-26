@@ -4,7 +4,7 @@ import CloseButton from '../ui/CloseButton'
 import { TagBox } from '../ui/TagBox'
 import EditingSetup from './EditingSetup'
 import { headingDialog, primaryBtn, quietBtn } from '../ui/kit'
-import { addTypedTags, parseTypedEntry, finishLines, MAX_TAGS_PER_PHOTO } from '../../shared/tagEdit'
+import { addTypedTags, parseTypedEntry, finishLines, MAX_TAGS_PER_PHOTO, HELD_BY_TITLES, type HeldBy } from '../../shared/tagEdit'
 import { sameTag } from '../../shared/tags'
 import { straightNote, straightTag } from '../../shared/straighten'
 import type { EditingStatus, KeyStatus, TagEditProgress } from '../../shared/types'
@@ -44,7 +44,7 @@ export default function PhotoTagsCard({ photoId, onClose }: { photoId: string; o
   const changed = useRef(false)
   // Another edit running, paused or queued: Save tags keeps its name and the card warns that the save will wait, as Edit tag does (Clara, 3.38 queue review)
   const [other, setOther] = useState<TagEditProgress | null>(null)
-  const [queuedHow, setQueuedHow] = useState<{ already?: boolean; held?: boolean }>({})
+  const [queuedHow, setQueuedHow] = useState<{ already?: boolean; held?: HeldBy }>({})
   useEffect(() => {
     void window.flickrAPI.getTagEditStatus().then(setOther).catch(() => undefined)
     return window.flickrAPI.onTagEditProgress(setOther)
@@ -90,7 +90,7 @@ export default function PhotoTagsCard({ photoId, onClose }: { photoId: string; o
     setStep('saving')
     void window.flickrAPI.savePhotoTags(photoId, shown, wanted).then(r => {
       if (!r.ok) { setMessage(r.message); setStep('edit'); return }
-      if (r.queued !== undefined) { setQueuedHow({ already: !!r.already, held: r.heldBy === 'paused' }); setStep('queued'); return }
+      if (r.queued !== undefined) { setQueuedHow({ already: !!r.already, held: r.heldBy }); setStep('queued'); return }
       setRunId(r.runId)
     }).catch(() => { setMessage("Couldn't save. Nothing was changed. Press Save tags to try again."); setStep('edit') })
   }
@@ -131,7 +131,7 @@ export default function PhotoTagsCard({ photoId, onClose }: { photoId: string; o
     const can = !!line && over <= 0 && step === 'edit'
     foot = <><button style={quietBtn} onClick={close}>Cancel</button><button style={{ ...primaryBtn, opacity: can ? 1 : 0.5 }} disabled={!can} onClick={save}>{step === 'saving' ? 'Saving…' : 'Save tags'}</button></>
   } else if (step === 'queued') {
-    body = <span style={styles.ok} role="status">{queuedHow.already ? 'Already in the queue.' : 'Added to the queue.'} {queuedHow.held ? 'It saves once you resume or finish the paused tag edit. To do that, press Tag edit paused at the top of the window.' : 'It saves by itself when the tag edits ahead of it finish.'} You can close this card.</span>
+    body = <span style={styles.ok} role="status">{queuedHow.already ? 'Already in the queue.' : 'Added to the queue.'} {queuedHow.held === 'titles' ? HELD_BY_TITLES.replace('starts', 'saves') : queuedHow.held ? 'It saves once you resume or finish the paused tag edit. To do that, press Tag edit paused at the top of the window.' : 'It saves by itself when the tag edits ahead of it finish.'} You can close this card.</span>
     foot = <button style={primaryBtn} onClick={close}>Close</button>
   } else if (step === 'saved' || step === 'undoing' || step === 'undone') {
     const r = result

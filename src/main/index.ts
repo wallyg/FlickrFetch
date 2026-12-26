@@ -33,6 +33,8 @@ import { registerVideoSaverIpc, saveWindowBusy } from './videoSaver'
 import { watchStart } from './startWatch'
 import { registerVideoIpc } from './videoDetails'
 import { registerTextEditIpc, textSaves } from './textEdit'
+import { registerTitleBatchIpc, pauseTitleBatch, titleBatchGoing, titleBatchInHand, titleBatchRunning, titleBatchStatus, QUIT_PAUSED } from './titleBatch'
+import { batchAt, HELD } from '../shared/titleBatch'
 import { registerFineIpc } from './fineReasons'
 import { registerCorrectionIpc } from './correctionLog'
 import { registerAlbumsIpc } from './albumChecks'
@@ -210,6 +212,7 @@ async function endAccountSession(): Promise<void> {
   running?.abort()
   for (let i = 0; i < 100 && activeBatchController === running && running !== null; i++) await new Promise(r => setTimeout(r, 100))
   lastBatchProgress = null
+  await pauseTitleBatch()   // the photo in hand is finished first (3.42)
   await pauseTagEditForSignOut()
   await stopTagScan()
   closeDatabase()
@@ -497,6 +500,7 @@ registerTagIpc(() => mainWindow)
 registerTagEditIpc(() => mainWindow)
 registerRenameIpc(() => mainWindow, editInWay)
 registerTextEditIpc(() => mainWindow)
+registerTitleBatchIpc(() => mainWindow)
 registerAuditIpc(() => mainWindow)
 registerHealthIpc(() => mainWindow)
 registerPlanIpc(() => mainWindow)
@@ -529,6 +533,7 @@ registerDataBackupIpc({
     if (activeBatchController !== null || batchQueue.length > 0) return 'A download is running. Restore when it has finished.'
     if (scanRunning()) return 'Your library list is being updated. Restore when it has finished.'
     try { const s = latestProgress()?.state; if (s === 'running' || s === 'undoing') return 'A tag edit is running. Restore when it has finished.' } catch { /* no edits yet */ }
+    if (titleBatchGoing()) return 'Titles are being fixed. Wait for that to finish, then restore your backup.'
     if (textSaves.pending > 0) return 'A title or description is being saved. Restore when it has finished.'
     if (keptReading()) return 'A list of someone\'s photos is being read. Restore when it has finished.'
     return null
@@ -1742,7 +1747,9 @@ ipcMain.handle('shell:confirm', async (_event, message: string, detail?: string,
 ipcMain.handle('auth:running', (): SignOutRunning => {
   let tagEdit: SignOutRunning['tagEdit'] = null
   try { const s = latestProgress()?.state; tagEdit = s === 'running' || s === 'undoing' ? 'running' : s === 'paused' ? 'paused' : null } catch { /* no library yet */ }
-  return { download: activeBatchController !== null, waiting: batchQueue.length, tagEdit, textSaving: textSaves.pending > 0, keptReading: keptReading() }
+  let titles: SignOutRunning['titles'] = null
+  try { const s = titleBatchStatus()?.state; titles = titleBatchGoing() ? 'running' : s && HELD.includes(s) ? 'paused' : null } catch { /* no library yet */ }
+  return { download: activeBatchController !== null, waiting: batchQueue.length, tagEdit, titles, textSaving: textSaves.pending - titleBatchInHand() > 0, keptReading: keptReading() }
 })
 
 // Sign out. With removeData (#538), everything this account keeps on this Mac goes too, after its database is closed, and the editing
@@ -1965,13 +1972,29 @@ app.whenReady().then(async () => {
 let quitAnyway = false
 // Quits once a running tag edit has finished the photo in hand and paused (#680), so no photo is left halfway
 const quitAfterPause = async (): Promise<void> => {
-  try { await pauseTagEditForQuit() } catch { /* quit regardless */ }
+  try { await Promise.all([pauseTitleBatch(QUIT_PAUSED), pauseTagEditForQuit()]) } catch { /* quit regardless */ }
   quitAnyway = true
   app.quit()
 }
 app.on('before-quit', (event) => {
-  const n = textSaves.pending
+  const n = textSaves.pending - titleBatchInHand()   // titles you saved by hand; a fix of many titles has its own question
   if (quitAnyway) return
+  // Many titles being fixed (3.42): quitting pauses them after the photo in hand
+  const titles = n === 0 ? titleBatchRunning() : null
+  if (titles) {
+    event.preventDefault()
+    const { at, of } = batchAt(titles), back = titles.state === 'undoing'
+    const titleOptions: Electron.MessageBoxOptions = {
+      type: 'warning',
+      message: `${back ? 'Titles are being put back' : 'Titles are being fixed'} (${at.toLocaleString('en-US')} of ${of.toLocaleString('en-US')})`,
+      detail: `If you quit, FlickrFetch finishes the photo it's on, then pauses. Next time you open FlickrFetch, press Titles paused at the top of the window, then Resume.`,
+      buttons: ["Don't quit", 'Quit'], defaultId: 0, cancelId: 0
+    }
+    void (mainWindow ? dialog.showMessageBox(mainWindow, titleOptions) : dialog.showMessageBox(titleOptions)).then(r => {
+      if (r.response === 1) void quitAfterPause()
+    }).catch(() => { void quitAfterPause() })
+    return
+  }
   // A tag edit running: quitting pauses it, and the queue waits behind it until it's resumed (Clara, 3.38 queue review)
   const edit = n === 0 ? tagEditRunning() : null
   if (edit) {

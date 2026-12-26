@@ -116,7 +116,7 @@ export function whatChanged(check: string, was: Facts, now: Facts | null): { bef
     return null
   }
   if (!now) return { before: named(String(was.t)), after: GONE }
-  if (condition === 'title' || condition === 'titleGarbled' || condition === 'titleSpelling' || condition === 'titleCurly') return differs('t') ? { before: named(String(was.t)), after: named(String(now.t)) } : null
+  if (condition === 'title' || condition === 'titleGarbled' || condition === 'titleSpelling' || condition === 'titleSpacing' || condition === 'titleNumber') return differs('t') ? { before: named(String(was.t)), after: named(String(now.t)) } : null
   if (condition === 'description') return !was.d && now.d ? { before: 'no description', after: 'description added' } : null
   if (condition.startsWith('desc')) {
     if (differs('d', 'f')) return { before: 'the flagged description', after: now.d ? 'description rewritten' : 'description removed' }

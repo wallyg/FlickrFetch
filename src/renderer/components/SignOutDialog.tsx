@@ -66,6 +66,7 @@ export default function SignOutDialog({ username, startAt = 'choose', onClose, o
         <p style={styles.body}>Your downloaded photos and videos, your settings and the Flickr key you added in Settings stay. Time Machine backups of this Mac may still have older copies. Nothing changes on Flickr.</p>
         {running?.tagEdit === 'paused' && <p style={styles.warn} role="note">A tag edit is paused, with some photos changed and some not. After this, it can&rsquo;t be resumed or undone from FlickrFetch.</p>}
         {running?.tagEdit === 'running' && <p style={styles.warn} role="note">A tag edit is running. It stops, and after this it can&rsquo;t be resumed or undone from FlickrFetch.</p>}
+        {running?.titles && <p style={styles.warn} role="note">Some titles are fixed and some aren&rsquo;t yet. If you remove your data, FlickrFetch can&rsquo;t finish or undo them. To do either, don&rsquo;t sign out yet.</p>}
         {list.length > 0 && <p style={styles.warn} role="note">This also stops {joined(list)}.</p>}
         <p style={styles.body}>Flickr will still list FlickrFetch as a connected app. To remove it there too, go to <button style={styles.inlineLink} onClick={() => window.flickrAPI.openExternal(FLICKR_APPS)}>your connected apps on Flickr</button>.</p>
         <div style={styles.actions}>
@@ -81,10 +82,11 @@ export default function SignOutDialog({ username, startAt = 'choose', onClose, o
     <Dialog label="Sign out of Flickr" size="medium" onClose={close} cardStyle={{ padding: 24 }}>
       <p style={styles.title}>Sign out of Flickr?</p>
       <p style={styles.body}>You&rsquo;ll need to sign in again to use FlickrFetch. To download photos that aren&rsquo;t public at full size, also click Sign in to flickr.com&hellip; in Settings &rsaquo; General &rsaquo; Flickr access. Your downloaded photos, download history and library list stay on this Mac, so they&rsquo;re here when you sign back in. FlickrFetch can&rsquo;t change anything on your Flickr while you&rsquo;re signed out.</p>
-      {(list.length > 0 || running?.tagEdit === 'running') && (
+      {(list.length > 0 || running?.tagEdit === 'running' || running?.titles === 'running') && (
         <p style={styles.warn} role="note">
           {list.length > 0 && `Signing out stops ${joined(list)}. `}
           {running?.tagEdit === 'running' && 'The tag edit that’s running pauses until you sign back in.'}
+          {running?.titles === 'running' && 'Fixing titles will pause. After you sign back in, press Titles paused at the top of the window, then Resume.'}
         </p>
       )}
       <div style={styles.actions}>

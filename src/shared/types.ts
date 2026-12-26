@@ -1,4 +1,5 @@
 // Shared types used by both main process and renderer
+import type { TidyKind } from './titleTidy'
 
 export interface FlickrUser {
   nsid: string
@@ -77,6 +78,7 @@ export interface AppSettings {
   devPretendFree?: boolean     // development builds only: show the free-account size notes (#126) although the account is Pro
   healthTagLimit?: number      // the 'too many tags' check flags photos with at least this many tags (2 to 75, default 65)
   healthSentenceMin?: number   // Sentence tags flags tags with at least this many letters and digits (20 to 200, default 75; #403)
+  titleTidy?: { kinds?: string[] }   // Spacing and punctuation in title: the kinds looked for (Tune checks, #372)
   healthScope?: Partial<{ videos: boolean; locVideos: 'same' | 'include' | 'leave'; locPrivacy: 'all' | 'public' | 'notPublic' }>   // which photos the Photos checks look at (Tune checks, #246); see shared/healthScope.ts
   duplicates?: Partial<DuplicateSettings>   // the number behind the Possible duplicates check (Tune checks)
   locationHints?: Partial<LocationHintSettings>   // the numbers behind the location and title hints in the Photos checks (Tune checks)
@@ -513,7 +515,8 @@ export type HealthCondition =
   | 'descLink' | 'descCopy' | 'descMarkup' | 'descTags'                        // descriptions that are not real descriptions
   | 'locNull' | 'locVague' | 'locFar' | 'locTitle' | 'duplicates'                                                       // locations that look wrong
   | 'tagsMany'                                                                 // too many tags
-  | 'titleCurly'                                                               // curly apostrophes or quote marks in the title (#606)
+  | 'titleSpacing'                                                             // extra spaces, an empty comma part, curly marks or a hidden character in the title (#372)
+  | 'titleNumber'                                                              // a camera's file number at the end of the title (#540)
   | 'mayBePrivate'                                                             // public, though its tags are almost always on photos that aren't (#373)
 
 export interface HealthSummaryRow { condition: HealthCondition; open: number; fine: number; plan: number }   // plan: parked on your plan (#343), not counted in open
@@ -538,6 +541,9 @@ export interface HealthPhoto {
   thumbUrl: string
   dateTaken: string
   kind: string          // for titles: 'No title' or 'Camera-file title'
+  slips?: TidyKind[]    // Spacing and punctuation in title: what the title has, marked in the row
+  clue?: 'title' | 'location'   // Far from the place its title names: which one the photos taken around it point to
+  endNumber?: string    // File number at the end of a title: the number and the dash before it, marked in the row
   tags?: number         // Too many tags only: how many this photo carries, so the limit can be judged
   unflagged?: boolean   // in your plan, though the check no longer flags it
   flickrUrl: string
@@ -545,11 +551,15 @@ export interface HealthPhoto {
   hint?: string         // a suggestion worked out from the photos taken beside it (a location, a title start), with why
   shouldRead?: string   // Garbled and Misspelled title: the title as it is suggested
   why?: string          // Misspelled title: the evidence, as a sentence
+  words?: WordOffer[]   // Misspelled title: its misspellings that can be fixed in every title that has them, the one in most titles first (#594)
+  otherSlip?: boolean   // ...and something else is misspelled in it too, so the button names the word it fixes
   hintMapUrl?: string   // a map showing the suggested place, or the geotag that looks wrong
   hintGeo?: { lat: number; lon: number }   // the same place as numbers, for opening the app's own Map on it
   publicTags?: string[] // May not be meant to be public: the tags it is listed for, each of which you can say is fine to be public (#373)
   publicAlbum?: { id: string; title: string }   // ...and the mostly-not-public album it's in, whose public photos you can say are fine (#601)
 }
+/** One misspelling with one right answer: photos is how many titles it would be fixed in. place: it's the place the titles start with. some: other titles have it too, but can't be fixed together. */
+export interface WordOffer { word: string; to: string; photos: number; some?: boolean; place?: boolean }
 export interface HealthListPage { rows: HealthPhoto[]; total: number; reasons?: Record<string, number> }   // reasons: the checks with a Reason menu, how many rows of each kind (before the reason filter)
 
 // Possible duplicates (#157): photos with the same date taken, to the second, uploaded at different times
@@ -611,7 +621,18 @@ export interface PhotoText { title: string; description: string }
 export type TextField = keyof PhotoText
 export type TextChange = Partial<PhotoText>   // only the fields to send
 /** A title the card can start from: a fix a check suggests, or the start the photos taken beside it share ("Place: "). */
-export interface TitleSuggestion { title: string; kind: 'fix' | 'start' }
+export interface TitleSuggestion {
+  title: string; kind: 'fix' | 'start'
+  why?: string              // why a spelling was changed (#499). A number, a space or a mark needs no reason: the old title shows it (3.42 UAT)
+  guess?: string            // the title with a less certain fix too (one letter changed, often two real names): offered on a button, never filled in
+  guessWhy?: string         // why the less certain fix might be right
+  tagsToo?: string          // other spellings your tags use, for the hover on the reasons
+  choices?: TitleChoice[]   // words with two likely spellings: offered as buttons, neither filled in
+}
+/** One word with two likely spellings: the one your tags use and the one your titles use, each with how often. */
+export interface TitleChoice { key: string; word: string; options: { word: string; photos: number; where: 'titles' | 'tags' }[] }
+/** A spelling you said is right (#515): as it is typed in your titles, and how many photos' titles have it. */
+export interface AcceptedWord { key: string; word: string; kind: 'word' | 'place' | 'twice'; photos: number; at: number }
 export type TextEditOpen =
   | { ok: true; text: PhotoText; suggestion?: TitleSuggestion; dateTaken: string; thumbUrl: string }
   | { ok: false; message: string }
@@ -949,6 +970,7 @@ export interface TagEditProgress {
   kind?: TagEditKind          // a selection or one photo's whole list (3.38); absent for an edit of a tag
   waiting?: number            // edits waiting to start after this one (#489)
   dropped?: number            // queued edits that couldn't start, until dismissed (Clara, 3.38 queue review)
+  titlesFirst?: boolean       // the next one waits for the titles being fixed (3.42)
   nextSoon?: boolean          // this one finished and the next waits for the library update (3.38 UAT)
   label?: string              // what the edit does, in a few words, as on the queue rows
 }
@@ -984,7 +1006,7 @@ export interface TagEditLast { runId: number; label: string; changed: number; at
 export type RenameOffer = { ok: true; tag: string; shown: string; photos: number; account: string; opened?: boolean } | { ok: false; kind: 'no' | 'wait'; message: string; opened?: boolean }
 export type RenameReply = { ok: true } | { ok: false; message: string }
 /** Starting an edit: it started (runId), or it was added to the waiting list behind `ahead` edits. */
-export type TagEditStartReply = { ok: true; runId: number; queued?: undefined } | { ok: true; queued: number; ahead: number; runId?: undefined; already?: boolean; heldBy?: 'paused' } | { ok: false; message: string }
+export type TagEditStartReply = { ok: true; runId: number; queued?: undefined } | { ok: true; queued: number; ahead: number; runId?: undefined; already?: boolean; heldBy?: 'paused' | 'titles' } | { ok: false; message: string }
 /** A photo's tags as Flickr has them now, for the viewer's Edit this photo's tags… (#559): your own tags (machine tags are kept but not shown), and any added by someone else. */
 /** Tags on the photos taken just before and after one photo, offered as a start in Add tags (#145). */
 export interface NeighborTags { before: { photoId: string; title: string; taken: string; tags: string[] } | null; after: { photoId: string; title: string; taken: string; tags: string[] } | null }
@@ -1035,6 +1057,7 @@ export interface SignOutRunning {
   download: boolean                         // a download is running
   waiting: number                           // downloads waiting their turn
   tagEdit: 'running' | 'paused' | null      // a tag edit or Undo running, or paused waiting to be resumed
+  titles?: 'running' | 'paused' | null      // many titles being fixed or put back, or paused (3.42)
   textSaving: boolean                       // a title or description is being saved
   keptReading: boolean                      // someone's list of photos is being read
 }

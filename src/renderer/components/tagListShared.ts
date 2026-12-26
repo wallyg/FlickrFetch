@@ -25,3 +25,10 @@ export function tagMatches(tag: string, text: string, op: TagTextOperator): bool
   const t = cleanTag(foldAccents(tag))
   return op === 'startsWith' ? t.startsWith(q) : op === 'endsWith' ? t.endsWith(q) : op === 'exact' ? t === q : t.includes(q)
 }
+
+export type PickSort = 'count' | 'alpha'
+/** The tags on some selected photos, narrowed by what was typed and put in order (#747): most photos first, then A to Z; or A to Z only. */
+export function tagsToPick(tags: { tag: string; photos: number }[], text: string, sort: PickSort): { tag: string; photos: number }[] {
+  return tags.filter(t => tagMatches(t.tag, text, 'contains'))
+    .sort((a, b) => (sort === 'count' ? b.photos - a.photos : 0) || a.tag.localeCompare(b.tag))
+}

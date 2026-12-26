@@ -1,6 +1,8 @@
 // What a suggested title changes (#337), so one swapped letter in a long title can be seen: the words that differ, old and new, with the letters
 // that differ marked in each.
 
+import { straightTitle } from './straighten'
+
 export interface Piece { text: string; marked: boolean }
 export interface WordChange { from: Piece[]; to: Piece[] }   // an empty side: nothing there before, or nothing left after
 
@@ -48,12 +50,28 @@ export function titleChanges(from: string, to: string): WordChange[] {
   const out: WordChange[] = []
   for (let i = 0, j = 0; i < a.length || j < b.length;) {
     if (i < a.length && keptA[i] && j < b.length && keptB[j]) { i++; j++; continue }
+    const at = i
     let old = '', now = ''
     while (i < a.length && !keptA[i]) old += a[i++]
     while (j < b.length && !keptB[j]) now += b[j++]
+    // Only marks or a number go, with nothing in their place: the word before them is shown too, or it reads as if the title were emptied (Clara, 3.42)
+    if (old.trim() && !now.trim() && !/\p{L}/u.test(old)) {
+      let k = at - 1
+      while (k >= 0 && keptA[k] && !/[\p{L}\p{N}]/u.test(a[k])) k--
+      if (k >= 0 && keptA[k]) { const lead = a.slice(k, at).join(''); old = lead + old; now = lead }
+    }
     if (old.trim() || now.trim()) out.push(compare(old.trim(), now.trim()))
   }
   return out
+}
+
+/** Where the words are that a fix changes or takes out, as places in the title it starts from, so they can be marked there (3.42 UAT). A word that only
+ *  gets a straight mark or a joined accent isn't one: those are marked on their own. */
+export function changedWords(from: string, to: string): { at: number; end: number }[] {
+  const words = (t: string): { at: number; end: number; text: string }[] => [...t.matchAll(/[^\s\-–—:|/,()]+/g)].map(m => ({ at: m.index, end: m.index + m[0].length, text: straightTitle(m[0]) })).filter(w => w.text)
+  const a = words(from), b = words(to)
+  const [kept] = shared(a.map(w => w.text), b.map(w => w.text))
+  return a.filter((_, i) => !kept[i]).map(({ at, end }) => ({ at, end }))
 }
 
 /** The one word a spelling fix would change, as it is on Flickr, so "This spelling is fine" can name it (#482: "Keep “Quélen”"). Null when

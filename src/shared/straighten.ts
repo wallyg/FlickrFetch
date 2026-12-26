@@ -33,11 +33,18 @@ export const hasLongDash = (s: string): boolean => /[\u2010-\u2015\u2212]/.test(
 export const hasSeparateAccent = (s: string): boolean => s.normalize('NFC') !== s
 export const hasHidden = (s: string): boolean => /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\uFEFF\u00AD]/.test(s) || /(?:^|(?<=[\p{L}\p{N}])(?<!\p{Emoji}))\uFE0F(?!\u20E3)/u.test(s)
 
-/** Text as the list filters compare it (3.36): lowercase, accents off, and lookalike marks as their plain ones, so typing d'orsay finds Musée d’Orsay. */
-export const searchFold = (s: string): string => foldAccents(straightTag(s)).toLowerCase()
+/** Text as the list filters compare it (3.36): lowercase, accents off, and lookalike marks as their plain ones, so typing d'orsay finds
+ *  Musée d’Orsay, and any run of spaces as one, so typing "old mill" finds a title with two spaces there (#372). */
+export const searchFold = (s: string): string => foldAccents(straightTag(s)).replace(/\s{2,}/g, ' ').toLowerCase()
 
 type Field = 'tag' | 'title' | 'description'
 const straight = (s: string, field: Field): string => (field === 'tag' ? straightTag(s) : field === 'title' ? straightTitle(s) : straightDescription(s))
+
+/** The note under the title box when a mark that was typed is saved another way; '' when nothing changes. Short, as the card is (3.42 UAT). */
+export function straightTitleNote(s: string): string {
+  if (straightTitle(s) === s) return ''
+  return hasCurlyApostrophe(s) || hasCurlyQuote(s) ? 'Curly marks are saved as straight ones.' : hasSeparateAccent(s) ? 'Accents are joined to their letters (they look the same).' : 'Invisible characters are left out.'
+}
 
 /** The gray note under a box when what's saved differs from what's there; '' when nothing changes. */
 export function straightNote(s: string, field: Field): string {

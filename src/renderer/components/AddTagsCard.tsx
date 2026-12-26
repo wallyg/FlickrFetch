@@ -5,7 +5,7 @@ import { TagBox } from '../ui/TagBox'
 import { headingDialog, primaryBtn, quietBtn, chip as chipLook, linkBtn } from '../ui/kit'
 import Icon from '../ui/Icon'
 import { SR_ONLY } from '../ui/StatusDot'
-import { addTypedTags, parseTypedEntry, MAX_TAGS_PER_PHOTO, HELD_BY_PAUSED } from '../../shared/tagEdit'
+import { addTypedTags, parseTypedEntry, MAX_TAGS_PER_PHOTO, HELD_BY_PAUSED, HELD_BY_TITLES, type HeldBy } from '../../shared/tagEdit'
 import { cleanTag } from '../../shared/tags'
 import type { HealthPhoto, NeighborTags, PhotoTagsForEdit } from '../../shared/types'
 
@@ -16,7 +16,7 @@ import type { HealthPhoto, NeighborTags, PhotoTagsForEdit } from '../../shared/t
 /** The photos from the next part of the list that the walk doesn't have yet. */
 export const nextPhotos = (have: HealthPhoto[], rows: HealthPhoto[]): HealthPhoto[] => { const ids = new Set(have.map(p => p.photoId)); return rows.filter(r => !ids.has(r.photoId)) }
 
-export interface AddTagsSaved { photoId: string; tags: string[]; runId?: number; queued?: boolean; held?: boolean }
+export interface AddTagsSaved { photoId: string; tags: string[]; runId?: number; queued?: boolean; held?: HeldBy }
 
 const bigger = (url: string): string => url.replace(/_[a-z]\.jpg$/, '_z.jpg')   // 640 on the long side, so 240 points stay sharp on a Retina screen (Clara D1)
 
@@ -79,7 +79,7 @@ export default function AddTagsCard({ photos: given, start, more, total, onClose
     setBusy(true); setMessage(''); setUndoNote('')
     void window.flickrAPI.startAddTagOnPhotos(adding, [p.photoId], true).then(r => {
       if (!r.ok) { setMessage(r.message); return }
-      const s: AddTagsSaved = { photoId: p.photoId, tags: adding, runId: r.runId, queued: r.queued !== undefined, held: r.queued !== undefined && r.heldBy === 'paused' }
+      const s: AddTagsSaved = { photoId: p.photoId, tags: adding, runId: r.runId, queued: r.queued !== undefined, held: r.queued !== undefined ? r.heldBy : undefined }
       setLast(s); onSaved(s)
       if (thenNext) next(); else { setTags([]); setDraft('') }
     }).catch(() => setMessage('Couldn’t save. Nothing was changed. Check your internet connection, then press Save again.')).finally(() => setBusy(false))
@@ -104,7 +104,7 @@ export default function AddTagsCard({ photos: given, start, more, total, onClose
       <div style={styles.body} onKeyDown={e => { if (e.key === 'Enter' && e.metaKey && !end && !askClose) { e.preventDefault(); save(true) } }}>
         {last && (
           <div style={styles.saved} role="status">
-            {last.queued ? `Added to the queue: ${last.tags.join(', ')}. ${last.held ? HELD_BY_PAUSED : 'It saves by itself when the tag edits ahead of it finish.'}` : `Saved: ${last.tags.join(', ')}.`}
+            {last.queued ? `Added to the queue: ${last.tags.join(', ')}. ${last.held === 'titles' ? HELD_BY_TITLES.replace('starts', 'saves') : last.held ? HELD_BY_PAUSED : 'It saves by itself when the tag edits ahead of it finish.'}` : `Saved: ${last.tags.join(', ')}.`}
             {last.runId !== undefined && !undoNote && <button style={styles.link} onClick={undo}>Undo</button>}
             {undoNote && <span> {undoNote}</span>}
           </div>

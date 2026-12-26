@@ -26,7 +26,7 @@ export function useTagScan(): {
   useEffect(() => {
     return window.flickrAPI.onTagScanProgress(p => {
       setProgress(p)
-      if (p.phase === 'error') setScanError(p.error ?? 'The scan stopped unexpectedly')
+      setScanError(p.phase === 'error' ? p.error ?? 'The scan stopped unexpectedly' : null)   // one that starts or ends clears what was said before it, such as that it had to wait
       if (p.phase === 'done' || p.phase === 'cancelled' || p.phase === 'error') void loadStatus()
     })
   }, [loadStatus])

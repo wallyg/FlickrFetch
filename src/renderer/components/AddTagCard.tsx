@@ -4,7 +4,7 @@ import CloseButton from '../ui/CloseButton'
 import PhotoStrip, { ADD_SHOWN } from './PhotoStrip'
 import EditTagCard from './EditTagCard'
 import { headingDialog, primaryBtn, quietBtn, fieldBox } from '../ui/kit'
-import { photosWord, HELD_BY_PAUSED } from '../../shared/tagEdit'
+import { photosWord, HELD_BY_PAUSED, HELD_BY_TITLES, type HeldBy } from '../../shared/tagEdit'
 import type { AlbumFitPhoto, AuditCategory } from '../../shared/types'
 
 // Add tag from a Health Check row (#412). Suggestions are guesses, so the card shows the photos that will get the tag before anything is sent, and you
@@ -26,7 +26,7 @@ export default function AddTagCard({ findingTag, category, tag: givenTag, ids, o
   const [ticked, setTicked] = useState<Set<string>>(new Set(ids))
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  const [queued, setQueued] = useState<{ already: boolean; held: boolean } | null>(null)
+  const [queued, setQueued] = useState<{ already: boolean; held?: HeldBy } | null>(null)
   const [running, setRunning] = useState(false)
   const [typed, setTyped] = useState('')
   const addBtn = useRef<HTMLButtonElement | null>(null)   // Return in the box moves here; only the button sends (Clara D7)
@@ -47,7 +47,7 @@ export default function AddTagCard({ findingTag, category, tag: givenTag, ids, o
     const start = findingTag && category ? window.flickrAPI.startAddTag(findingTag, category, [...ticked], true) : window.flickrAPI.startAddTagOnPhotos(tag, [...ticked], true)
     void start.then(r => {
       if (!r.ok) { setMessage(r.message); return }
-      if (r.queued !== undefined) { setQueued({ already: !!r.already, held: r.heldBy === 'paused' }); return }
+      if (r.queued !== undefined) { setQueued({ already: !!r.already, held: r.heldBy }); return }
       setRunning(true)   // the Tag edits screen takes over, with Pause, Stop and Undo
     }).catch(() => setMessage("Couldn't start. Nothing was changed. Check your internet connection, then press Add again.")).finally(() => setBusy(false))
   }
@@ -61,7 +61,7 @@ export default function AddTagCard({ findingTag, category, tag: givenTag, ids, o
       <div style={styles.head}><h2 style={headingDialog}>{title}</h2><CloseButton onClick={() => onClose(!!queued)} /></div>
       <div style={styles.body}>
         {queued
-          ? <span style={styles.ok} role="status">{queued.already ? 'Already in the queue.' : 'Added to the queue.'} {queued.held ? HELD_BY_PAUSED : 'It starts by itself when the tag edits ahead of it finish.'} You can close this.</span>
+          ? <span style={styles.ok} role="status">{queued.already ? 'Already in the queue.' : 'Added to the queue.'} {queued.held === 'titles' ? HELD_BY_TITLES : queued.held ? HELD_BY_PAUSED : 'It starts by itself when the tag edits ahead of it finish.'} You can close this.</span>
           : <>
             {givenTag === undefined && <input style={fieldBox} value={typed} autoFocus placeholder="Type a tag" aria-label="The tag to add" aria-describedby={typedProblem ? 'add-tag-problem' : undefined} aria-invalid={typedProblem ? true : undefined} maxLength={200} onChange={e => setTyped(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addBtn.current?.focus() } }} />}
             <span id="add-tag-problem" role="status" style={styles.error}>{typedProblem}</span>   {/* always in the page, so the error is read out as it appears (Clara D2, code review) */}

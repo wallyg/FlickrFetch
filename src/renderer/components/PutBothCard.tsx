@@ -3,7 +3,7 @@ import Dialog from '../ui/Dialog'
 import CloseButton from '../ui/CloseButton'
 import EditTagCard from './EditTagCard'
 import { headingDialog, primaryBtn, quietBtn } from '../ui/kit'
-import { photosWord, longRunNotice, isVeryLongRun, HELD_BY_PAUSED } from '../../shared/tagEdit'
+import { photosWord, longRunNotice, isVeryLongRun, HELD_BY_PAUSED, type HeldBy } from '../../shared/tagEdit'
 
 // Put both on every photo (owner, 3.39 UAT: "what if i want to have all photos do both ways?"). Two ways of writing one name are two Flickr tags, so
 // a search for either way misses the photos with the other. This puts both on every photo that has either: two ordinary whole-tag edits, each keeping
@@ -20,7 +20,7 @@ export default function PutBothCard({ a, b, onClose }: { a: string; b: string; o
   const [message, setMessage] = useState('')
   const [queued, setQueued] = useState(false)
   const [noUndo, setNoUndo] = useState('')   // Flickr's page was opened for one of the two, and no update has settled it yet (Vera, 3.40 N1)
-  const [held, setHeld] = useState(false)   // waiting behind a paused edit: it won't start by itself (code review)
+  const [held, setHeld] = useState<HeldBy | null>(null)   // waiting behind a paused edit, or titles being fixed: it won't start by itself (code review)
   const [running, setRunning] = useState(false)
   useEffect(() => {
     let alive = true
@@ -42,7 +42,7 @@ export default function PutBothCard({ a, b, onClose }: { a: string; b: string; o
         const r = await window.flickrAPI.startTagEdit(from, to, undefined, undefined, undefined, true)
         if (!r.ok) { setMessage(firstAdded ? `Adding “${firstAdded}” started, but adding “${to[1]}” couldn’t: ${r.message} When the first edit finishes, press Put both on every photo… again.` : r.message); return }
         if (r.runId !== undefined) started = true
-        if (r.queued !== undefined && r.heldBy === 'paused') setHeld(true)
+        if (r.queued !== undefined && r.heldBy) setHeld(r.heldBy)
         firstAdded = to[1]
       }
       if (started) setRunning(true); else setQueued(true)
@@ -58,7 +58,7 @@ export default function PutBothCard({ a, b, onClose }: { a: string; b: string; o
       <div style={styles.head}><h2 style={headingDialog}>{title}</h2><CloseButton onClick={() => onClose(queued)} /></div>
       <div style={styles.body}>
         {queued
-          ? <span style={styles.ok} role="status">Added to the queue. {held ? HELD_BY_PAUSED.replace('It starts', 'They start') : 'The edits start by themselves when the tag edits ahead of them finish.'} You can close this.</span>
+          ? <span style={styles.ok} role="status">Added to the queue. {held === 'titles' ? 'They start by themselves when the title fixes finish, or when you pause them.' : held ? HELD_BY_PAUSED.replace('It starts', 'They start') : 'The edits start by themselves when the tag edits ahead of them finish.'} You can close this.</span>
           : <>
             <span style={styles.hint}>A search for one way misses the photos tagged the other way. This puts both tags on every photo that has either one.</span>
             {!counts && !message && <span style={styles.hint}>Counting photos…</span>}

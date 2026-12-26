@@ -95,6 +95,10 @@ test('one Reason menu on every Health Check list: every line a choice, a group l
 
 test('an empty list with several filters says each step to see the whole list, joined so it reads', async () => {
   const { filteredLine } = await import('../src/renderer/ui/ReasonMenu')
+  // A list whose matches have just been fixed isn't a search that found nothing (#751)
+  assert.equal(filteredLine({ search: 'harb', emptied: true }), 'Nothing left here matches “harb”. Clear the filter box to see the whole list.')
+  assert.equal(filteredLine({ reason: true, emptied: true }), 'Nothing left here has this reason. Choose All in the Reason menu to see the whole list.')
+  assert.match(filteredLine({ year: 2019, emptied: true }), /^Nothing left here was taken in 2019\./)
   assert.equal(filteredLine({ search: 'harb', reason: true }), 'Nothing matches your filters. To see the whole list, clear the filter box and choose All in the Reason menu.')
   assert.equal(filteredLine({ search: 'harb', year: 2019, reason: true }), 'Nothing matches your filters. To see the whole list, clear the filter box, press × on the year, and choose All in the Reason menu.')
 })

@@ -38,7 +38,8 @@ function SelectAllBox({ ticked, shown, onAll, onNone }: { ticked: number; shown:
 }
 
 // filter: the list's filter box, on the count line beside what it changes (moved from the rail, 3.32 UAT: it's used often, and a filter left on now shows)
-export function ListHead({ children, sort, tip, count, selectAll, filter }: { children: React.ReactNode; sort: React.ReactNode; tip?: string; count?: string; selectAll?: { ticked: number; shown: number; onAll: () => void; onNone: () => void }; filter?: React.ReactNode }): React.JSX.Element {
+export function ListHead({ children, sort, tip, count, selectAll, filter, action }: { action?: React.ReactNode;   // action: a button for the whole list, beside its count (Fix all, #372)
+  children: React.ReactNode; sort: React.ReactNode; tip?: string; count?: string; selectAll?: { ticked: number; shown: number; onAll: () => void; onNone: () => void }; filter?: React.ReactNode }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   return (
     <div style={{ flexShrink: 0 }}>
@@ -54,7 +55,8 @@ export function ListHead({ children, sort, tip, count, selectAll, filter }: { ch
       </div>
       <div data-list-bar style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '12px 0 8px', minHeight: 28, flexWrap: 'wrap' }}>
         {selectAll && selectAll.shown > 0 && <SelectAllBox {...selectAll} />}
-        <span style={{ flex: '1 1 auto', fontSize: 13, fontWeight: 700, color: 'var(--ff-text)' }} aria-live="polite">{count ?? ''}</span>
+        <span style={{ flex: action ? '0 1 auto' : '1 1 auto', fontSize: 13, fontWeight: 700, color: 'var(--ff-text)' }} aria-live="polite">{count ?? ''}</span>
+        {action && <span style={{ flex: '1 1 auto' }}>{action}</span>}
         {filter}
         {sort}
       </div>

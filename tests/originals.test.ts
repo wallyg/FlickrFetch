@@ -79,7 +79,7 @@ test('originals use the flickr.com sign-in; signing out of the app forgets it to
   assert.match(w, /partition: WEB_PARTITION, sandbox: true, contextIsolation: true, nodeIntegration: false/, 'the sign-in window has no access to the app')
   assert.match(w, /will-navigate', \(e, url\) => \{ if \(!isFlickrWebUrl\(url\)\) e\.preventDefault\(\)/)
   const i = src('src/main/index.ts')
-  const end = i.slice(i.indexOf('async function endAccountSession'), i.indexOf('async function endAccountSession') + 700)
+  const end = i.slice(i.indexOf('async function endAccountSession'), i.indexOf('async function endAccountSession') + 900)
   assert.match(end, /webSignOut\(\)/, 'a sign-out of the app clears the flickr.com sign-in')
   assert.match(src('src/renderer/components/FlickrAccessSettings.tsx'), /Sign in to flickr\.com…/)
 })

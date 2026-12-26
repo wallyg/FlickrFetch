@@ -217,6 +217,9 @@ export function previewTyped(photos: number, spellings: readonly string[], to: r
 // ── Words for the Edit tag card (#311), kept here so they can be tested ─────────────────────────────────────────────────────────────
 
 /** Said when a queued edit waits behind a paused one: it won't start by itself (3.39 code review). */
+/** What a queued edit waits for, when it isn't the tag edits ahead of it: a paused one, or titles being fixed (3.42). */
+export type HeldBy = 'paused' | 'titles'
+export const HELD_BY_TITLES = 'It starts by itself when the title fixes finish, or when you pause them.'
 export const HELD_BY_PAUSED = 'It starts once you resume or finish the paused tag edit. To do that, press Tag edit paused at the top of the window.'
 
 export const photosWord = (n: number): string => `${n.toLocaleString('en-US')} photo${n === 1 ? '' : 's'}`
@@ -232,15 +235,22 @@ export const RESPELL_MAX_PHOTOS = 200
 /** A time in plain words: minutes up to an hour and a half, then hours ("about 4 hours"). */
 export const timeWord = (minutes: number): string => minutes < 90 ? countOf(minutes, 'minute') : `${Math.round(minutes / 6) / 10} hours`
 /** The notice on the preview for a run that takes a while (over LONG_RUN_MINUTES): the time, that it can be paused, and that it can be undone when it can (`noUndo`: another line says it can't). Null for a short run. */
+/** What a fix of spelling also adds: the new tags that are no spelling of the ones being changed (#738). Named in quotes, or ''. */
+export function alsoAdds(from: readonly string[], to: readonly string[]): string {
+  const names = to.filter(t => !from.some(f => sameTag(t, f))).map(t => `“${t}”`)
+  return names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+}
 export function longRunNotice(photos: number, noUndo = false, adds = false): string | null {
   const minutes = editMinutes(photos, adds)
   if (minutes <= LONG_RUN_MINUTES) return null
-  return `This is a long edit: about ${timeWord(minutes)}. You can pause it, and it picks up where it left off.${noUndo ? '' : ' To put the old tag back afterward, press Undo this edit.'}`
+  return `This is a long edit: about ${timeWord(minutes)}. You can pause it, and it picks up where it left off.${noUndo ? '' : adds ? ' To take off what it added, press Undo this edit afterward.' : ' To put the old tag back afterward, press Undo this edit.'}`
 }
 /** From an hour up, the run button also says "anyway", so a long run takes a deliberate click. */
 export const isVeryLongRun = (photos: number, adds = false): boolean => editMinutes(photos, adds) >= VERY_LONG_RUN_MINUTES
-export function respellTooBig(respell: boolean | undefined, photos: number): string | null {
+export function respellTooBig(respell: boolean | undefined, photos: number, alsoAdded = ''): string | null {   // alsoAdded: see alsoAdds
   if (!respell || photos <= RESPELL_MAX_PHOTOS) return null
+  if (alsoAdded) return `FlickrFetch can't fix the spelling of a tag on more than ${RESPELL_MAX_PHOTOS} photos, and this one is on ${photos.toLocaleString('en-US')}. `
+    + `You can still add ${alsoAdded}: keep the tag as it's spelled now, and add ${alsoAdded} beside it.`
   return `Only the capitals, spacing or punctuation change, so FlickrFetch would have to read all ${photosWord(photos)} to find the ones that differ, about ${timeWord(editMinutes(photos))}. `
     + `Its limit for that is ${RESPELL_MAX_PHOTOS}.`
 }

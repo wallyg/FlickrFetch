@@ -51,17 +51,17 @@ export function reasonChosen(lines: ReasonLine[], value: string, allValue = ''):
 }
 
 /** What an empty list says when a filter, not the check, emptied it (Paige 2e): which filter, and how to see the whole list. */
-export function filteredLine(f: { search?: string; year?: string | number; reason?: boolean; menu?: string }): string {
-  const menu = f.menu ?? 'Reason'
+export function filteredLine(f: { search?: string; year?: string | number; reason?: boolean; menu?: string; emptied?: boolean }): string {   // emptied: what matched has just been dealt with here (#751)
+  const menu = f.menu ?? 'Reason', none = f.emptied ? 'Nothing left here' : 'Nothing'
   const n = [!!f.search, !!f.year, !!f.reason].filter(Boolean).length
   if (n > 1) {
     const steps = [f.search ? 'clear the filter box' : '', f.year ? 'press × on the year' : '', f.reason ? `choose All in the ${menu} menu` : ''].filter(Boolean)
     const said = steps.length === 2 ? steps.join(' and ') : `${steps.slice(0, -1).join(', ')}, and ${steps[steps.length - 1]}`
-    return `Nothing matches your filters. To see the whole list, ${said}.`
+    return `${none} matches your filters. To see the whole list, ${said}.`
   }
-  if (f.reason) return `Nothing here has this ${menu === 'Reason' ? 'reason' : 'kind of spelling'}. Choose All in the ${menu} menu to see the whole list.`
-  if (f.search) return `Nothing matches “${f.search.trim()}”. Clear the filter box to see the whole list.`
-  if (f.year) return `Nothing taken in ${f.year} is on this list. Press × on Taken in ${f.year} to see every year.`
+  if (f.reason) return `${f.emptied ? none : 'Nothing here'} has this ${menu === 'Reason' ? 'reason' : 'kind of spelling'}. Choose All in the ${menu} menu to see the whole list.`
+  if (f.search) return `${none} matches “${f.search.trim()}”. Clear the filter box to see the whole list.`
+  if (f.year) return `Nothing ${f.emptied ? 'left here was ' : ''}taken in ${f.year}${f.emptied ? '' : ' is on this list'}. Press × on Taken in ${f.year} to see every year.`
   return 'Nothing on this list matches the filter.'
 }
 

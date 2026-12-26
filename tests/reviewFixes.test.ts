@@ -43,7 +43,7 @@ test('1: a planned photo stays planned when the check stops finding it but nothi
   await titleSpellingReady()
   lookForFixes(false)
   planItems({ report: 'photos', condition: 'titleSpelling', ids: ['1'], status: 'plan' })
-  addPhotos(getDb()!, [{ id: '3', title: 'Phialdelphia - bell tower' }, { id: '4', title: 'Phialdelphia - skyline at night' }])   // now in three titles: no longer suspected
+  addPhotos(getDb()!, [{ id: '3', title: 'Phialdelphia - bell tower' }, { id: '4', title: 'Phialdelphia - skyline at night' }, ...[...'abcdefghijkl'].map(x => ({ id: `4${x}`, title: `Phialdelphia - pier ${x}` }))])   // now in many titles, and the right word in fewer than 8 times as many (#594): no longer suspected
   scan()
   await titleSpellingReady()
   lookForFixes(false)

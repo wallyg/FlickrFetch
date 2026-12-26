@@ -1,6 +1,8 @@
 import { NewLabel, useNewChecks } from '../ui/newChecks'
 import React, { useEffect, useRef, useState } from 'react'
 import SpellingLanguages from './SpellingLanguages'
+import AcceptedWords from './AcceptedWords'
+import TidyKindSettings from './TidyKindSettings'
 import Icon from '../ui/Icon'
 import type { FineReasonSummaryRow } from '../../shared/types'
 import { CLEANUP_RULES, DEFAULT_GENERIC_WORDS, logicOf } from '../../shared/cleanupRules'
@@ -45,7 +47,9 @@ const SELECTED: Record<CleanupRuleState, React.CSSProperties> = {
 }
 
 // Settings closes and opens again as a new screen; this keeps which checks were unfolded and how far down you were
-const remembered: { open: Record<string, boolean>; scroll: number } = { open: {}, scroll: 0 }
+const remembered: { open: Record<string, boolean>; scroll: number; go?: string; part?: string } = { open: {}, scroll: 0 }
+/** Settings is about to open on one check (a link from its list): unfolded, and scrolled to. */
+export function showCheckNext(id: string, part?: string): void { remembered.open = { ...remembered.open, [id]: true }; remembered.go = id; remembered.part = part }
 
 // The line under the Show menu and Find a check when no check is listed (3.35, Paige's cold read)
 const SHOW_LABEL = { on: 'Issue', optional: 'Warning' } as const
@@ -113,7 +117,25 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
     while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement
     if (!box) return
     const area = box
-    requestAnimationFrame(() => { area.scrollTop = remembered.scroll; onScroll() })   // back to where you were
+    requestAnimationFrame(() => {   // back to where you were, or to the check a link asked for
+      const row = remembered.go ? root.current?.querySelector<HTMLElement>(`[data-check="${remembered.go}"]`) : null
+      const part = row && remembered.part ? row.querySelector<HTMLElement>(`[data-part="${remembered.part}"]`) : null
+      remembered.go = remembered.part = undefined
+      const place = (el: HTMLElement): void => { area.scrollTop += el.getBoundingClientRect().top - area.getBoundingClientRect().top - 56 }   // below the bar of chips
+      if (part) follow(part, place); else if (row) place(row); else area.scrollTop = remembered.scroll
+      onScroll()
+    })
+    // What is above a part of a check loads after it is shown (the languages, the counts) and pushes it down: it is kept in place until that settles, or you scroll
+    let stop = (): void => undefined
+    const follow = (part: HTMLElement, place: (el: HTMLElement) => void): void => {
+      place(part)
+      const seen = new ResizeObserver(() => place(part))
+      if (root.current) seen.observe(root.current)
+      const by = ['wheel', 'pointerdown', 'keydown'] as const
+      stop = () => { seen.disconnect(); clearTimeout(timer); by.forEach(k => area.removeEventListener(k, stop)) }
+      const timer = setTimeout(() => stop(), 2000)
+      by.forEach(k => area.addEventListener(k, stop, { passive: true }))
+    }
     const onScroll = (): void => {
       remembered.scroll = area.scrollTop
       const top = area.getBoundingClientRect().top + 70
@@ -122,7 +144,7 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
       setCurrent(found)
     }
     area.addEventListener('scroll', onScroll)
-    return () => area.removeEventListener('scroll', onScroll)
+    return () => { stop(); area.removeEventListener('scroll', onScroll) }
   }, [])
   const jump = (k: Report): void => { setCurrent(k); heads.current[k]?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }
 
@@ -137,7 +159,7 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
           const note = logicOf(r.id)
           const mine = fine.filter(x => x.checkId === r.id)
           return (
-            <div key={r.id} style={styles.rule}>
+            <div key={r.id} data-check={r.id} style={styles.rule}>
               <div style={styles.ruleTop}>
                 <button style={styles.ruleToggle} aria-expanded={isOpen} onClick={() => setOpen(o => ({ ...o, [r.id]: !isOpen }))}>
                   <span aria-hidden="true" style={styles.chev}><Icon name={isOpen ? 'chevronDown' : 'chevronRight'} /></span>
@@ -157,6 +179,7 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
               {isOpen && (
                 <div style={styles.ruleBody}>
                   <div style={styles.blurb}>{r.blurb}</div>
+                  {r.id === 'photos:titleSpacing' && <TidyKindSettings />}
                   {note && <div style={styles.logic}><RichNote text={note} /></div>}
                   {r.number && (
                     <label style={styles.numberRow}>
@@ -175,6 +198,7 @@ export default function TuneChecks({ stateOf, setState, onOpenAlbumTab }: Props)
                   {r.id === 'photos:mayBePrivate' && <PublicOkSettings />}
                   {r.id === 'tags:possessive' && <PossessiveSettings />}
                   {(r.id === 'photos:titleSpelling' || r.id === 'tags:typo' || r.id === 'tags:runon') && <SpellingLanguages />}
+                  {r.id === 'photos:titleSpelling' && <div data-part="accepted"><AcceptedWords /></div>}
                   {r.id === 'photos:location' && <LocationScope />}
                   {r.id === 'photos:location' && <LocationHintSettings />}
                   {r.id === 'photos:duplicates' && <DuplicateSettings />}

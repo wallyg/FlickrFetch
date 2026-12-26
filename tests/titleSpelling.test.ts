@@ -21,8 +21,9 @@ test('a word in one or two titles, one letter off a word in very many, is suspec
 })
 
 test('a plural, a possessive, a short word, a word used often enough, or a word near nothing common is not suspected', () => {
-  const titles = [...many('Station'), ...many('Bell', 30), 'Stations at night', "Station's roof", 'Belt', 'Zyzzyva', 'Statian one', 'Statian two', 'Statian three']
-  assert.deepEqual(suspectWords(titles), [])
+  const titles = [...many('Station'), ...many('Bell', 30), 'Stations at night', "Station's roof", 'Belt', 'Zyzzyva', 'Statian one', 'Statian two', 'Statian three', 'Statian four', 'Statian five']
+  assert.deepEqual(suspectWords(titles), [], 'a word in more than two titles needs a word in 8 times as many')
+  assert.deepEqual(suspectWords(titles.slice(0, -2)).map(s => [s.word, s.suggestion, s.repeat]), [['Statian', 'Station', true]], 'a slip pasted down an outing (#594)')
   assert.deepEqual(suspectWords([...many('Boston', 20), 'Bostn']).length, 0, 'the common word must be in 25 times as many titles')
 })
 
@@ -54,7 +55,9 @@ test('a place a letter or two off a common one is suspected, even when the typo 
     [['Boston - Back Boy', 'Boston - Back Bay'], ['Los Angels - Downtown', 'Los Angeles - Downtown'], ['Benos Aires - San Telmo', 'Buenos Aires - San Telmo'],
       ['BBoston - North End', 'Boston - North End'], ['Versailles - Jards de Versailles', 'Versailles - Jardins de Versailles'], ['Portlad', 'Portland']])
   assert.equal(suspectPlaces([at('Portland', PLACE_COMMON), at('Portlad', PLACE_RARE)]).length, 1, 'one title copied across a batch')
-  assert.equal(suspectPlaces([at('Portland', PLACE_COMMON), at('Portlad', PLACE_RARE + 1)]).length, 0)
+  assert.equal(suspectPlaces([at('Portland', 2 * PLACE_RARE), at('Portlad', PLACE_RARE + 1)]).length, 0)
+  assert.deepEqual(suspectPlaces([at('Portland', PLACE_COMMON), at('Portlad', PLACE_RARE + 1)]).map(s => s.repeat), [true], 'on more than a few, it is less certain (#594)')
+  assert.equal(suspectPlaces([at('Portland', 500), at('Portlad', 41)]).length, 0)
   assert.equal(suspectPlaces([at('Portland', PLACE_COMMON - 1), at('Portlad')]).length, 0)
 })
 

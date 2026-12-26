@@ -1,6 +1,8 @@
 import { clearFineReason } from './fineReasons'
 import { searchFold } from '../shared/straighten'
-import { straightTitle, hasCurlyApostrophe, hasCurlyQuote } from '../shared/straighten'
+import { countOf } from '../shared/counts'
+import { fileNumber, tidyBit, tidyMask, titleSlips, TIDY_KINDS, TIDY_LABEL } from '../shared/titleTidy'
+import { carryOverCurly, fineKinds, kindsMask, kindsOn, setTidyFine, syncTidyFine } from './titleTidy'
 import { setPlanned, noteHealthFixes, observe } from './fixRecord'
 import { hintFor, hintStats, titleFarIds, titleFarKey } from './locationHints'
 import { ipcMain } from 'electron'
@@ -16,14 +18,15 @@ import { PHOTO_META_DDL, addPhotoMetaColumns } from './tagIndex'
 import { foldAccents } from '../shared/tags'
 import { isCameraTitle } from '../shared/cameraNames'
 import { titleProblem } from '../shared/garbled'
-import { acceptSpelling, askAboutTitles, spellingFailed, spellingFix, spellingKnown, spellingNow } from './titleSpelling'
+import { respell } from '../shared/titleSpelling'
+import { acceptSpelling, acceptedList, forgetAccepted, askAboutTitles, lookAtWords, wordsToFix, spellingFailed, spellingFix, spellingKnown, spellingNow } from './titleSpelling'
 import { loadSettings } from './settings'
 import { ruleState, ruleById } from '../shared/cleanupRules'
 import { HEALTH_CONDITIONS } from '../shared/healthChecks'
 import { includesVideos, normalizeScope, scopeSql } from '../shared/healthScope'
 import { DESC_ONLY_LINK, DESC_COPIES_TITLE, DESC_ONLY_MARKUP, DESC_LOOKS_LIKE_TAGS } from '../shared/descriptionFlags'
 import type { DuplicateGroup, DuplicatePhoto, DuplicateQuery, DuplicatePage, DuplicateStats,
-  HealthCondition, HealthExportQuery, HealthListPage, HealthListQuery, HealthOverview, HealthPhoto, HealthSetRequest, HealthSort, HealthSummary, PlanStatus
+  HealthCondition, HealthExportQuery, HealthListPage, HealthListQuery, HealthOverview, HealthPhoto, HealthSetRequest, HealthSort, HealthSummary, PlanStatus, WordOffer
 } from '../shared/types'
 import { logError } from './logSafe'
 
@@ -59,8 +62,13 @@ function healthDb(): Database.Database {
     db.function('ff_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? searchFold(t) : ''))
     db.function('ff_camera_title', { deterministic: true }, (t: unknown) => (typeof t === 'string' && isCameraTitle(t) ? 1 : 0))
     db.function('ff_garbled_title', { deterministic: true }, (t: unknown) => (typeof t === 'string' && titleProblem(t) ? 1 : 0))
+    // Asked about every photo each time a list or a count is read, so each title is worked out once
+    const slips = new Map<string, number>()
+    db.function('ff_title_slips', { deterministic: true }, (t: unknown) => { if (typeof t !== 'string') return 0; let n = slips.get(t); if (n === undefined) { if (slips.size > 200_000) slips.clear(); n = tidyMask(titleSlips(t)); slips.set(t, n) } return n })
+    db.function('ff_file_number', { deterministic: true }, (t: unknown) => (typeof t === 'string' && fileNumber(t) ? 1 : 0))
     db.function('ff_misspelled_title', (t: unknown) => (typeof t === 'string' && misspelled.has(t) ? 1 : 0))
     addPhotoMetaColumns(db)
+    carryOverCurly(db)
     farKey = ''; titleFarStamp = ''; privateKey = ''   // the temporary tables above start empty on a new connection
     ready = db
   }
@@ -68,14 +76,6 @@ function healthDb(): Database.Database {
 }
 
 // The days devices fall back to when their clock is not set (Unix 1970, Mac 1904, DOS 1980, Y2K 2000, 1900)
-// Curly quotes or apostrophes in title (#606): ‘ ’ ‚ ‛ “ ” „ ‟. The Hawaiian ʻokina (U+02BB) is a letter and isn't one of them.
-const CURLY_MARKS = ['\u2018', '\u2019', '\u201A', '\u201B', '\u201C', '\u201D', '\u201E', '\u201F']
-const CURLY_TITLE_SQL = `(${CURLY_MARKS.map(m => `instr(p.title, '${m}') > 0`).join(' OR ')})`
-/** The row's reason: which curly marks the title has. */
-export const curlyKind = (title: string): string => {
-  const apostrophe = hasCurlyApostrophe(title), quote = hasCurlyQuote(title)
-  return apostrophe && quote ? 'Curly apostrophe and quote marks' : apostrophe ? 'Curly apostrophe' : 'Curly quote marks'
-}
 const PLACEHOLDER_DAYS = "'1970-01-01', '1904-01-01', '1980-01-01', '2000-01-01', '1900-01-01'"
 // A guessed or placeholder date taken: Flickr marks it unknown, it is one of those fallback days, or it is before 1900. The Placeholder date check and the
 // library dashboard both use this, so their counts always agree. `p` is the photo_meta alias.
@@ -95,9 +95,13 @@ export const DATE_REASON_SQL: Record<'default' | 'reset' | 'unknown', string> = 
 export const GUESSED_DATE_SQL = `(p.date_unknown = 1 OR ${DEFAULT_DAY_SQL} OR ${CLOCK_RESET_SQL} OR ${UPLOAD_TIME_SQL})`
 // The Reason menu's choices for the checks that have one: the SQL each adds, and the row label
 const REASONS: Partial<Record<HealthCondition, Record<string, { sql: string; label: string }>>> = {
+  titleSpacing: Object.fromEntries(TIDY_KINDS.map(k => [k, { sql: `(ff_title_slips(p.title) & ${tidyBit(k)}) <> 0`, label: TIDY_LABEL[k] }])),
   title: { none: { sql: "p.title = ''", label: 'No title' }, camera: { sql: "p.title <> ''", label: 'Camera-file title' } },
   datePlaceholder: { unknown: { sql: DATE_REASON_SQL.unknown, label: 'Date unknown' }, default: { sql: DATE_REASON_SQL.default, label: 'Default date' }, reset: { sql: DATE_REASON_SQL.reset, label: 'Clock reset' } }
 }
+
+// A kind of title slip that is off in Tune checks finds nothing, in the list as in the menu's count (3.42 smoke test)
+const kindOff = (q: { condition: HealthCondition; reason?: string }): boolean => q.condition === 'titleSpacing' && !(kindsOn() as string[]).includes(q.reason ?? '')
 
 // Photos with this many tags or more are flagged by "Too many tags" (Flickr stops at 75)
 function tagLimit(): number {
@@ -202,7 +206,8 @@ function conditionSql(db: Database.Database, c: HealthCondition): string {
     case 'title': return "(p.title = '' OR ff_camera_title(p.title) = 1)"
     case 'titleGarbled': return 'ff_garbled_title(p.title) = 1'
     case 'titleSpelling': misspelled = spellingNow(db).titles; return 'ff_misspelled_title(p.title) = 1'
-    case 'titleCurly': return CURLY_TITLE_SQL
+    case 'titleSpacing': syncTidyFine(db); return `(ff_title_slips(p.title) & ${kindsMask()}) <> 0`
+    case 'titleNumber': return 'ff_file_number(p.title) = 1'
     case 'description': return 'p.has_description = 0'
     case 'tags': return 'p.has_tags = 0'
     case 'tagsOne': return '(p.has_tags = 1 AND (SELECT COUNT(*) FROM tag_photo tp WHERE tp.photo_id = p.photo_id) = 1)'
@@ -458,13 +463,23 @@ function listBase(db: Database.Database, q: HealthExportQuery): { base: string; 
   const search = (q.search ?? '').trim()
   // In plan lists what you parked; it leaves the plan only when an Update shows it fixed
   const which = q.status === 'plan' ? "s.status = 'plan'" : `${whereFor(db, q.condition)} AND ${q.status === 'fine' ? "s.status = 'fine'" : 's.status IS NULL'}`
-  const filter = `${which}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}${q.year ? ' AND substr(p.date_taken, 1, 4) = ?' : ''}${q.reason && REASONS[q.condition]?.[q.reason] ? ` AND ${REASONS[q.condition]![q.reason].sql}` : ''}`
+  const filter = `${which}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}${q.year ? ' AND substr(p.date_taken, 1, 4) = ?' : ''}${q.reason && REASONS[q.condition]?.[q.reason] ? ` AND ${kindOff(q) ? '0' : REASONS[q.condition]![q.reason].sql}` : ''}`
   const base = `FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${filter}`
   const params: (string | number)[] = [q.condition]
   if (search) params.push(`%${searchFold(search).replace(/[\\%_]/g, m => '\\' + m)}%`)
   if (q.year) params.push(q.year)
   return { base, params }
 }
+
+/** Every photo on Misspelled title now, To review and In plan, whatever filter is on: what a fix in all titles is worked out from, and counted by (#594). */
+export function misspelledRows(): { photoId: string; title: string }[] {
+  const db = healthDb()
+  return db.prepare(`SELECT p.photo_id AS photoId, p.title FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = 'titleSpelling'
+    WHERE ${whereFor(db, 'titleSpelling')} AND (s.status IS NULL OR s.status = 'plan') ORDER BY ${HEALTH_ORDER.newest}`).all() as { photoId: string; title: string }[]
+}
+
+/** Whether a title still looks misspelled once this one word is put right. */
+const otherSlip = (title: string, o: WordOffer, shouldRead: string | undefined): boolean => { const p = respell(title, o); return !(p && 'after' in p && p.after === shouldRead) }
 
 function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows: HealthPhoto[]; total: number; reasons?: HealthListPage['reasons'] } {
   const db = healthDb()
@@ -486,7 +501,8 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
   if (menu) {
     const b = listBase(db, { ...q, reason: undefined })
     const n = (sql: string): number => (db.prepare(`SELECT COUNT(*) AS n ${b.base} AND ${sql}`).get(...b.params) as { n: number }).n
-    reasons = Object.fromEntries(Object.entries(menu).map(([k, v]) => [k, n(v.sql)]))
+    const on = q.condition === 'titleSpacing' ? new Set<string>(kindsOn()) : null   // only the kinds looked for
+    reasons = Object.fromEntries(Object.entries(menu).filter(([k]) => !on || on.has(k)).map(([k, v]) => [k, n(v.sql)]))
   }
   // May not be meant to be public: why each row is listed (#373)
   const priv = q.condition === 'mayBePrivate' && raw.length
@@ -504,6 +520,9 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
   const dateKind = q.condition === 'datePlaceholder' && raw.length
     ? new Map((db.prepare(`SELECT p.photo_id AS id, CASE WHEN ${DATE_REASON_SQL.default} THEN 'Default date' WHEN ${DATE_REASON_SQL.reset} THEN 'Clock reset' ELSE 'Date unknown' END AS k FROM photo_meta p WHERE p.photo_id IN (${raw.map(() => '?').join(',')})`).all(...raw.map(r => r.photo_id)) as { id: string; k: string }[]).map(r => [r.id, r.k]))
     : null
+  const words = q.condition === 'titleSpelling' && raw.length ? lookAtWords(db, misspelledRows()) : null
+  const tidyOn = q.condition === 'titleSpacing' ? kindsOn() : null
+  const kept = tidyOn ? fineKinds(db, raw.map(r => r.photo_id)) : null
   return {
     ...(reasons ? { reasons } : {}),
     total,
@@ -516,21 +535,26 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
       const pvHint = !pv ? undefined : pvTags.length === 0 ? `It's in ${albumLine}.`
         : `Most of your photos tagged ${pvTags.map(t => `"${t}"`).join(' and ')} aren't public (${pv.share}%${pvTags.length > 1 ? ' or more' : ''}).${pv.album ? ` It's also in ${albumLine}.` : ''}`
       const garbled = q.condition === 'titleGarbled' ? titleProblem(r.title) : null
-      const spelling = q.condition === 'titleSpelling' ? spellingFix(db, r.title) : null
-      const curly = q.condition === 'titleCurly' ? straightTitle(r.title) : null   // #606: the straight title is the fix, shown as Should read
-      const fixed = spelling?.shouldRead ?? garbled?.shouldRead ?? (curly !== null && curly !== r.title ? curly : undefined)
+      const spelling = q.condition === 'titleSpelling' ? spellingFix(db, r.title, false, words?.live) : null
+      const slips = tidyOn ? titleSlips(r.title).filter(k => tidyOn.includes(k) && (r.status === 'fine' || !kept?.get(r.photo_id)?.has(k))) : undefined   // #372: marked in the title itself
+      const repeats = spelling?.words.find(w => w.repeat)?.photos
+      const number = q.condition === 'titleNumber' ? fileNumber(r.title) : null
+      // A word with two likely spellings isn't filled in, only named in the why line (#499)
+      const fixed = (spelling ? (spelling.choices.length ? (spelling.open !== r.title ? spelling.open : undefined) : spelling.shouldRead) : undefined) ?? garbled?.shouldRead
       const why = spelling?.why
+      const offers = words && r.status !== 'fine' ? wordsToFix(db, r.title).flatMap(k => { const f = words.fixes.get(k), own = f && respell(r.title, f); return f && own && 'after' in own ? [{ word: f.word, to: f.to, photos: f.photos, ...(f.place ? { place: true } : {}), ...(f.photos < (words.live.get(k) ?? 0) ? { some: true } : {}) }] : [] }).sort((a, b) => b.photos - a.photos) : []
       const shouldRead = fixed ? `Should read: ${fixed}${why ? ` · ${why}` : ''}` : undefined
       return {
-      ...(fixed ? { shouldRead: fixed } : {}), ...(why ? { why } : {}),
-      hint: shouldRead ?? pvHint ?? hint?.text, ...(pv && pvTags.length ? { publicTags: pvTags } : {}), ...(pv?.album_id && pvAlbum ? { publicAlbum: { id: pv.album_id, title: pvAlbum.title } } : {}), hintMapUrl: hint?.mapUrl, hintGeo: hint?.geo ?? ownPlace(q.condition, r.latitude, r.longitude),
+      ...(slips?.length ? { slips } : {}), ...(number ? { endNumber: number.tail } : {}), ...(hint?.clue ? { clue: hint.clue } : {}),
+      ...(fixed ? { shouldRead: fixed } : {}), ...(why ? { why } : {}), ...(offers.length ? { words: offers, ...(otherSlip(r.title, offers[0], spelling?.shouldRead) ? { otherSlip: true } : {}) } : {}),
+      hint: shouldRead ?? (why || undefined) ?? pvHint ?? hint?.text, ...(pv && pvTags.length ? { publicTags: pvTags } : {}), ...(pv?.album_id && pvAlbum ? { publicAlbum: { id: pv.album_id, title: pvAlbum.title } } : {}), hintMapUrl: hint?.mapUrl, hintGeo: hint?.geo ?? ownPlace(q.condition, r.latitude, r.longitude),
       photoId: r.photo_id,
       title: r.title,
       thumbUrl: r.thumb_url,
       dateTaken: r.date_taken,
       ...(r.tags === undefined ? {} : { tags: r.tags }),
       ...(r.unflagged ? { unflagged: true } : {}),
-      kind: pv ? (pv.strong ? 'Very likely' : 'Possible') : spelling ? 'Spelling' : garbled ? garbled.kind : q.condition === 'titleCurly' ? curlyKind(r.title) : q.condition === 'title' ? (r.title.trim() === '' ? 'No title' : 'Camera-file title') : dateKind?.get(r.photo_id) ?? kind,
+      kind: pv ? (pv.strong ? 'Very likely' : 'Possible') : spelling ? (!spelling.sure ? 'Less certain' : repeats ? `In ${countOf(repeats, 'title')}` : 'Spelling') : garbled ? garbled.kind : slips?.length ? slips.map(k => TIDY_LABEL[k]).join(' · ') : q.condition === 'title' ? (r.title.trim() === '' ? 'No title' : 'Camera-file title') : dateKind?.get(r.photo_id) ?? kind,
       flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/${r.photo_id}` : `https://www.flickr.com/photo.gne?id=${r.photo_id}`,
       status: asStatus(r.status)
     } })
@@ -554,6 +578,8 @@ export const healthAll = (q: HealthExportQuery): HealthPhoto[] => queryRows(q, 1
 
 export function healthSet(req: HealthSetRequest): void {
   const db = healthDb()
+  // On Spacing and punctuation in title, fine is about the slips the title has now (#372)
+  if (req.condition === 'titleSpacing' && (req.status === 'fine' || db.prepare("SELECT 1 FROM photo_health_state WHERE photo_id = ? AND condition = 'titleSpacing' AND status = 'fine'").get(req.photoId))) setTidyFine(db, req.photoId, req.status === 'fine')
   // On Misspelled title, fine is about the spelling, so it holds in every title that has it; Undo takes that back
   const spellingMark = req.condition === 'titleSpelling'
   const wasFine = spellingMark && !!db.prepare("SELECT 1 FROM photo_health_state WHERE photo_id = ? AND condition = 'titleSpelling' AND status = 'fine'").get(req.photoId)
@@ -645,6 +671,8 @@ export function registerHealthIpc(getWindow: () => BrowserWindow | null): void {
     const name = (db.prepare('SELECT name FROM tag_names WHERE display = ? OR name = ? LIMIT 1').get(tag, tag) as { name: string } | undefined)?.name ?? tag.toLowerCase()
     setPublicOk(db, name, ok === true)
   })
+  ipcMain.handle('health:acceptedWords', () => acceptedList(healthDb()))
+  ipcMain.handle('health:forgetAccepted', (_event, key: unknown) => (typeof key === 'string' && key.length <= 300 ? forgetAccepted(healthDb(), key) : 0))
   ipcMain.handle('health:publicOkAlbum', (_event, id: unknown, ok: unknown) => { if (typeof id === 'string' && /^\d{1,25}$/.test(id)) setPublicOkAlbum(healthDb(), id, ok === true) })
   ipcMain.handle('health:publicOkAlbums', () => { const db = healthDb(); return publicOkAlbums(db).map(id => { let title = ''; try { title = (db.prepare('SELECT title FROM album WHERE id = ?').get(id) as { title: string } | undefined)?.title ?? '' } catch { /* no album list */ } return { id, title: title || 'An album no longer in your list' } }) })
   ipcMain.handle('health:publicOkList', () => { const db = healthDb(); return publicOkTags(db).map(name => ({ name, display: (db.prepare('SELECT COALESCE(display, name) AS d FROM tag_names WHERE name = ?').get(name) as { d: string } | undefined)?.d ?? name })) })

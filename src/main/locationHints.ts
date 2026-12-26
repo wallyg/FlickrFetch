@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { countOf } from '../shared/counts'
+import { milesLabel } from '../shared/albumFar'
 import { loadSettings } from './settings'
 import { onDatabaseChange } from './database'
 import { normalizeScope, scopeSql } from '../shared/healthScope'
@@ -51,13 +52,14 @@ function timeOf(dateTaken: string): number | null {
   return Number.isFinite(t) ? t : null
 }
 
-interface Located { ts: number; lat: number; lon: number }
+interface Located { ts: number; id: string; lat: number; lon: number }
 interface Titled { ts: number; id: string; key: string; text: string }
+interface Far { km: number; city: string; ts: number | null; lat: number; lon: number; mid: { lat: number; lon: number }; reach: number }   // mid, reach: the middle of that city's photos, and how far from it counts as far
 interface Index {
   key: string
   located: Located[]                                   // geotagged photos with a real time, by time
   titled: Titled[]                                     // photos whose title starts "City - Neighbourhood", by time
-  far: Map<string, { km: number; city: string }>       // geotags far from the city their title names
+  far: Map<string, Far>                                // geotags far from the city their title names
   noLocation: { id: string; ts: number }[]             // photos with no location and a real time
   noLocationAll: number                                // every photo with no location, with or without a real time
   needTitle: { id: string; ts: number }[]              // photos with no title or a camera-file title, and a real time
@@ -78,14 +80,14 @@ function index(db: Database.Database): Index {
   const titledShare = rows.length ? rows.filter(r => titlePlace(r.title)).length / rows.length : 0
   const titlesOn = (typeof albumFit.titleMode === 'number' ? albumFit.titleMode : 1) >= 1 && titledShare >= (typeof albumFit.titleAutoMin === 'number' ? albumFit.titleAutoMin : 30) / 100
   const located: Located[] = [], titled: Titled[] = [], noLocation: { id: string; ts: number }[] = [], needTitle: { id: string; ts: number }[] = []
-  const cities = new Map<string, { id: string; lat: number; lon: number; title: string; region: boolean }[]>()
+  const cities = new Map<string, { id: string; ts: number | null; lat: number; lon: number; title: string; region: boolean }[]>()
   let noLocationAll = 0
   for (const r of rows) {
     if (r.has_location === 0 && r.in_scope === 1) noLocationAll++
     const ts = timeOf(r.date_taken)
     const geo = r.has_location === 1 && r.latitude !== null && r.longitude !== null
     if (ts !== null) {
-      if (geo) located.push({ ts, lat: r.latitude as number, lon: r.longitude as number })
+      if (geo) located.push({ ts, id: r.photo_id, lat: r.latitude as number, lon: r.longitude as number })
       else if (r.has_location === 0 && r.in_scope === 1) noLocation.push({ id: r.photo_id, ts })
       if (r.title.trim() === '' || isCameraTitle(r.title)) needTitle.push({ id: r.photo_id, ts })
     }
@@ -95,16 +97,17 @@ function index(db: Database.Database): Index {
     if (ts !== null && place.length === 2) titled.push({ ts, id: r.photo_id, key: place.join('|'), text: placeText(r.title) })
     const region = broadNames().has(place[0])
     const city = region ? (place.length === 2 ? place.join('|') : null) : place[0]
-    if (geo && city) { const l = cities.get(city); const e = { id: r.photo_id, lat: r.latitude as number, lon: r.longitude as number, title: r.title, region }; if (l) l.push(e); else cities.set(city, [e]) }
+    if (geo && city) { const l = cities.get(city); const e = { id: r.photo_id, ts, lat: r.latitude as number, lon: r.longitude as number, title: r.title, region }; if (l) l.push(e); else cities.set(city, [e]) }
   }
   located.sort((a, b) => a.ts - b.ts); titled.sort((a, b) => a.ts - b.ts)
-  const far = new Map<string, { km: number; city: string }>()
+  const far = new Map<string, Far>()
   for (const list of cities.values()) {
     if (list.length < MIN_CITY_PHOTOS) continue
     const cLat = median(list.map(e => e.lat)), cLon = median(list.map(e => e.lon))
     const d = list.map(e => km(cLat, cLon, e.lat, e.lon))
     const p90 = [...d].sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * 0.9))]
-    list.forEach((e, i) => { if (d[i] > Math.max(FAR_TIMES * p90, FAR_MIN_KM)) far.set(e.id, { km: d[i], city: e.region ? placeText(e.title) : cityText(e.title) }) })
+    const reach = Math.max(FAR_TIMES * p90, FAR_MIN_KM)
+    list.forEach((e, i) => { if (d[i] > reach) far.set(e.id, { km: d[i], city: e.region ? placeText(e.title) : cityText(e.title), ts: e.ts, lat: e.lat, lon: e.lon, mid: { lat: cLat, lon: cLon }, reach }) })
   }
   cached = { key, located, titled, far, noLocation, noLocationAll, needTitle }
   return cached
@@ -112,7 +115,7 @@ function index(db: Database.Database): Index {
 
 const lowerBound = <T extends { ts: number }>(a: T[], t: number): number => { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m].ts < t) lo = m + 1; else hi = m } return lo }
 
-export interface Hint { text: string; mapUrl?: string; geo?: { lat: number; lon: number }; titleStart?: string }   // geo: the place the map link points at, so the app's own Map can open on it. titleStart: how a title could start (#337)
+export interface Hint { text: string; mapUrl?: string; geo?: { lat: number; lon: number }; titleStart?: string; clue?: FarClue }   // clue: which of title and location the photos taken around it point to (#548). geo: the place the map link points at, so the app's own Map can open on it. titleStart: how a title could start (#337)
 const osm = (lat: number, lon: number): string => `https://www.openstreetmap.org/?mlat=${lat.toFixed(6)}&mlon=${lon.toFixed(6)}#map=17/${lat.toFixed(6)}/${lon.toFixed(6)}`
 
 // #186: where a photo with no location probably was taken
@@ -142,7 +145,28 @@ function titleHint(idx: Index, id: string, ts: number): Hint | null {
 
 // #188: ids of photos whose geotag is far from the city their title names
 export function titleFarIds(db: Database.Database): string[] { return [...index(db).far.keys()] }
-export function titleFarKey(db: Database.Database): string { return index(db).key }
+export function titleFarKey(db: Database.Database): string { const i = index(db); return `${i.key}|${i.far.size}` }
+/** A title just changed: this photo is judged again at the next library update, and leaves the list until then, as on the other title lists (#548). */
+export function forgetTitleFar(photoId: string): void { cached?.far.delete(photoId) }
+
+// Which of the two is wrong, when the photos taken around it can tell (#548): two or more, within an hour, that agree with each other, aren't far from
+// their own title's place, and aren't pinned at this photo's very spot (a whole batch dropped on one wrong pin says nothing).
+const CLUE_WINDOW_S = 3600, CLUE_KM = 5
+export type FarClue = 'title' | 'location'
+export function farClue(near: readonly { id: string; lat: number; lon: number }[], f: { lat: number; lon: number; mid: { lat: number; lon: number }; reach: number }, isFar: (id: string) => boolean): FarClue | null {
+  const good = near.filter(p => !isFar(p.id) && !(p.lat === f.lat && p.lon === f.lon))
+  if (good.length < MIN_NEIGHBOURS) return null
+  const lat = median(good.map(p => p.lat)), lon = median(good.map(p => p.lon))
+  if (good.some(p => km(lat, lon, p.lat, p.lon) > CLUE_KM)) return null
+  if (km(lat, lon, f.lat, f.lon) <= CLUE_KM) return 'title'
+  return km(lat, lon, f.mid.lat, f.mid.lon) <= f.reach ? 'location' : null
+}
+function clueFor(idx: Index, id: string, f: Far): FarClue | null {
+  if (f.ts === null) return null
+  const near: Located[] = []
+  for (let i = lowerBound(idx.located, f.ts - CLUE_WINDOW_S); i < idx.located.length && idx.located[i].ts <= f.ts + CLUE_WINDOW_S; i++) if (idx.located[i].id !== id) near.push(idx.located[i])
+  return farClue(near, f, x => idx.far.has(x))
+}
 
 // The hint for one photo row, by check; null when there is nothing to say
 export function hintFor(db: Database.Database, condition: string, photoId: string, dateTaken: string, geo?: { lat: number; lon: number } | null): Hint | null {
@@ -154,8 +178,10 @@ export function hintFor(db: Database.Database, condition: string, photoId: strin
   if (condition === 'locTitle') {
     const f = idx.far.get(photoId)
     if (!f) return null
-    const d = f.km >= 100 ? Math.round(f.km).toLocaleString('en-US') : f.km.toFixed(0)
-    return { text: `Its title names ${f.city}, but it is geotagged ${d} km from where your other ${f.city} photos are.`, mapUrl: geo ? osm(geo.lat, geo.lon) : undefined, ...(geo ? { geo } : {}) }
+    const clue = clueFor(idx, photoId, f)
+    const far = `${milesLabel(f.km)} from your other ${f.city} photos`
+    const text = clue === 'title' ? `Title may be wrong: ${far}, but close to others taken around then.` : clue === 'location' ? `Location may be wrong: ${far}. Others taken around then are near ${f.city}.` : `${far}.`
+    return { text, ...(clue ? { clue } : {}), mapUrl: geo ? osm(geo.lat, geo.lon) : undefined, ...(geo ? { geo } : {}) }
   }
   return null
 }

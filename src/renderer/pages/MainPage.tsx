@@ -38,6 +38,7 @@ import FreeAccountBanner from '../components/FreeAccountBanner'
 import DownloadConfirmModal, { type PendingDownload, type DownloadChoices } from '../components/DownloadConfirmModal'
 import HistoryPanel from '../components/HistoryPanel'
 import TagEditPill from '../components/TagEditPill'
+import TitleFixPill from '../components/TitleFixes'
 import SmartDownloadButton from '../components/SmartDownloadButton'
 import DiscoverPage from './DiscoverPage'
 import { electronSupport } from '../../shared/electronSupport'
@@ -138,7 +139,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   // With the words the bar needs about 630 to 650 px (measured from the owner's screenshots at 564 and 764 pt).
   // With the tag-edit button there too it needs about 300 px more, so they go to icons sooner (Clara, 3.40)
   const [room, setRoom] = useState<Room>(typeof window !== 'undefined' ? roomFor(window.innerWidth) : 'wide')
-  const [pillShown, setPillShown] = useState(false)
+  const [tagPill, setTagPill] = useState(false), [titlePill, setTitlePill] = useState(false)
+  const pillShown = tagPill || titlePill
   const compactHeader = room === 'small' || (room === 'middle' && pillShown)
   const snug = room === 'small' && pillShown ? { padding: '0 8px' } : {}   // the narrowest window: less space around the name and the two tabs, so the button keeps a few words
   useEffect(() => {
@@ -386,9 +388,12 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   useEffect(() => {
     const handleKey = (e: KeyboardEvent): void => {
       if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return
+      // A box open over the photos has the key: Esc used to drop the whole selection behind it (3.42 smoke test)
+      if (e.defaultPrevented || document.querySelector('[data-dialog]')) return
       if (e.key === 'Escape') {
-        if (albumSelectMode) exitAlbumSelect()
-        else if (photostreamSelectMode) exitPhotostreamSelect()
+        // The first Esc drops what is selected, the next one leaves select mode (#749)
+        if (albumSelectMode) { if (albumSelectedIds.size > 0) { setAlbumSelectedIds(new Set()); setAlbumLastClickedId(null) } else exitAlbumSelect() }
+        else if (photostreamSelectMode) { if (photostreamSelectedIds.size > 0) { setPhotostreamSelectedIds(new Set()); setPhotostreamLastClickedId(null); setRemoveHint(null) } else exitPhotostreamSelect() }
       }
       if (e.metaKey && e.key === 'a') {
         if (albumSelectMode) { e.preventDefault(); handleSelectAll() }
@@ -400,7 +405,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)
-  }, [albumSelectMode, photostreamSelectMode, exitAlbumSelect, exitPhotostreamSelect, handleSelectAll, selectAllPhotostream])
+  }, [albumSelectMode, photostreamSelectMode, albumSelectedIds, photostreamSelectedIds, exitAlbumSelect, exitPhotostreamSelect, handleSelectAll, selectAllPhotostream])
 
   const handleAlbumToggleSelect = (photo: FlickrPhoto, shiftKey: boolean): void => {
     if (shiftKey && albumLastClickedId) {
@@ -759,7 +764,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         </div>
         <div style={{ ...styles.headerActions, ...snug }}>
           {/* Tag edits running, queued, stuck or just finished, on every screen (Clara's 3.38 queue review) */}
-          <TagEditPill onShown={setPillShown} />
+          <TagEditPill onShown={setTagPill} />
+          <TitleFixPill onShown={setTitlePill} />
           <IconBtn label="History" onClick={() => setShowHistory(true)} showLabel={!compactHeader}>
             <Icon name="clock" size={18} />
           </IconBtn>
@@ -1051,7 +1057,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               >
                 <Icon name="arrowDown" /> {albumSelectedIds.size > 0 ? `Download ${countOf(albumSelectedIds.size, 'photo')}` : 'Download selected'}
               </button>
-              <button style={styles.doneButton} onClick={exitAlbumSelect}>Done</button>
+              <button style={styles.doneButton} title={albumSelectedIds.size > 0 ? 'Stop selecting. Esc clears the selection first, then stops' : 'Stop selecting (Esc)'} onClick={exitAlbumSelect}>{albumSelectedIds.size > 0 ? 'Done' : 'Cancel'}</button>
             </>
           )}
           </div>
@@ -1076,7 +1082,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           >
             <Icon name="arrowDown" /> {photostreamSelectedIds.size > 0 ? `Download ${countOf(photostreamSelectedIds.size, 'photo')}` : 'Download selected'}
           </button>
-          <button style={styles.doneButton} onClick={exitPhotostreamSelect}>Done</button>
+          <button style={styles.doneButton} title={photostreamSelectedIds.size > 0 ? 'Stop selecting. Esc clears the selection first, then stops' : 'Stop selecting (Esc)'} onClick={exitPhotostreamSelect}>{photostreamSelectedIds.size > 0 ? 'Done' : 'Cancel'}</button>
         </div>
       )}
 

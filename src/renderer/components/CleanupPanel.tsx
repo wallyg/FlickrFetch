@@ -15,6 +15,7 @@ import AlbumsPanel from './AlbumsPanel'
 import LibraryOverview from './LibraryOverview'
 import type { PrivacyFilter } from './PhotoGridShared'
 import { LibraryDataChip, ScanNotices, ScanProgressCard } from './TagScanParts'
+import { showCheckNext } from './TuneChecks'
 import { useTagScan } from '../hooks/useTagScan'
 import { useCleanupRules } from '../hooks/useCleanupRules'
 import { segGroup as segGroupBase, segBtn, selectedOn, quietBtn, primaryBtn as mainBtn } from '../ui/kit'
@@ -170,7 +171,7 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
       )}
       {seen.photos && (
         <div style={view === 'photos' ? styles.pane : styles.paneHidden}>
-          <HealthPanel refreshKey={refreshKey} onFullRescan={rebuild} toolbarLeft={view === 'photos' ? leftSlot : null} stateOf={rules.stateOf} onTurnOn={(id, state) => void rules.setState(id, state)} openRequest={photoReq} needsRebuild={scan.status.hasIndex && !scan.status.hasCatalogV3} onShowOnMap={onShowOnMap} />
+          <HealthPanel refreshKey={refreshKey} onFullRescan={rebuild} toolbarLeft={view === 'photos' ? leftSlot : null} stateOf={rules.stateOf} onTurnOn={(id, state) => void rules.setState(id, state)} openRequest={photoReq} needsRebuild={scan.status.hasIndex && !scan.status.hasCatalogV3} onShowOnMap={onShowOnMap} onTuneCheck={(id, part) => { showCheckNext(id, part); onOpenSettings() }} />
         </div>
       )}
       {seen.albums && (

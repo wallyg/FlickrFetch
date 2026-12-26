@@ -4,12 +4,16 @@ import CloseButton from '../ui/CloseButton'
 import EditingSetup from './EditingSetup'
 import TextUndoLine from './TextUndoLine'
 import SuggestedChange from './SuggestedChange'
-import { straightNote } from '../../shared/straighten'
-import { titleChanges, keptSpelling, keptLabel } from '../../shared/titleDiff'
-import { headingDialog, primaryBtn, quietBtn, putAsideBtn, fieldBox } from '../ui/kit'
+import { straightNote, straightTitleNote } from '../../shared/straighten'
+import { changedWords, keptSpelling, keptLabel } from '../../shared/titleDiff'
+import { ACCENTS_JOINED, fileNumber, tidyTitle, titleSlips } from '../../shared/titleTidy'
+import { respelled, wordKey } from '../../shared/titleSpelling'
+import { countOf } from '../../shared/counts'
+import MarkedTitle from './MarkedTitle'
+import { headingDialog, primaryBtn, quietBtn, putAsideBtn, fieldBox, selectedOn } from '../ui/kit'
 import { backgroundSaves, clearNote, markOf, textNews, useBackgroundSaves, useTextNews } from '../ui/textBus'
 import { troubleLine, type BackgroundSave } from '../ui/saveTracker'
-import { changeFor, clearsDescription, forEditing, hasChange, sendLine, takenLine } from '../../shared/textEdit'
+import { changeFor, clearsDescription, forEditing, hasChange, takenLine, NO_DESCRIPTION_LEFT, NO_TITLE_LEFT } from '../../shared/textEdit'
 import type { EditingStatus, KeyStatus, TextChange, TextEditOpen, TextField } from '../../shared/types'
 
 const READ_AHEAD_MS = 60_000   // a photo read ahead is used only if it was read this recently (a save still checks Flickr first)
@@ -19,7 +23,7 @@ const READ_AHEAD_MS = 60_000   // a photo read ahead is used only if it was read
 // at once, read ahead while you work on this one, and a line at the foot says how the saves are going (#407). The buttons never change places:
 // Cancel (or Skip), Save, Save and next; the pink one is what Return does. From a list, "This one is fine" sits apart at the left (#482). The work itself is in the main process.
 
-export interface TextTarget { photoId: string; title: string; thumbUrl?: string; dateTaken?: string }
+export interface TextTarget { photoId: string; title: string; thumbUrl?: string; dateTaken?: string; note?: string }   // note: why its list has it, when the title alone doesn't show it
 /** A list to carry on down: next gives the photo after this one (null at the end), count says where this one is, such as "3 of 349". */
 export interface TextWalk { next: (after: string) => Promise<TextTarget | null>; count: (photoId: string) => string }
 export interface EditTextStart {
@@ -34,6 +38,8 @@ type Step = 'loading' | 'unavailable' | 'setup' | 'edit' | 'done'
 type Loaded = Extract<TextEditOpen, { ok: true }>
 
 const HAS_CODE = /<[a-z/][^<>]*>|&(?:#\d+|#x[0-9a-f]+|[a-z]+);/i
+// The title with its spacing and marks put right but its words as they are, so the change line shows only words. Slips are marked in the title itself.
+const wordsOnly = (title: string): string => tidyTitle(title, titleSlips(title))
 const named = (title: string): string => title || '(no title)'
 
 export default function EditTextCard({ target: first, focus, offerTitle, walk, fine, onClose }: EditTextStart & { onClose: () => void }): React.JSX.Element {
@@ -45,7 +51,9 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [started, setStarted] = useState({ title: '', description: '' })   // what the boxes held when the card filled them, suggestion and all: only typing beyond that is lost on a click outside
-  const [leaving, setLeaving] = useState(false)   // a click outside the card while there is typing that is not saved
+  // Leaving while there is typing that is not saved (a click outside, Esc, the X, Cancel, Skip or This one is fine) asks first (#499): what was pressed
+  const [leaving, setLeaving] = useState<'close' | 'skip' | 'fine' | BackgroundSave | null>(null)   // a save: Open it was pressed on one that did not go through
+  const [picked, setPicked] = useState<Record<string, string>>({})   // the spelling chosen for each word that has two likely ones
   const [asking, setAsking] = useState<{ goOn: boolean } | null>(null)   // waiting for a yes to removing the description; goOn: Save and next was pressed
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
@@ -80,7 +88,7 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
   // did not go through was changing, put back over what Flickr has now (the other field shows Flickr's).
   const load = (t: TextTarget, typed?: { title?: string; description?: string }): void => {
     const mine = ++request.current
-    setTarget(t); setLoaded(null); setMessage(''); setAsking(null); setOnFlickr(null); setStep('edit')
+    setTarget(t); setLoaded(null); setMessage(''); setAsking(null); setLeaving(null); setPicked({}); setOnFlickr(null); setStep('edit')
     const early = ahead.current
     ahead.current = null
     const fresh = !typed && early && early.photoId === t.photoId && Date.now() - early.at < READ_AHEAD_MS && !saving(t.photoId)
@@ -142,8 +150,20 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
     if (next) load(next); else setStep('done')
   }
 
+  const typed = !!loaded && !busy && step === 'edit' && (title !== started.title || description !== started.description)
+  const from = useRef<HTMLElement | null>(null)   // where the cursor was when the question came up
+  const stay = (): void => { setLeaving(null); setTimeout(() => from.current?.focus(), 0) }
+  // Esc or X with a question up means Keep editing, as on the No tags card
+  const dismiss = (): void => { if (leaving) stay(); else if (asking) setAsking(null); else leave('close') }
+  const leave = (how: 'close' | 'skip' | 'fine' | BackgroundSave, sure = false): void => {
+    if (typed && !sure) { from.current = document.activeElement as HTMLElement | null; setLeaving(how); return }
+    setLeaving(null)
+    if (typeof how === 'object') sortOut(how); else if (how === 'close') onClose(); else if (how === 'skip') void advance(); else void markFine()
+  }
+
   const save = async (goOn: boolean, sure = false): Promise<void> => {
     if (!canSave || !loaded) return
+    setLeaving(null)
     if (clearsDescription(loaded.text, change) && !sure) { setAsking({ goOn }); return }
     const photoId = target.photoId
     if (goOn && walk) {
@@ -210,7 +230,7 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
           <span style={styles.troubleText}><span style={styles.detailName}>{e.shown}</span> {troubleLine(e.why ?? 'failed', e.message ?? '')}</span>
           {e.why === 'failed'
             ? <button style={putAsideBtn} onClick={() => backgroundSaves().retry(e.id)}>Try again</button>
-            : <button style={putAsideBtn} onClick={() => sortOut(e)}>Open it</button>}
+            : <button style={putAsideBtn} onClick={() => leave(e)}>Open it</button>}
         </div>
       ))}
       {(lastShown || savedCount > 0) && (
@@ -228,6 +248,7 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
   )
 
   let body: React.ReactNode
+  let pinned: React.ReactNode = null
   let foot: React.ReactNode = <button style={quietBtn} onClick={onClose}>Close</button>
   if (step === 'loading') body = <span style={styles.hint}>Loading…</span>
   else if (step === 'unavailable') body = <span style={styles.hint}>{message || "Editing isn't available in this version."}</span>
@@ -240,40 +261,67 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
   } else {
     const taken = takenLine(loaded?.dateTaken || target.dateTaken || '')
     const thumb = loaded?.thumbUrl || target.thumbUrl
-    const now = loaded ? named(loaded.text.title) : ''
-    const filledIn = !!suggestion && title === suggestion.title
+    const old = loaded?.text.title ?? ''
+    // The suggestion with the spellings picked on the buttons, so the card still knows its own title after a pick
+    const withPicks = (t: string, p: Record<string, string>): string => (Object.keys(p).length ? respelled(t, new Map(Object.entries(p))) : t)
+    const start0 = suggestion ? withPicks(suggestion.title, picked) : '', guess = suggestion?.guess ? withPicks(suggestion.guess, picked) : ''
+    const guessed = !!guess && title === guess
+    const filledIn = !!suggestion && (title === start0 || guessed)
+    const pick = (key: string, word: string, to: string): void => {
+      const next = { ...picked, [key]: to }
+      setTitle(filledIn ? withPicks(guessed ? suggestion.guess! : suggestion.title, next) : respelled(title, new Map([[wordKey(picked[key] ?? word), to]])))
+      setPicked(next)
+    }
+    const changed = !!loaded && title.trim() !== old.trim()
+    const onlyAccents = changed && title === old.normalize('NFC').trim()
+    const offer = !!guess && filledIn && !guessed, start = !!suggestion && !filledIn && title === old
+    const note = straightTitleNote(title)
+    const number = fileNumber(old)?.tail, tail = number && !title.endsWith(number) ? number : undefined   // marked only when the fix takes it off
     // "This one is fine" is a button at the left of the bottom row, apart from Cancel, Save and Save and next (#482, Option B: as a gray link under
     // the suggestion it was easy to miss). For a spelling it names the word it keeps, so it can't be read as approving the fix filled in above;
     // from a list it goes on to the next photo and says so
-    const kept = fine?.label === 'This spelling is fine' && suggestion?.kind === 'fix' && loaded ? keptSpelling(loaded.text.title, suggestion.title) : null
+    // With two likely spellings nothing is filled in, so the one word they are for is named (Tess, 3.42)
+    const only = suggestion?.choices?.length === 1 && !suggestion.why && !suggestion.guessWhy ? suggestion.choices[0].word : null
+    const kept = fine?.label === 'This spelling is fine' && suggestion?.kind === 'fix' && loaded ? only ?? keptSpelling(wordsOnly(loaded.text.title), guess || suggestion.title) : null
     const fineText = `${kept ? `Keep \u201c${keptLabel(kept)}\u201d` : fine?.label ?? ''}${walk ? ', next' : ''}`
     const fineFoot = fine && loaded && (
-      <span style={styles.fineFoot}><span style={styles.hint}>{fine.label === 'This spelling is fine' ? 'Not a typo?' : 'Nothing to fix?'}</span><button style={quietBtn} disabled={busy} title={kept ? `Mark \u201c${kept}\u201d as spelled right, in every title that has it. Nothing is changed on Flickr.` : undefined} onClick={() => void markFine()}>{fineText}</button></span>
+      <span style={styles.fineFoot}><span style={styles.hint}>{fine.label === 'This spelling is fine' ? 'Not a typo?' : 'Nothing to fix?'}</span><button style={quietBtn} disabled={busy} title={kept ? `Accept \u201c${kept}\u201d as a correct spelling in every title that has it. Nothing is changed on Flickr.` : undefined} onClick={() => leave('fine')}>{fineText}</button></span>
     )
     body = (
       <>
         <div style={styles.who}>
           {thumb ? <img src={thumb} alt="" style={styles.thumb} /> : <span style={styles.thumb} />}
-          <span style={styles.hint}>{taken}{taken && !loaded ? <br /> : null}{loaded ? null : message ? named(target.title) : 'Reading this photo from Flickr…'}</span>
+          <span style={styles.hint}>{taken}{taken && !loaded ? <br /> : null}{loaded ? (target.note ? <>{taken ? <br /> : null}{target.note}</> : null) : message ? named(target.title) : 'Reading this photo from Flickr…'}</span>
         </div>
         {loaded && (
           <>
             <div style={styles.field}>
               <label style={styles.label} htmlFor="ff-edit-title">Title</label>
-              <textarea id="ff-edit-title" ref={titleRef} style={styles.title} rows={1} value={title} placeholder="No title" autoComplete="off" spellCheck={false} disabled={busy}
+              <textarea id="ff-edit-title" aria-describedby="ff-title-note" ref={titleRef} style={styles.title} rows={1} value={title} placeholder="No title" autoComplete="off" spellCheck={false} disabled={busy}
                 onChange={e => { setTitle(e.target.value.replace(/[\r\n]+/g, ' ')); setAsking(null) }}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void save(walking) } }} />
-              {/* What was filled in, with its note; then the title as Flickr has it, on its own line (UAT 3.24), in a panel of their own with room
-                  to read (#482) */}
-              <div style={styles.sugPanel}>
-              {filledIn && suggestion.kind === 'fix' && titleChanges(loaded.text.title, suggestion.title).length > 0 && <SuggestedChange from={loaded.text.title} to={suggestion.title} note="(filled in above)" />}
-              {filledIn && suggestion.kind === 'fix' && titleChanges(loaded.text.title, suggestion.title).length === 0 && <span style={styles.hint}>Suggested title filled in above.</span>}
-              {filledIn && suggestion.kind === 'start' && <span style={styles.hint}>Started from the photos taken around it (filled in above).</span>}
-              {/* Save straightens curly marks and joins accents (#485, 3.36): said as soon as the box holds one, or when the straightened title was filled in */}
-              {(straightNote(title, 'title') || (filledIn && suggestion.kind === 'fix' ? straightNote(loaded.text.title, 'title') : '')) && <span style={styles.hint}>{straightNote(title, 'title') || straightNote(loaded.text.title, 'title')}</span>}
-              <div style={styles.onFlickr}><span style={styles.onFlickrLabel}>On Flickr now:</span><span style={styles.onFlickrText}>{now}</span></div>
-              {suggestion && !filledIn && title === loaded.text.title && <span><button style={putAsideBtn} onClick={() => setTitle(suggestion.title)}>Use the suggestion: {suggestion.title}</button></span>}
-              </div>
+              {/* One idea (3.42 UAT, Clara): the box has the new title, and one line under it the old one with what changes marked. A reason is given only
+                  where a spelling has to be judged. Room for that line is always kept, so nothing below moves when it comes. */}
+              <div id="ff-title-note" style={styles.under}>{(changed || start || offer || suggestion?.choices || note) && <div style={styles.sugPanel}>
+              {suggestion?.choices?.map(c => (
+                <div key={c.key} role="group" aria-label={`Two likely spellings of ${c.word}`} style={styles.choice}>
+                  <span>“{c.word}” could be:</span>
+                  {c.options.map(o => <button key={o.word} style={picked[c.key] === o.word ? { ...quietBtn, ...selectedOn } : quietBtn} aria-pressed={picked[c.key] === o.word} disabled={busy}
+                    onClick={() => pick(c.key, c.word, o.word)}>{o.word} ({o.where === 'tags' ? `a tag on ${countOf(o.photos, 'photo')}` : `in ${countOf(o.photos, 'title')}`})</button>)}
+                </div>
+              ))}
+              {changed && !onlyAccents && <div style={styles.onFlickr}><span style={styles.onFlickrLabel}>On Flickr now:</span><span style={styles.onFlickrText}>{old && filledIn ? <MarkedTitle title={old} kinds={titleSlips(old).filter(k => !titleSlips(title).includes(k))} number={tail} words={changedWords(tail ? old.trimEnd().slice(0, -tail.length) : old, title)} /> : named(old)}</span></div>}
+              {onlyAccents && <span style={styles.hint}>{ACCENTS_JOINED}</span>}
+              {filledIn && suggestion.why && <span style={styles.hint} title={suggestion.tagsToo}>{suggestion.why}</span>}
+              {offer && <SuggestedChange from={start0} to={guess} unsure />}
+              {guess && filledIn && suggestion.guessWhy && <span style={styles.hint} title={suggestion.tagsToo}>{guessed && <><b>Less certain.</b> </>}{suggestion.guessWhy}{guessed ? '' : ' They could be two different names.'}</span>}
+              {offer && <span><button style={quietBtn} disabled={busy} onClick={() => setTitle(guess)}>Use this fix</button></span>}
+              {bareStart && <span style={styles.hint}>This place comes from photos taken around then. Add the rest.</span>}
+              {/* Save straightens curly marks and joins accents (#485, 3.36): said as soon as the box holds one */}
+              {note && <span style={styles.hint}>{note}</span>}
+              {start && <span><button style={putAsideBtn} onClick={() => setTitle(start0)}>Use the suggestion: {start0}</button></span>}
+              </div>}</div>
+              {change.title === '' && <div style={styles.warn} role="status">{NO_TITLE_LEFT}</div>}
             </div>
             <div style={styles.field}>
               <label style={styles.label} htmlFor="ff-edit-description">Description</label>
@@ -281,47 +329,56 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
                 onChange={e => { setDescription(e.target.value); setAsking(null) }} />
               {HAS_CODE.test(description) && <span style={styles.hint}>Shown as Flickr stores it, link code included.</span>}
               {description !== forEditing(loaded.text.description) && straightNote(description, 'description') && <span style={styles.hint}>{straightNote(description, 'description')}</span>}
+              {clearsDescription(loaded.text, change) && <div style={styles.warn} role="status">{NO_DESCRIPTION_LEFT}</div>}
             </div>
             {onFlickr !== null && <div style={styles.warn} role="note"><span>The description on Flickr now:</span><span style={styles.quoted}>{onFlickr || '(no description)'}</span></div>}
-            <div style={styles.send}>{bareStart && !hasChange(change) ? 'Add the rest of the title, or change it.' : sendLine(change)}</div>
-            {asking && (
-              <div style={styles.warn} role="alert">
-                <span>This removes the description from the photo on Flickr.</span>
-                <div style={styles.actions}>
-                  <button style={quietBtn} onClick={() => { setDescription(forEditing(loaded.text.description)); setAsking(null) }}>Keep it</button>
-                  <button style={quietBtn} onClick={() => void save(asking.goOn, true)}>Remove the description and save</button>
-                </div>
-              </div>
-            )}
           </>
         )}
-        {leaving && (
-          <div style={styles.warn} role="alert">
-            <span>What you typed here is not saved.</span>
-            <div style={styles.actions}>
-              <button style={quietBtn} onClick={() => setLeaving(false)}>Keep editing</button>
-              <button style={quietBtn} onClick={onClose}>Close without saving</button>
-            </div>
-          </div>
-        )}
-        {message && <div style={styles.error} role="alert">{message}</div>}
+        {!loaded && message && <div style={styles.error} role="alert">{message}</div>}
         {!loaded && message && <TextUndoLine photoId={target.photoId} />}
         {!loaded && message && <div><button style={quietBtn} onClick={() => load(target)}>Read it again</button></div>}
       </>
     )
+    // Questions and a save that failed sit between the text and the buttons, outside the part that scrolls: in a short window they used to open out of
+    // sight below it, and Esc seemed to do nothing (3.42 smoke test)
+    if (leaving || (loaded && (asking || message))) pinned = (
+      <div style={styles.pinned}>
+        {loaded && asking && (
+          <div style={styles.warn} role="alert">
+            <span>This removes the description from the photo on Flickr.</span>
+            <div style={styles.actions}>
+              <button style={quietBtn} onClick={() => { setDescription(forEditing(loaded.text.description)); setAsking(null) }}>Keep it</button>
+              <button style={quietBtn} onClick={() => void save(asking.goOn, true)}>Remove the description and save</button>
+            </div>
+          </div>
+        )}
+        {leaving && (
+          <div style={styles.warn} role="alert">
+            <span>Your changes here aren’t saved.</span>
+            <div style={styles.actions}>
+              <button style={quietBtn} autoFocus onClick={stay}>Keep editing</button>
+              <button style={quietBtn} onClick={() => leave(leaving, true)}>{leaving === 'close' ? 'Close without saving' : leaving === 'skip' ? 'Skip without saving' : leaving === 'fine' ? 'Mark it fine without saving' : 'Open it without saving'}</button>
+            </div>
+          </div>
+        )}
+        {loaded && message && <div style={styles.error} role="alert">{message}</div>}
+      </div>
+    )
     const off = (yes: boolean): React.CSSProperties => (yes ? {} : { opacity: 0.5 })
-    const saveButton = (main: boolean): React.JSX.Element => <button style={{ ...(main ? primaryBtn : quietBtn), ...off(canSave) }} disabled={!canSave} onClick={() => void save(false)}>{busy ? (backgroundSaves().entries().some(e => e.state === 'saving') ? 'Waiting for earlier saves…' : 'Saving…') : 'Save'}</button>
-    const nextButton = (main: boolean): React.JSX.Element => <button style={{ ...(main ? primaryBtn : quietBtn), ...off(canSave) }} disabled={!canSave} onClick={() => void save(true)}>Save and next</button>
-    const leave = walking ? <button style={quietBtn} disabled={busy} onClick={() => void advance()}>Skip</button> : <button style={quietBtn} onClick={onClose}>Cancel</button>
-    foot = <>{fineFoot}{leave}{saveButton(!walk || !walking)}{walk && nextButton(walking)}</>
+    const idle = !loaded || busy || hasChange(change) ? undefined : bareStart ? 'Add the rest of the title first' : 'Nothing changed yet'
+    const saveButton = (main: boolean): React.JSX.Element => <button style={{ ...(main ? primaryBtn : quietBtn), ...off(canSave) }} disabled={!canSave} title={idle} onClick={() => void save(false)}>{busy ? (backgroundSaves().entries().some(e => e.state === 'saving') ? 'Waiting for earlier saves…' : 'Saving…') : 'Save'}</button>
+    const nextButton = (main: boolean): React.JSX.Element => <button style={{ ...(main ? primaryBtn : quietBtn), ...off(canSave) }} disabled={!canSave} title={idle} onClick={() => void save(true)}>Save and next</button>
+    const leaveButton = walking ? <button style={quietBtn} disabled={busy} onClick={() => leave('skip')}>Skip</button> : <button style={quietBtn} onClick={() => leave('close')}>Cancel</button>
+    foot = <>{fineFoot}{leaveButton}{saveButton(!walk || !walking)}{walk && nextButton(walking)}</>
   }
 
   const heading = step === 'setup' ? 'Turn on editing' : 'Edit title and description'
   const count = walking && step === 'edit' ? walk?.count(target.photoId) : ''
   return (
-    <Dialog label={heading} width={560} onClose={onClose} onBackdrop={() => { if (loaded && (title !== started.title || description !== started.description) && !busy) setLeaving(true); else onClose() }} cardStyle={{ padding: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
-      <div style={styles.head}><h2 style={{ ...headingDialog, flex: 1 }}>{heading}</h2>{count && <span style={styles.count}>{count}</span>}<CloseButton onClick={onClose} /></div>
+    <Dialog label={heading} width={560} onClose={dismiss} cardStyle={{ padding: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
+      <div style={styles.head}><h2 style={{ ...headingDialog, flex: 1 }}>{heading}</h2>{count && <span style={styles.count}>{count}</span>}<CloseButton onClick={dismiss} /></div>
       <div style={styles.bodyBox}>{body}</div>
+      {pinned}
       {lastLine}
       <div style={styles.foot}>{foot}</div>
     </Dialog>
@@ -332,6 +389,7 @@ const styles: Record<string, React.CSSProperties> = {
   head: { display: 'flex', alignItems: 'center', gap: 8, padding: '16px 24px 8px' },
   count: { fontSize: 12, color: 'var(--ff-text-secondary)', fontVariantNumeric: 'tabular-nums' },
   bodyBox: { display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 24px 16px', fontSize: 13, color: 'var(--ff-text)', overflowY: 'auto', minHeight: 0 },
+  pinned: { display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 24px', borderTop: '1px solid var(--ff-border)', flexShrink: 0 },
   last: { padding: '8px 24px', borderTop: '1px solid var(--ff-border)' },
   foot: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, padding: '12px 24px', borderTop: '1px solid var(--ff-border)' },
   grow: { flex: 1, fontSize: 12, color: 'var(--ff-text-secondary)' },
@@ -342,7 +400,6 @@ const styles: Record<string, React.CSSProperties> = {
   title: { ...fieldBox, width: '100%', boxSizing: 'border-box', fontSize: 14, fontFamily: 'inherit', resize: 'none', overflow: 'hidden', lineHeight: 1.4 },
   area: { ...fieldBox, width: '100%', boxSizing: 'border-box', resize: 'vertical', minHeight: 144, fontFamily: 'inherit', lineHeight: 1.45 },
   hint: { fontSize: 12, color: 'var(--ff-text-secondary)', overflowWrap: 'anywhere' },
-  send: { fontSize: 12, background: 'var(--ff-info-bg)', border: '1px solid var(--ff-info-line)', borderRadius: 6, padding: '6px 12px' },
   warn: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, fontSize: 12, color: 'var(--ff-warning-text)', background: 'var(--ff-warning-bg)', border: '1px solid var(--ff-warning)', borderRadius: 6, padding: '8px 12px' },
   quoted: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' },
   actions: { display: 'flex', flexWrap: 'wrap', gap: 8 },
@@ -351,7 +408,9 @@ const styles: Record<string, React.CSSProperties> = {
   flashBox: { flex: 1, minWidth: 0, borderRadius: 6, padding: '2px 6px', margin: '-2px -6px', transition: 'background-color 0.9s ease-out' },
   flashOn: { backgroundColor: 'var(--ff-success-bg)', transition: 'none' },
   tally: { fontSize: 12, fontWeight: 700, color: 'var(--ff-success-ink)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
+  choice: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   onFlickr: { display: 'flex', alignItems: 'baseline', gap: 12, fontSize: 13 },
+  under: { minHeight: 38 },   // one line in its panel
   sugPanel: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, padding: '8px 12px', background: 'var(--ff-warm)', borderRadius: 8 },
   fineFoot: { display: 'flex', alignItems: 'center', gap: 8, marginRight: 'auto', minWidth: 0 },
   onFlickrLabel: { minWidth: 96, flexShrink: 0, color: 'var(--ff-text)' },

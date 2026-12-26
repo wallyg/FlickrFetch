@@ -84,7 +84,7 @@ test('the Tags tray says what is selected, flags a selection the search hides, a
 
 test('one search bar for names, and Health Check\'s filter on the list\'s count line', () => {
   const rail = read('src/renderer/components/RuleRail.tsx')
-  assert.match(rail, /\{count \?\? ''\}<\/span>\n\s*\{filter\}\n\s*\{sort\}/)
+  assert.match(rail, /\{count \?\? ''\}<\/span>\n\s*\{action && [^\n]*\}\n\s*\{filter\}\n\s*\{sort\}/)
   assert.match(rail, /minHeight: 28, flexWrap: 'wrap'/)
   for (const f of ['AuditPanel', 'HealthPanel', 'AlbumsPanel']) {
     const p = read(`src/renderer/components/${f}.tsx`)

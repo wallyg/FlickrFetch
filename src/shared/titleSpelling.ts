@@ -1,15 +1,19 @@
 import { foldAccents } from './tags'
 import { titleProblem } from './garbled'
+import { straightTitle } from './straighten'
 
 // Which words in photo titles look like typos (#347). No dictionary decides this on its own: a dictionary does not know places or names, and
 // rejects thousands of good words. A word is suspected only when your own titles say so:
-//   it is in one or two titles (or in a short numbered series, which counts as one), and is one letter off a word that is in at least 25 times as many.
+//   it is in one or two titles (or in a short numbered series, which counts as one), and is one letter off a word that is in at least 25 times as many;
+//   or it is in 3 to 40 titles, a slip typed once and pasted down a whole outing, and the word it's one letter off is in at least 8 times as many (#594).
 // The Mac's spell checker then has the last word (src/main/spellChecker.ts): a suspected word it knows, in any of several languages, is let be.
 
 export const COMMON_TITLES = 20   // a word others can be a typo of is in at least this many different titles
 export const RARE_TITLES = 2      // a typo is in at most this many
 export const SERIES_TITLES = 8    // or in a numbered series up to this long; a word in a longer one is a name you meant
 export const TIMES_AS_COMMON = 25
+export const REPEAT_TITLES = 40   // a slip repeated across titles is in at most this many
+export const REPEAT_TIMES = 8     // ...and the right word is in at least this many times as many (Dana, 3.42: 22 real slips of 34)
 const SHORTEST_TYPO = 5
 const SHORTEST_COMMON = 4
 
@@ -26,9 +30,14 @@ export interface Suspect {
   key: string          // the word, without capitals or accents
   word: string         // as it is usually typed
   suggestion: string   // the word it looks like, as it is usually typed
+  longer?: string      // a common word that starts with it: likelier when it ends the title, where a long title gets cut off (Hollyw)
+  repeat?: boolean     // in 3 or more titles, so the same slip many times over
 }
 
-const deletes = (w: string): string[] => Array.from({ length: w.length }, (_, i) => w.slice(0, i) + w.slice(i + 1))
+/** One letter typed for another (Kinkaku, Ginkaku): often two real names, so a suggestion like that is less certain. */
+export const letterChanged = (a: string, b: string): boolean => a.length === b.length && [...a].filter((c, i) => c !== b[i]).length === 1
+
+export const deletes = (w: string): string[] => Array.from({ length: w.length }, (_, i) => w.slice(0, i) + w.slice(i + 1))
 
 /** One letter changed, added, dropped, or two neighbors swapped. */
 export function oneEdit(a: string, b: string): boolean {
@@ -73,20 +82,25 @@ export function suspectWords(titles: Iterable<string>): Suspect[] {
     if (n < COMMON_TITLES || key.length < SHORTEST_COMMON) continue
     for (const part of new Set([key, ...deletes(key)])) { const list = near.get(part); if (list) list.push(key); else near.set(part, [key]) }
   }
+  const common = [...seen].filter(([, n]) => n >= COMMON_TITLES)
   const out: Suspect[] = []
   for (const [key, titlesWith] of seen) {
     // How many times you really wrote it: its titles, or for a short numbered series the series
     const n = titlesWith <= RARE_TITLES ? titlesWith : titlesWith <= SERIES_TITLES ? apart.get(key)!.size : titlesWith
-    if (n > RARE_TITLES || key.length < SHORTEST_TYPO || !/^[a-z']+$/.test(key)) continue
+    const repeat = n > RARE_TITLES, need = repeat ? REPEAT_TIMES * titlesWith : TIMES_AS_COMMON * n   // how many titles the right word has to be in
+    if (n > REPEAT_TITLES || key.length < SHORTEST_TYPO || !/^[a-z']+$/.test(key)) continue
     let best = ''
     for (const part of new Set([key, ...deletes(key)])) {
       for (const other of near.get(part) ?? []) {
-        if ((seen.get(other) ?? 0) < TIMES_AS_COMMON * n || !oneEdit(key, other) || stem(key) === stem(other)) continue   // a plural or a possessive is not a typo
+        if ((seen.get(other) ?? 0) < need || !oneEdit(key, other) || stem(key) === stem(other)) continue   // a plural or a possessive is not a typo
         const better = !best || seen.get(other)! > seen.get(best)! || (seen.get(other) === seen.get(best) && other < best)
         if (better) best = other
       }
     }
-    if (best) out.push({ key, word: usual(key), suggestion: usual(best) })
+    if (!best) continue
+    let longer = ''
+    for (const [other, m] of common) if (m >= need && other.length > key.length && other.startsWith(key) && stem(other) !== stem(key) && (!longer || m > seen.get(longer)!)) longer = other
+    out.push({ key, word: usual(key), suggestion: usual(best), ...(longer && longer !== best ? { longer: usual(longer) } : {}), ...(repeat ? { repeat: true } : {}) })
   }
   return out
 }
@@ -94,12 +108,75 @@ export function suspectWords(titles: Iterable<string>): Suspect[] {
 const inCaseOf = (original: string, suggestion: string): string => {
   if (original === original.toLowerCase()) return suggestion.toLowerCase()
   if (original.length > 1 && original === original.toUpperCase()) return suggestion.toUpperCase()
+  // Capitals in the middle (d'Orsay, iPhone) are the word's own, so then the spelling is used as your titles have it (Tess, 3.42)
+  // A capital at the start stays, unless the spelling brings capitals of its own (HarBro: Harbor, but D'Orrsay: d'Orsay)
+  if (original.slice(1) !== original.slice(1).toLowerCase() && suggestion !== suggestion.toLowerCase()) return suggestion
+  if (original.charAt(0) === original.charAt(0).toLowerCase()) return suggestion
   return suggestion.charAt(0).toUpperCase() + suggestion.slice(1)
 }
 
 /** The title with each suspected word put as suggested, in the capitals you used. */
 export function respelled(title: string, suggestions: Map<string, string>): string {
   return title.replace(WORD, w => { const s = suggestions.get(wordKey(w)); return s ? inCaseOf(w, s) : w })
+}
+
+// ── One misspelling put right in many titles (#594, 3.42) ────────────────────
+// Only that word changes: spaces, quotes, accents and other slips in the title stay exactly as they are, so what was approved is all that is sent. A title
+// where the word is joined to something else, or where a save would change more than the word, is left out and says why (Vera, docs/reviews/security-3.42-word-fix.md).
+
+export type WordSkip = 'garbled' | 'joiner' | 'ends' | 'twice' | 'joined' | 'accent' | 'place'
+export const WORD_SKIP_WHY: Record<WordSkip, string> = {
+  garbled: 'Some letters in this title are garbled. Press Edit title… on its row to fix it yourself',
+  joiner: 'This title has an emoji made of several joined together. Saving the title would break it apart on Flickr',
+  ends: 'This title starts or ends with a space. Press Edit title… on its row to fix it yourself',
+  twice: 'The same word would be there twice in a row. Press Edit title… on its row to fix it yourself',
+  joined: 'The misspelled word is part of a web address, a username, a hashtag or a file name. Press Edit title… on its row to fix it yourself',
+  accent: 'The misspelled word has an accent in this title. Press Edit title… on its row to fix it yourself',
+  place: 'The place has different capitals, accents or spaces in this title. Press Edit title… on its row to fix it yourself'
+}
+const UNSEEN = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFE0F\uFEFF]/
+const ADDRESS = /:\/\/|[\p{L}\p{N}]\.[\p{L}\p{N}]|^[^\p{L}\p{N}]*[@#]/u   // a web address, a file name, or a username or hashtag (@old-harbro)
+const plainWord = (w: string): string => w.normalize('NFC').toLowerCase().replace(/’/g, "'")
+
+/** Every place a title has this word, as a whole word. */
+export function wordPlaces(title: string, word: string): { at: number; end: number }[] {
+  const key = wordKey(word)
+  return [...title.matchAll(WORD)].filter(m => wordKey(m[0]) === key).map(m => ({ at: m.index, end: m.index + m[0].length }))
+}
+/** The same places in the title once the word is changed there, so the new word can be marked. */
+export function placesAfter(before: string, after: string, word: string): { at: number; end: number }[] {
+  const places = wordPlaces(before, word), longer = places.length ? (after.length - before.length) / places.length : 0
+  return places.map(({ at, end }, i) => ({ at: at + i * longer, end: end + (i + 1) * longer }))
+}
+
+/** The title with this one word put right wherever it is, or why this title is left out; null when it doesn't have the word. */
+export function respellOne(title: string, word: string, spelling: string): { after: string } | { skip: WordSkip } | null {
+  const places = wordPlaces(title, word)
+  if (!places.length) return null
+  if (titleProblem(title)) return { skip: 'garbled' }
+  if (title.includes('\u200D')) return { skip: 'joiner' }
+  if (title !== title.trim()) return { skip: 'ends' }
+  const to = straightTitle(spelling)   // the spelling can come from a title with a curly apostrophe
+  let after = '', from = 0
+  for (const { at, end } of places) {
+    const w = title.slice(at, end)
+    const token = (/\S*$/.exec(title.slice(0, at))?.[0] ?? '') + (/^\S*/.exec(title.slice(at))?.[0] ?? '')   // everything it is written together with
+    if (UNSEEN.test(title.slice(Math.max(at - 1, 0), end + 1)) || /[\p{N}_@#]$/u.test(title.slice(0, at)) || /^[\p{N}_@#]/u.test(title.slice(end)) || ADDRESS.test(token)) return { skip: 'joined' }
+    if (plainWord(w) !== plainWord(word)) return { skip: 'accent' }
+    after += title.slice(from, at) + inCaseOf(w, to)
+    from = end
+  }
+  after += title.slice(from)
+  // The new word beside another copy of itself (Harbro Harbor View): that needs a different fix
+  const now = wordPlaces(after, to)
+  if (now.some(({ at }, i) => i > 0 && /^\s+$/.test(after.slice(now[i - 1].end, at)))) return { skip: 'twice' }
+  return after === title ? null : { after }
+}
+
+/** Which word a fix like that changed, from the title before and after: what its finish line calls it. */
+export function changedWord(before: string, after: string): { from: string; to: string } | null {
+  const a = before.match(WORD) ?? [], b = after.match(WORD) ?? [], i = a.findIndex((w, n) => w !== b[n])
+  return i >= 0 && b[i] ? { from: a[i], to: b[i] } : null
 }
 
 // ── The place at the start of a title (#369) ─────────────────────────────────
@@ -109,6 +186,7 @@ export function respelled(title: string, suggestions: Map<string, string>): stri
 
 export const PLACE_COMMON = 30      // a place others can be a typo of is on at least this many photos
 export const PLACE_RARE = 8         // a typo is on at most this many: one title copied across a batch counts
+export const PLACE_REPEAT = 40       // one on up to this many is less certain, and only a letter off (#594)
 export const PLACE_TWO_LETTERS = 12 // two letters off counts only in a place at least this long: short places that differ by two are usually other places
 
 export interface PlaceSuspect {
@@ -116,6 +194,7 @@ export interface PlaceSuspect {
   place: string        // as it is usually typed
   suggestion: string   // the place it looks like, as it is usually typed
   used: number         // photos whose title starts with the suggested place
+  repeat?: boolean     // on more than a few photos, so less certain
 }
 
 const PLACE = /^(\s*)([^:：|]+?)\s*[:：|]/
@@ -132,6 +211,28 @@ export function startPlace(title: string): { place: string; key: string } | null
 export function withPlace(title: string, suggestion: string): string {
   const m = PLACE.exec(title)
   return m ? m[1] + suggestion + title.slice(m[1].length + m[2].length) : title
+}
+
+/** The title with its misspelled place put right, or why it's left out; null when it starts with another place. Only a place typed exactly as the check
+ *  names it is changed, so capitals, accents and spaces in it never change unsaid; everything from the colon on stays as it is. */
+export function respellPlace(title: string, place: string, spelling: string): { after: string } | { skip: WordSkip } | null {
+  if (startPlace(title)?.key !== placeKey(place)) return null
+  if (title.includes('\u200D')) return { skip: 'joiner' }
+  if (title !== title.trim()) return { skip: 'ends' }
+  if (PLACE.exec(title)?.[2] !== place) return { skip: 'place' }
+  const after = withPlace(title, straightTitle(spelling))
+  return after === title ? null : { after }
+}
+/** One misspelling to put right in many titles: a word wherever it is, or the place a title starts with. */
+export interface Misspelling { word: string; to: string; place?: boolean }
+export const respell = (title: string, m: Misspelling): ReturnType<typeof respellOne> => (m.place ? respellPlace(title, m.word, m.to) : respellOne(title, m.word, m.to))
+/** What to call it: a place by the word in it that's wrong (Lakport, not Lakport - Old Mill) when that one word is all that changes, or else by the whole place. */
+export function saidAs(m: Misspelling): { from: string; to: string } {
+  const whole = { from: m.word, to: m.to }
+  if (!m.place) return whole
+  const a = [...m.word.matchAll(WORD)], b = m.to.match(WORD) ?? [], i = a.findIndex((w, n) => w[0] !== b[n])
+  if (i < 0 || !b[i]) return whole
+  return m.word.slice(0, a[i].index) + b[i] + m.word.slice(a[i].index + a[i][0].length) === m.to ? { from: a[i][0], to: b[i] } : whole
 }
 
 /** How many letters apart two places are (changed, added, dropped, or neighbors swapped), up to 2; 3 means further. */
@@ -188,14 +289,15 @@ export function suspectPlaces(titles: Iterable<{ title: string; n: number }>): P
   const common = [...used].filter(([, n]) => n >= PLACE_COMMON).map(([key]) => key)
   const out: PlaceSuspect[] = []
   for (const [key, n] of used) {
-    if (n > PLACE_RARE || key.length < SHORTEST_TYPO) continue
+    const repeat = n > PLACE_RARE
+    if (n > PLACE_REPEAT || key.length < SHORTEST_TYPO) continue
     let best: { key: string; apart: number } | null = null
     for (const other of common) {
       const apart = lettersApart(key, other)
-      if (apart < 1 || apart > 2 || (apart === 2 && key.length < PLACE_TWO_LETTERS) || otherPlace(usual(key), usual(other))) continue
+      if (apart < 1 || apart > (repeat ? 1 : 2) || (repeat && used.get(other)! < 2 * n) || (apart === 2 && key.length < PLACE_TWO_LETTERS) || otherPlace(usual(key), usual(other))) continue
       if (!best || apart < best.apart || (apart === best.apart && used.get(other)! > used.get(best.key)!)) best = { key: other, apart }
     }
-    if (best) out.push({ key, place: usual(key), suggestion: usual(best.key), used: used.get(best.key)! })
+    if (best) out.push({ key, place: usual(key), suggestion: usual(best.key), used: used.get(best.key)!, ...(repeat ? { repeat: true } : {}) })
   }
   return out
 }

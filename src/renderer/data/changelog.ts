@@ -7,6 +7,23 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.42',
+    date: 'December 2026',
+    highlights: [
+      'New list: Spacing and punctuation in title — in Health Check › Photos, finds titles with extra spaces, an empty part between commas, curly quotes or invisible characters. It replaces the list Curly quotes or apostrophes in title. Press Fix all… to fix the whole list, up to 1,000 titles at a time, or select some and press the Fix button at the bottom. You see every change first and can uncheck any title. It runs in the background, one title about every 4 seconds, with Pause and Undo all. If you change a title yourself before its turn, it\'s left alone',
+      'New list: File number at the end of a title — finds titles that end in a camera\'s file number, like Water Wheel_8020. Press Edit title… and the number is already taken out, or press This one is fine if it belongs there',
+      'Misspelled title finds more — it now also finds a wrong word repeated in up to 40 titles, when the right word is in many more of them. The Edit title… card shows why it suggests a change. When two spellings are likely, it offers both and lets you pick',
+      'Fix one misspelling in every title that has it — in Health Check › Photos, open Misspelled title and press the Fix it in… button on a row. It shows when two or more titles have the same misspelling, or start with the same misspelled place. To fix only some, select them and press the Fix button at the bottom. You see every title first and can uncheck any. Only the misspelled word changes, and Undo all puts the old titles back',
+      'Spellings you said are fine — in Settings › Health Check › Tune checks, Misspelled title now lists them all, with how many titles use each. Press Remove to have the list check that word again',
+      'The Edit title… card is shorter and safer — the new title is in the box, and the old one is right under it with what changes marked. Closing it, or pressing Skip or This one is fine, asks first if you\'ve typed something. One save now makes every fix FlickrFetch is sure of. A less certain one isn\'t filled in until you press Use this fix',
+      'Far from the place its title names — each row now has Edit title…, for when the title is wrong and the location is right. Distances are in miles',
+      'Selecting photos — in the Photostream and albums, pressing Esc now clears what you\'ve selected first. Press it again to leave. With nothing selected, the button to leave says Cancel instead of Done',
+      'Remove a tag from some photos — the list of tags now has a search box that finds any tag on the photos you selected, not only the first 200. You can sort it A to Z or by most photos',
+      'No title, or a camera-file title finds more — it now also lists titles that are only a camera\'s short code and a number, like AB1_0123',
+      'Fixed — undoing a stopped tag edit no longer removes a tag you added by hand. Fixing a tag\'s spelling while adding another tag no longer changes how the photo\'s other tags are written, even ones with curly quotes or long dashes'
+    ]
+  },
+  {
     version: '3.41',
     date: 'December 2026',
     highlights: [

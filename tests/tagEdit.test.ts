@@ -223,7 +223,7 @@ test('the card has a Replace | Delete switch at the top (not a hidden checkbox),
   assert.match(card, /role="tablist" aria-label="What to do with the tag"/)
   assert.match(card, /\[\[false, 'Replace'\], \[true, 'Delete'\]\]/)
   assert.doesNotMatch(card, /type="checkbox"/)
-  assert.match(card, /: shownTags\.length > 1 \? `Edit \$\{shownTags\.length\} tags: \$\{shownTags\.join\(', '\)\}` : shownTags\.length \? `Edit \$\{shownTags\[0\]\} \$\{scope \? 'on this photo' : 'in FlickrFetch'\}` : 'Edit a tag in FlickrFetch'/, 'the title names the tag, never Replace or Delete (3.38: several are counted)')
+  assert.match(card, /: shownTags\.length > 1 \? `Edit \$\{shownTags\.length\} tags: \$\{shownTags\.map\(t => `“\$\{t\}”`\)\.join\(', '\)\}` : shownTags\.length \? `Edit “\$\{shownTags\[0\]\}” \$\{scope \? 'on this photo' : 'in FlickrFetch'\}` : 'Edit a tag in FlickrFetch'/, 'the title names the tag, never Replace or Delete (3.38: several are counted)')
   assert.doesNotMatch(card, /title = deleting/)
   assert.match(card, /tabActive: \{ color: 'var\(--ff-pink\)', borderBottom: '2px solid var\(--ff-pink\)' \}/)   // the screens' own tabs (a pink underline), not a pink box that looks like a tag beside the tag chips
   assert.doesNotMatch(card, /segGroup|selectedOn/)

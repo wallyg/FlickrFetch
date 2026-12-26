@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { straightTag, straightTitle, straightDescription, straightNote } from '../src/shared/straighten'
+import { straightTag, straightTitle, straightDescription, straightNote, straightTitleNote } from '../src/shared/straighten'
 
 // #485 (3.36): what FlickrFetch saves to Flickr uses straight marks, one-piece accents and no hidden marks
 
@@ -40,6 +40,9 @@ test('the note says what was straightened, or nothing when nothing was', () => {
   assert.equal(straightNote('“Blue Hour”', 'title'), 'Saved with straight quote marks (") in place of “ ”, to match the titles FlickrFetch saves and show correctly in older apps.')
   assert.equal(straightNote(TWO_PIECE, 'description'), 'Saved with accents joined to their letters (they look the same), to match what FlickrFetch saves and show correctly in older apps.')
   assert.equal(straightNote('Macy’s “Blue”', 'title'), 'Saved with straight marks in place of curly ones, to match the titles FlickrFetch saves and show correctly in older apps.')
+  assert.equal(straightTitleNote('Macy’s “Blue”'), 'Curly marks are saved as straight ones.')
+  assert.equal(straightTitleNote(TWO_PIECE), 'Accents are joined to their letters (they look the same).')
+  assert.equal(straightTitleNote('Paris – Marais'), '')
   assert.equal(straightNote('Paris – Marais', 'title'), '', 'a title keeps its long dash')
   assert.equal(straightNote("Macy's", 'title'), '')
 })

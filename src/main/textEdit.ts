@@ -7,15 +7,18 @@ import { getTextForEdit, setPhotoText } from './flickr'
 import { StopEdit } from './tagEditRun'
 import { saveText, undoText, UNDOABLE, NOT_YOURS, type TextFlickr, type TextLog, type TextRow, type TextStatus } from './textEditRun'
 import { refreshAfterChange } from './tagIndex'
-import { spellingFix } from './titleSpelling'
-import { hintFor } from './locationHints'
+import { lookAtWords, spellingFix, wordsToFix } from './titleSpelling'
+import { misspelledRows } from './photoHealth'
+import { forgetTitleFar, hintFor } from './locationHints'
 import { loadSettings } from './settings'
 import { ruleState } from '../shared/cleanupRules'
 import { titleProblem } from '../shared/garbled'
 import { isCameraTitle } from '../shared/cameraNames'
+import { fileNumber, tidyTitle, titleSlips } from '../shared/titleTidy'
+import { kindsToFix } from './titleTidy'
 import { descriptionFlags } from '../shared/descriptionFlags'
 import { oneAtATime } from './saveQueue'
-import type { PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, TitleSuggestion } from '../shared/types'
+import type { PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, TitleChoice, TitleSuggestion } from '../shared/types'
 import { logError } from './logSafe'
 import { straightTitle } from '../shared/straighten'
 
@@ -74,29 +77,52 @@ export function noteText(d: Database.Database, photoId: string, text: PhotoText)
     const tags = (d.prepare('SELECT n.name AS name FROM tag_photo tp JOIN tag_names n ON n.id = tp.tag_id WHERE tp.photo_id = ?').all(photoId) as { name: string }[]).map(r => r.name)
     d.prepare('UPDATE photo_meta SET title = ?, has_description = ?, desc_flags = ?, description = ? WHERE photo_id = ?')
       .run(text.title, text.description.trim() ? 1 : 0, descriptionFlags(text.description, text.title, tags), text.description, photoId)
+    forgetTitleFar(photoId)
   } catch (err) { logError("Could not note the new text in the library list", err) }   // no library list yet: the next scan brings it
 }
 
-/** The title the card can start from, worked out from the title Flickr has now. Nothing is suggested for a check that is off, or that you marked fine for this photo. */
+/** The title the card can start from, worked out from the title Flickr has now: every fix the title checks know, together, so one save does them all, with
+ *  why a spelling was changed (#499). Nothing is suggested for a check that is off, or that you marked fine for this photo. */
 export function titleSuggestion(d: Database.Database, photoId: string, title: string): TitleSuggestion | undefined {
   // Whatever is suggested is saved straight (#485, 3.36); with nothing else to suggest, the straightened title itself is, so Save is the fix (#606)
   const found = checkSuggestion(d, photoId, title)
-  if (found) return found.kind === 'fix' ? { ...found, title: straightTitle(found.title) } : found
+  if (found) return found.kind === 'fix' ? { ...found, title: straightTitle(found.title), ...(found.guess ? { guess: straightTitle(found.guess) } : {}) } : found
   const straight = straightTitle(title)
   return straight !== title ? { title: straight, kind: 'fix' } : undefined
 }
+/** How many photos have each misspelling now, as the list counts them (#594). */
+function liveWords(d: Database.Database): Map<string, number> | undefined { try { return lookAtWords(d, misspelledRows()).live } catch { return undefined } }
 function checkSuggestion(d: Database.Database, photoId: string, title: string): TitleSuggestion | undefined {
   try {
     const rules = loadSettings().cleanupRules
     const offered = (condition: string): boolean => ruleState(rules, `photos:${condition}`) !== 'off'
       && !d.prepare("SELECT 1 FROM photo_health_state WHERE photo_id = ? AND condition = ? AND status = 'fine'").get(photoId, condition)
-    if (offered('titleGarbled')) { const fixed = titleProblem(title)?.shouldRead; if (fixed) return { title: fixed, kind: 'fix' } }
-    if (offered('titleSpelling')) { const fixed = spellingFix(d, title)?.shouldRead; if (fixed && fixed !== title) return { title: fixed, kind: 'fix' } }
     if (offered('title') && (title.trim() === '' || isCameraTitle(title))) {
       const taken = (d.prepare('SELECT date_taken FROM photo_meta WHERE photo_id = ?').get(photoId) as { date_taken: string } | undefined)?.date_taken ?? ''
       const start = hintFor(d, 'title', photoId, taken)?.titleStart
-      if (start) return { title: `${start}: `, kind: 'start' }
+      return start ? { title: `${start}: `, kind: 'start' } : undefined
     }
+    let t = title
+    let guess: string | undefined, choices: TitleChoice[] = [], said: Pick<TitleSuggestion, 'why' | 'guessWhy' | 'tagsToo'> = {}
+    if (offered('titleGarbled')) { const fixed = titleProblem(t)?.shouldRead; if (fixed) t = fixed }
+    if (offered('titleSpelling') && !titleProblem(t)) {
+      const s = spellingFix(d, t, true, wordsToFix(d, t).length ? liveWords(d) : undefined)
+      if (s) { t = s.filled; guess = s.guess; choices = s.choices; said = s.card }
+    }
+    // The number and the spacing, put right in what is filled in and in the guess alike
+    const tidied = (from: string): string => {
+      let now = from
+      if (offered('titleNumber')) { const n = fileNumber(now); if (n) now = n.after }
+      if (offered('titleSpacing') && !titleProblem(now)) {
+        const slips = titleSlips(now), fix = kindsToFix(d, photoId).filter(k => slips.includes(k))
+        const tidy = tidyTitle(now, fix)
+        if (fix.length && tidy) now = tidy
+      }
+      return now
+    }
+    t = tidied(t)
+    if (guess) guess = tidied(guess)
+    if (t !== title || choices.length || guess) return { title: t, kind: 'fix', ...said, ...(guess && guess !== t ? { guess } : {}), ...(choices.length ? { choices } : {}) }
   } catch { /* no library list, or its marks not made yet: no suggestion */ }
   return undefined
 }
@@ -104,7 +130,8 @@ function checkSuggestion(d: Database.Database, photoId: string, title: string): 
 const signedIn = (): ReturnType<typeof requireEditing> => {
   try { return requireEditing() } catch (err) { throw new StopEdit(err instanceof Error ? err.message : 'Editing is off.') }
 }
-const flickrSide: TextFlickr = {
+/** Flickr as a save and an Undo use it: always with the editing sign-in. A fix of many titles uses the same (3.42). */
+export const flickrText: TextFlickr = {
   async read(photoId) { return getTextForEdit(photoId, signedIn()) },
   async write(photoId, change) { return setPhotoText(photoId, change, signedIn()) }
 }
@@ -147,7 +174,7 @@ async function onPhoto<T extends TextSaveResult | TextUndoResult>(photoId: strin
 /** What the card opens with: the text as Flickr has it now, and a suggested title where there is one. */
 async function open(photoId: string): Promise<TextEditOpen> {
   try {
-    const live = await flickrSide.read(photoId)
+    const live = await flickrText.read(photoId)
     const owner = ownerNsid()
     if (!owner || (live as PhotoText & { owner: string }).owner !== owner) return { ok: false, message: NOT_YOURS }
     const d = db()
@@ -160,15 +187,30 @@ async function open(photoId: string): Promise<TextEditOpen> {
   }
 }
 
+/** A title, a description or both, as text of a sensible length; null for anything else. both: neither may be missing. */
+export function textShape(v: unknown, both: boolean): TextChange | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const t = v as Record<string, unknown>
+  const ok = (x: unknown): boolean => (x === undefined ? !both : typeof x === 'string' && x.length <= 100_000)
+  if (!ok(t.title) || !ok(t.description)) return null
+  return { ...(t.title === undefined ? {} : { title: t.title as string }), ...(t.description === undefined ? {} : { description: t.description as string }) }
+}
+
 export function registerTextEditIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('textEdit:open', (_e, photoId: string): Promise<TextEditOpen> => open(String(photoId)))
-  ipcMain.handle('textEdit:save', (_e, photoId: string, opened: PhotoText, change: TextChange, mayClear?: boolean) =>
-    textSaves.run(() => onPhoto(String(photoId), getWindow, log => saveText(log, flickrSide, ownerNsid() ?? '', { photoId: String(photoId), opened, change, mayClear: !!mayClear }))))
-  ipcMain.handle('textEdit:undo', (_e, editId: number) => {
+  // What the window sends is checked for its shape first (Vera, 3.42 H2)
+  ipcMain.handle('textEdit:save', (_e, photoId: unknown, given: unknown, changed: unknown, mayClear?: unknown): Promise<TextSaveResult> | TextSaveResult => {
+    const opened = textShape(given, true) as PhotoText | null, change = textShape(changed, false)
+    if (typeof photoId !== 'string' || !/^\d{1,20}$/.test(photoId) || !opened || !change) return { ok: false, why: 'failed', message: "Couldn't save. Nothing was changed. Close this and try again." }
+    return textSaves.run(() => onPhoto(photoId, getWindow, log => saveText(log, flickrText, ownerNsid() ?? '', { photoId, opened, change, mayClear: mayClear === true })))
+  })
+  // In the save queue like a save, so it never runs beside one, or beside a fix of many titles (H1)
+  ipcMain.handle('textEdit:undo', (_e, editId: unknown): Promise<TextUndoResult> | TextUndoResult => {
     let photoId: string | undefined
-    try { photoId = textLog(db()).get(editId)?.photoId } catch { /* no database open */ }
+    try { photoId = typeof editId === 'number' && Number.isInteger(editId) ? textLog(db()).get(editId)?.photoId : undefined } catch { /* no database open */ }
     if (!photoId) return { ok: false, why: 'failed', message: 'There is nothing left to undo here.' }
-    return onPhoto(photoId, getWindow, log => undoText(log, flickrSide, editId))
+    const id = photoId, opened = dbGeneration()
+    return textSaves.run(async () => dbGeneration() !== opened ? { ok: false, why: 'failed', message: 'There is nothing left to undo here.' } : onPhoto(id, getWindow, log => undoText(log, flickrText, editId as number)))
   })
   ipcMain.handle('textEdit:last', (_e, photoId: string): TextLastEdit | null => { try { return lastEdit(db(), String(photoId)) } catch { return null } })
 }

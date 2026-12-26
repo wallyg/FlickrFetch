@@ -25,7 +25,7 @@ test('a library update takes the saved rows off, but not one saved after it or o
   assert.deepEqual([...afterUpdate(kept, new Set(['a', 'b']), id => id === 'b').keys()], ['b', 'c'])
   assert.equal(afterUpdate(kept, new Set(), () => false), kept)
   const panel = readFileSync(join(process.cwd(), 'src/renderer/components/HealthPanel.tsx'), 'utf8')
-  assert.match(panel, /readFor !== due\.key \|\| editText \|\| addTags\) return/, 'waits for the new list, and for an open card to close')
+  assert.match(panel, /readFor !== due\.key \|\| editText \|\| addTags \|\| fixBox\) return/, 'waits for the new list, and for an open card or the box of a title fix (#751) to close')
 })
 
 test('Save and next goes to the next photo not saved yet, and copes with one that left the list', () => {
@@ -38,12 +38,11 @@ test('Save and next goes to the next photo not saved yet, and copes with one tha
 
 test('the title and description checks, and only those, are fixed with Edit, and No tags with Add tags (#145)', () => {
   const by = (field: string | null): string[] => HEALTH_CONDITIONS.filter(c => textFieldOf(c) === field)
-  assert.deepEqual(by('title'), ['title', 'titleGarbled', 'titleSpelling', 'titleCurly'])   // #606 (3.36)
+  assert.deepEqual(by('title'), ['title', 'titleGarbled', 'titleSpelling', 'titleSpacing', 'titleNumber', 'locTitle'])   // #372, #540, #548 (3.42)
   assert.deepEqual(by('description'), ['description', 'descLink', 'descCopy', 'descMarkup', 'descTags'])
-  assert.equal(textFieldOf('locTitle'), null)
   const panel = readFileSync(join(process.cwd(), 'src/renderer/components/HealthPanel.tsx'), 'utf8')
   assert.match(panel, /fix=\{textField \|\| tagsList \? undefined : photoPage\(p\)\}/)
-  assert.match(panel, /places=\{textField \|\| tagsList \? \[\.\.\.otherPlaces\(p\), photoPage\(p\)\] : otherPlaces\(p\)\}/)   // Open on Flickr moves under Open
+  assert.match(panel, /places=\{condition === 'locTitle' \? otherPlaces\(p\) : textField \|\| tagsList \? \[\.\.\.otherPlaces\(p\), photoPage\(p\)\] : otherPlaces\(p\)\}/)   // Open on Flickr moves under Open
 })
 
 test('a row just saved has what the save left, the button to edit again and Open, with nothing about plans', () => {

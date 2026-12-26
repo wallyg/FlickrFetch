@@ -4,7 +4,7 @@ import { memoryDb, addTag } from './helpers'
 import { saveText, undoText, MAYBE_SAVED, MAYBE_UNDONE, NOT_YOURS, type TextFlickr, type TextLog } from '../src/main/textEditRun'
 import { textLog, ensureTextEditTable, lastEdit, noteText, titleSuggestion } from '../src/main/textEdit'
 import { StopEdit } from '../src/main/tagEditRun'
-import { forEditing, changeFor, sendLine, clearsDescription, changedWhen, takenLine, undoPartly, CHANGED_SINCE_OPEN, UNDO_LEFT_ALONE } from '../src/shared/textEdit'
+import { forEditing, changeFor, clearsDescription, changedWhen, takenLine, undoPartly, CHANGED_SINCE_OPEN, UNDO_LEFT_ALONE } from '../src/shared/textEdit'
 import { titleChanges, type Piece } from '../src/shared/titleDiff'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -42,9 +42,10 @@ function setup(text: PhotoText): { log: TextLog; flickr: Fake; db: ReturnType<ty
   ensureTextEditTable(db)
   return { db, log: textLog(db), flickr: new Fake(text) }
 }
+const noWait = async (): Promise<void> => undefined
 const start: PhotoText = { title: 'Brookyln: Bridge', description: 'From the street.' }
 const save = (s: { log: TextLog; flickr: Fake }, change: TextChange, opened: PhotoText = s.flickr.text, mayClear = false): ReturnType<typeof saveText> =>
-  saveText(s.log, s.flickr, ME, { photoId: 'p1', opened: { ...opened }, change, mayClear })
+  saveText(s.log, s.flickr, ME, { photoId: 'p1', opened: { ...opened }, change, mayClear }, noWait)
 
 test('only the changed field is sent, and what the photo had is logged before sending', async () => {
   const s = setup(start)
@@ -181,7 +182,7 @@ test('when the saved text could not be read back, Undo still knows its own words
   const s = setup(start)
   s.flickr.readsOffAfterWrite = true
   const r = await save(s, { description: 'Say "bye"' })
-  assert.ok(r.ok)
+  assert.ok(!r.ok && r.why === 'unsure' && r.message === MAYBE_SAVED, 'not called saved until the photo shows it (3.42)')
   s.flickr.readsOffAfterWrite = false; s.flickr.failRead = 0
   const u = await undoText(s.log, s.flickr, r.editId!)
   assert.ok(u.ok && u.left.length === 0)
@@ -201,13 +202,7 @@ test('the card shows quotes and ampersands as themselves, keeps other web code, 
   assert.equal(clearsDescription({ title: 'T', description: 'd' }, cleared), true)
 })
 
-test('the card says what Save will send', () => {
-  assert.equal(sendLine({}), 'Nothing changed yet.')
-  assert.equal(sendLine({ title: 'x' }), "Only the title will be sent to Flickr, because you haven't changed the description.")
-  assert.equal(sendLine({ title: '' }), 'This leaves the photo with no title. The description stays as it is.')
-  assert.equal(sendLine({ description: 'x' }), "Only the description will be sent to Flickr, because you haven't changed the title.")
-  assert.equal(sendLine({ description: '' }), 'This removes the description. The title stays as it is.')
-  assert.equal(sendLine({ title: 'x', description: 'y' }), 'The title and the description will be sent to Flickr.')
+test('when a save was made is said in words', () => {
   assert.equal(changedWhen(new Date(2026, 11, 5, 9).getTime(), new Date(2026, 11, 5, 20).getTime()), 'today')
   assert.equal(changedWhen(new Date(2026, 11, 4, 9).getTime(), new Date(2026, 11, 5, 20).getTime()), 'on Dec 4')
 })
@@ -261,7 +256,7 @@ test('a word added or taken away is shown against nothing, and several changes a
 
 test("the card's buttons never change places, and say nothing about reading from Flickr just now", () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTextCard.tsx'), 'utf8')
-  assert.match(card, /foot = <>\{fineFoot\}\{leave\}\{saveButton\(!walk \|\| !walking\)\}\{walk && nextButton\(walking\)\}<\/>/)   // Cancel or Skip, Save, Save and next; only the pink one moves
+  assert.match(card, /foot = <>\{fineFoot\}\{leaveButton\}\{saveButton\(!walk \|\| !walking\)\}\{walk && nextButton\(walking\)\}<\/>/)   // Cancel or Skip, Save, Save and next; only the pink one moves
   assert.doesNotMatch(card, /Read from Flickr just now/)
   assert.match(card, /<Dialog label=\{heading\} width=\{560\}/)   // the width of the agreed mock-up
   assert.match(card, /spellCheck=\{false\}/)   // the Mac's red underlines would compete with the marked change
@@ -270,7 +265,7 @@ test("the card's buttons never change places, and say nothing about reading from
 // UAT 5 Dec: with no count to push it across, the close mark sat right after the title
 test('the close mark is always at the right edge of the card, with or without a count', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTextCard.tsx'), 'utf8')
-  assert.match(card, /<h2 style=\{\{ \.\.\.headingDialog, flex: 1 \}\}>\{heading\}<\/h2>\{count && <span style=\{styles\.count\}>\{count\}<\/span>\}<CloseButton onClick=\{onClose\} \/>/)
+  assert.match(card, /<h2 style=\{\{ \.\.\.headingDialog, flex: 1 \}\}>\{heading\}<\/h2>\{count && <span style=\{styles\.count\}>\{count\}<\/span>\}<CloseButton onClick=\{dismiss\} \/>/)
 })
 
 // The five findings of the 3.23 code review
@@ -294,11 +289,17 @@ test('review 3: a suggestion that changes no word is still shown, as the plain S
   assert.deepEqual(titleChanges('A  B', 'A B'), [], 'a change in spacing only has no word to show')
 })
 
-test('review 4: a click outside the card asks first when typing would be lost, and the other ways out stay as they are', () => {
+test('review 4 and #499: every way out of the card asks first when typing would be lost: a click outside, Esc, the X, Cancel, Skip and This one is fine', () => {
   assert.match(read('src/renderer/ui/Dialog.tsx'), /\(onBackdrop \?\? onClose\)\(\)/)
   const card = read('src/renderer/components/EditTextCard.tsx')
-  assert.match(card, /onBackdrop=\{\(\) => \{ if \(loaded && \(title !== started\.title \|\| description !== started\.description\) && !busy\) setLeaving\(true\); else onClose\(\) \}\}/)   // only typing beyond the filled-in suggestion
-  assert.match(card, /Close without saving/)
+  assert.match(card, /const typed = !!loaded && !busy && step === 'edit' && \(title !== started\.title \|\| description !== started\.description\)/)   // only typing beyond the filled-in suggestion
+  assert.match(card, /if \(typed && !sure\) \{[^}]*setLeaving\(how\); return \}/)
+  assert.match(card, /<Dialog label=\{heading\} width=\{560\} onClose=\{dismiss\} cardStyle/)   // Esc and a click outside
+  for (const how of ["leave\\('close'\\)\\}>Cancel", "leave\\('skip'\\)\\}>Skip", "leave\\('fine'\\)\\}>\\{fineText\\}"]) assert.match(card, new RegExp(how))
+  assert.doesNotMatch(card, /onClick=\{\(\) => void (?:markFine|advance)\(\)\}/)
+  assert.match(card, /'Close without saving' : leaving === 'skip' \? 'Skip without saving' : leaving === 'fine' \? 'Mark it fine without saving' : 'Open it without saving'/)
+  assert.match(card, /onClick=\{\(\) => leave\(e\)\}>Open it/, 'Open it on a save that failed, while typing on another photo (Clara, 3.42)')
+  assert.equal((card.match(/sortOut\(/g) ?? []).length, 1, 'nothing opens it without asking')
 })
 
 test('review 5: after a save the card holds what Flickr has, so nothing is left waiting if the next photo cannot be opened', () => {
@@ -315,4 +316,14 @@ test('3.36: the title suggestion straightens curly marks, so Edit title opens re
   const db = memoryDb()
   assert.deepEqual(titleSuggestion(db, 'p1', 'Paris - Marais: C215’s Simone Veil'), { title: "Paris - Marais: C215's Simone Veil", kind: 'fix' })
   assert.equal(titleSuggestion(db, 'p1', 'Hawaiʻi: Waikiki'), undefined, 'the ʻokina is a letter')
+})
+
+test('adding only a blank line at the end is saved, though Flickr drops it; a real change it does not show is still not called saved (3.42 code review)', async () => {
+  for (const [typed, saved] of [['By the lake\n\n', true], ['By the sea\n', false]] as const) {
+    const s = setup({ title: 'Old Mill', description: 'By the lake' })
+    s.flickr.write = async () => undefined   // Flickr says OK and keeps the text as it was
+    const r = await save(s, { description: typed })
+    assert.equal(r.ok, saved, typed)
+    if (!r.ok) assert.equal(r.why, 'unsure')
+  }
 })

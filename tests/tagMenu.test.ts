@@ -133,9 +133,9 @@ test('every Typed more than one way finding has a way to edit it, whatever kind 
 })
 
 test('the photo limit for a spelling-only run lives in the card and in the engine, so no door skips it', () => {
-  assert.match(src('src/renderer/components/EditTagCard.tsx'), /const tooBig = scope \? null : respellTooBig\(preview\.respell, preview\.photos\)/)
+  assert.match(src('src/renderer/components/EditTagCard.tsx'), /const tooBig = scope \? null : respellTooBig\(preview\.respell, preview\.photos, addedToo\)/)
   assert.match(src('src/renderer/components/EditTagCard.tsx'), /const can = preview\.willChange > 0 && !busy && !tooBig/)
-  assert.match(src('src/main/tagEdit.ts'), /const tooBig = typed \? null : respellTooBig\(needsRespell\(a\.from, a\.to\), ids\.length\)/)
+  assert.match(src('src/main/tagEdit.ts'), /const tooBig = typed \? null : respellTooBig\(needsRespell\(a\.from, a\.to\), ids\.length, alsoAdds\(a\.from, a\.to\)\)/)
 })
 
 // ── A tag with a symbol in it (a garbled "Yaxcabã¡") opens from the library list, because Flickr's signed search cannot find it ──

@@ -1,4 +1,5 @@
 import { ipcMain, type BrowserWindow } from 'electron'
+import { longEditGoing, registerLongEdit } from './longEdit'
 import type Database from 'better-sqlite3'
 import { straightTag } from '../shared/straighten'
 import { getDb, dbGeneration } from './database'
@@ -11,7 +12,7 @@ import { TagEditor, StopEdit, TagLimitError, PER_TAG_NOTE, OTHERS_TAGS_NOTE, NOT
 import { cleanTag, editNames, keepCaseForm, listNames } from '../shared/tags'
 import { isNsid } from '../shared/nsid'
 import { findLeftovers, canSearchFor, type Pick } from './leftoverTags'
-import { previewReplace, previewTyped, needsListUpdate, listUpdateKey, leftAloneTags, respellNeeded, respellTooBig, NOT_COUNTED, applyPhotoEdit, editLabel, quotedTags, MAX_TAGS_PER_PHOTO, toPutBack, keepsAndAdds } from '../shared/tagEdit'
+import { previewReplace, previewTyped, needsListUpdate, listUpdateKey, leftAloneTags, respellNeeded, respellTooBig, alsoAdds, NOT_COUNTED, applyPhotoEdit, editLabel, quotedTags, MAX_TAGS_PER_PHOTO, toPutBack, keepsAndAdds } from '../shared/tagEdit'
 import { oddPhotoIds, oddSpellingsOf, countedCheck, addTarget, holdCounting } from './tagAudit'
 import { namesTag, renamedSince, renamedDuring, undoOff, undoOffDuring, noUndoLater, ensureRenameTable } from './renameOnFlickr'
 import { refreshAfterChange, onScanFinished, lastScanStartedAt } from './tagIndex'
@@ -315,7 +316,7 @@ export function tagsOnPhotos(photoIds: string[]): { tag: string; photos: number 
       WHERE tp.photo_id IN (${part.map(() => '?').join(',')}) GROUP BY tn.id`).all(...part) as { name: string; display: string; n: number }[]
     for (const r of rows) { const c = counts.get(r.name); if (c) c.photos += r.n; else counts.set(r.name, { tag: r.display, photos: r.n }) }
   }
-  return [...counts.values()].sort((a, b) => b.photos - a.photos || a.tag.localeCompare(b.tag)).slice(0, 200)
+  return [...counts.values()].sort((a, b) => b.photos - a.photos || a.tag.localeCompare(b.tag))   // every tag: the card's search has to be able to find them all (#747)
 }
 
 // ── What an edit is asked to do, worked out when its turn comes (#489) ─────────
@@ -346,7 +347,7 @@ export function photosFor(a: EditAsk): { ids: string[] } | { message: string } {
     ids = ids.filter(id => { const has = new Set(carrying.get(id)); return !want.every(t => has.has(t)) || !a.from.every(f => editNames(f).some(n => has.has(n))) })
     if (ids.length === 0) return { message: ALL_HAVE }
   }
-  const tooBig = typed ? null : respellTooBig(needsRespell(a.from, a.to), ids.length)   // the card checks this too; the engine does not rely on it
+  const tooBig = typed ? null : respellTooBig(needsRespell(a.from, a.to), ids.length, alsoAdds(a.from, a.to))   // the card checks this too; the engine does not rely on it
   return tooBig ? { message: tooBig } : { ids }
 }
 
@@ -518,7 +519,7 @@ export function latestProgress(only?: number): TagEditProgress | null {
   const c = dbStore.counts(run.id)
   const unseen = (info.state === 'done' || info.state === 'undone') && !run.seen
   return { runId: run.id, state: info.state, message: run.message, unseen, ...c, done: c.changed + c.skipped + c.tooMany + c.failed + (c.unsure ?? 0), removing: info.to.length === 0, from: info.from, to: info.to,
-    ...(info.kind ? { kind: info.kind } : {}), waiting: waitingCount(), dropped: droppedCount(), nextSoon: !!waitingForUpdate && waitingCount() > 0,
+    ...(info.kind ? { kind: info.kind } : {}), waiting: waitingCount(), dropped: droppedCount(), ...(!isBusy() && waitingCount() > 0 && longEditGoing('titles') ? { titlesFirst: true } : {}), nextSoon: !!waitingForUpdate && waitingCount() > 0,
     label: editLabel({ from: info.from, to: info.to, kind: info.kind, title: info.kind === 'photo' ? runPhotoTitle(run.id) : undefined, words: info.kind === 'others' ? theirWords(run.id) : undefined }) }
 }
 
@@ -631,6 +632,7 @@ function startNext(getWindow: () => BrowserWindow | null): void {
   try {
     if (isBusy() || held() || waitingForUpdate) return   // waiting for the library update after the edit before it
     try { requireEditing() } catch { return }
+    const titles = longEditGoing('titles')
     const d = db()
     for (;;) {
       const item = d.prepare("SELECT id, ask_json FROM tag_edit_queue WHERE state = 'waiting' ORDER BY id LIMIT 1").get() as { id: number; ask_json: string } | undefined
@@ -643,6 +645,7 @@ function startNext(getWindow: () => BrowserWindow | null): void {
         if (a.theirs) forgetWho(item.id, a)
         continue
       }
+      if (titles && found.ids.length > 1) return   // one long edit at a time: it starts when the titles are done or paused (Vera, 3.42)
       const runId = makeRun(a, found.ids)
       d.prepare("UPDATE tag_edit_queue SET state = 'started', run_id = ? WHERE id = ?").run(runId, item.id)
       if (a.theirs) forgetWho(item.id, a)
@@ -773,6 +776,7 @@ function startOrQueue(a: EditAsk, queue: boolean, getWindow: () => BrowserWindow
   try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
   const waiting = waitingCount()
   const busy = isBusy(), paused = held()
+  const behind = paused ? { heldBy: 'paused' as const } : !busy && longEditGoing('titles') ? { heldBy: 'titles' as const } : {}
   if (busy || paused || waiting > 0) {
     if (!queue) return { ok: false, message: busy || waiting > 0 ? BUSY_MESSAGE : PAUSED_MESSAGE }
     // The same whole-tag edit that's running or paused right now isn't queued behind itself (#663)
@@ -780,25 +784,36 @@ function startOrQueue(a: EditAsk, queue: boolean, getWindow: () => BrowserWindow
     const sameList = (x: readonly string[], y: readonly string[]): boolean => x.length === y.length && x.every((t, i) => t === y[i])
     if (now && (busy || paused) && !now.kind && kindOf(a) === '' && !a.onlyPhotoId && !a.oddTag && sameList(now.from, a.from) && sameList(now.to, a.to)) return { ok: false, message: RUNNING_SAME }
     const twin = (db().prepare("SELECT id, ask_json FROM tag_edit_queue WHERE state = 'waiting' ORDER BY id").all() as { id: number; ask_json: string }[]).find(r => sameAsk(JSON.parse(r.ask_json) as EditAsk, a))
-    if (twin) return { ok: true, queued: twin.id, ahead: waiting, already: true, ...(paused ? { heldBy: 'paused' as const } : {}) }
+    if (twin) return { ok: true, queued: twin.id, ahead: waiting, already: true, ...behind }
     const found = photosFor(a)   // checked now too, so a mistake shows while the card is open; worked out again when its turn comes
     if ('message' in found) return { ok: false, message: found.message }
     const id = addToQueue(a, found.ids.length)
     try { const p = latestProgress(); if (p) getWindow()?.webContents.send('tagEdit:progress', p) } catch { /* no database open */ }
-    return { ok: true, queued: id, ahead: waiting + (busy || paused ? 1 : 0), ...(paused ? { heldBy: 'paused' as const } : {}) }
+    return { ok: true, queued: id, ahead: waiting + (busy || paused ? 1 : 0), ...behind }
   }
   const found = photosFor(a)
   if ('message' in found) return { ok: false, message: found.message }
+  // Many titles are being fixed: an edit of one photo goes ahead, a longer one waits its turn (Vera, 3.42 rule 22)
+  if (found.ids.length > 1 && longEditGoing('titles')) {
+    if (!queue) return { ok: false, message: TITLES_BUSY }
+    const id = addToQueue(a, found.ids.length)
+    try { const p = latestProgress(); if (p) getWindow()?.webContents.send('tagEdit:progress', p) } catch { /* no database open */ }
+    return { ok: true, queued: id, ahead: 0, heldBy: 'titles' }
+  }
   const runId = makeRun(a, found.ids)
   goOn(runId, getWindow)
   return { ok: true, runId }
 }
+export const TITLES_BUSY = 'Your tags weren\'t changed, because titles are being fixed. Wait for that to finish, or pause it, then try again.'
+/** Whether a paused or finished run would go over more than one photo, which waits while many titles are being fixed. */
+const titlesFirst = (runId: number): boolean => longEditGoing('titles') && dbStore.counts(runId).total > 1
 
 // Said when a start, Resume or Undo meets another edit that is running (3.30 copy review)
 export const BUSY_MESSAGE = 'Another tag edit is still running. Nothing was changed. Wait for it to finish, then try again.'
 
 export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void {
   onScanFinished(() => updateFinished(getWindow))
+  registerLongEdit('tags', () => isBusy(), () => setTimeout(() => startNext(getWindow), PACE_MS))   // a queued edit that waited for titles goes on
   holdCounting(() => (isBusy() ? 'edit' : ''))   // both read from Flickr, and the edit goes first (#704)
   // What's put on Flickr is saved straight (#485, 3.36): the preview and the run both use the straightened tags, so what you see is what's saved
   ipcMain.handle('tagEdit:preview', (_e, from: string[], to: string[], oddTag?: string, oddCategory?: unknown): TagEditPreview => { const t = straightKept(from, to, !!oddTag); return withNoUndo(previewEdit(from, t, oddTag, oddCheck(oddCategory)), [...from, ...t]) })
@@ -918,6 +933,7 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
     let found
     try { found = await leftoversOf(runId) } catch { return { ok: false, message: "Couldn't ask Flickr's search. Nothing was changed. Try again." } }
     if (found.cannotSearch) return { ok: false, message: "FlickrFetch can't check Flickr's search for this tag. Nothing was changed." }
+    if (longEditGoing('titles')) return { ok: false, message: TITLES_BUSY }
     if (found.picks.length === 0) return { ok: false, message: "Flickr's search no longer lists these photos, so there is nothing to clear." }
     if (isBusy()) return { ok: false, message: BUSY_MESSAGE }   // asked again: another may have started while Flickr was answering
     queueClearing(runId, found.picks)
@@ -936,6 +952,7 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
   ipcMain.handle('tagEdit:resume', (_e, runId: number): Reply => {
     try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
     if (isBusy()) return { ok: false, message: BUSY_MESSAGE }
+    if (titlesFirst(runId)) return { ok: false, message: TITLES_BUSY }
     goOn(runId, getWindow)
     return { ok: true, runId }
   })
@@ -943,6 +960,7 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
     try { requireEditing() } catch (err) { return { ok: false, message: err instanceof Error ? err.message : 'Editing is off.' } }
     if (isBusy()) return { ok: false, message: BUSY_MESSAGE }
     if (typeof runId !== 'number' || !dbStore.getRun(runId)) return { ok: false, message: 'This edit can no longer be found. Nothing was changed.' }
+    if (titlesFirst(runId)) return { ok: false, message: TITLES_BUSY }
     if (laterTouched(runId)) return { ok: false, message: LATER_TOUCHED }
     const off = undoOffFor(runId)
     if (off) return { ok: false, message: off }

@@ -113,12 +113,12 @@ test('#482: the spelling link names the word it keeps, so it cannot read as appr
 })
 
 test('#482: hovering the named link says it covers every title with the word, and changes nothing on Flickr', () => {
-  assert.match(src('src/renderer/components/EditTextCard.tsx'), /title=\{kept \? `Mark \\u201c\$\{kept\}\\u201d as spelled right, in every title that has it\. Nothing is changed on Flickr\.` : undefined\}/)
+  assert.match(src('src/renderer/components/EditTextCard.tsx'), /title=\{kept \? `Accept \\u201c\$\{kept\}\\u201d as a correct spelling in every title that has it\. Nothing is changed on Flickr\.` : undefined\}/)
 })
 
 test('#482 Option B (moved controls, confirmed by Wally): Keep … next sits at the left of the bottom row; the right-hand buttons keep their order', () => {
   const s = src('src/renderer/components/EditTextCard.tsx')
-  assert.match(s, /foot = <>\{fineFoot\}\{leave\}\{saveButton\(!walk \|\| !walking\)\}\{walk && nextButton\(walking\)\}<\/>/)
+  assert.match(s, /foot = <>\{fineFoot\}\{leaveButton\}\{saveButton\(!walk \|\| !walking\)\}\{walk && nextButton\(walking\)\}<\/>/)
   assert.match(s, /fineFoot: \{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 'auto'/, 'pushed to the left, apart from Cancel, Save and Save and next')
   assert.match(s, /const fineFoot = fine && loaded && \(\n\s*<span style=\{styles\.fineFoot\}><span style=\{styles\.hint\}>\{fine\.label === 'This spelling is fine' \? 'Not a typo\?' : 'Nothing to fix\?'\}<\/span><button style=\{quietBtn\}/, 'a real button, not a gray link')
   assert.ok(!s.includes('fineLine'), 'no longer under the suggestion or the description')
@@ -132,5 +132,5 @@ test('#482: a long word is cut to 20 letters with … so the bottom row stays on
   assert.equal(keptLabel('Szentendreiszigetiekkel'), 'Szentendreiszigetie\u2026')
   assert.equal(Array.from(keptLabel('Szentendreiszigetiekkel')).length, 20)
   assert.equal(keptSpelling('Visit Szentendreiszigetiekkel', 'Visit Szentendreiszigetiekel'), 'Szentendreiszigetiekkel', 'a long word is still named, not dropped')
-  assert.match(src('src/renderer/components/EditTextCard.tsx'), /title=\{kept \? `Mark \\u201c\$\{kept\}\\u201d/, 'the hover names it in full')
+  assert.match(src('src/renderer/components/EditTextCard.tsx'), /title=\{kept \? `Accept \\u201c\$\{kept\}\\u201d/, 'the hover names it in full')
 })

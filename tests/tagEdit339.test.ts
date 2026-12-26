@@ -19,7 +19,7 @@ test('the edit that is running or paused is never queued behind itself, and limi
 
 test('quitting mid-edit finishes the photo in hand and pauses first, with its own words for an Undo (#680)', async () => {
   const idx = src('main/index.ts')
-  assert.match(idx, /const quitAfterPause = async \(\): Promise<void> => \{\s*try \{ await pauseTagEditForQuit\(\) \}/)
+  assert.match(idx, /const quitAfterPause = async \(\): Promise<void> => \{\s*try \{ await Promise\.all\(\[pauseTitleBatch\(QUIT_PAUSED\), pauseTagEditForQuit\(\)\]\) \}/)
   assert.match(idx, /if \(r\.response !== 1\) return\s*void quitAfterPause\(\)/)
   assert.match(idx, /await quitAfterPause\(\)   \/\/ a tag edit running at the same time pauses too/)
   assert.match(idx, /Tags are being put back \(/)
@@ -373,7 +373,7 @@ test('3.39 code review: a queued add or Put both says when a paused edit holds t
   assert.match(HELD_BY_PAUSED, /resume or finish the paused tag edit/)
   assert.match(src('renderer/components/AddTagCard.tsx'), /queued\.held \? HELD_BY_PAUSED/)
   assert.match(src('renderer/components/AddTagsCard.tsx'), /last\.held \? HELD_BY_PAUSED/)
-  assert.match(src('renderer/components/PutBothCard.tsx'), /if \(r\.queued !== undefined && r\.heldBy === 'paused'\) setHeld\(true\)/)
+  assert.match(src('renderer/components/PutBothCard.tsx'), /if \(r\.queued !== undefined && r\.heldBy\) setHeld\(r\.heldBy\)/)
   assert.match(src('renderer/components/AddTagCard.tsx'), /<span id="add-tag-problem" role="status" style=\{styles\.error\}>\{typedProblem\}<\/span>/)
 })
 

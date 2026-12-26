@@ -1,0 +1,376 @@
+import { ipcMain, type BrowserWindow } from 'electron'
+import type Database from 'better-sqlite3'
+import { getDb, dbGeneration } from './database'
+import { requireEditing } from './editing'
+import { ownerNsid } from './owner'
+import { requestLog } from './flickr'
+import { flickrText, noteText, textLog, textSaves, ensureTextEditTable } from './textEdit'
+import { healthIds, misspelledRows } from './photoHealth'
+import { isAccepted, lookAtWords, placeFixKey } from './titleSpelling'
+import { loadSettings } from './settings'
+import { ruleState } from '../shared/cleanupRules'
+import { changedWord, respell, saidAs, startPlace, wordKey, WORD_SKIP_WHY } from '../shared/titleSpelling'
+import { holdCounting } from './tagAudit'
+import { updateAfterTitles } from './tagIndex'
+import { kindsToFix, TIDY } from './titleTidy'
+import { registerLongEdit, longEditGoing, longEditEnded } from './longEdit'
+import { TitleBatchRunner, CAN_UNDO, type TitleRow, type TitleRowState, type TitleStore } from './titleBatchRun'
+import { tidyPlan, tidyMask, SKIP_WHY, TIDY_KINDS } from '../shared/titleTidy'
+import { TITLE_BATCH_MAX, GOING, HELD, type TitleBatchLeft, type TitleBatchProgress, type TitleBatchReply, type TitleBatchState, type TitleLeft, type TitleLine, type TitlePreview, type TitlePreviewReply, type TitleWord } from '../shared/titleBatch'
+import type { TextLog } from './textEditRun'
+import type { HealthExportQuery } from '../shared/types'
+import { logError } from './logSafe'
+
+// Fix many titles at once (#372, 3.42): the check before it, its own saved list, and what the window may ask for. The run itself is titleBatchRun.ts.
+// The window never sends a title: the main process works out every line, keeps the check, and Start names it and the photos to leave out (Vera's rules in
+// docs/reviews/security-3.42-start.md). No title, word or photo number goes in the log file.
+
+export function ensureTitleBatchTables(d: Database.Database): void {
+  ensureTextEditTable(d)
+  d.exec(`
+    CREATE TABLE IF NOT EXISTS title_batch (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created INTEGER NOT NULL,
+      kind TEXT NOT NULL,             -- 'spacing', or 'word' or 'place': one misspelling in many titles (#594)
+      state TEXT NOT NULL,
+      message TEXT NOT NULL DEFAULT '',
+      seen INTEGER NOT NULL DEFAULT 0 -- 1 once its finish line was closed; Undo all stays under Earlier fixes
+    );
+    CREATE TABLE IF NOT EXISTS title_batch_row (
+      batch_id INTEGER NOT NULL,
+      seq INTEGER NOT NULL,
+      photo_id TEXT NOT NULL,
+      before TEXT NOT NULL,           -- exactly as the library list had it, and as the check showed it
+      after TEXT NOT NULL,            -- exactly what is sent
+      kinds INTEGER NOT NULL DEFAULT 0,
+      state TEXT NOT NULL DEFAULT 'todo',
+      edit_id INTEGER,                -- its line in text_edit, which is what Undo works from
+      tries INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (batch_id, seq)
+    ) WITHOUT ROWID;
+  `)
+}
+function db(): Database.Database {
+  const d = getDb()
+  if (!d) throw new Error('Database is not open')
+  ensureTitleBatchTables(d)
+  return d
+}
+
+const COLUMNS = 'seq, photo_id AS photoId, before, after, state, edit_id AS editId, tries'
+export function titleStore(d: Database.Database): TitleStore {
+  return {
+    next: id => (d.prepare(`SELECT ${COLUMNS} FROM title_batch_row WHERE batch_id = ? AND state IN ('sending', 'todo') ORDER BY state = 'todo', seq LIMIT 1`).get(id) as TitleRow | undefined) ?? null,
+    undoRows: id => d.prepare(`SELECT ${COLUMNS} FROM title_batch_row WHERE batch_id = ? AND state IN (${CAN_UNDO.map(s => `'${s}'`).join(',')}) ORDER BY state = 'undofail', seq`).all(id) as TitleRow[],
+    save: (id, r) => { d.prepare('UPDATE title_batch_row SET state = ?, edit_id = ?, tries = ? WHERE batch_id = ? AND seq = ?').run(r.state, r.editId, r.tries, id, r.seq) },
+    setState: (id, state, message = '') => { d.prepare('UPDATE title_batch SET state = ?, message = ? WHERE id = ?').run(state, message, id) }
+  }
+}
+
+export type BatchKind = 'spacing' | 'word' | 'place'
+/** Saves the whole list in one step, before the first call to Flickr. */
+export function createBatch(d: Database.Database, lines: readonly TitleLine[], kind: BatchKind = 'spacing'): number {
+  return d.transaction(() => {
+    const id = Number(d.prepare("INSERT INTO title_batch (created, kind, state) VALUES (?, ?, 'paused')").run(Date.now(), kind).lastInsertRowid)
+    const put = d.prepare('INSERT INTO title_batch_row (batch_id, seq, photo_id, before, after, kinds) VALUES (?, ?, ?, ?, ?, ?)')
+    lines.forEach((l, i) => put.run(id, i, l.photoId, l.before, l.after, tidyMask(l.kinds)))
+    return id
+  })()
+}
+
+/** The word a batch was about, worked out from its titles: it isn't kept anywhere else. */
+function wordOfBatch(d: Database.Database, id: number): { from: string; to: string } | null {
+  const place = placeOfBatch(d, id)
+  if (place) return saidAs({ ...place, place: true })
+  const found = (d.prepare('SELECT before, after FROM title_batch_row WHERE batch_id = ? ORDER BY seq LIMIT 20').all(id) as { before: string; after: string }[]).map(r => changedWord(r.before, r.after)).filter(w => w !== null)
+  return found.find(w => w.from !== w.from.toUpperCase()) ?? found[0] ?? null   // one title all in capitals doesn't name it
+}
+
+export function batchProgress(d: Database.Database, id: number): TitleBatchProgress | null {
+  const b = d.prepare('SELECT id, created, kind, state, message, seen FROM title_batch WHERE id = ?').get(id) as { id: number; created: number; kind: string; state: TitleBatchState; message: string; seen: number } | undefined
+  if (!b) return null
+  const word = b.kind !== 'spacing' ? wordOfBatch(d, id) : null
+  const n: Partial<Record<TitleRowState, number>> = {}
+  for (const r of d.prepare('SELECT state, COUNT(*) AS n FROM title_batch_row WHERE batch_id = ? GROUP BY state').all(id) as { state: TitleRowState; n: number }[]) n[r.state] = r.n
+  const c = (...s: TitleRowState[]): number => s.reduce((t, k) => t + (n[k] ?? 0), 0)
+  const fixing = b.state === 'running' || b.state === 'paused'
+  return {
+    batchId: b.id, state: b.state, message: b.message, created: b.created, seen: b.seen === 1, ...(word ? { word } : {}),
+    total: Object.values(n).reduce((t, k) => t + k, 0), fixed: c('saved'), unsure: c('unsure') + (fixing ? 0 : c('sending')), left: c('changed', 'right', 'gone', 'failed'),
+    toDo: fixing ? c('todo', 'sending') : 0, notReached: c('dropped') + (fixing ? 0 : c('todo')), undone: c('undone'), kept: c('kept'), undoFail: c('undofail'), canUndo: c(...CAN_UNDO)
+  }
+}
+
+// ── What is going now ────────────────────────────────────────────────────────
+let current: { runner: TitleBatchRunner; batchId: number; ended: Promise<void>; opened: number; leaving: boolean } | null = null   // leaving: paused by a sign-out or a quit
+let waiting = false
+let inHand = 0   // this batch's own photo in the save queue, which isn't a title saved by hand
+export const titleBatchInHand = (): number => inHand
+const stateOf = (id: number): TitleBatchState | undefined => (db().prepare('SELECT state FROM title_batch WHERE id = ?').get(id) as { state: TitleBatchState } | undefined)?.state
+/** Many titles are being fixed or put back right now. */
+export const titleBatchGoing = (): boolean => { try { return !!current && current.opened === dbGeneration() && GOING.includes(stateOf(current.batchId) as TitleBatchState) } catch { return false } }
+
+/** For the quit check: how far it is, or null. */
+export function titleBatchRunning(): TitleBatchProgress | null { try { return titleBatchGoing() && current ? batchProgress(db(), current.batchId) : null } catch { return null } }
+/** The one going or paused, or else the newest one whose finish line is still open; and one that was going when the app closed is paused. */
+export function titleBatchStatus(): TitleBatchProgress | null {
+  const d = db()
+  for (const r of d.prepare("SELECT id, state FROM title_batch WHERE state IN ('running', 'undoing')").all() as { id: number; state: TitleBatchState }[]) {
+    if (current?.batchId === r.id && current.opened === dbGeneration()) continue
+    titleStore(d).setState(r.id, r.state === 'running' ? 'paused' : 'undopaused')
+  }
+  const id = (d.prepare(`SELECT id FROM title_batch WHERE state NOT IN ('done', 'undone') OR seen = 0 ORDER BY state IN ('done', 'undone'), id DESC LIMIT 1`).get() as { id: number } | undefined)?.id
+  const p = id === undefined ? null : batchProgress(d, id)
+  return p && waiting && titleBatchGoing() ? { ...p, waiting } : p
+}
+
+/** Pauses for a sign-out or a quit: the photo in hand is finished first, for 15 seconds at most (rule 25). Nothing starts again by itself. */
+export const QUIT_PAUSED = 'Paused when FlickrFetch quit. Press Resume to continue.'
+export async function pauseTitleBatch(message = 'Paused when you signed out. Press Resume to continue.', max = 15_000): Promise<void> {
+  const c = current
+  if (!c || !titleBatchGoing()) return
+  c.leaving = true
+  c.runner.pause()
+  await Promise.race([c.ended, new Promise(r => setTimeout(r, max))])
+  try {
+    const s = stateOf(c.batchId)
+    if (s && s !== 'done' && s !== 'undone') titleStore(db()).setState(c.batchId, s === 'running' || s === 'paused' ? 'paused' : 'undopaused', message)
+  } catch (err) { logError('Could not pause the title fixes', err) }
+}
+
+function goOn(batchId: number, way: 'run' | 'undo', getWindow: () => BrowserWindow | null): void {
+  const opened = dbGeneration()
+  const d = db()
+  const same = <A>(fn: () => A): A => { if (dbGeneration() !== opened) throw new Error('Signed out while fixing titles.'); return fn() }
+  const store = titleStore(d), log = textLog(d)
+  const guardedStore: TitleStore = { next: id => same(() => store.next(id)), undoRows: id => same(() => store.undoRows(id)), save: (id, r) => same(() => store.save(id, r)), setState: (id, s, m) => same(() => store.setState(id, s, m)) }
+  const guardedLog: TextLog = { add: (...a) => same(() => log.add(...a)), get: id => same(() => log.get(id)), save: r => same(() => log.save(r)) }
+  const send = (last?: TitleBatchProgress['last']): void => {
+    if (dbGeneration() !== opened) return
+    const p = batchProgress(d, batchId)
+    if (p) getWindow()?.webContents.send('titleBatch:progress', { ...p, ...(waiting ? { waiting } : {}), ...(last ? { last } : {}) })
+  }
+  const runner = new TitleBatchRunner(guardedStore, guardedLog, flickrText, {
+    ownerNsid: ownerNsid() ?? '',
+    line: async job => {
+      while (textSaves.pending > 0) await textSaves.idle()   // a title you saved by hand goes first
+      inHand = 1
+      try { return await textSaves.run(job) } finally { inHand = 0 }
+    },
+    shouldWait: () => requestLog.backgroundShouldWait(),
+    noted: (photoId, text) => { if (dbGeneration() === opened) noteText(d, photoId, text) },
+    onChange: now => { waiting = now.waiting; send(now.last) }
+  })
+  waiting = false
+  // Changes made by a photo that was running when the state was written: 'running' is set before anything else asks whether one is going
+  store.setState(batchId, way === 'run' ? 'running' : 'undoing')
+  d.prepare('UPDATE title_batch SET seen = 0 WHERE id = ?').run(batchId)
+  const ended = (way === 'run' ? runner.run(batchId) : runner.undo(batchId)).catch(err => {
+    logError('Fixing titles stopped', err instanceof Error ? err.name : 'error')
+    if (dbGeneration() === opened) store.setState(batchId, way === 'run' ? 'paused' : 'undopaused', 'It stopped partway. Press Resume to carry on.')
+  }).catch(() => logError('Could not note that the title fixes stopped', 'error')).then(() => {
+    if (current?.runner !== runner) return   // signed out and back in, and a new run has started since: this one's end is not its end (Vera, 3.42 check 2)
+    const leaving = current.leaving
+    waiting = false
+    current = null
+    if (dbGeneration() !== opened) return
+    send()
+    if (leaving) return   // nothing new may start while signing out or quitting: no library update, no waiting tag edit (check 3)
+    updateAfterTitles(getWindow)   // the one update that waited for it
+    longEditEnded('titles')
+  })
+  current = { runner, batchId, ended, opened, leaving: false }
+}
+
+// ── The check before it ──────────────────────────────────────────────────────
+let checks = 0
+let kept: { id: number; opened: number; owner: string; lines: TitleLine[]; started: boolean; kind: BatchKind } | null = null
+const PHOTO_ID = /^\d{1,20}$/
+const reasonOk = (r: string | undefined): boolean => !r || (TIDY_KINDS as readonly string[]).includes(r)   // one it doesn't know is refused, never read as no filter
+const NOT_SURE = "Couldn't tell which titles to fix. Nothing was changed. Close this and try again."
+
+/** A list of photo numbers, or nothing at all: a missing or odd one is never read as every photo. */
+export const photoIds = (v: unknown): v is string[] => Array.isArray(v) && v.length > 0 && v.length <= 5000 && v.every(x => typeof x === 'string' && PHOTO_ID.test(x))
+
+/** Works out every line for these photos, in the list's order: only ones that are in the list now, whatever was asked. */
+export function planLines(d: Database.Database, ids: readonly string[]): { lines: TitleLine[]; left: TitleLeft[]; more: number } {
+  const title = d.prepare('SELECT title FROM photo_meta WHERE photo_id = ?')
+  const lines: TitleLine[] = [], left: TitleLeft[] = []
+  let more = 0
+  for (const photoId of ids) {
+    if (lines.length >= TITLE_BATCH_MAX) { more++; continue }
+    const before = (title.get(photoId) as { title: string } | undefined)?.title
+    if (before === undefined) continue
+    const plan = tidyPlan(before, kindsToFix(d, photoId))
+    if ('skip' in plan) left.push({ photoId, title: before, why: SKIP_WHY[plan.skip] })
+    else lines.push({ photoId, before, after: plan.after, kinds: plan.kinds })
+  }
+  return { lines, left, more }
+}
+const WORD_GONE = 'There’s no longer a group of titles to fix for this spelling. The titles may already be fixed, or you may have pressed This spelling is fine. Nothing was changed. Close this and look at the list again.'
+const NOT_THERE = 'This title is no longer on the Misspelled title list for this word'
+/** Works out every line for one misspelling: in every title on the list that has it, or only in the ones ticked. Null unless the word is still flagged and
+ *  the spelling is exactly the one offered. A ticked photo is never left out without saying why. */
+export function planWord(d: Database.Database, rows: readonly { photoId: string; title: string }[], word: string, to: string, ticked?: readonly string[], place = false): { lines: TitleLine[]; left: TitleLeft[]; more: number; word: TitleWord } | null {
+  const fix = lookAtWords(d, rows).fixes.get(place ? placeFixKey(word) : wordKey(word))
+  if (!fix || fix.to !== to) return null
+  const title = d.prepare('SELECT title FROM photo_meta WHERE photo_id = ?'), listed = new Map(rows.map(r => [r.photoId, r.title]))
+  const ask = ticked ? [...new Set(ticked)].map(photoId => ({ photoId, title: listed.get(photoId) })) : rows
+  const lines: TitleLine[] = [], left: TitleLeft[] = []
+  let more = 0
+  for (const { photoId, title: before } of ask) {
+    const plan = before === undefined ? null : respell(before, fix)
+    if (plan && 'after' in plan) { if (lines.length < TITLE_BATCH_MAX) lines.push({ photoId, before: before as string, after: plan.after, kinds: [] }); else more++ }
+    else if (plan) left.push({ photoId, title: before as string, why: WORD_SKIP_WHY[plan.skip] })
+    else if (ticked) left.push({ photoId, title: before ?? (title.get(photoId) as { title: string } | undefined)?.title ?? '(no longer in your library list)', why: NOT_THERE })
+  }
+  return { lines, left, more, word: { word: fix.word, to: fix.to, unsure: fix.unsure, every: !ticked, ...(fix.place ? { place: true } : {}) } }
+}
+function checkWord(word: unknown, to: unknown, place: unknown, ticked?: readonly string[]): TitlePreviewReply {
+  const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= (place ? 300 : 100)
+  if (!text(word) || !text(to) || (place !== undefined && typeof place !== 'boolean')) return { ok: false, message: NOT_SURE }
+  if (ruleState(loadSettings().cleanupRules, 'photos:titleSpelling') === 'off') return { ok: false, message: WORD_GONE }
+  const plan = planWord(db(), misspelledRows(), word, to, ticked, place === true)
+  return plan ? keep(plan, place ? 'place' : 'word') : { ok: false, message: WORD_GONE }
+}
+/** The place a batch put right, worked out from its first title. */
+function placeOfBatch(d: Database.Database, id: number): { word: string; to: string } | null {
+  const r = d.prepare("SELECT r.before, r.after FROM title_batch_row r JOIN title_batch b ON b.id = r.batch_id WHERE r.batch_id = ? AND b.kind = 'place' ORDER BY r.seq LIMIT 1").get(id) as { before: string; after: string } | undefined
+  const was = r && startPlace(r.before), now = r && startPlace(r.after)
+  return was && now ? { word: was.place, to: now.place } : null
+}
+/** Why a paused word or place fix can't go on: you have said the misspelling is right since. '' when it can. */
+export function acceptedSince(d: Database.Database, id: number): string {
+  const place = placeOfBatch(d, id), word = place ? null : batchProgress(d, id)?.word
+  const from = place && isAccepted(d, place.word, true) ? saidAs({ ...place, place: true }).from : word && isAccepted(d, word.from) ? word.from : ''
+  return from ? `You marked “${from}” as a correct spelling, so nothing more was changed. To keep the titles already fixed, press Finish here. To put them back, press Undo all….` : ''
+}
+const check = (ids: readonly string[]): TitlePreviewReply => keep(planLines(db(), ids), 'spacing')
+function keep(plan: Omit<TitlePreview, 'id'>, kind: BatchKind): TitlePreviewReply {
+  const owner = ownerNsid()
+  if (!owner) return { ok: false, message: "Couldn't tell which Flickr account is signed in, so nothing was changed. Sign out and back in, then try again." }
+  kept = { id: ++checks, opened: dbGeneration(), owner, lines: plan.lines, started: false, kind }   // a newer check throws the last one away
+  return { ok: true, preview: { id: kept.id, ...plan } satisfies TitlePreview }
+}
+
+/** What Start may do with what the window sent: the lines to fix, or why nothing starts. The window names photos to leave out, and how many its button said. */
+export function linesToStart(lines: readonly TitleLine[], leaveOut: unknown, count: unknown): TitleLine[] | null {
+  if (!Array.isArray(leaveOut) || leaveOut.length > lines.length || !leaveOut.every(x => typeof x === 'string')) return null   // never "none left out"
+  const known = new Set(lines.map(l => l.photoId)), out = new Set(leaveOut as string[])
+  if (out.size !== leaveOut.length || [...out].some(id => !known.has(id))) return null
+  const go = lines.filter(l => !out.has(l.photoId))
+  return go.length > 0 && go.length === count ? go : null
+}
+
+const TAGS_BUSY = 'A tag edit is running right now. Nothing was changed. Wait for it to finish, or pause it, then try again.'
+const ONE_AT_A_TIME = 'Other titles are being fixed or are paused. Nothing was changed. Finish that first, then try again.'
+/** Why a batch can't start or go on now, or ''. */
+function inTheWay(batchId?: number): string {
+  try { requireEditing() } catch (err) { return err instanceof Error ? err.message : 'Editing is off.' }
+  if (longEditGoing('tags')) return TAGS_BUSY
+  if (titleBatchGoing()) return ONE_AT_A_TIME
+  const other = db().prepare("SELECT 1 FROM title_batch WHERE state NOT IN ('done', 'undone') AND id <> ?").get(batchId ?? -1)
+  return other ? ONE_AT_A_TIME : ''
+}
+
+export function registerTitleBatchIpc(getWindow: () => BrowserWindow | null): void {
+  registerLongEdit('titles', titleBatchGoing)
+  holdCounting(() => (titleBatchGoing() ? 'edit' : ''))
+  const isId = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v > 0
+  const failed = (err: unknown): { ok: false; message: string } => { logError('A title fix could not go on', err instanceof Error ? err.name : 'error'); return { ok: false, message: 'Something went wrong. Nothing was changed. Try again.' } }
+
+  // Two calls, so a missing list can never turn into every title (rule 2)
+  ipcMain.handle('titleBatch:checkAll', (_e, asked: unknown): TitlePreviewReply => {
+    try {
+      const q = (asked ?? null) as Partial<HealthExportQuery> | null
+      if (!q || typeof q !== 'object' || q.condition !== TIDY || q.status !== 'open') return { ok: false, message: NOT_SURE }
+      const text = (v: unknown, max: number): boolean => v === undefined || (typeof v === 'string' && v.length <= max)
+      if (!text(q.search, 300) || !text(q.year, 4) || !text(q.reason, 20) || !reasonOk(q.reason)) return { ok: false, message: NOT_SURE }
+      return check(healthIds({ condition: TIDY, status: 'open', sort: ['newest', 'oldest', 'title', 'titleDesc'].includes(q.sort ?? '') ? q.sort : 'newest', search: q.search, year: q.year, reason: q.reason }))
+    } catch (err) { return failed(err) }
+  })
+  ipcMain.handle('titleBatch:checkSome', (_e, ids: unknown): TitlePreviewReply => {
+    try {
+      if (!photoIds(ids)) return { ok: false, message: NOT_SURE }
+      const want = new Set(ids)
+      return check(healthIds({ condition: TIDY, status: 'open' }).filter(id => want.has(id)))
+    } catch (err) { return failed(err) }
+  })
+  // One misspelling, in every title that has it or only in the ones ticked: two calls again, for the same reason. The window names the word and the spelling offered
+  ipcMain.handle('titleBatch:checkWord', (_e, word: unknown, to: unknown, place?: unknown): TitlePreviewReply => { try { return checkWord(word, to, place) } catch (err) { return failed(err) } })
+  ipcMain.handle('titleBatch:checkWordSome', (_e, word: unknown, to: unknown, ids: unknown, place?: unknown): TitlePreviewReply => {
+    try { return photoIds(ids) ? checkWord(word, to, place, ids) : { ok: false, message: NOT_SURE } } catch (err) { return failed(err) }
+  })
+  ipcMain.handle('titleBatch:start', (_e, checkId: unknown, leaveOut: unknown, count: unknown): TitleBatchReply => {
+    try {
+      const why = inTheWay()
+      if (why) return { ok: false, message: why }
+      if (!kept || kept.id !== checkId || kept.started || kept.opened !== dbGeneration() || kept.owner !== ownerNsid()) return { ok: false, message: 'This check is out of date. Nothing was changed. Close it and press the button in the list again.' }
+      const lines = linesToStart(kept.lines, leaveOut, count)
+      if (!lines) return { ok: false, message: NOT_SURE }
+      kept.started = true
+      const batchId = createBatch(db(), lines, kept.kind)
+      kept = null
+      goOn(batchId, 'run', getWindow)
+      return { ok: true, batchId }
+    } catch (err) { return failed(err) }
+  })
+  ipcMain.handle('titleBatch:status', (): TitleBatchProgress | null => { try { return titleBatchStatus() } catch { return null } })
+  ipcMain.handle('titleBatch:pause', () => { current?.runner.pause() })
+  ipcMain.handle('titleBatch:stop', () => { current?.runner.stop() })
+  ipcMain.handle('titleBatch:resume', (_e, id: unknown): TitleBatchReply => {
+    try {
+      if (!isId(id)) return { ok: false, message: NOT_SURE }
+      const why = inTheWay(id)
+      if (why) return { ok: false, message: why }
+      const s = stateOf(id)
+      if (!s || !HELD.includes(s)) return { ok: false, message: 'These title fixes have already ended.' }
+      // You said the misspelling is right while this was paused: don't go on changing it (Vera, 3.42)
+      const accepted = s === 'paused' ? acceptedSince(db(), id) : ''
+      if (accepted) return { ok: false, message: accepted }
+      // Titles that couldn't be read or saved before the pause get one more try
+      if (s === 'paused') db().prepare("UPDATE title_batch_row SET state = 'todo' WHERE batch_id = ? AND state = 'failed' AND tries < 2").run(id)
+      goOn(id, s === 'paused' ? 'run' : 'undo', getWindow)
+      return { ok: true, batchId: id }
+    } catch (err) { return failed(err) }
+  })
+  // Finish here: what's fixed stays fixed, the rest isn't done, and Undo all is still there
+  ipcMain.handle('titleBatch:finishHere', (_e, id: unknown): TitleBatchReply => {
+    try {
+      if (!isId(id) || !HELD.includes(stateOf(id) as TitleBatchState)) return { ok: false, message: 'These title fixes have already ended or are running again.' }
+      titleStore(db()).setState(id, 'done')
+      const p = batchProgress(db(), id)
+      if (p) getWindow()?.webContents.send('titleBatch:progress', p)
+      return { ok: true, batchId: id }
+    } catch (err) { return failed(err) }
+  })
+  ipcMain.handle('titleBatch:undo', (_e, id: unknown): TitleBatchReply => {
+    try {
+      if (!isId(id)) return { ok: false, message: NOT_SURE }
+      const why = inTheWay(id)
+      if (why) return { ok: false, message: why }
+      if (!batchProgress(db(), id)?.canUndo) return { ok: false, message: 'There is nothing left to undo here.' }
+      goOn(id, 'undo', getWindow)
+      return { ok: true, batchId: id }
+    } catch (err) { return failed(err) }
+  })
+  ipcMain.handle('titleBatch:left', (_e, id: unknown): TitleBatchLeft[] => { try { return isId(id) ? leftOf(db(), id) : [] } catch { return [] } })
+  ipcMain.handle('titleBatch:close', (_e, id: unknown) => { try { if (isId(id)) db().prepare("UPDATE title_batch SET seen = 1 WHERE id <= ? AND state IN ('done', 'undone')").run(id) } catch { /* no database open */ } })
+  // Every batch keeps its Undo all, not only the newest (rule 20)
+  ipcMain.handle('titleBatch:earlier', (): TitleBatchProgress[] => { try { return earlierBatches(db()) } catch { return [] } })
+}
+
+const WHY: Partial<Record<TitleRowState, string>> = {
+  changed: 'It changed on Flickr after the check', right: 'Flickr already had the new title', gone: 'It isn’t one of your photos', failed: 'Flickr didn’t let it be read or saved',
+  unsure: 'Sent, but Flickr didn’t show it. Look at it on Flickr', sending: 'Sent, but Flickr didn’t show it. Look at it on Flickr',
+  kept: 'It changed after it was fixed, so it wasn’t put back', undofail: 'It couldn’t be put back. Undo all tries it again'
+}
+export function leftOf(d: Database.Database, id: number): TitleBatchLeft[] {
+  const rows = d.prepare('SELECT r.photo_id AS photoId, r.after, r.state, p.title AS now FROM title_batch_row r LEFT JOIN photo_meta p ON p.photo_id = r.photo_id WHERE r.batch_id = ? ORDER BY r.seq').all(id) as { photoId: string; after: string; state: TitleRowState; now: string | null }[]
+  return rows.filter(r => WHY[r.state]).map(r => ({ photoId: r.photoId, title: r.now ?? r.after, why: WHY[r.state] as string }))
+}
+/** Batches that have ended and can still be undone, newest first. */
+export function earlierBatches(d: Database.Database): TitleBatchProgress[] {
+  const ids = d.prepare("SELECT id FROM title_batch WHERE state IN ('done', 'undone') ORDER BY id DESC LIMIT 100").all() as { id: number }[]
+  return ids.map(r => batchProgress(d, r.id)).filter((p): p is TitleBatchProgress => !!p && p.canUndo > 0)
+}
