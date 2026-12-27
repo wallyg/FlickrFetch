@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
+import { useToTop } from '../hooks/useToTop'
 import { createPortal } from 'react-dom'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import type { DuplicateSort, HealthCondition, HealthPhoto, HealthSort, HealthSummary, PlanStatus, WordOffer } from '../../shared/types'
@@ -29,7 +30,7 @@ import TextUndoLine from './TextUndoLine'
 import AddTagsCard from './AddTagsCard'
 import SuggestedChange from './SuggestedChange'
 import MarkedTitle from './MarkedTitle'
-import { FixAllButton, FixWordButton, sharedWord, TitleCheckCard, TitleFixLine, TitleProgressCard, useFixWait } from './TitleFixes'
+import { FixAllButton, FixWordButton, sharedWord, TitleCheckCard, RecentFixes, TitleProgressCard } from './TitleFixes'
 import { useFixBoxOpen, useTitleFixes } from '../ui/titleFixes'
 import { titlesWord, GOING } from '../../shared/titleBatch'
 import type { TitlePreviewReply } from '../../shared/titleBatch'
@@ -38,7 +39,7 @@ import { titleChanges } from '../../shared/titleDiff'
 import { saidAs } from '../../shared/titleSpelling'
 import { backgroundSaves, markOf, useTextNews } from '../ui/textBus'
 import { textFieldOf } from '../../shared/textEdit'
-import { appended, nextUnsaved, withSaved, afterUpdate, type Held } from '../../shared/textWalk'
+import { appended, nextUnsaved, oneStep, withSaved, afterUpdate, type Held } from '../../shared/textWalk'
 import { doThisBtn, putAsideBtn } from '../ui/kit'
 import { useFineReasons, reasonLine } from '../ui/useFineReasons'
 
@@ -168,6 +169,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   refreshRef.current = refreshKey
   const editsLeft = useRef(false)   // a tag edit was running, paused or waiting when the list was last read (#741)
   const [readFor, setReadFor] = useState(refreshKey)   // the library update the list on screen was last read after (#741)
+  const listRef = useToTop([condition, status, year, typed, sort, reason].join('|'))
   const loadRows = useCallback(async (offset: number): Promise<void> => {
     if (condition === 'duplicates') { setRows([]); setTotal(0); setLoading(false); return }   // groups are read by DuplicatesList
     const req = ++requestRef.current, after = refreshRef.current
@@ -292,7 +294,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   })
   // Fix many titles at once (#372): the check, then its progress
   const [fixing, setFixing] = useState<{ load: () => Promise<TitlePreviewReply> } | 'progress' | null>(null)
-  const fixWait = useFixWait(), fixes = useTitleFixes()
+  const fixes = useTitleFixes()
   const fixGoing = !!fixes && GOING.includes(fixes.state), wasGoing = useRef(fixGoing)
   useEffect(() => { if (wasGoing.current && !fixGoing) { forgetOverview(); void loadRows(0); void loadSummary(); planChanged('photos') } wasGoing.current = fixGoing }, [fixGoing])
   const canFixAll = condition === 'titleSpacing' && status === 'open'
@@ -301,23 +303,41 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   // One misspelling in many titles (#594): from a row, every title that has it; from the bar at the bottom, only the ones ticked. A row saved since is left out
   const canFixWord = condition === 'titleSpelling' && status !== 'fine'
   const fixWord = (o: WordOffer): void => setFixing({ load: () => window.flickrAPI.checkWord(o.word, o.to, o.place) })
+  // This spelling is fine, from the check: only that word is accepted, in every title, with the same bar and Undo as on a row
+  const wordFine = (key: string, word: string, photoId: string): void => {
+    const again = async (): Promise<void> => { forgetOverview(); await Promise.all([loadRows(0), loadSummary()]); planChanged('photos') }
+    setFixing(null); setSelected(new Set()); setEmptied(true)
+    askFineReason({ checkId: 'photos:titleSpelling', key: photoId, label: word, undo: () => void window.flickrAPI.forgetAcceptedWord(key).then(again) })
+    void again()
+  }
   const savedRow = (id: string): boolean => kept.has(id) && (markOf(id)?.editId ?? null) !== null
-  const barFix = (): { label: string; run: () => void; wait: string } | undefined => {
-    if (canFixAll) return { label: `Fix ${titlesWord(selected.size)}…`, run: fixTicked, wait: fixWait }
+  const barFix = (): { label: string; run: () => void; wait?: string } | undefined => {
+    if (canFixAll) return { label: `Fix ${titlesWord(selected.size)}…`, run: fixTicked }
     if (!canFixWord || !selected.size) return undefined
     const ticked = shown.filter(r => selected.has(r.photoId) && !savedRow(r.photoId)), found = sharedWord(ticked), ids = ticked.map(r => r.photoId)
     if ('why' in found) return ticked.length ? { label: `Fix ${titlesWord(ticked.length)}…`, run: () => undefined, wait: found.why } : undefined
     const { offer, named } = found
-    return { label: `Fix ${named ? `“${saidAs(offer).from}” in ` : ''}${titlesWord(ids.length)}…`, run: () => setFixing({ load: () => window.flickrAPI.checkWordIn(offer.word, offer.to, ids, offer.place) }), wait: fixWait }
+    return { label: `Fix ${named ? `“${saidAs(offer).from}” in ` : ''}${titlesWord(ids.length)}…`, run: () => setFixing({ load: () => window.flickrAPI.checkWordIn(offer.word, offer.to, ids, offer.place) }) }
   }
   const target = (p: HealthPhoto): TextTarget => ({ photoId: p.photoId, title: p.title, thumbUrl: p.thumbUrl, dateTaken: p.dateTaken, ...(condition === 'locTitle' && p.hint ? { note: p.hint } : {}) })
   const walk = {
-    next: async (after: string): Promise<TextTarget | null> => {
+    next: (after: string): Promise<TextTarget | null> => walk.look(after, (list, from) => nextUnsaved(list, after, from, new Set(keptRef.current.keys()))),
+    step: async (here: string, by: 1 | -1): Promise<TextTarget | null> => {
+      const find = (list: HealthPhoto[], from: number): HealthPhoto | null => oneStep(list, here, from, by)
+      if (by > 0) return walk.look(here, find)
+      const found = find(shownRef.current, walkFrom.current)
+      return found ? target(found) : null
+    },
+    ends: (photoId: string): { first: boolean; last: boolean } => {
+      const at = shownRef.current.findIndex(r => r.photoId === photoId)
+      return { first: at === 0, last: at >= 0 && at === shownRef.current.length - 1 && rowsRef.current.length >= totalRef.current }
+    },
+    look: async (after: string, pick: (list: HealthPhoto[], from: number) => HealthPhoto | null): Promise<TextTarget | null> => {
       const at = shownRef.current.findIndex(r => r.photoId === after)
       if (at >= 0) walkFrom.current = at
       let list = shownRef.current
       for (;;) {
-        const found = nextUnsaved(list, after, walkFrom.current, new Set(keptRef.current.keys()))
+        const found = pick(list, walkFrom.current)
         if (found) return target(found)
         // None left in what is loaded: read on, if the list has more
         // Saves still on their way take photos out of the list as they land, which moves where the next page starts: read on once they have
@@ -388,7 +408,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           walkFrom.current = at
           await mark(shownRef.current[at], 'fine')
         } }} />}
-      {fixing === 'progress' ? <TitleProgressCard onClose={() => setFixing(null)} /> : fixing && <TitleCheckCard load={fixing.load} onClose={() => setFixing(null)} onStarted={() => { setSelected(new Set()); setFixing('progress') }} />}
+      {fixing === 'progress' ? <TitleProgressCard onClose={() => setFixing(null)} /> : fixing && <TitleCheckCard load={fixing.load} onClose={() => setFixing(null)} onStarted={() => { setSelected(new Set()); setFixing('progress') }} onFine={wordFine} />}
       {toolbarLeft ? createPortal(sectionSwitch, toolbarLeft) : <div style={dash.switchRow}>{sectionSwitch}</div>}
 
       {section === 'overview' && (
@@ -443,12 +463,11 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' },
             { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)} count={condition === 'duplicates' || (loading && shown.length === 0) ? '' : `${listCount(total, 'photo', status)}${reason && total > 0 ? ` · Reason: ${reasonChosen(reasonMenuLines, reason)}` : ''}`}
             selectAll={condition === 'duplicates' ? undefined : { ticked: selected.size, shown: shown.length, onAll: () => setSelected(new Set(shown.map(r => r.photoId))), onNone: () => setSelected(new Set()) }}
-            action={canFixAll && total > 0 ? <FixAllButton total={total} onPress={fixAll} /> : undefined}>{INFO(condition).blurb}</ListHead>
-          {(condition === 'titleSpacing' || condition === 'titleSpelling') && <TitleFixLine />}
+            action={condition === 'titleSpacing' || condition === 'titleSpelling' ? <>{canFixAll && total > 0 && <FixAllButton total={total} onPress={fixAll} />}<RecentFixes /></> : undefined}>{INFO(condition).blurb}</ListHead>
 
           {condition === 'titleSpelling' && status === 'fine' && onTuneCheck && <div style={{ marginBottom: 8 }}><button style={styles.linkBtn} onClick={() => onTuneCheck('photos:titleSpelling', 'accepted')}>See every spelling you said is fine</button></div>}
           {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
-          {condition !== 'duplicates' && <div style={styles.list}>
+          {condition !== 'duplicates' && <div ref={listRef} style={styles.list}>
             {failed && shown.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : loading && shown.length === 0 ? <div style={styles.muted}>Checking your photos…</div>
               : shown.length === 0 ? (condition === 'titleSpelling' && summary?.spelling === 'unavailable' ? <EmptyList>Couldn't reach your Mac's spell checker, so this list isn't complete. It tries again in a few minutes.</EmptyList>
@@ -461,6 +480,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                 const held = kept.has(p.photoId)
                 const done = savedRow(p.photoId)
                 const offer = canFixWord && !done && !p.unflagged ? p.words?.[0] : undefined
+                const groupFix = !!offer && offer.photos > 1   // then fixing them all is the blue button, not Edit title… (#766)
                 return (
                 <div key={p.photoId} style={{ ...styles.card, ...(selected.has(p.photoId) ? styles.cardOn : {}) }}>
                   <input type="checkbox" style={styles.tick} checked={selected.has(p.photoId)} aria-label={`Select ${p.title || 'this photo'}`}
@@ -470,7 +490,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                     <div style={faded(p.status)}>
                     <div style={styles.l1}>
                       <span style={styles.title}>{!done && (p.slips || p.endNumber) ? <MarkedTitle title={p.title} kinds={p.slips ?? []} number={p.endNumber} /> : p.title || '(no title)'}</span>
-                      {p.kind && !done && <span style={styles.pill}>{p.kind}</span>}
+                      {p.kind && !done && (condition !== 'titleSpelling' || p.kind === 'Less certain') && <span style={styles.pill}>{p.kind}</span>}
                     </div>
                     <div style={styles.muted}>{p.dateTaken ? `Taken ${p.dateTaken.slice(0, 10)}` : 'No date taken'}{p.tags === undefined ? '' : ` · ${p.tags} tag${p.tags === 1 ? '' : 's'}`}</div>
                     {p.shouldRead && !done && titleChanges(p.title, p.shouldRead).length > 0 ? <div style={{ marginTop: 2 }}><SuggestedChange from={p.title} to={p.shouldRead} />{p.why && <div style={styles.muted}>{p.why}</div>}</div>
@@ -493,8 +513,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                       <RowActions status={p.status} onStatus={next => void mark(p, next)} fineLabel={fineLabel} unflagged={p.unflagged}
                         fix={textField || tagsList ? undefined : photoPage(p)}
                         edit={textField ? <>
-                            <button style={p.clue === 'location' ? quietBtn : doThisBtn} aria-label={`${textField === 'title' ? 'Edit title…' : 'Edit description…'} ${p.title || '(no title)'}`} onClick={() => setEditText(target(p))}>{textField === 'title' ? 'Edit title…' : 'Edit description…'}</button>
-                            {offer && offer.photos > 1 && <FixWordButton offer={offer} named={!!p.otherSlip} onPress={() => fixWord(offer)} />}
+                            <button style={p.clue === 'location' || groupFix ? quietBtn : doThisBtn} aria-label={`${textField === 'title' ? 'Edit title…' : 'Edit description…'} ${p.title || '(no title)'}`} onClick={() => setEditText(target(p))}>{textField === 'title' ? 'Edit title…' : 'Edit description…'}</button>
+                            {offer && groupFix && <FixWordButton offer={offer} named={!!p.otherSlip} onPress={() => fixWord(offer)} />}
                             {/* Far from the place its title names: either can be wrong, and the pin is moved on Flickr. That button is blue only when the photos taken around it say so (#548) */}
                             {condition === 'locTitle' && <button style={p.clue === 'location' ? doThisBtn : quietBtn} onClick={photoPage(p).go}>Open on Flickr <Icon name="external" /></button>}
                           </>

@@ -21,6 +21,12 @@ export function nextUnsaved<T extends { photoId: string }>(shown: T[], after: st
   return null
 }
 
+/** One row up or down, saved rows included (#744), or null past either end of what is loaded. `from` as above. */
+export function oneStep<T extends { photoId: string }>(shown: T[], here: string, from: number, by: 1 | -1): T | null {
+  const at = shown.findIndex(r => r.photoId === here)
+  return shown[at >= 0 ? at + by : by > 0 ? from : from - 1] ?? null
+}
+
 /** More of the list added to what is loaded. A photo already there is not added twice. */
 export function appended<T extends { photoId: string }>(rows: T[], more: T[]): T[] {
   const have = new Set(rows.map(r => r.photoId))

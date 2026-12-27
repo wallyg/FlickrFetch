@@ -292,7 +292,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
           )}
           <div style={styles.labelCol}>
             <span style={styles.labelPrimary}>
-              {cancelling && 'Cancelling…'}
+              {cancelling && 'Canceling…'}
               {!cancelling && isRunning && `${isPaused ? '⏸ ' : ''}${current.toLocaleString()} of ${total.toLocaleString()} done${failed > 0 ? ` · ${failed.toLocaleString()} failed so far` : ''}${progress?.queuedCount ? ` · +${progress.queuedCount} queued` : ''}`}
               {!cancelling && (isDone || isCancelled) && progress && endedSummary(progress)}
               {!cancelling && isError && 'Couldn\'t start this download'}
@@ -333,7 +333,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
           )}
           {(isRunning || cancelling) && (
             <button style={styles.cancelBtn} onClick={handleCancel} disabled={cancelling}>
-              {cancelling ? 'Cancelling…' : (progress?.queuedCount ?? 0) > 0 ? 'Cancel all' : 'Cancel'}
+              {cancelling ? 'Canceling…' : (progress?.queuedCount ?? 0) > 0 ? 'Cancel all' : 'Cancel'}
             </button>
           )}
           {isError && (

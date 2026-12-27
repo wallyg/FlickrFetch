@@ -137,7 +137,7 @@ test('a photo that leaves gets a full record without coordinates or picture link
 test('Update and Rebuild record history, a Rebuild keeps what it removes, and history can never stop a scan', () => {
   const t = read('src/main/tagIndex.ts')
   assert.match(t, /if \(history\) \{ try \{ history\.note\(photos\) \} catch/)
-  assert.equal((t.match(/indexPhotos\(db, parsed\.photos, scanId, tagIds, history\)/g) ?? []).length, 2)
+  assert.equal((t.match(/indexPhotos\(db, parsed\.photos, scanId, tagIds, history(?:, true)?\)/g) ?? []).length, 2)
   assert.match(t, /try \{ recordGone\(db, \(db\.prepare\('SELECT photo_id FROM tag_indexed_photo WHERE scan_id != \?'\)[\s\S]{0,120}'rebuild'\) \} catch[\s\S]{0,200}DELETE FROM tag_photo WHERE photo_id IN/)
   assert.equal((t.match(/finishHistory\(db, history, /g) ?? []).length, 2)
   assert.match(t, /if \(!\/folder\|path\|window\|token\|key\|secret\/i\.test\(k\)\) out\[k\] = v/, 'nothing that names a folder goes in the record')

@@ -123,7 +123,7 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
       : view === 'backup' ? 'Backup: also uses FlickrFetch’s own download records.'
       : 'Overview: a one-page summary of all the reports.'
   ].join('\n')
-  const refreshKey = (scan.status.lastScanAt ?? 0) + rules.version   // a changed check or a new scan means fresh numbers
+  const refreshKey = (scan.status.checksAt ?? scan.status.lastScanAt ?? 0) + rules.version   // a changed check or a new scan means fresh numbers
   const offCount = CLEANUP_RULES.filter(r => rules.stateOf(r.id) === 'off').length
   const rebuild = (): void => void scan.startFullRescan()
 

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import EditTagCard from './EditTagCard'
 import Icon from '../ui/Icon'
 import { pillBtn } from '../ui/kit'
-import { photosWord, toPutBack } from '../../shared/tagEdit'
+import { photosWord, pillState, pillText } from '../../shared/tagEdit'
 import type { TagEditProgress } from '../../shared/types'
 
 // The tag-edit pill, in the app's top bar on every screen (Clara's 3.38 queue review, the owner's go-ahead). It shows while an edit runs or is paused,
@@ -10,25 +10,7 @@ import type { TagEditProgress } from '../../shared/types'
 // Pressing it opens the Tag edits screen straight away: what's running with Pause and Stop (or Resume), the queue with Remove, what couldn't start with
 // Dismiss, and edits that finished (owner, 3.38 UAT: a panel and then Show details was one step too many).
 
-const GOING = ['running', 'undoing', 'paused', 'stopped']
-const plural = (n: number, one: string, many: string): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
-
-/** What the pill shows, and its icon. Words always, never color alone (3.37). '' when there is nothing to show. */
-export function pillState(p: TagEditProgress | null): { text: string; icon: 'on' | 'paused' | 'check' | 'warning' | 'soon' | null } {
-  if (!p) return { text: '', icon: null }
-  const queued = p.waiting ? ` · ${p.waiting.toLocaleString('en-US')} queued` : ''   // edits lined up behind it (#489)
-  const stuck = p.dropped ? ` · ${p.dropped.toLocaleString('en-US')} couldn't start` : ''   // kept short beside the rest (Paige)
-  if (p.state === 'undoing') return { text: `Putting tags back · ${p.undone.toLocaleString('en-US')} of ${photosWord(p.undone + toPutBack(p))}${queued}${stuck}`, icon: 'on' }
-  if (p.state === 'running') return { text: `${p.kind === 'others' ? 'Removing tags' : 'Editing tags'} · ${p.done.toLocaleString('en-US')} of ${photosWord(p.total)}${queued}${stuck}`, icon: 'on' }
-  if (GOING.includes(p.state)) return { text: `${p.state === 'stopped' ? 'Tag edit stopped' : 'Tag edit paused'}${queued}${stuck}`, icon: 'paused' }
-  // Finished: between two queued edits, while the library list updates, the queue is still there (3.38 UAT)
-  if (p.waiting) return { text: `Tag edits${queued} · ${p.titlesFirst ? 'waiting for title fixes' : 'next starts in a moment'}${stuck}`, icon: 'soon' }
-  if (p.dropped) return { text: plural(p.dropped, "tag edit couldn't start", "tag edits couldn't start"), icon: 'warning' }
-  if (p.unseen) return { text: p.state === 'undone' ? 'Undo finished' : 'Tag edit finished', icon: 'check' }
-  return { text: '', icon: null }
-}
-/** The pill's words alone (older callers and tests). */
-export const pillText = (p: TagEditProgress | null): string => pillState(p).text
+export { pillState, pillText }
 
 /** What VoiceOver hears when something changes: a start, a finish or a failure, never each photo as it ticks (Clara). */
 export function newsOf(before: TagEditProgress | null, now: TagEditProgress): string {
@@ -74,7 +56,7 @@ export default function TagEditPill({ onShown }: { onShown?: (shown: boolean) =>
     <div style={styles.wrap}>
       <span aria-live="polite" style={styles.hidden}>{news}</span>
       {text && (
-        <button ref={pillRef} style={styles.pill} onClick={() => setCard(true)} aria-haspopup="dialog" aria-label={`${text}. Opens Tag edits`} title={text}>
+        <button ref={pillRef} style={styles.pill} onClick={() => setCard(true)} aria-haspopup="dialog" aria-label={`${text}. ${icon === 'check' ? 'Shows what was done' : 'Shows progress'}`} title={text}>
           {icon === 'check' ? <Icon name="check" size={14} /> : icon === 'warning' ? <Icon name="warning" size={14} /> : <span style={icon === 'paused' ? styles.dotOff : icon === 'soon' ? styles.dotSoon : styles.dotOn} aria-hidden="true" />}
           <span style={styles.pillText}>{text}</span>
         </button>

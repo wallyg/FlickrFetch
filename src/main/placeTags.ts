@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import { makeLookup, type Lookup, type Topo } from './placeLookup'
 import { loadSettings } from './settings'
+import { allAtOnce, eachLink, type Steps } from './steps'
 import { countOf } from '../shared/counts'
 import { plain } from '../shared/titlePlace'
 import countriesTopo from '../renderer/assets/countries-50m.json'
@@ -60,12 +61,15 @@ export function confirmedPlaceTags(db: Database.Database): { place: string; name
     .map(r => { const place = r.key.slice('placetag:'.length); return { place, name: SHORT[place.split(':')[1]] ?? place.split(':')[1], tag: r.value } })
 }
 
-export function detectPlaceTags(db: Database.Database, privacy: PlacePrivacy = placePrivacy()): PlaceResult {
+export const detectPlaceTags = (db: Database.Database, privacy: PlacePrivacy = placePrivacy()): PlaceResult => allAtOnce(placeSteps(db, privacy))
+export function* placeSteps(db: Database.Database, privacy: PlacePrivacy = placePrivacy()): Steps<PlaceResult> {
+  let i = 0
   const photos = db.prepare('SELECT photo_id AS id, latitude AS lat, longitude AS lon, privacy FROM photo_meta WHERE has_location = 1 AND latitude IS NOT NULL AND longitude IS NOT NULL').all() as { id: string; lat: number; lon: number; privacy: number | null }[]
   // Each spot (about a kilometer) is looked up once
   const spotPlace = new Map<string, string | null>()
   const placeOf = new Map<string, string>()
   for (const p of photos) {
+    if (++i % 500 === 0) yield
     const k = `${p.lat.toFixed(2)},${p.lon.toFixed(2)}`
     let place = spotPlace.get(k)
     if (place === undefined) { place = placeAt(p.lat, p.lon); spotPlace.set(k, place) }
@@ -74,13 +78,15 @@ export function detectPlaceTags(db: Database.Database, privacy: PlacePrivacy = p
   const names = new Map<number, { name: string; display: string }>()
   for (const r of db.prepare('SELECT id, name, display FROM tag_names WHERE photo_count > 0').all() as { id: number; name: string; display: string | null }[]) if (!r.name.includes(':')) names.set(r.id, { name: r.name, display: r.display ?? r.name })
   const tagsOf = new Map<string, number[]>()
-  for (const r of db.prepare('SELECT photo_id, tag_id FROM tag_photo').iterate() as IterableIterator<{ photo_id: string; tag_id: number }>) {
-    if (!placeOf.has(r.photo_id) || !names.has(r.tag_id)) continue
-    const a = tagsOf.get(r.photo_id); if (a) a.push(r.tag_id); else tagsOf.set(r.photo_id, [r.tag_id])
-  }
+  yield
+  yield* eachLink(db, (photo, tag) => {
+    if (!placeOf.has(photo) || !names.has(tag)) return
+    const a = tagsOf.get(photo); if (a) a.push(tag); else tagsOf.set(photo, [tag])
+  })
   const located = new Map<number, number>()   // tag -> located photos carrying it
   const byPlace = new Map<string, string[]>()
   for (const [id, place] of placeOf) {
+    if (++i % 2000 === 0) yield
     const l = byPlace.get(place); if (l) l.push(id); else byPlace.set(place, [id])
     for (const t of tagsOf.get(id) ?? []) located.set(t, (located.get(t) ?? 0) + 1)
   }
@@ -95,6 +101,7 @@ export function detectPlaceTags(db: Database.Database, privacy: PlacePrivacy = p
   const learned = new Map<string, { tags: number[]; chosen: number; share: number }>()
   for (const [place, ids] of byPlace) {
     if (ids.length < MIN_PLACE_PHOTOS) continue
+    yield
     const inPlace = new Map<number, number>()
     for (const id of ids) for (const t of tagsOf.get(id) ?? []) inPlace.set(t, (inPlace.get(t) ?? 0) + 1)
     const inside = [...inPlace].filter(([t, n]) => n / (located.get(t) ?? Infinity) >= INSIDE).sort((a, b) => b[1] - a[1])
@@ -124,6 +131,7 @@ export function detectPlaceTags(db: Database.Database, privacy: PlacePrivacy = p
   const idsByName = new Map<string, number[]>()
   for (const [id, t] of names) { const k = clean(t.name); const a = idsByName.get(k); if (a) a.push(id); else idsByName.set(k, [id]) }   // by the accent-free name, as a typed tag is looked up (code review)
   for (const [place, l] of learned) {
+    yield
     const confirmed = confirmedTag(db, place)
     const mine = new Set([...l.tags, ...(confirmed ? idsByName.get(clean(confirmed)) ?? [] : [])])   // a tag you typed for the place counts too
     const missing = byPlace.get(place)!.filter(id => {

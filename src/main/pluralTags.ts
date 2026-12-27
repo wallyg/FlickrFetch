@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import type { AuditConfidence } from '../shared/types'
+import { allAtOnce, eachLink, type Steps } from './steps'
 
 // Singular and plural (#185, the strict version): a tag that is the rare form of a pair you mostly use the other way (alleys beside alley).
 // A pair is flagged only when all of these hold, because many pairs are deliberate (cemetery and cemeteries typed together on purpose) or
@@ -27,7 +28,8 @@ function pluralsOf(n: string): string[] {
   return out
 }
 
-export function detectPlurals(db: Database.Database): PluralDraft[] {
+export const detectPlurals = (db: Database.Database): PluralDraft[] => allAtOnce(pluralSteps(db))
+export function* pluralSteps(db: Database.Database): Steps<PluralDraft[]> {
   const tags = new Map<string, { id: number; display: string; count: number }>()
   for (const r of db.prepare('SELECT id, name, display, photo_count FROM tag_names WHERE photo_count > 0').all() as { id: number; name: string; display: string | null; photo_count: number }[]) {
     if (!r.name.includes(':') && r.name.length >= 4) tags.set(r.name, { id: r.id, display: r.display ?? r.name, count: r.photo_count })
@@ -49,16 +51,17 @@ export function detectPlurals(db: Database.Database): PluralDraft[] {
   for (const p of pairs) { need.add(tags.get(p.rare)!.id); need.add(tags.get(p.common)!.id) }
   const photosOf = new Map<number, Set<string>>()
   const union = new Set<string>()
-  for (const r of db.prepare('SELECT photo_id, tag_id FROM tag_photo').iterate() as IterableIterator<{ photo_id: string; tag_id: number }>) {
-    if (!need.has(r.tag_id)) continue
-    let s = photosOf.get(r.tag_id); if (!s) { s = new Set(); photosOf.set(r.tag_id, s) }
-    s.add(r.photo_id); union.add(r.photo_id)
-  }
+  yield
+  yield* eachLink(db, (photo, tag) => {
+    if (!need.has(tag)) return
+    let s = photosOf.get(tag); if (!s) { s = new Set(); photosOf.set(tag, s) }
+    s.add(photo); union.add(photo)
+  })
   const tagsOf = new Map<string, number[]>()
-  for (const r of db.prepare('SELECT photo_id, tag_id FROM tag_photo').iterate() as IterableIterator<{ photo_id: string; tag_id: number }>) {
-    if (!union.has(r.photo_id)) continue
-    const l = tagsOf.get(r.photo_id); if (l) l.push(r.tag_id); else tagsOf.set(r.photo_id, [r.tag_id])
-  }
+  yield* eachLink(db, (photo, tag) => {
+    if (!union.has(photo)) return
+    const l = tagsOf.get(photo); if (l) l.push(tag); else tagsOf.set(photo, [tag])
+  })
   const companions = (id: number): Map<number, number> => {
     const c = new Map<number, number>()
     for (const pid of photosOf.get(id) ?? []) for (const t of tagsOf.get(pid) ?? []) if (t !== id) c.set(t, (c.get(t) ?? 0) + 1)
@@ -67,6 +70,7 @@ export function detectPlurals(db: Database.Database): PluralDraft[] {
 
   const out: PluralDraft[] = []
   for (const { rare, common } of pairs) {
+    yield
     const r = tags.get(rare)!, c = tags.get(common)!
     if (/['\u2019]/.test(r.display) || /['\u2019]/.test(c.display)) continue    // Wally's and Wally: a possessive, handled by the Possessive on its own check
     const rarePhotos = photosOf.get(r.id) ?? new Set<string>(), commonPhotos = photosOf.get(c.id) ?? new Set<string>()

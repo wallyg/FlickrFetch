@@ -101,7 +101,7 @@ test('clearing download records says it also forgets saved video originals (Wall
 test('#482: opened from a list, "This one is fine" always moves to the next photo and says so; opened alone it closes', () => {
   const s = src('src/renderer/components/EditTextCard.tsx')
   assert.match(s, /try \{ await fine!\.mark\(target\.photoId\); if \(walk\) await advance\(\); else onClose\(\) \}/, 'not only after a Save and next or Skip')
-  assert.match(s, /const fineText = `\$\{kept \? `Keep \\u201c\$\{keptLabel\(kept\)\}\\u201d` : fine\?\.label \?\? ''\}\$\{walk \? ', next' : ''\}`/)
+  assert.match(s, /const fineText = kept \? `Keep \\u201c\$\{keptLabel\(kept\)\}` : fine\?\.label \?\? '', fineEnd = `\$\{kept \? '\\u201d' : ''\}\$\{walk \? ', next' : ''\}`/)
   assert.ok(!s.includes('if (walking) await advance(); else onClose()'))
 })
 
@@ -113,14 +113,14 @@ test('#482: the spelling link names the word it keeps, so it cannot read as appr
 })
 
 test('#482: hovering the named link says it covers every title with the word, and changes nothing on Flickr', () => {
-  assert.match(src('src/renderer/components/EditTextCard.tsx'), /title=\{kept \? `Accept \\u201c\$\{kept\}\\u201d as a correct spelling in every title that has it\. Nothing is changed on Flickr\.` : undefined\}/)
+  assert.match(src('src/renderer/components/EditTextCard.tsx'), /title=\{kept \? `Accept \\u201c\$\{kept\}\\u201d as a correct spelling in every title that has it\. Nothing is changed on Flickr\.` : 'Marks this photo fine, so it leaves this list\. Nothing is changed on Flickr\.'\}/)
 })
 
 test('#482 Option B (moved controls, confirmed by Wally): Keep … next sits at the left of the bottom row; the right-hand buttons keep their order', () => {
   const s = src('src/renderer/components/EditTextCard.tsx')
   assert.match(s, /foot = <>\{fineFoot\}\{leaveButton\}\{saveButton\(!walk \|\| !walking\)\}\{walk && nextButton\(walking\)\}<\/>/)
   assert.match(s, /fineFoot: \{ display: 'flex', alignItems: 'center', gap: 8, marginRight: 'auto'/, 'pushed to the left, apart from Cancel, Save and Save and next')
-  assert.match(s, /const fineFoot = fine && loaded && \(\n\s*<span style=\{styles\.fineFoot\}><span style=\{styles\.hint\}>\{fine\.label === 'This spelling is fine' \? 'Not a typo\?' : 'Nothing to fix\?'\}<\/span><button style=\{quietBtn\}/, 'a real button, not a gray link')
+  assert.match(s, /const fineFoot = fine && loaded && \(\n\s*<span style=\{styles\.fineFoot\}><span style=\{\{ \.\.\.styles\.hint, whiteSpace: 'nowrap' \}\}>\{fine\.label === 'This spelling is fine' \? 'Not a typo\?' : 'Nothing to fix\?'\}<\/span><button style=\{styles\.fineButton\}/, 'a real button, not a gray link')
   assert.ok(!s.includes('fineLine'), 'no longer under the suggestion or the description')
   assert.match(s, /<div style=\{styles\.sugPanel\}>/, 'the suggestion has a panel with room to read')
 })

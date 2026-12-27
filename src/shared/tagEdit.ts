@@ -412,3 +412,26 @@ export const toPutBack = (p: TagEditProgress): number => p.changed + (p.unsure ?
 
 /** Photos of a stopped or paused run that were never reached. */
 export const stillToDo = (p: TagEditProgress): number => Math.max(0, p.total - (p.changed + p.skipped + p.tooMany + p.failed + (p.unsure ?? 0) + (p.notReached ?? 0) + p.undone))
+
+// ── The button at the top of the window (3.38), also named in the edit's own box so you can find your way back to it (#758) ──
+const ON_PILL = ['running', 'undoing', 'paused', 'stopped']
+const pillCount = (n: number, one: string, many: string): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
+
+/** What the pill shows, and its icon. Words always, never color alone (3.37). '' when there is nothing to show. */
+export function pillState(p: TagEditProgress | null): { text: string; icon: 'on' | 'paused' | 'check' | 'warning' | 'soon' | null } {
+  if (!p) return { text: '', icon: null }
+  const queued = p.waiting ? ` · ${p.waiting.toLocaleString('en-US')} queued` : ''   // edits lined up behind it (#489)
+  const stuck = p.dropped ? ` · ${p.dropped.toLocaleString('en-US')} couldn't start` : ''   // kept short beside the rest (Paige)
+  if (p.state === 'undoing') return { text: `Putting tags back · ${p.undone.toLocaleString('en-US')} of ${photosWord(p.undone + toPutBack(p))}${queued}${stuck}`, icon: 'on' }
+  if (p.state === 'running') return { text: `${p.kind === 'others' ? 'Removing tags' : 'Editing tags'} · ${p.done.toLocaleString('en-US')} of ${photosWord(p.total)}${queued}${stuck}`, icon: 'on' }
+  if (ON_PILL.includes(p.state)) return { text: `${p.state === 'stopped' ? 'Tag edit stopped' : 'Tag edit paused'}${queued}${stuck}`, icon: 'paused' }
+  // Finished: between two queued edits, while the library list updates, the queue is still there (3.38 UAT)
+  if (p.waiting) return { text: `Tag edits${queued} · ${p.titlesFirst ? 'waiting for title fixes' : 'next starts in a moment'}${stuck}`, icon: 'soon' }
+  if (p.dropped) return { text: pillCount(p.dropped, "tag edit couldn't start", "tag edits couldn't start"), icon: 'warning' }
+  if (p.unseen) return { text: p.state === 'undone' ? 'Undo finished' : 'Tag edit finished', icon: 'check' }
+  return { text: '', icon: null }
+}
+/** The pill's words alone (older callers and tests). */
+export const pillText = (p: TagEditProgress | null): string => pillState(p).text
+/** Just what it's doing, without the numbers: what a box calls the button. */
+export const pillWords = (p: TagEditProgress): string => pillText({ ...p, waiting: 0, dropped: 0 }).split(' · ')[0]

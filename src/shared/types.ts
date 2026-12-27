@@ -364,6 +364,7 @@ export interface TagIndexStatus {
   hasIndex: boolean
   scanning: boolean
   lastScanAt: number | null       // ms; last completed scan or refresh
+  checksAt?: number | null        // ms; the update Health Check's lists are about, a few seconds behind lastScanAt after an update (#746)
   lastFullScanAt: number | null   // ms; last completed full scan
   indexedPhotos: number
   tagCount: number
@@ -559,7 +560,7 @@ export interface HealthPhoto {
   publicAlbum?: { id: string; title: string }   // ...and the mostly-not-public album it's in, whose public photos you can say are fine (#601)
 }
 /** One misspelling with one right answer: photos is how many titles it would be fixed in. place: it's the place the titles start with. some: other titles have it too, but can't be fixed together. */
-export interface WordOffer { word: string; to: string; photos: number; some?: boolean; place?: boolean }
+export interface WordOffer { word: string; to: string; photos: number; some?: boolean; place?: boolean; options?: string[] }   // options: more than one likely spelling, so you pick or type one (#755)
 export interface HealthListPage { rows: HealthPhoto[]; total: number; reasons?: Record<string, number> }   // reasons: the checks with a Reason menu, how many rows of each kind (before the reason filter)
 
 // Possible duplicates (#157): photos with the same date taken, to the second, uploaded at different times

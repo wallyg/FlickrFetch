@@ -3,6 +3,7 @@ import { countOf } from '../shared/counts'
 import { milesLabel } from '../shared/albumFar'
 import { loadSettings } from './settings'
 import { onDatabaseChange } from './database'
+import { checkTime } from './checkTime'
 import { normalizeScope, scopeSql } from '../shared/healthScope'
 import { titlePlace, cityText, placeText, plain } from '../shared/titlePlace'
 import countriesTopo from '../renderer/assets/countries-50m.json'
@@ -73,7 +74,7 @@ function index(db: Database.Database): Index {
   // The No location counts follow that check's own scope (videos, privacy) from Tune checks, so they match the list
   const scope = normalizeScope(loadSettings().healthScope)
   const catalog = meta('has_catalog_v2') === '1'
-  const key = `${meta('last_scan_at')}|${JSON.stringify(hintSettings())}|${albumFit.titleMode ?? ''}|${albumFit.titleAutoMin ?? ''}|${JSON.stringify(scope)}|${catalog}`
+  const key = `${checkTime(db, 'last_scan_at')}|${JSON.stringify(hintSettings())}|${albumFit.titleMode ?? ''}|${albumFit.titleAutoMin ?? ''}|${JSON.stringify(scope)}|${catalog}`
   if (cached && cached.key === key) return cached
   const rows = db.prepare(`SELECT photo_id, title, date_taken, latitude, longitude, has_location, (1 = 1${scopeSql('location', scope, catalog)}) AS in_scope FROM photo_meta p`).all() as { photo_id: string; title: string; date_taken: string; latitude: number | null; longitude: number | null; has_location: number; in_scope: number }[]
   // Titles that start with a place are used only when switched on and enough titles have one (the same switch as the album checks)

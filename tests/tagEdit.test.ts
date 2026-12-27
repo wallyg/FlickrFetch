@@ -395,8 +395,8 @@ test('signing out pauses a running edit before the database closes', () => {
 // ── The buttons under a run (#389, #349) ──
 test('a paused or stopped run that changed photos offers Finish here between Undo all and Resume; clearing offers it unless a tag may be on a photo that Resume has not yet tried', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
-  assert.match(card, />\{undoWords\(p\.kind\)\}<\/button>\}\{changedSome && finishHere\}[\s\S]*?>Discard<\/button>\}<button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
-  assert.match(card, /<button key="pause-resume" style=\{\{ \.\.\.primaryBtn, opacity: busy \? 0\.5 : 1 \}\} disabled=\{busy\} onClick=\{\(\) => act\(\(\) => window\.flickrAPI\.resumeTagEdit\(p\.runId\)\)\}>Resume<\/button>/, 'Resume sits where Pause was, under the bar (Clara, 3.38)')
+  assert.match(card, /\{undoWords\(p\.kind\)\}[^\n]*?<\/button>\}\{changedSome && finishHere\}[\s\S]*?>Discard<\/button>\}<button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
+  assert.match(card, /onResume=\{left > 0 && p\.undone === 0 \? \(\) => act\(\(\) => window\.flickrAPI\.resumeTagEdit\(p\.runId\)\) : undefined\}/, 'Resume sits where Pause was, under the bar (Clara, 3.38; EditProgress since 3.43)')
   assert.match(card, /const canGiveUp = midway === \(p\.clearing\.blocked \?\? 0\)/)
   assert.match(card, /\{canGiveUp && finishHere\}<button style=\{quietBtn\} onClick=\{close\}>Close/)
   assert.match(card, /\{retry && <button[\s\S]{0,160}>Try Undo again<\/button>\}\{\(asAsked \|\| !nextHere\) && <button style=\{\{ \.\.\.\(asAsked \? primaryBtn : quietBtn\), \.\.\.styles\.cutBtn \}\}[^>]*onClick=\{newEdit\}><span style=\{styles\.cutLabel\}>\{asAsked \? `Now edit/, 'Edit another tag steps aside when Fix the next… is offered, so the row fits (3.38 UAT)')

@@ -9,7 +9,8 @@ import { useRenameOffer } from '../ui/renames'
 import Icon from '../ui/Icon'
 import { headingDialog, primaryBtn, quietBtn, dangerBtn, linkBtn, putAsideBtn, chipRemovable, tabMark } from '../ui/kit'
 import EditingSetup from './EditingSetup'
-import { HELD_BY_TITLES, type HeldBy, addTypedTags, parseTypedEntry, photosWord, staysOnPhotos, finishLines, runFraction, stillToDo, replaceOnPhoto, respellTooBig, alsoAdds, longRunNotice, isVeryLongRun, leftoverLine, clearOffer, clearedLines, clearedSoFar, isClearing, toPutBack, editLabel, keepsAndAdds, NOT_COUNTED } from '../../shared/tagEdit'
+import EditProgress from './EditProgress'
+import { HELD_BY_TITLES, type HeldBy, addTypedTags, parseTypedEntry, photosWord, staysOnPhotos, finishLines, runFraction, stillToDo, editMinutes, timeWord, pillWords, replaceOnPhoto, respellTooBig, alsoAdds, longRunNotice, isVeryLongRun, leftoverLine, clearOffer, clearedLines, clearedSoFar, isClearing, toPutBack, editLabel, keepsAndAdds, NOT_COUNTED } from '../../shared/tagEdit'
 import { sameTag } from '../../shared/tags'
 import { straightNote, straightTag } from '../../shared/straighten'
 import type { AuditCategory, EditingStatus, KeyStatus, Leftovers, TagEditPreview, TagEditProgress, TagEditQueue, TagEditLast, TagEditStartReply } from '../../shared/types'
@@ -25,6 +26,11 @@ const WAITING = ['running', 'undoing', 'paused', 'stopped']   // an edit in one 
 const tagsOf = (p: TagEditProgress): string => (p.kind === 'others' ? 'tags someone else added' : p.kind === 'photo' ? "one photo's tags" : p.from?.length ? p.from.join(', ') : 'a tag')
 /** Undo of a removal of someone else's tags can only add the words as your own, so it says that instead (#657, Vera). */
 export const undoWords = (kind?: string): string => (kind === 'others' ? 'Put back as my tags' : 'Undo this edit')
+/** The question before an Undo of several photos (#766): the same from the finished edit and from the Last edit line. */
+const undoAsk = (kind: string | undefined, n: number): React.ReactNode => (kind === 'others' ? `Put these tags back on ${photosWord(n)}? They go back as your own tags, not under the name of the person who added them.` : <>Undo this edit? {n === 1 ? 'The photo gets' : `The ${photosWord(n)} get`} back the tags {n === 1 ? 'it' : 'they'} had before.</>)
+/** The heading of the box for what's running: how it stands, as the title fixes' box says it (#766). */
+export const runHeading = (p: TagEditProgress | null, between = false): string =>
+  !p || between || p.state === 'running' ? (p?.kind === 'others' ? 'Removing tags' : 'Editing tags') : p.state === 'undoing' ? 'Putting tags back' : p.state === 'done' || p.state === 'undone' ? 'Finished' : 'Paused'
 const QUEUE_SHORT = 3   // queue rows shown in the choice and the preview before "and N more"
 export const timeOf = (at: number): string => {
   const d = new Date(at), today = new Date().toDateString() === d.toDateString()
@@ -236,7 +242,8 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   // One tag, or several named with their number (Paige, 3.38); a selection names what it removes from how many photos (#560)
   const between = step === 'run' && !!progress && (progress.state === 'done' || progress.state === 'undone') && (progress.waiting ?? 0) > 0
   const earlierDone = between ? watched : watched.filter(w => w.runId !== progress?.runId)   // between two edits, the one that just finished is a line too
-  let title = step === 'run' && (activity || earlierDone.length > 0 || progress?.kind === 'others') ? 'Tag edits' : selection && step !== 'run'
+  const named = step === 'run' && (activity || earlierDone.length > 0 || progress?.kind === 'others')   // the heading says how it stands, and the edit is named under it
+  let title = named ? runHeading(progress, between) : selection && step !== 'run'
     ? (fromAll.length ? `Remove ${fromAll.map(t => `“${t}”`).join(', ')} from ${photosWord((fromAll.length === 1 && shared?.find(t => t.tag === fromAll[0])?.photos) || selection.ids.length)}` : `Remove a tag from ${photosWord(selection.ids.length)}`)
     : shownTags.length > 1 ? `Edit ${shownTags.length} tags: ${shownTags.map(t => `“${t}”`).join(', ')}` : shownTags.length ? `Edit “${shownTags[0]}” ${scope ? 'on this photo' : 'in FlickrFetch'}` : 'Edit a tag in FlickrFetch'
   // The edit in the way of this one, while the card shows its own fix (#488)
@@ -275,14 +282,19 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   // The last finished edit, with Undo, at the top of the choice (#500): it stays until another edit finishes, and is kept when FlickrFetch quits.
   // Only on a card opened from the Tags toolbar, never under another tag's name; Undo is a quiet link with one check first (Clara, 3.38)
   const [askUndo, setAskUndo] = useState(false)
+  useEffect(() => { setAskUndo(false) }, [last?.runId])   // another edit finished while it was asking: the question was about the one before (Vera, 3.43)
+  // Undo of a finished or paused edit of several photos asks first (#766); one photo stays one press, and carrying on with an Undo that stopped doesn't ask again
+  const [askEnd, setAskEnd] = useState(false)
+  useEffect(() => { setAskEnd(false) }, [progress?.runId, progress?.state])
+  const undoNow = (runId: number): void => { setAskEnd(false); act(() => window.flickrAPI.undoTagEdit(runId)) }
   const lastLine = last && !inWay && !selection && !initialFrom?.length ? (
     <div style={styles.lastLine} role={askUndo ? 'group' : undefined} aria-label={askUndo ? 'Undo the last edit' : undefined}>
       {askUndo
-        ? <><span style={styles.queueText}>{last.kind === 'others' ? `Put these tags back on ${photosWord(last.changed)}? They go back as your own tags, not under the name of the person who added them.` : <>Undo this edit? {last.changed === 1 ? 'The photo gets' : `The ${photosWord(last.changed)} get`} back the tags {last.changed === 1 ? 'it' : 'they'} had before.</>}</span>
+        ? <><span style={styles.queueText}>{undoAsk(last.kind, last.changed)}</span>
           <button style={quietBtn} onClick={() => setAskUndo(false)}>{last.kind === 'others' ? 'Cancel' : 'Keep edit'}</button>
           <button style={primaryBtn} disabled={busy} onClick={() => { setAskUndo(false); setPeeking(null); setStartedHere(true); setStep('run'); act(() => window.flickrAPI.undoTagEdit(last.runId)) }}>{last.kind === 'others' ? 'Put back' : 'Undo edit'}</button></>
         : <><span style={styles.queueText}>Last edit: {last.label}, {photosWord(last.changed)}, {timeOf(last.at)}</span>
-          <button style={putAsideBtn} title={last.undoOff ? last.undoOff : last.kind === 'others' ? 'Adds the removed tags again as your own. You can do this until your next edit finishes.' : `Puts back the tags ${last.changed === 1 ? 'this photo' : `these ${photosWord(last.changed)}`} had before. You can undo this until your next edit finishes.`} disabled={busy || !!last.undoOff} onClick={() => setAskUndo(true)}>{undoWords(last.kind)}</button></>}
+          <button style={putAsideBtn} title={last.undoOff ? last.undoOff : last.kind === 'others' ? 'Adds the removed tags again as your own. You can do this until your next edit finishes.' : `Puts back the tags ${last.changed === 1 ? 'this photo' : `these ${photosWord(last.changed)}`} had before. You can undo this until your next edit finishes.`} disabled={busy || !!last.undoOff} onClick={() => setAskUndo(true)}>{undoWords(last.kind)}…</button></>}
     </div>
   ) : null
   // When an edit finishes, focus moves to its first line, so the keyboard isn't left behind on a button that has gone.
@@ -420,6 +432,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     if (onlyStuck) {
       // Opened from the top bar for edits that couldn't start: just those, each with Dismiss, not a result you've already seen (#665, Clara)
       const n = queue?.dropped.length ?? 0
+      title = n === 1 ? 'Tag edit couldn’t start' : 'Tag edits couldn’t start'
       body = <><div style={styles.line1} role="status">{n === 1 ? 'A queued edit couldn’t start. The reason is below.' : `${n.toLocaleString('en-US')} queued edits couldn’t start. The reasons are below.`}</div>{waitingList}</>
       foot = <button style={primaryBtn} onClick={close}>Close</button>
     } else if (finished && (p.waiting ?? 0) > 0) {
@@ -452,29 +465,24 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
       const retry = p.state === 'undone' && toPutBack(p) > 0   // some photos could not be put back (#349)
       const nextHere = !!next && p.state === 'done' && !earlier && startedHere   // the next finding, only after a change made from this card (#408, #488)
       // With Fix the next… offered, Edit another tag steps aside so the row fits on one line (3.38 UAT)
-      foot = <>{p.state === 'done' && toPutBack(p) > 0 && <button style={quietBtn} title={p.kind === 'others' ? 'Adds the removed tags again as your own. You can do this until your next edit finishes.' : "Puts every photo's tags back as they were. You can also undo it later from Edit a tag in FlickrFetch… on the Tags screen, until another edit finishes."} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>{undoWords(p.kind)}</button>}{retry && <button style={quietBtn} disabled={busy} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Try Undo again</button>}{(asAsked || !nextHere) && <button style={{ ...(asAsked ? primaryBtn : quietBtn), ...styles.cutBtn }} title={asAsked ? 'Back to the edit you opened this for.' : undefined} onClick={newEdit}><span style={styles.cutLabel}>{asAsked ? `Now edit ${initialFrom?.join(', ')}` : 'Edit another tag'}</span></button>}<button style={offer > 0 || nextHere || asAsked ? quietBtn : primaryBtn} onClick={close}>Close</button>{nextHere && <button style={offer > 0 ? quietBtn : primaryBtn} disabled={busy} onClick={fixNext}>{next.label}</button>}</>
+      foot = <>{p.state === 'done' && toPutBack(p) > 0 && <button style={quietBtn} title={p.kind === 'others' ? 'Adds the removed tags again as your own. You can do this until your next edit finishes.' : "Puts every photo's tags back as they were. You can also undo it later from Edit a tag in FlickrFetch… on the Tags screen, until another edit finishes."} onClick={() => (toPutBack(p) > 1 ? setAskEnd(true) : undoNow(p.runId))}>{undoWords(p.kind)}{toPutBack(p) > 1 ? '…' : ''}</button>}{retry && <button style={quietBtn} disabled={busy} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>Try Undo again</button>}{(asAsked || !nextHere) && <button style={{ ...(asAsked ? primaryBtn : quietBtn), ...styles.cutBtn }} title={asAsked ? 'Back to the edit you opened this for.' : undefined} onClick={newEdit}><span style={styles.cutLabel}>{asAsked ? `Now edit ${initialFrom?.join(', ')}` : 'Edit another tag'}</span></button>}<button style={offer > 0 || nextHere || asAsked ? quietBtn : primaryBtn} onClick={close}>Close</button>{nextHere && <button style={offer > 0 ? quietBtn : primaryBtn} disabled={busy} onClick={fixNext}>{next.label}</button>}</>
     } else if (clearing && p.clearing) {
       const midway = p.clearing.midway
       const canGiveUp = midway === (p.clearing.blocked ?? 0)   // no photo is midway, or a Resume has already failed on the one that is
       body = (
         <>
-          <div style={styles.line1}><b style={{ color: 'var(--ff-navy)' }}>{clearedSoFar(p).toLocaleString('en-US')} of {photosWord(p.clearing.total)}</b> · {going ? 'clearing' : p.state === 'stopped' ? 'stopped' : 'paused'}</div>
-          <div style={styles.bar} aria-hidden="true"><i style={{ ...styles.barFill, width: `${Math.round(runFraction(p) * 100)}%` }} /></div>
+          <EditProgress label={title} count={`${clearedSoFar(p).toLocaleString('en-US')} of ${photosWord(p.clearing.total)}`} state={going ? 'clearing' : p.state === 'stopped' ? 'stopped' : 'paused'} at={clearedSoFar(p)} of={p.clearing.total}
+            going={going} busy={busy} pill={pillWords(p)} stopTitle="Finishes the photo it’s working on first" onPause={() => act(() => window.flickrAPI.pauseTagEdit())} onStop={() => act(() => window.flickrAPI.stopTagEdit())} onResume={() => act(() => window.flickrAPI.resumeTagEdit(p.runId))}
+            held={!canGiveUp ? 'Press Resume to try again, or press Close.' : 'Press Resume to try again, or Finish here to leave the rest.'}>
           {!going && midway > 0 && <div style={styles.warn} role="alert">{canGiveUp
             ? "FlickrFetch couldn't remove the added tag from 1 photo. Resume tries again. Finish here gives up on it and shows you which photo it is, so you can remove the tag on Flickr."
             : '1 photo may have the tag on it right now: FlickrFetch was cut off partway through it. Resume takes it off.'}</div>}
           {p.message && !(midway > 0 && canGiveUp) && <div style={styles.error} role="alert">{p.message}</div>}
-          <div style={styles.runRow}>
-            <span style={{ ...styles.hint, flex: 1 }}>{going ? 'You can close this. It keeps going. Pause and Stop finish the photo they’re working on first.' : ''}</span>
-            {going ? <button key="pause-resume" style={quietBtn} onClick={() => act(() => window.flickrAPI.pauseTagEdit())}>Pause</button>
-              : <button key="pause-resume" style={{ ...primaryBtn, opacity: busy ? 0.5 : 1 }} disabled={busy} onClick={() => act(() => window.flickrAPI.resumeTagEdit(p.runId))}>Resume</button>}
-            {going && <button key="stop" style={quietBtn} onClick={() => act(() => window.flickrAPI.stopTagEdit())}>Stop</button>}
-          </div>
-          {!going && <span style={styles.hint}>{ !canGiveUp ? 'Press Resume to try again, or press Close.' : 'Press Resume to try again, or Finish here to leave the rest.'}</span>}
+          </EditProgress>
         </>
       )
       foot = going
-        ? <button style={quietBtn} onClick={close}>Close</button>
+        ? <button style={primaryBtn} onClick={close}>Close</button>
         : <>{canGiveUp && finishHere}<button style={quietBtn} onClick={close}>Close</button></>
     } else {
       // Named once: a paused edit's own message already says which tag is missing
@@ -482,30 +490,30 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
       const count = p.state === 'undoing' || putting ? `${p.undone.toLocaleString('en-US')} of ${(p.undone + toPutBack(p)).toLocaleString('en-US')} photos put back` : `${p.done.toLocaleString('en-US')} of ${photosWord(p.total)} checked`
       body = (
         <>
-          <div style={styles.line1}><b style={{ color: 'var(--ff-navy)' }}>{count}</b> · {going ? (p.state === 'undoing' ? 'putting tags back' : 'running') : p.state === 'stopped' ? 'stopped' : 'paused'}</div>
-          <div style={styles.bar} aria-hidden="true"><i style={{ ...styles.barFill, width: `${Math.round(runFraction(p) * 100)}%` }} /></div>
+          {/* Short, and says "checked" so the count and "none changed" agree (3.38 UAT). Pause and Stop sit under the bar, not below the queue (owner, 3.38 UAT) */}
+          <EditProgress label={title} count={count} state={p.state === 'running' ? `about ${timeWord(editMinutes(Math.max(0, p.total - p.done), p.kind === 'add'))} left` : p.state === 'undoing' ? 'putting tags back' : p.state === 'stopped' ? 'stopped' : 'paused'} at={runFraction(p)} of={1}
+            going={going} busy={busy} pill={pillWords(p)} onPause={p.state === 'running' ? () => act(() => window.flickrAPI.pauseTagEdit()) : undefined} onStop={() => act(() => window.flickrAPI.stopTagEdit())}
+            onResume={left > 0 && p.undone === 0 ? () => act(() => window.flickrAPI.resumeTagEdit(p.runId)) : undefined}
+            held={!changedSome ? 'None needed changing so far. Press Resume to continue, or Discard to cancel this edit.' : putting ? `Press ${undoWords(p.kind)} to keep putting photos back, or Finish here to leave the rest as they are.` : 'Press Resume to continue, or Finish here to keep what has changed and skip the rest.'}
+            more="If you quit FlickrFetch, the edit stays paused.">
           {p.message && <div style={styles.error} role="alert">{p.message}</div>}
-          {/* Short, and says "checked" so the count and "none changed" agree (3.38 UAT) */}
-          {/* Pause and Stop sit with the edit they control, under its bar, not below the queue (owner, 3.38 UAT) */}
-          {/* Pause turns into Resume in the same spot, so the next press is where the last one was and keyboard focus stays on it (Clara, 3.38) */}
-          {(going || (left > 0 && p.undone === 0)) && <div style={styles.runRow}>
-            <span style={{ ...styles.hint, flex: 1 }}>{going ? 'You can close this. It keeps going.' : ''}</span>
-            {p.state === 'running' ? <button key="pause-resume" style={quietBtn} onClick={() => act(() => window.flickrAPI.pauseTagEdit())}>Pause</button>
-              : !going ? <button key="pause-resume" style={{ ...primaryBtn, opacity: busy ? 0.5 : 1 }} disabled={busy} onClick={() => act(() => window.flickrAPI.resumeTagEdit(p.runId))}>Resume</button> : null}
-            {going && <button key="stop" style={quietBtn} onClick={() => act(() => window.flickrAPI.stopTagEdit())}>Stop</button>}
-          </div>}
-          {!going && <span style={styles.hint}>{`${!changedSome ? 'None needed changing so far. Press Resume to continue, or Discard to cancel this edit.' : putting ? `Press ${undoWords(p.kind)} to keep putting photos back, or Finish here to leave the rest as they are.` : 'Press Resume to continue, or Finish here to keep what has changed and skip the rest.'} If you quit FlickrFetch, the edit stays paused. To come back here, press ${p.state === 'stopped' ? 'Tag edit stopped' : 'Tag edit paused'} at the top of the window.`}</span>}
+          </EditProgress>
           {finishLines(soFar).length > 1 && !going && <span style={styles.hint}>{finishLines(soFar).slice(1).join(' ')}</span>}
         </>
       )
       foot = going
-        ? <button style={quietBtn} onClick={close}>Close</button>
-        : <>{toPutBack(p) > 0 && <button style={quietBtn} onClick={() => act(() => window.flickrAPI.undoTagEdit(p.runId))}>{undoWords(p.kind)}</button>}{changedSome && finishHere}{!changedSome && <button style={quietBtn} onClick={() => void window.flickrAPI.discardTagEdit(p.runId).then(async r => { if (!r.ok) { setMessage(r.message); return } if (!activity) { newEdit(); return } const now = await window.flickrAPI.getTagEditStatus(); if (now && now.runId !== p.runId && (WAITING.includes(now.state) || (now.waiting ?? 0) > 0)) setProgress(now); else close() }).catch(() => setMessage('Couldn\'t discard the edit. Try again.'))}>Discard</button>}<button style={quietBtn} onClick={close}>Close</button></>
+        ? <button style={primaryBtn} onClick={close}>Close</button>
+        : <>{toPutBack(p) > 0 && <button style={quietBtn} onClick={() => (toPutBack(p) > 1 && !putting ? setAskEnd(true) : undoNow(p.runId))}>{undoWords(p.kind)}{toPutBack(p) > 1 && !putting ? '…' : ''}</button>}{changedSome && finishHere}{!changedSome && <button style={quietBtn} onClick={() => void window.flickrAPI.discardTagEdit(p.runId).then(async r => { if (!r.ok) { setMessage(r.message); return } if (!activity) { newEdit(); return } const now = await window.flickrAPI.getTagEditStatus(); if (now && now.runId !== p.runId && (WAITING.includes(now.state) || (now.waiting ?? 0) > 0)) setProgress(now); else close() }).catch(() => setMessage('Couldn\'t discard the edit. Try again.'))}>Discard</button>}<button style={quietBtn} onClick={close}>Close</button></>
     }
     if (!finished && waitingList) body = <>{body}{waitingList}</>
-    // Titled "Tag edits", the screen names the edit it shows (Clara, 3.38 fix pass)
-    if (title === 'Tag edits' && p.label && !(finished && (p.waiting ?? 0) > 0)) body = <><div style={styles.editName}>{p.label}</div>{body}</>
+    // The heading says how it stands, so the edit is named here (Clara, 3.38 fix pass)
+    if (named && !onlyStuck && p.label && !(finished && (p.waiting ?? 0) > 0)) body = <><div style={styles.editName}>{p.label}</div>{body}</>
     if (earlierDone.length > 0) body = <><div style={styles.queueBox}><div style={styles.queueHead} aria-label={`${earlierDone.length.toLocaleString('en-US')} ${earlierDone.length === 1 ? 'edit' : 'edits'} finished`}>Finished · {earlierDone.length.toLocaleString('en-US')}</div><div style={styles.queueRows} aria-label="Finished edits">{earlierDone.map(w => <div key={w.runId} style={styles.queueRow}><span style={w.warn ? { ...styles.queueText, color: 'var(--ff-warning-text)' } : styles.queueLine} title={w.warn ? undefined : w.line}>{w.line}</span></div>)}</div></div>{body}</>
+    if (askEnd) {
+      // Only the question, so Resume and Undo edit are never both the pink button
+      body = <>{p.label && <div style={styles.editName}>{p.label}</div>}<div role="alert">{undoAsk(p.kind, toPutBack(p))}</div></>
+      foot = <><button key="keep" style={quietBtn} autoFocus onClick={() => setAskEnd(false)}>{p.kind === 'others' ? 'Cancel' : 'Keep edit'}</button><button key="undo" style={primaryBtn} disabled={busy} onClick={() => undoNow(p.runId)}>{p.kind === 'others' ? 'Put back' : 'Undo edit'}</button></>
+    }
     if (message) body = <>{body}<div style={styles.error} role="alert">{message}</div></>
     // Opened with a fix of its own, the card says this edit is a different one (#488), and Back returns to the fix
     if (!startedHere && !earlier && initialFrom?.length && !finished) body = <><div style={styles.warn} role="status">{going ? `Still editing ${tagsOf(p)}. Go back to ${initialFrom.join(', ')} to set up its edit: it joins the queue and starts by itself when this one finishes.` : `An earlier edit, of ${tagsOf(p)}, is ${p.state === 'stopped' ? 'stopped' : 'paused'}. Edits wait for it: resume it, finish it here or discard it, and they start.`}</div>{body}</>
@@ -523,7 +531,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   // Removing a tag from selected photos has nothing typed, only a tag chosen from a list, so there Esc closes (3.42 smoke test)
   const typedHere = !selection && (step === 'choose' || step === 'preview') && (!!fromDraft || !!toDraft || from.join('\u0000') !== (initialFrom ?? []).join('\u0000') || to.join('\u0000') !== (initialTo ?? []).join('\u0000'))
   const keep = typedHere   // Undo stays available later from Edit tag on the Tags screen, so it no longer holds the card open (Clara, 3.38 fix pass)
-  const escape = (): void => { if (fromDraft || toDraft) { setFromDraft(''); setToDraft(''); return } if (!keep) close() }
+  const escape = (): void => { if (askEnd) { setAskEnd(false); return } if (fromDraft || toDraft) { setFromDraft(''); setToDraft(''); return } if (!keep) close() }
   if (renaming) return <RenameCard tag={fromAll[0]} to={toAll} onClose={opened => { if (opened) close(); else setRenaming(false) }} />
   return (
     <Dialog label={title} size="medium" onClose={escape} onBackdrop={keep ? () => undefined : close} cardStyle={{ padding: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
@@ -562,14 +570,11 @@ const styles: Record<string, React.CSSProperties> = {
   chip: { ...chipRemovable, padding: '2px 8px' },
   ok: { fontSize: 16, fontWeight: 700, color: 'var(--ff-navy)' },
   line1: { fontSize: 13 },
-  bar: { height: 8, borderRadius: 4, background: 'var(--ff-border)', overflow: 'hidden' },
-  barFill: { display: 'block', height: '100%', background: 'var(--ff-blue)', transition: 'width 0.3s' },
   queueBox: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderRadius: 6, padding: '8px 12px' },
   queueHead: { fontSize: 12, fontWeight: 700, color: 'var(--ff-navy)' },
   queueRow: { display: 'flex', alignItems: 'baseline', gap: 8 },
   queueText: { flex: 1, minWidth: 0, overflowWrap: 'anywhere' },
   renameOffer: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 },
-  runRow: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   queueRows: { display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 6 * 22, overflowY: 'auto' },
   queueLine: { flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
   queueCount: { flex: 'none', color: 'var(--ff-text-secondary)', whiteSpace: 'nowrap' },

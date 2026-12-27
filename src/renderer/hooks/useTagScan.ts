@@ -31,6 +31,8 @@ export function useTagScan(): {
     })
   }, [loadStatus])
 
+  useEffect(() => window.flickrAPI.onChecksReady(() => void loadStatus()), [loadStatus])   // Health Check's lists have caught up with an update (#746)
+
   const startScan = useCallback(async (mode: 'full' | 'refresh'): Promise<void> => {
     setScanError(null)
     setProgress({ mode, phase: 'scanning', page: 0, pages: 0, photos: 0, total: 0 })

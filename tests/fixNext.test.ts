@@ -67,7 +67,7 @@ test('the Edit tag card and its messages say what to press (3.30 copy review)', 
   assert.match(main, /export const BUSY_MESSAGE = 'Another tag edit is still running\. Nothing was changed\. Wait for it to finish, then try again\.'/)
   assert.match(main, /'The edit stopped partway\. Press Resume to carry on\.'/)
   assert.match(main, /'Undo stopped partway\. Press Undo this edit to finish putting photos back\.'/)
-  assert.match(card, /If you quit FlickrFetch, the edit stays paused\. To come back here, press \$\{p\.state === 'stopped' \? 'Tag edit stopped' : 'Tag edit paused'\} at the top of the window\./, 'it names the pill you press to come back (top bar since 3.38)')
+  assert.match(card, /pill=\{pillWords\(p\)\}/, 'it names the pill you press to come back (top bar since 3.38)')
   assert.match(card, /of \$\{photosWord\(p\.total\)\}/, '"1 of 1 photo", not "1 of 1 photos"')
   assert.match(card, /deleting \? \{ \.\.\.dangerBtn, fontWeight: 700 \} : primaryBtn/, 'Delete has the red-edged look')
 })
@@ -105,7 +105,7 @@ test('the tag-edit pill sits in the top bar on every screen and says what\'s goi
   for (const f of ['CleanupPanel.tsx', 'TagScanParts.tsx']) assert.doesNotMatch(readFileSync(`src/renderer/components/${f}`, 'utf8'), /<TagEditPill/, `${f}: moved to the top bar`)
   const pill = readFileSync('src/renderer/components/TagEditPill.tsx', 'utf8')
   // 3.38 UAT: pressing the pill goes straight to the Tags edits screen (running with Pause and Stop, the queue with Remove), no panel in between
-  assert.match(pill, /onClick=\{\(\) => setCard\(true\)\} aria-haspopup="dialog" aria-label=\{`\$\{text\}\. Opens Tag edits`\}/)
+  assert.match(pill, /onClick=\{\(\) => setCard\(true\)\} aria-haspopup="dialog" aria-label=\{`\$\{text\}\. \$\{icon === 'check' \? 'Shows what was done' : 'Shows progress'\}`\}/)
   assert.match(pill, /\{card && <EditTagCard activity onClose=\{closeCard\} \/>\}/)
   assert.match(pill, /setTimeout\(\(\) => \(pillRef\.current \?\? document\.querySelector<HTMLElement>\('button\[aria-label="History"\]/, 'focus goes back to the pill, or History when the pill has gone')
   const card = readFileSync('src/renderer/components/EditTagCard.tsx', 'utf8')

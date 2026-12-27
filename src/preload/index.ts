@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { TitleBatchLeft, TitleBatchProgress, TitleBatchReply, TitlePreviewReply } from '../shared/titleBatch'
+import type { TitleBatchLeft, TitleBatchProgress, TitleBatchReply, TitlePreviewReply, TypedReply } from '../shared/titleBatch'
 import type { IpcRendererEvent } from 'electron'
 import type { AcceptedWord, RenameOffer, RenameReply, SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, QueuedEdit, TagEditQueue, TagEditLast, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, SignOutRunning, SignOutResult, DataBackupInspect, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
 import type { PixelSize } from '../shared/duplicateSizes'
@@ -126,7 +126,11 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   checkTitles: (photoIds: string[]): Promise<TitlePreviewReply> => ipcRenderer.invoke('titleBatch:checkSome', photoIds),
   checkWord: (word: string, to: string, place?: boolean): Promise<TitlePreviewReply> => ipcRenderer.invoke('titleBatch:checkWord', word, to, place),
   checkWordIn: (word: string, to: string, photoIds: string[], place?: boolean): Promise<TitlePreviewReply> => ipcRenderer.invoke('titleBatch:checkWordSome', word, to, photoIds, place),
-  startTitleFixes: (checkId: number, leaveOut: string[], count: number): Promise<TitleBatchReply> => ipcRenderer.invoke('titleBatch:start', checkId, leaveOut, count),
+  typeSpelling: (checkId: number, typed: string): Promise<TypedReply> => ipcRenderer.invoke('titleBatch:type', checkId, typed),
+  spellingKnown: (checkId: number): Promise<boolean> => ipcRenderer.invoke('titleBatch:known', checkId),
+  spellingIsFine: (checkId: number): Promise<string> => ipcRenderer.invoke('titleBatch:fine', checkId),
+  newSpellingIsFine: (batchId: number): Promise<boolean> => ipcRenderer.invoke('titleBatch:newFine', batchId),
+  startTitleFixes: (checkId: number, leaveOut: string[], count: number, to?: string): Promise<TitleBatchReply> => ipcRenderer.invoke('titleBatch:start', checkId, leaveOut, count, to),
   getTitleFixes: (): Promise<TitleBatchProgress | null> => ipcRenderer.invoke('titleBatch:status'),
   pauseTitleFixes: (): Promise<void> => ipcRenderer.invoke('titleBatch:pause'),
   stopTitleFixes: (): Promise<void> => ipcRenderer.invoke('titleBatch:stop'),
@@ -221,6 +225,12 @@ contextBridge.exposeInMainWorld('flickrAPI', {
     const handler = (): void => cb()
     ipcRenderer.on('audit:spelling', handler)
     return () => ipcRenderer.removeListener('audit:spelling', handler)
+  },
+  // Health Check's lists have caught up with the latest library update (#746): read them again
+  onChecksReady: (cb: () => void): (() => void) => {
+    const handler = (): void => cb()
+    ipcRenderer.on('checks:ready', handler)
+    return () => ipcRenderer.removeListener('checks:ready', handler)
   },
   onOddCountProgress: (cb: (s: { running: boolean }) => void): (() => void) => {
     const handler = (_evt: IpcRendererEvent, s: { running: boolean }): void => cb(s)

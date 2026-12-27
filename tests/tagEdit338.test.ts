@@ -196,7 +196,7 @@ test('Clara\'s 3.38 screenshot pass, as the owner chose: Queue words, a quiet La
   assert.doesNotMatch(card, /waiting list|Waiting to start/, 'the owner chose Queue over waiting list (20 Dec)')
   assert.match(card, /const lastLine = last && !inWay && !selection && !initialFrom\?\.length/, 'never under another tag\'s name')
   assert.match(card, /style=\{putAsideBtn\}[^>]*onClick=\{\(\) => setAskUndo\(true\)\}>\{undoWords\(last\.kind\)\}/, 'Undo asks first')
-  assert.match(card, /Undo this edit\? \{last\.changed === 1 \? 'The photo gets'/)
+  assert.match(card, /\{undoAsk\(last\.kind, last\.changed\)\}/)
   assert.match(card, /'Cancel' : 'Keep edit'\}<\/button>/)
   assert.match(card, /\|\| !!selection\?\.tag\)/, 'Remove X from N photos opens on its preview')
   assert.match(src('renderer/components/TagsPanel.tsx'), /variantChip: \{ \.\.\.chipLabel, background: 'var\(--ff-grey-100\)'/)
@@ -299,6 +299,6 @@ test('queue rows are one line each with the full name on hover, and the list scr
 
 test('Pause and Stop sit under the running edit\'s bar, not below the queue; the footer has Close (owner, 3.38 UAT)', () => {
   const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /\{\(going \|\| \(left > 0 && p\.undone === 0\)\) && <div style=\{styles\.runRow\}>[\s\S]{0,200}You can close this\. It keeps going\.[\s\S]{0,200}<button key="pause-resume"[^\n]{0,160}?>Pause<\/button>[\s\S]{0,400}<button key="stop"[^\n]{0,160}?>Stop<\/button>/)
-  assert.match(card, /foot = going\n\s*\? <button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
+  assert.equal(card.match(/<EditProgress /g)?.length, 2)
+  assert.match(card, /foot = going\n\s*\? <button style=\{primaryBtn\} onClick=\{close\}>Close<\/button>/)
 })

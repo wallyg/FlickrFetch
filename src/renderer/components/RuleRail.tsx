@@ -56,7 +56,7 @@ export function ListHead({ children, sort, tip, count, selectAll, filter, action
       <div data-list-bar style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '12px 0 8px', minHeight: 28, flexWrap: 'wrap' }}>
         {selectAll && selectAll.shown > 0 && <SelectAllBox {...selectAll} />}
         <span style={{ flex: action ? '0 1 auto' : '1 1 auto', fontSize: 13, fontWeight: 700, color: 'var(--ff-text)' }} aria-live="polite">{count ?? ''}</span>
-        {action && <span style={{ flex: '1 1 auto' }}>{action}</span>}
+        {action && <span style={{ flex: '1 1 auto', display: 'flex', alignItems: 'center', gap: 12 }}>{action}</span>}
         {filter}
         {sort}
       </div>

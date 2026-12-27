@@ -7,6 +7,7 @@ import { getTextForEdit, setPhotoText } from './flickr'
 import { StopEdit } from './tagEditRun'
 import { saveText, undoText, UNDOABLE, NOT_YOURS, type TextFlickr, type TextLog, type TextRow, type TextStatus } from './textEditRun'
 import { refreshAfterChange } from './tagIndex'
+import { titleNoted } from './checkTime'
 import { lookAtWords, spellingFix, wordsToFix } from './titleSpelling'
 import { misspelledRows } from './photoHealth'
 import { forgetTitleFar, hintFor } from './locationHints'
@@ -78,6 +79,7 @@ export function noteText(d: Database.Database, photoId: string, text: PhotoText)
     d.prepare('UPDATE photo_meta SET title = ?, has_description = ?, desc_flags = ?, description = ? WHERE photo_id = ?')
       .run(text.title, text.description.trim() ? 1 : 0, descriptionFlags(text.description, text.title, tags), text.description, photoId)
     forgetTitleFar(photoId)
+    titleNoted()
   } catch (err) { logError("Could not note the new text in the library list", err) }   // no library list yet: the next scan brings it
 }
 

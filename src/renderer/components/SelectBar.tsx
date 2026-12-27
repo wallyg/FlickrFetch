@@ -39,7 +39,7 @@ export default function SelectBar({ count, shown, onSelectAll, onClear, ids, pla
   count: number; shown: number; onSelectAll: () => void; onClear: () => void
   ids?: () => string[] | Promise<string[]>          // the ticked photos; left out for a list of albums
   plan?: { label: string; run: () => void }         // Add to plan or Remove from plan for everything ticked
-  fix?: { label: string; run: () => void; wait: string }   // Fix 12 titles… (#372): the main button when there is one. wait: why it can't be pressed now
+  fix?: { label: string; run: () => void; wait?: string }   // Fix 12 titles… (#372): the main button when there is one. wait: why these rows can't be fixed together, shown in its place
   unit?: TrayUnit
   photos?: number | null                            // photos the ticked rows cover, when it differs from the count (tags); null while counting
 }): React.JSX.Element | null {
@@ -68,12 +68,13 @@ export default function SelectBar({ count, shown, onSelectAll, onClear, ids, pla
   return (
     <div data-select-tray ref={trayRef} style={styles.tray}>
       <b role="status">{trayCount(count, unit, photos)}</b>
-      <span style={{ flex: 1 }} />
+      {/* Said in words, not by a dimmed button whose reason only shows on hover (Clara, 3.43) */}
+      <span style={{ flex: 1, minWidth: fix?.wait ? 200 : 0, color: 'var(--ff-text-secondary)' }} role={fix?.wait ? 'status' : undefined}>{fix?.wait}</span>
       <button style={styles.link} onClick={onClear} title="Esc also clears the selection">Clear selection</button>
       {count < shown && <button style={styles.link} onClick={onSelectAll}>Select all {shown.toLocaleString()} shown</button>}
       {plan && <button style={quietBtn} onClick={plan.run}>{plan.label}</button>}
       {ids && <BatchEditButton inline key={count} style={fix ? quietBtn : doThisBtn} label={organizerLabel(photoCount)} getIds={async () => ids()} />}
-      {fix && <button style={{ ...primaryBtn, opacity: fix.wait ? 0.5 : 1 }} disabled={!!fix.wait} title={fix.wait || 'Shows every change first'} onClick={fix.run}>{fix.label}</button>}
+      {fix && !fix.wait && <button style={primaryBtn} title="Shows every change first" onClick={fix.run}>{fix.label}</button>}
     </div>
   )
 }

@@ -1,5 +1,6 @@
 import type { TidyKind } from './titleTidy'
-import type { PhotoText } from './types'
+import type { PhotoText, TagEditProgress } from './types'
+import { photosWord, toPutBack } from './tagEdit'
 
 // Fixing many titles at once (#372, 3.42), from Health Check > Photos > Spacing and punctuation in title: what the screens and the main process both know.
 // The words are the approved mock-up's (docs/mockups/title-batch-3.42.html).
@@ -11,8 +12,11 @@ export interface TitleLine { photoId: string; before: string; after: string; kin
 export interface TitleLeft { photoId: string; title: string; why: string }
 /** The check before a fix. id names it: Start sends this and which photos to leave out, never a title. more: how many are beyond the first 1,000. */
 export interface TitlePreview { id: number; lines: TitleLine[]; left: TitleLeft[]; more: number; word?: TitleWord }
-/** One misspelling being put right in many titles (#594). unsure: they could be two different names. every: all titles that have it, not only the ones ticked. */
-export interface TitleWord { word: string; to: string; unsure: boolean; every: boolean; place?: boolean }   // place: the place the titles start with
+/** One misspelling being put right in many titles (#594). unsure: they could be two different names. every: all titles that have it, not only the ones ticked.
+ *  to is '' until a spelling is picked or typed, when there is more than one likely one (options); typed: it's yours, not the one offered (#755). */
+export interface TitleWord { word: string; to: string; unsure: boolean; every: boolean; place?: boolean; options?: string[]; typed?: boolean; offered: { from: string; to: string } }   // place: the place the titles start with. offered: what the box to type in started from
+/** What typing a spelling gives: new lines and a new check, or why it can't be used. The check on screen can't be started then, but typing can go on from it. */
+export type TypedReply = { ok: true; preview: TitlePreview } | { ok: false; message: string; retype: boolean }
 export type TitlePreviewReply = { ok: true; preview: TitlePreview } | { ok: false; message: string }
 export type TitleBatchReply = { ok: true; batchId: number } | { ok: false; message: string }
 
@@ -37,6 +41,7 @@ export interface TitleBatchProgress {
   waiting?: boolean        // waiting for Flickr's hourly limit
   seen: boolean            // its finish line was closed
   word?: { from: string; to: string }   // it put one misspelling right (#594)
+  mayReturn?: boolean      // you typed a spelling nothing knows, so it can be listed as a misspelling itself: its box offers This spelling is fine (#755)
   last?: TitleDone         // the photo just done, so a list on screen can say so
 }
 /** One photo of a batch that wasn't fixed, or couldn't be put back, and why. */
@@ -67,6 +72,23 @@ export function batchPill(p: TitleBatchProgress | null): string {
   if (!p || p.state === 'done' || p.state === 'undone') return ''
   const { at, of } = batchAt(p)
   return `${p.state === 'undoing' ? 'Putting titles back' : p.state === 'running' ? 'Fixing titles' : 'Titles paused'} · ${N(at)} of ${N(of)}`
+}
+
+/** What keeps a new title fix from starting, said in the check itself while you look through the titles (#766): one long edit runs at a time. null when nothing does.
+ *  text: how far it is; over: what to say once it has finished; titles: it changes titles, so the ones in the check may be out of date when it ends. */
+export interface InTheWay { text: string; over: string; paused: boolean; titles: boolean }
+export function fixInWay(p: TitleBatchProgress | null, tags: TagEditProgress | null): InTheWay | null {
+  if (p && !batchEnded(p)) {
+    const { at, of } = batchAt(p), what = p.word ? `The fix of ${p.word.from} → ${p.word.to}` : 'The fix of spacing and punctuation'
+    const back = p.state === 'undoing' || p.state === 'undopaused', over = `${back ? `The undo of the ${what.slice(4)}` : what} has finished.`
+    if (HELD.includes(p.state)) return { text: `${back ? `The undo of the ${what.slice(4)}` : what} is paused, so these titles can’t be fixed yet. Press Cancel to close this box. Then press Titles paused at the top of the window, and press Resume or Finish here.`, over, paused: true, titles: true }
+    return { text: `${what} is ${back ? 'being undone' : 'still going'}: ${N(at)} of its ${titlesWord(of)} done.`, over, paused: false, titles: true }
+  }
+  if (tags && (tags.state === 'running' || tags.state === 'undoing')) {
+    const back = tags.state === 'undoing', at = back ? tags.undone : tags.done, of = back ? tags.undone + toPutBack(tags) : tags.total, name = tags.label ? ` (${tags.label})` : ''
+    return { text: `A tag edit${name} is ${back ? 'being undone' : 'still going'}: ${N(at)} of ${photosWord(of)} done.`, over: `The ${back ? 'undo of the ' : ''}tag edit${name} has finished.`, paused: false, titles: false }
+  }
+  return null
 }
 
 /** Ended: fixed, stopped or put back, with nothing going on any more. */

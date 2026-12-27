@@ -68,7 +68,7 @@ export default function PutBothCard({ a, b, onClose }: { a: string; b: string; o
             </ul>}
             {counts && total === 0 && <span style={styles.ok} role="status">Every photo already has both tags. There’s nothing to do.</span>}
             {counts && counts.map((n, i) => n >= BIG_SIDE && <span key={i} style={styles.warn}>{`This adds “${i === 0 ? b : a}” to ${photosWord(n)}. That’s a lot of photos, so check that it’s what you want.`}</span>)}   {/* the big side said plainly (Clara) */}
-            <span style={styles.hint}>Every other tag stays. This runs as two edits on the Tag edits screen.{noUndo ? '' : ' Undo this edit can take back only the second one, so the tag the first one adds stays.'}</span>   {/* Undo reaches the newest edit only (Clara, Paige) */}
+            <span style={styles.hint}>Every other tag stays.{counts && counts[0] > 0 && counts[1] > 0 ? ` This makes two edits: “${b}” is added first, then “${a}”.${noUndo ? '' : ` Afterward, the Undo this edit… button takes off only the “${a}” it added. The “${b}” it added stays.`}` : ''}</span>   {/* Undo reaches the newest edit only (Clara, Paige) */}
             {noUndo && total > 0 && <span style={styles.warn}>{noUndo.replace('undo this edit', 'undo these edits')}</span>}
             {notice && <span style={styles.hint}>{notice}</span>}
             {message && <div style={styles.error} role="alert">{message}</div>}

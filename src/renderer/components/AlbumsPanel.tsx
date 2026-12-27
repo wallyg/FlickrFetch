@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { countOf as countWith } from '../../shared/counts'
+import { useToTop } from '../hooks/useToTop'
 import { createPortal } from 'react-dom'
 import type { CleanupRuleState } from '../../shared/cleanupRules'
 import { ruleById, logicOf } from '../../shared/cleanupRules'
@@ -89,6 +90,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     if (next) setCondition(next)
   }, [condition, stateOf])
 
+  const listRef = useToTop([condition, status, typed, sort, reason].join('|'))
   const loadRows = useCallback(async (offset: number): Promise<void> => {
     const req = ++requestRef.current
     if (offset === 0) setLoading(true)
@@ -289,7 +291,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
               { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} /></span>} tip={logicOf(`albums:${condition}`)} count={loading && rows.length === 0 ? '' : countLine()}
               selectAll={{ ticked: selected.size, shown: rows.length, onAll: () => setSelected(new Set(rows.map(r => r.id))), onNone: () => setSelected(new Set()) }}>{INFO(condition).blurb}</ListHead>
 
-            <div style={styles.list}>
+            <div ref={listRef} style={styles.list}>
               {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
                 : loading && rows.length === 0 ? <div style={styles.muted}>Checking your albums…</div>
                 : rows.length === 0 ? ((k => k === 'clear' ? <EmptyList clear title="Nothing left to review">{ALL_CLEAR_LINE}</EmptyList>

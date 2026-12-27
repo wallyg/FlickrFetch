@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { countOf } from '../../shared/counts'
+import { useToTop } from '../hooks/useToTop'
 import Icon from '../ui/Icon'
 import { createPortal } from 'react-dom'
 import type { BackupList, BackupSort, BackupSummary, HealthPhoto, VideoSummary } from '../../shared/types'
@@ -65,6 +66,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
     return () => { stale = true }
   }, [refreshKey, attempt])
 
+  const listRef = useToTop([list, typed, sort].join('|'))
   const loadRows = useCallback(async (offset: number): Promise<void> => {
     if (list === 'videos') return
     const req = ++requestRef.current
@@ -185,7 +187,7 @@ export default function BackupPanel({ refreshKey, toolbarLeft, onDownload, openR
             <ListHead sort={<SortBox<BackupSort> value={sort} onChange={setSort} options={[
               { value: 'uploaded', label: 'Newest uploaded first' }, { value: 'uploadedOldest', label: 'Oldest uploaded first' },
               { value: 'taken', label: 'Newest taken first' }, { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} count={loading && rows.length === 0 ? '' : onListCount(total)}>{blurb[list]}</ListHead>
-            <div style={styles.list}>
+            <div ref={listRef} style={styles.list}>
               {loading && rows.length === 0 ? <div style={dash.muted}>Checking your library…</div>
                 : rows.length === 0 ? (
                   <div style={styles.empty} role="status">

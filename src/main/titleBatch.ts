@@ -6,17 +6,17 @@ import { ownerNsid } from './owner'
 import { requestLog } from './flickr'
 import { flickrText, noteText, textLog, textSaves, ensureTextEditTable } from './textEdit'
 import { healthIds, misspelledRows } from './photoHealth'
-import { isAccepted, lookAtWords, placeFixKey } from './titleSpelling'
+import { acceptTitleWord, isAccepted, lookAtWords, placeFixKey, spellingUsed, type WordFix } from './titleSpelling'
 import { loadSettings } from './settings'
 import { ruleState } from '../shared/cleanupRules'
-import { changedWord, respell, saidAs, startPlace, wordKey, WORD_SKIP_WHY } from '../shared/titleSpelling'
+import { changedWord, lettersApart, respell, saidAs, startPlace, titleWords, typedSpelling, wordKey, WORD_SKIP_WHY, type Misspelling } from '../shared/titleSpelling'
 import { holdCounting } from './tagAudit'
 import { updateAfterTitles } from './tagIndex'
 import { kindsToFix, TIDY } from './titleTidy'
 import { registerLongEdit, longEditGoing, longEditEnded } from './longEdit'
 import { TitleBatchRunner, CAN_UNDO, type TitleRow, type TitleRowState, type TitleStore } from './titleBatchRun'
 import { tidyPlan, tidyMask, SKIP_WHY, TIDY_KINDS } from '../shared/titleTidy'
-import { TITLE_BATCH_MAX, GOING, HELD, type TitleBatchLeft, type TitleBatchProgress, type TitleBatchReply, type TitleBatchState, type TitleLeft, type TitleLine, type TitlePreview, type TitlePreviewReply, type TitleWord } from '../shared/titleBatch'
+import { TITLE_BATCH_MAX, GOING, HELD, type TitleBatchLeft, type TitleBatchProgress, type TitleBatchReply, type TitleBatchState, type TitleLeft, type TitleLine, type TitlePreview, type TitlePreviewReply, type TitleWord, type TypedReply } from '../shared/titleBatch'
 import type { TextLog } from './textEditRun'
 import type { HealthExportQuery } from '../shared/types'
 import { logError } from './logSafe'
@@ -95,7 +95,7 @@ export function batchProgress(d: Database.Database, id: number): TitleBatchProgr
   const c = (...s: TitleRowState[]): number => s.reduce((t, k) => t + (n[k] ?? 0), 0)
   const fixing = b.state === 'running' || b.state === 'paused'
   return {
-    batchId: b.id, state: b.state, message: b.message, created: b.created, seen: b.seen === 1, ...(word ? { word } : {}),
+    batchId: b.id, state: b.state, message: b.message, created: b.created, seen: b.seen === 1, ...(word ? { word } : {}), ...(mayReturn.has(batchHere(id)) && b.state === 'done' && !n.undone && n.saved ? { mayReturn: true } : {}),
     total: Object.values(n).reduce((t, k) => t + k, 0), fixed: c('saved'), unsure: c('unsure') + (fixing ? 0 : c('sending')), left: c('changed', 'right', 'gone', 'failed'),
     toDo: fixing ? c('todo', 'sending') : 0, notReached: c('dropped') + (fixing ? 0 : c('todo')), undone: c('undone'), kept: c('kept'), undoFail: c('undofail'), canUndo: c(...CAN_UNDO)
   }
@@ -184,7 +184,11 @@ function goOn(batchId: number, way: 'run' | 'undo', getWindow: () => BrowserWind
 
 // ── The check before it ──────────────────────────────────────────────────────
 let checks = 0
-let kept: { id: number; opened: number; owner: string; lines: TitleLine[]; started: boolean; kind: BatchKind } | null = null
+type Asked = { photoId: string; title: string | undefined }[]
+/** ready: what's on screen can be started. false while no spelling is picked, or the one typed can't be used. word: the misspelling as it was offered, and the photos asked about, so a typed
+ *  spelling is worked out from the main process's own word and list (#755) */
+interface KeptWord { fix: WordFix; ask: Asked; every: boolean; to: string; typed: boolean; unknown: boolean }
+let kept: { id: number; opened: number; owner: string; lines: TitleLine[]; ready: boolean; kind: BatchKind; word?: KeptWord } | null = null
 const PHOTO_ID = /^\d{1,20}$/
 const reasonOk = (r: string | undefined): boolean => !r || (TIDY_KINDS as readonly string[]).includes(r)   // one it doesn't know is refused, never read as no filter
 const NOT_SURE = "Couldn't tell which titles to fix. Nothing was changed. Close this and try again."
@@ -209,30 +213,63 @@ export function planLines(d: Database.Database, ids: readonly string[]): { lines
 }
 const WORD_GONE = 'There’s no longer a group of titles to fix for this spelling. The titles may already be fixed, or you may have pressed This spelling is fine. Nothing was changed. Close this and look at the list again.'
 const NOT_THERE = 'This title is no longer on the Misspelled title list for this word'
-/** Works out every line for one misspelling: in every title on the list that has it, or only in the ones ticked. Null unless the word is still flagged and
- *  the spelling is exactly the one offered. A ticked photo is never left out without saying why. */
-export function planWord(d: Database.Database, rows: readonly { photoId: string; title: string }[], word: string, to: string, ticked?: readonly string[], place = false): { lines: TitleLine[]; left: TitleLeft[]; more: number; word: TitleWord } | null {
+/** The misspelling as it is offered now, with the photos it's asked for: every title on the list that has it, or only the ones ticked. Null unless the word is still flagged and the
+ *  spelling is exactly the one offered (the first of them, when there are several). */
+export function findWord(d: Database.Database, rows: readonly { photoId: string; title: string }[], word: string, to: string, ticked: readonly string[] | undefined, place: boolean): { fix: WordFix; ask: Asked } | null {
   const fix = lookAtWords(d, rows).fixes.get(place ? placeFixKey(word) : wordKey(word))
   if (!fix || fix.to !== to) return null
-  const title = d.prepare('SELECT title FROM photo_meta WHERE photo_id = ?'), listed = new Map(rows.map(r => [r.photoId, r.title]))
-  const ask = ticked ? [...new Set(ticked)].map(photoId => ({ photoId, title: listed.get(photoId) })) : rows
+  const listed = new Map(rows.map(r => [r.photoId, r.title]))
+  return { fix, ask: ticked ? [...new Set(ticked)].map(photoId => ({ photoId, title: listed.get(photoId) })) : [...rows] }
+}
+/** Every line for one misspelling put right as m says: the spelling offered, or the one typed. A ticked photo is never left out without saying why. */
+export function wordLines(d: Database.Database, fix: WordFix, ask: Asked, every: boolean, m: Misspelling): { lines: TitleLine[]; left: TitleLeft[]; more: number; word: TitleWord } {
+  const title = d.prepare('SELECT title FROM photo_meta WHERE photo_id = ?')
   const lines: TitleLine[] = [], left: TitleLeft[] = []
   let more = 0
   for (const { photoId, title: before } of ask) {
-    const plan = before === undefined ? null : respell(before, fix)
+    const plan = before === undefined ? null : respell(before, m)
     if (plan && 'after' in plan) { if (lines.length < TITLE_BATCH_MAX) lines.push({ photoId, before: before as string, after: plan.after, kinds: [] }); else more++ }
     else if (plan) left.push({ photoId, title: before as string, why: WORD_SKIP_WHY[plan.skip] })
-    else if (ticked) left.push({ photoId, title: before ?? (title.get(photoId) as { title: string } | undefined)?.title ?? '(no longer in your library list)', why: NOT_THERE })
+    else if (!every) left.push({ photoId, title: before ?? (title.get(photoId) as { title: string } | undefined)?.title ?? '(no longer in your library list)', why: NOT_THERE })
   }
-  return { lines, left, more, word: { word: fix.word, to: fix.to, unsure: fix.unsure, every: !ticked, ...(fix.place ? { place: true } : {}) } }
+  const typed = m.to !== fix.to && !fix.options?.includes(m.to)
+  return { lines, left, more, word: { word: fix.word, to: m.to, unsure: fix.unsure && !typed, every, ...(fix.place ? { place: true } : {}), ...(fix.options ? { options: fix.options } : {}), ...(typed ? { typed: true } : {}), offered: saidAs(fix) } }
 }
 function checkWord(word: unknown, to: unknown, place: unknown, ticked?: readonly string[]): TitlePreviewReply {
   const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= (place ? 300 : 100)
   if (!text(word) || !text(to) || (place !== undefined && typeof place !== 'boolean')) return { ok: false, message: NOT_SURE }
   if (ruleState(loadSettings().cleanupRules, 'photos:titleSpelling') === 'off') return { ok: false, message: WORD_GONE }
-  const plan = planWord(db(), misspelledRows(), word, to, ticked, place === true)
-  return plan ? keep(plan, place ? 'place' : 'word') : { ok: false, message: WORD_GONE }
+  const d = db(), found = findWord(d, misspelledRows(), word, to, ticked, place === true)
+  if (!found) return { ok: false, message: WORD_GONE }
+  const { fix, ask } = found, plan = wordLines(d, fix, ask, !ticked, fix), keptWord: KeptWord = { fix, ask, every: !ticked, to: fix.to, typed: false, unknown: false }
+  if (!fix.options) return keep(plan, place ? 'place' : 'word', keptWord)
+  // More than one likely spelling: the titles are shown as they are, and nothing can start until one is picked or typed
+  return keep({ ...plan, lines: plan.lines.map(l => ({ ...l, after: l.before })), word: { ...plan.word, to: '' } }, 'word', { ...keptWord, to: '' })
 }
+/** The same check with a spelling you typed or picked (#755): the window names the check on screen and what was typed, and this works out every line again from the check's own word
+ *  and photos. One that can't be used leaves nothing that can be started, so the titles on screen are never fixed with a spelling that isn't in the box. */
+export function typeSpelling(checkId: unknown, typed: unknown): TypedReply {
+  const w = kept?.word
+  if (!kept || !w || kept.id !== checkId || typeof typed !== 'string' || kept.opened !== dbGeneration() || kept.owner !== ownerNsid()) return { ok: false, message: OUT_OF_DATE, retype: false }
+  kept.ready = false
+  const d = db(), m = typedSpelling(typed, w.fix)
+  if ('why' in m) return { ok: false, message: m.why, retype: true }
+  const plan = wordLines(d, w.fix, w.ask, w.every, { word: w.fix.word, to: m.to, ...(w.fix.place ? { place: true } : {}) })
+  const r = keep(plan, kept.kind, { ...w, to: m.to, typed: !!plan.word.typed, unknown: false })
+  return r.ok ? r : { ...r, retype: false }
+}
+/** Whether the spelling on screen is one you use or the Mac knows. true when it can't be told, so nobody is warned for nothing. */
+async function knownSpelling(checkId: unknown): Promise<boolean> {
+  const k = kept, w = k?.word
+  if (!k || !w || k.id !== checkId || !w.typed) return true
+  const known = await spellingUsed(db(), saidAs({ word: w.fix.word, to: w.to, ...(w.fix.place ? { place: true } : {}) }).to)
+  w.unknown = known === false
+  return known !== false
+}
+// A spelling you typed that nothing knows can look like a misspelling itself at the next library update: the box that says what was done offers This spelling is fine. Not saved anywhere
+const mayReturn = new Map<string, string>()   // by batch: what names the new spelling
+const batchHere = (id: number): string => `${dbGeneration()}|${id}`
+const OUT_OF_DATE = 'This check is out of date. Nothing was changed. Close it and press the button in the list again.'
 /** The place a batch put right, worked out from its first title. */
 function placeOfBatch(d: Database.Database, id: number): { word: string; to: string } | null {
   const r = d.prepare("SELECT r.before, r.after FROM title_batch_row r JOIN title_batch b ON b.id = r.batch_id WHERE r.batch_id = ? AND b.kind = 'place' ORDER BY r.seq LIMIT 1").get(id) as { before: string; after: string } | undefined
@@ -246,11 +283,18 @@ export function acceptedSince(d: Database.Database, id: number): string {
   return from ? `You marked “${from}” as a correct spelling, so nothing more was changed. To keep the titles already fixed, press Finish here. To put them back, press Undo all….` : ''
 }
 const check = (ids: readonly string[]): TitlePreviewReply => keep(planLines(db(), ids), 'spacing')
-function keep(plan: Omit<TitlePreview, 'id'>, kind: BatchKind): TitlePreviewReply {
+function keep(plan: Omit<TitlePreview, 'id'>, kind: BatchKind, word?: KeptWord): TitlePreviewReply {
   const owner = ownerNsid()
   if (!owner) return { ok: false, message: "Couldn't tell which Flickr account is signed in, so nothing was changed. Sign out and back in, then try again." }
-  kept = { id: ++checks, opened: dbGeneration(), owner, lines: plan.lines, started: false, kind }   // a newer check throws the last one away
+  kept = { id: ++checks, opened: dbGeneration(), owner, lines: plan.lines, ready: !word || word.to !== '', kind, ...(word ? { word } : {}) }   // a newer check throws the last one away
   return { ok: true, preview: { id: kept.id, ...plan } satisfies TitlePreview }
+}
+
+/** What names a typed spelling that can be listed as a misspelling itself, or '': one word nothing knows, or a place a letter or two off the one suggested. */
+function returnsAs(w: KeptWord): string {
+  if (!w.typed) return ''
+  if (w.fix.place) { const a = startPlace(`${w.to}: x`)?.key, b = startPlace(`${w.fix.to}: x`)?.key; return a && b && lettersApart(a, b) <= 2 ? placeFixKey(w.to) : '' }
+  return w.unknown && titleWords(w.to).length === 1 ? wordKey(w.to) : ''
 }
 
 /** What Start may do with what the window sent: the lines to fix, or why nothing starts. The window names photos to leave out, and how many its button said. */
@@ -301,15 +345,27 @@ export function registerTitleBatchIpc(getWindow: () => BrowserWindow | null): vo
   ipcMain.handle('titleBatch:checkWordSome', (_e, word: unknown, to: unknown, ids: unknown, place?: unknown): TitlePreviewReply => {
     try { return photoIds(ids) ? checkWord(word, to, place, ids) : { ok: false, message: NOT_SURE } } catch (err) { return failed(err) }
   })
-  ipcMain.handle('titleBatch:start', (_e, checkId: unknown, leaveOut: unknown, count: unknown): TitleBatchReply => {
+  ipcMain.handle('titleBatch:type', (_e, checkId: unknown, typed: unknown): TypedReply => { try { return typeSpelling(checkId, typed) } catch (err) { return { ...failed(err), retype: false } } })
+  ipcMain.handle('titleBatch:known', async (_e, checkId: unknown): Promise<boolean> => { try { return await knownSpelling(checkId) } catch { return true } })
+  // This spelling is fine, from the check: the misspelling it was opened for and nothing else in those titles
+  ipcMain.handle('titleBatch:fine', (_e, checkId: unknown): string => {
+    try { if (!kept?.word || kept.id !== checkId) return ''; const key = kept.word.fix.key; acceptTitleWord(db(), key); kept = null; return key } catch (err) { failed(err); return '' }
+  })
+  // ...and from the box at the end: the spelling you typed
+  ipcMain.handle('titleBatch:newFine', (_e, id: unknown): boolean => {
+    try { const key = isId(id) ? mayReturn.get(batchHere(id)) : undefined; if (!key) return false; acceptTitleWord(db(), key); mayReturn.delete(batchHere(id as number)); return true } catch (err) { failed(err); return false }
+  })
+  // Start names the spelling in the heading too, for one misspelling: it has to be the one these lines were worked out with
+  ipcMain.handle('titleBatch:start', (_e, checkId: unknown, leaveOut: unknown, count: unknown, to?: unknown): TitleBatchReply => {
     try {
       const why = inTheWay()
       if (why) return { ok: false, message: why }
-      if (!kept || kept.id !== checkId || kept.started || kept.opened !== dbGeneration() || kept.owner !== ownerNsid()) return { ok: false, message: 'This check is out of date. Nothing was changed. Close it and press the button in the list again.' }
+      if (!kept || kept.id !== checkId || !kept.ready || kept.opened !== dbGeneration() || kept.owner !== ownerNsid() || (kept.word ? kept.word.to : undefined) !== to) return { ok: false, message: OUT_OF_DATE }
       const lines = linesToStart(kept.lines, leaveOut, count)
       if (!lines) return { ok: false, message: NOT_SURE }
-      kept.started = true
-      const batchId = createBatch(db(), lines, kept.kind)
+      kept.ready = false
+      const batchId = createBatch(db(), lines, kept.kind), back = kept.word && returnsAs(kept.word)
+      if (back) mayReturn.set(batchHere(batchId), back)
       kept = null
       goOn(batchId, 'run', getWindow)
       return { ok: true, batchId }

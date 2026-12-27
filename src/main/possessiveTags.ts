@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import type { AuditConfidence } from '../shared/types'
 import { loadSettings } from './settings'
+import { allAtOnce, eachLink, type Steps } from './steps'
 import { venueShare, venueWords } from '../shared/possessive'
 
 // Possessive tags (3.8): a one-word possessive on its own (Cliff's, Deno's) is usually a mistake. It should be the plain name (Cliff), or it
@@ -16,7 +17,8 @@ export interface PossessiveDraft {
   replacement: string; evidence: string; spellings: string[]
 }
 
-export function detectPossessives(db: Database.Database, set = loadSettings()): PossessiveDraft[] {
+export const detectPossessives = (db: Database.Database, set = loadSettings()): PossessiveDraft[] => allAtOnce(possessiveSteps(db, set))
+export function* possessiveSteps(db: Database.Database, set = loadSettings()): Steps<PossessiveDraft[]> {
   const VENUE_WORDS = venueWords(set.possessiveVenueWords), VENUE_SHARE = venueShare(set.possessiveVenueShare)
   const rows = db.prepare('SELECT id, name, display, photo_count FROM tag_names WHERE photo_count > 0').all() as { id: number; name: string; display: string | null; photo_count: number }[]
   const byName = new Map(rows.map(r => [r.name, r]))
@@ -28,15 +30,15 @@ export function detectPossessives(db: Database.Database, set = loadSettings()): 
   const candIds = new Set(cands.map(r => r.id))
   const photosOf = new Map<number, Set<string>>()
   const union = new Set<string>()
-  for (const r of db.prepare('SELECT photo_id, tag_id FROM tag_photo').iterate() as IterableIterator<{ photo_id: string; tag_id: number }>) {
-    if (!candIds.has(r.tag_id)) continue
-    let s = photosOf.get(r.tag_id); if (!s) { s = new Set(); photosOf.set(r.tag_id, s) }
-    s.add(r.photo_id); union.add(r.photo_id)
-  }
+  yield
+  yield* eachLink(db, (photo, tag) => {
+    if (!candIds.has(tag)) return
+    let s = photosOf.get(tag); if (!s) { s = new Set(); photosOf.set(tag, s) }
+    s.add(photo); union.add(photo)
+  })
   const atVenue = new Set<string>()
-  if (venueIds.size) for (const r of db.prepare('SELECT photo_id, tag_id FROM tag_photo').iterate() as IterableIterator<{ photo_id: string; tag_id: number }>) {
-    if (venueIds.has(r.tag_id) && union.has(r.photo_id)) atVenue.add(r.photo_id)
-  }
+  if (venueIds.size) yield* eachLink(db, (photo, tag) => { if (venueIds.has(tag) && union.has(photo)) atVenue.add(photo) })
+  yield
 
   const out: PossessiveDraft[] = []
   for (const r of cands) {

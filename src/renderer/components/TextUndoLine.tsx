@@ -18,7 +18,7 @@ export default function TextUndoLine({ photoId, label = 'Saved to Flickr', detai
         <div style={detail ? styles.oneLine : styles.line} role="status">
           {mark.sure ? <span style={styles.ok}><Icon name="check" /> {label}</span> : <span style={styles.unsure}>May not be saved</span>}
           {detail && <span style={styles.detail}>{detail}</span>}
-          <button style={putAsideBtn} disabled={busy} onClick={() => void undo(mark.editId as number)}>{busy ? 'Undoing…' : 'Undo'}</button>
+          {!mark.group && <button style={putAsideBtn} disabled={busy} onClick={() => void undo(mark.editId as number)}>{busy ? 'Undoing…' : 'Undo'}</button>}
         </div>
       )}
       {mark.note && <div style={styles.note} role="status">{mark.note}</div>}

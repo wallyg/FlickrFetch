@@ -41,9 +41,11 @@ function reachable(el: Element, x: number, y: number): boolean {
   if ((el.closest('[data-dialog]') ?? null) !== (top.closest('[data-dialog]') ?? null)) return false   // a dialog is over it (or it is in one and the pointer is outside)
   for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
     const cs = getComputedStyle(a)
-    if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue
-    const r = a.getBoundingClientRect()
-    if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false                             // scrolled out of its box
+    if (cs.overflowX !== 'visible' || cs.overflowY !== 'visible') {
+      const r = a.getBoundingClientRect()
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) return false                           // scrolled out of its box
+    }
+    if (cs.position === 'fixed') break   // a dialog or menu is drawn over the page, so the boxes around it on the page can't cut it off (3.43 smoke test)
   }
   return true
 }

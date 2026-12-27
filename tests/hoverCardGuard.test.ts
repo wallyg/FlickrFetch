@@ -85,7 +85,8 @@ test('a disabled control only gets a card when it is really under the pointer, a
   assert.match(host, /function reachable/)
   assert.match(host, /&& reachable\(el, x, y\)/)                     // and it is used
   assert.match(host, /document\.elementFromPoint\(x, y\)/)           // not covered by a dialog
-  assert.match(host, /cs\.overflowX === 'visible'/)                     // not scrolled out of a box that clips it
+  assert.match(host, /cs\.overflowX !== 'visible'/)                     // not scrolled out of a box that clips it
+  assert.match(host, /if \(cs\.position === 'fixed'\) break/, 'the page behind a dialog can not cut its buttons off: a dimmed Previous near the top of a card said nothing (3.43)')
   assert.match(host, /const SWALLOWED = \['click'/)
   assert.match(host, /e\.stopPropagation\(\); e\.preventDefault\(\)/)
 })

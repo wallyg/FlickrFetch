@@ -1,6 +1,8 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Dialog from '../ui/Dialog'
 import CloseButton from '../ui/CloseButton'
+import CardWalk from './CardWalk'
+import { SR_ONLY } from '../ui/StatusDot'
 import EditingSetup from './EditingSetup'
 import TextUndoLine from './TextUndoLine'
 import SuggestedChange from './SuggestedChange'
@@ -21,11 +23,20 @@ const READ_AHEAD_MS = 60_000   // a photo read ahead is used only if it was read
 // The card that edits one photo's title and description (#337). It reads both from Flickr as it opens, sends only what changed, and asks before it
 // removes a description. Save writes and closes. From a list, Save and next carries on down it: it hands the save over and opens the next photo
 // at once, read ahead while you work on this one, and a line at the foot says how the saves are going (#407). The buttons never change places:
-// Cancel (or Skip), Save, Save and next; the pink one is what Return does. From a list, "This one is fine" sits apart at the left (#482). The work itself is in the main process.
+// Cancel, Save, Save and next; the pink one is what Return does. From a list, "This one is fine" sits apart at the left (#482), and Previous and Next sit at
+// the top around the count (#744, 3.43): the top moves you, the bottom decides about this photo. The work itself is in the main process.
 
 export interface TextTarget { photoId: string; title: string; thumbUrl?: string; dateTaken?: string; note?: string }   // note: why its list has it, when the title alone doesn't show it
-/** A list to carry on down: next gives the photo after this one (null at the end), count says where this one is, such as "3 of 349". */
-export interface TextWalk { next: (after: string) => Promise<TextTarget | null>; count: (photoId: string) => string }
+/** A list to carry on down: next gives the next photo not saved yet (null at the end), step the one just before or after, saved or not; count says where
+ *  this one is, such as "3 of 349", and ends whether it is the first or the last. */
+export interface TextWalk {
+  next: (after: string) => Promise<TextTarget | null>
+  step: (here: string, by: 1 | -1) => Promise<TextTarget | null>
+  ends: (photoId: string) => { first: boolean; last: boolean }
+  count: (photoId: string) => string
+}
+type Leaving = 'close' | 'previous' | 'next' | 'fine' | BackgroundSave   // a save: Open it was pressed on one that did not go through
+const WITHOUT = { close: 'Close', previous: 'Move on', next: 'Move on', fine: 'Mark it fine' }
 export interface EditTextStart {
   target: TextTarget
   focus: TextField                 // where the cursor starts
@@ -51,14 +62,16 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [started, setStarted] = useState({ title: '', description: '' })   // what the boxes held when the card filled them, suggestion and all: only typing beyond that is lost on a click outside
-  // Leaving while there is typing that is not saved (a click outside, Esc, the X, Cancel, Skip or This one is fine) asks first (#499): what was pressed
-  const [leaving, setLeaving] = useState<'close' | 'skip' | 'fine' | BackgroundSave | null>(null)   // a save: Open it was pressed on one that did not go through
+  // Leaving while there is typing that is not saved (a click outside, Esc, the X, Cancel, Previous, Next or This one is fine) asks first (#499): what was pressed
+  const [leaving, setLeaving] = useState<Leaving | null>(null)
   const [picked, setPicked] = useState<Record<string, string>>({})   // the spelling chosen for each word that has two likely ones
   const [asking, setAsking] = useState<{ goOn: boolean } | null>(null)   // waiting for a yes to removing the description; goOn: Save and next was pressed
-  const [busy, setBusy] = useState(false)
+  const [working, setBusy] = useState(false)
+  const [turning, setTurning] = useState(false)   // on the way to another photo, which can wait for a save or more of the list: nothing can be typed that would be lost
+  const busy = working || turning
   const [message, setMessage] = useState('')
   const [onFlickr, setOnFlickr] = useState<string | null>(null)   // the description Flickr has, when it changed after the card read it
-  const [walking, setWalking] = useState(false)    // Save and next or Skip has been used: the card is going down the list
+  const [walking, setWalking] = useState(false)    // Save and next, Previous or Next has been used: the card is going along the list
   const [last, setLast] = useState<{ photoId: string; title: string } | null>(null)   // saved just before this one
   const request = useRef(0)
   const sent = useRef(new Set<number>())   // the saves handed over from this card
@@ -76,6 +89,11 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
   const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(flashTimer.current), [])
   useTextNews(news => {
+    // Undo at the foot on the photo that is open again: the boxes would still show what was just undone, so it is read again, with anything typed since
+    if (news.changed && news.photoId === target.photoId && news.mark?.editId === null && step === 'edit' && !busy) {
+      focused.current = ''   // the Undo button has gone, so the cursor goes back to the box
+      load({ ...target, title: news.text?.title ?? target.title }, typed ? { ...(title !== started.title ? { title } : {}), ...(description !== started.description ? { description } : {}) } : undefined)
+    }
     if (!news.changed || !sentPhotos.current.has(news.photoId)) return
     const editId = news.mark?.editId
     if (editId != null && landed.current.get(news.photoId) !== editId) {
@@ -96,9 +114,17 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
       if (!alive.current || mine !== request.current) return
       if (!r.ok) { setMessage(r.message); return }
       const first = { title: offerTitle && r.suggestion ? r.suggestion.title : r.text.title, description: forEditing(r.text.description) }
-      setLoaded(r); setStarted(first); setTitle(typed?.title ?? first.title); setDescription(typed?.description ?? first.description)
+      // Gone back to a photo whose save did not go through (#744): what was typed is put back too, as Open it does
+      const failed = typed ? undefined : backgroundSaves().entries().find(e => e.photoId === t.photoId && e.state === 'trouble' && sent.current.has(e.id))
+      if (failed) putAway(failed)
+      const put = typed ?? failed?.boxes
+      setLoaded(r); setStarted(first); setTitle(put?.title ?? first.title); setDescription(put?.description ?? first.description)
       readAhead(t.photoId)
     }).catch(() => { if (alive.current && mine === request.current) setMessage("Couldn't read this photo from Flickr. Try again.") })
+  }
+  const putAway = (e: BackgroundSave): void => {
+    backgroundSaves().dismiss(e.id); clearNote(e.photoId)
+    setLast(l => (l?.photoId === e.photoId ? null : l))   // nothing was saved or put back: the foot has nothing to say about it
   }
   const saving = (photoId: string): boolean => backgroundSaves().entries().some(e => e.photoId === photoId && e.state === 'saving')
   // From a list, the photo after this one is read while you work on this one, so Save and next shows it at once
@@ -143,22 +169,33 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
   const canSave = !!loaded && hasChange(change) && !busy
 
   const advance = async (): Promise<void> => {
-    setWalking(true)
+    setWalking(true); setTurning(true)
     let next: TextTarget | null = null
-    try { next = await walk!.next(target.photoId) } catch { if (alive.current) setMessage("Couldn't open the next photo. Close this and carry on from the list."); return }
+    try { next = await walk!.next(target.photoId) } catch { if (alive.current) setMessage("Couldn't open the next photo. Close this and carry on from the list."); return } finally { if (alive.current) setTurning(false) }
     if (!alive.current) return
     if (next) load(next); else setStep('done')
   }
+  // Previous and Next (#744): one photo at a time, saved ones too. At an end nothing moves
+  const moving = useRef(false)
+  const move = async (by: 1 | -1): Promise<void> => {
+    if (moving.current) return
+    moving.current = true; setTurning(true)
+    try {
+      const to = await walk!.step(target.photoId, by)
+      if (!alive.current || !to) return
+      setWalking(true); load(to)
+    } catch { if (alive.current) setMessage(`Couldn't open the ${by < 0 ? 'previous' : 'next'} photo. Close this and carry on from the list.`) } finally { moving.current = false; if (alive.current) setTurning(false) }
+  }
 
   const typed = !!loaded && !busy && step === 'edit' && (title !== started.title || description !== started.description)
-  const from = useRef<HTMLElement | null>(null)   // where the cursor was when the question came up
+  const from = useRef<HTMLElement | null>(null)   // the box the cursor was last in: Keep editing goes back there, also when Next was pressed with the mouse
   const stay = (): void => { setLeaving(null); setTimeout(() => from.current?.focus(), 0) }
   // Esc or X with a question up means Keep editing, as on the No tags card
   const dismiss = (): void => { if (leaving) stay(); else if (asking) setAsking(null); else leave('close') }
-  const leave = (how: 'close' | 'skip' | 'fine' | BackgroundSave, sure = false): void => {
-    if (typed && !sure) { from.current = document.activeElement as HTMLElement | null; setLeaving(how); return }
+  const leave = (how: Leaving, sure = false): void => {
+    if (typed && !sure) { setAsking(null); setLeaving(how); return }
     setLeaving(null)
-    if (typeof how === 'object') sortOut(how); else if (how === 'close') onClose(); else if (how === 'skip') void advance(); else void markFine()
+    if (typeof how === 'object') sortOut(how); else if (how === 'close') onClose(); else if (how === 'fine') void markFine(); else void move(how === 'next' ? 1 : -1)
   }
 
   const save = async (goOn: boolean, sure = false): Promise<void> => {
@@ -213,11 +250,7 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
   }
 
   // A save that did not go through: open the photo again with what was typed, to look and save it again
-  const sortOut = (e: BackgroundSave): void => {
-    backgroundSaves().dismiss(e.id); clearNote(e.photoId)
-    if (last?.photoId === e.photoId) setLast(null)   // nothing was saved or put back: the foot has nothing to say about it
-    load({ photoId: e.photoId, title: e.shown }, e.boxes)
-  }
+  const sortOut = (e: BackgroundSave): void => { putAway(e); load({ photoId: e.photoId, title: e.shown }, e.boxes) }
   const lastSaving = !!last && saves.some(e => e.photoId === last.photoId && e.state === 'saving')
   const others = saves.filter(e => e.state === 'saving' && e.photoId !== last?.photoId).length
   const trouble = saves.filter(e => e.state === 'trouble')
@@ -283,9 +316,9 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
     // With two likely spellings nothing is filled in, so the one word they are for is named (Tess, 3.42)
     const only = suggestion?.choices?.length === 1 && !suggestion.why && !suggestion.guessWhy ? suggestion.choices[0].word : null
     const kept = fine?.label === 'This spelling is fine' && suggestion?.kind === 'fix' && loaded ? only ?? keptSpelling(wordsOnly(loaded.text.title), guess || suggestion.title) : null
-    const fineText = `${kept ? `Keep \u201c${keptLabel(kept)}\u201d` : fine?.label ?? ''}${walk ? ', next' : ''}`
+    const fineText = kept ? `Keep \u201c${keptLabel(kept)}` : fine?.label ?? '', fineEnd = `${kept ? '\u201d' : ''}${walk ? ', next' : ''}`   // the word is what gets cut short, never what the button does
     const fineFoot = fine && loaded && (
-      <span style={styles.fineFoot}><span style={styles.hint}>{fine.label === 'This spelling is fine' ? 'Not a typo?' : 'Nothing to fix?'}</span><button style={quietBtn} disabled={busy} title={kept ? `Accept \u201c${kept}\u201d as a correct spelling in every title that has it. Nothing is changed on Flickr.` : undefined} onClick={() => leave('fine')}>{fineText}</button></span>
+      <span style={styles.fineFoot}><span style={{ ...styles.hint, whiteSpace: 'nowrap' }}>{fine.label === 'This spelling is fine' ? 'Not a typo?' : 'Nothing to fix?'}</span><button style={styles.fineButton} disabled={busy} title={kept ? `Accept \u201c${kept}\u201d as a correct spelling in every title that has it. Nothing is changed on Flickr.` : 'Marks this photo fine, so it leaves this list. Nothing is changed on Flickr.'} onClick={() => leave('fine')}><span style={styles.cut}>{fineText}</span>{fineEnd}</button></span>
     )
     body = (
       <>
@@ -297,7 +330,7 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
           <>
             <div style={styles.field}>
               <label style={styles.label} htmlFor="ff-edit-title">Title</label>
-              <textarea id="ff-edit-title" aria-describedby="ff-title-note" ref={titleRef} style={styles.title} rows={1} value={title} placeholder="No title" autoComplete="off" spellCheck={false} disabled={busy}
+              <textarea id="ff-edit-title" aria-describedby="ff-title-note" ref={titleRef} style={styles.title} rows={1} value={title} placeholder="No title" autoComplete="off" spellCheck={false} disabled={working} readOnly={turning}
                 onChange={e => { setTitle(e.target.value.replace(/[\r\n]+/g, ' ')); setAsking(null) }}
                 onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void save(walking) } }} />
               {/* One idea (3.42 UAT, Clara): the box has the new title, and one line under it the old one with what changes marked. A reason is given only
@@ -325,7 +358,7 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
             </div>
             <div style={styles.field}>
               <label style={styles.label} htmlFor="ff-edit-description">Description</label>
-              <textarea id="ff-edit-description" ref={descriptionRef} style={styles.area} rows={8} value={description} placeholder="No description" disabled={busy}
+              <textarea id="ff-edit-description" ref={descriptionRef} style={styles.area} rows={8} value={description} placeholder="No description" disabled={working} readOnly={turning}
                 onChange={e => { setDescription(e.target.value); setAsking(null) }} />
               {HAS_CODE.test(description) && <span style={styles.hint}>Shown as Flickr stores it, link code included.</span>}
               {description !== forEditing(loaded.text.description) && straightNote(description, 'description') && <span style={styles.hint}>{straightNote(description, 'description')}</span>}
@@ -357,7 +390,7 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
             <span>Your changes here aren’t saved.</span>
             <div style={styles.actions}>
               <button style={quietBtn} autoFocus onClick={stay}>Keep editing</button>
-              <button style={quietBtn} onClick={() => leave(leaving, true)}>{leaving === 'close' ? 'Close without saving' : leaving === 'skip' ? 'Skip without saving' : leaving === 'fine' ? 'Mark it fine without saving' : 'Open it without saving'}</button>
+              <button style={quietBtn} onClick={() => leave(leaving, true)}>{typeof leaving === 'object' ? 'Open it' : WITHOUT[leaving]} without saving</button>
             </div>
           </div>
         )}
@@ -366,18 +399,23 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
     )
     const off = (yes: boolean): React.CSSProperties => (yes ? {} : { opacity: 0.5 })
     const idle = !loaded || busy || hasChange(change) ? undefined : bareStart ? 'Add the rest of the title first' : 'Nothing changed yet'
-    const saveButton = (main: boolean): React.JSX.Element => <button style={{ ...(main ? primaryBtn : quietBtn), ...off(canSave) }} disabled={!canSave} title={idle} onClick={() => void save(false)}>{busy ? (backgroundSaves().entries().some(e => e.state === 'saving') ? 'Waiting for earlier saves…' : 'Saving…') : 'Save'}</button>
+    const saveButton = (main: boolean): React.JSX.Element => <button style={{ ...(main ? primaryBtn : quietBtn), ...off(canSave) }} disabled={!canSave} title={idle} onClick={() => void save(false)}>{working ? (backgroundSaves().entries().some(e => e.state === 'saving') ? 'Waiting for earlier saves…' : 'Saving…') : 'Save'}</button>
     const nextButton = (main: boolean): React.JSX.Element => <button style={{ ...(main ? primaryBtn : quietBtn), ...off(canSave) }} disabled={!canSave} title={idle} onClick={() => void save(true)}>Save and next</button>
-    const leaveButton = walking ? <button style={quietBtn} disabled={busy} onClick={() => leave('skip')}>Skip</button> : <button style={quietBtn} onClick={() => leave('close')}>Cancel</button>
+    // Close, once the card has moved on: Cancel after three saves could sound like it undoes them
+    const leaveButton = <button style={quietBtn} onClick={() => leave('close')}>{walking ? 'Close' : 'Cancel'}</button>
     foot = <>{fineFoot}{leaveButton}{saveButton(!walk || !walking)}{walk && nextButton(walking)}</>
   }
 
   const heading = step === 'setup' ? 'Turn on editing' : 'Edit title and description'
-  const count = walking && step === 'edit' ? walk?.count(target.photoId) : ''
+  const count = walk && step === 'edit' ? walk.count(target.photoId) : ''
   return (
     <Dialog label={heading} width={560} onClose={dismiss} cardStyle={{ padding: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
-      <div style={styles.head}><h2 style={{ ...headingDialog, flex: 1 }}>{heading}</h2>{count && <span style={styles.count}>{count}</span>}<CloseButton onClick={dismiss} /></div>
-      <div style={styles.bodyBox}>{body}</div>
+      <div style={styles.head}><h2 style={{ ...headingDialog, flex: 1 }}>{heading}</h2>
+        {walk && count && <CardWalk count={count} {...walk.ends(target.photoId)} disabled={working} waiting={!!leaving || !!asking} onMove={by => leave(by > 0 ? 'next' : 'previous')} />}
+        <CloseButton onClick={dismiss} /></div>
+      {/* Said on every move, as on the No tags card */}
+      {count && <span style={SR_ONLY} aria-live="polite">{`Photo ${count}, ${[named(target.title), takenLine((target.dateTaken ?? '').slice(0, 10)).replace(/^T/, 't')].filter(Boolean).join(', ')}`}</span>}
+      <div style={styles.bodyBox} onFocus={e => { if (e.target instanceof HTMLTextAreaElement) from.current = e.target }}>{body}</div>
       {pinned}
       {lastLine}
       <div style={styles.foot}>{foot}</div>
@@ -387,7 +425,6 @@ export default function EditTextCard({ target: first, focus, offerTitle, walk, f
 
 const styles: Record<string, React.CSSProperties> = {
   head: { display: 'flex', alignItems: 'center', gap: 8, padding: '16px 24px 8px' },
-  count: { fontSize: 12, color: 'var(--ff-text-secondary)', fontVariantNumeric: 'tabular-nums' },
   bodyBox: { display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 24px 16px', fontSize: 13, color: 'var(--ff-text)', overflowY: 'auto', minHeight: 0 },
   pinned: { display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 24px', borderTop: '1px solid var(--ff-border)', flexShrink: 0 },
   last: { padding: '8px 24px', borderTop: '1px solid var(--ff-border)' },
@@ -412,7 +449,9 @@ const styles: Record<string, React.CSSProperties> = {
   onFlickr: { display: 'flex', alignItems: 'baseline', gap: 12, fontSize: 13 },
   under: { minHeight: 38 },   // one line in its panel
   sugPanel: { display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4, padding: '8px 12px', background: 'var(--ff-warm)', borderRadius: 8 },
-  fineFoot: { display: 'flex', alignItems: 'center', gap: 8, marginRight: 'auto', minWidth: 0 },
+  fineFoot: { display: 'flex', alignItems: 'center', gap: 8, marginRight: 'auto', minWidth: 0, flex: '1 1 160px' },
+  fineButton: { ...quietBtn, display: 'flex', minWidth: 0, whiteSpace: 'pre' },
+  cut: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' },   // a long word is cut short here, so Save and next stays on its line and in its place (3.43 smoke test)
   onFlickrLabel: { minWidth: 96, flexShrink: 0, color: 'var(--ff-text)' },
   onFlickrText: { color: 'var(--ff-text)', overflowWrap: 'anywhere', minWidth: 0 },
   savingLine: { display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 },

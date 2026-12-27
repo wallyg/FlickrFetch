@@ -1,5 +1,6 @@
 import EditPair, { flickrStart, limitLine, overLimit } from './EditPair'
 import RenameCard, { type FlickrEditStart } from './RenameCard'
+import { useToTop } from '../hooks/useToTop'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import AuditOverview from './AuditOverview'
@@ -308,6 +309,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
   const shown = useRef(0)
   shown.current = rows.length
   const [updating, setUpdating] = useState(false)
+  const listRef = useToTop([category, status, sortNow, typed, reason].join('|'))
   const loadRows = useCallback(async (offset: number, keep = false): Promise<void> => {
     const req = ++requestRef.current
     const again = offset === 0 && keep && shown.current > 0
@@ -536,7 +538,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
           </ListHead>
           {countBar}
 
-          <div style={styles.list}>
+          <div ref={listRef} style={styles.list}>
             {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : rows.length === 0 && (loading || summary?.pending?.includes(category)) ? <div style={styles.muted}>Checking your tags…</div>
               : rows.length === 0 ? ((k => k === 'clear' && neverFound ? <EmptyList clear title="Nothing to review">{NEVER_FOUND[category]}</EmptyList>

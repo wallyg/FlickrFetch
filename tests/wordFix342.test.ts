@@ -8,7 +8,7 @@ import { openDatabase, getDb } from '../src/main/database'
 import { healthList, healthSet, misspelledRows, titleSpellingReady } from '../src/main/photoHealth'
 import { setSpellRunner } from '../src/main/spellChecker'
 import { isAccepted, lookAtWords, spellingFix } from '../src/main/titleSpelling'
-import { acceptedSince, batchProgress, createBatch, ensureTitleBatchTables, photoIds, planLines, planWord, titleStore } from '../src/main/titleBatch'
+import { acceptedSince, batchProgress, createBatch, ensureTitleBatchTables, findWord, photoIds, planLines, titleStore, wordLines } from '../src/main/titleBatch'
 import { TitleBatchRunner, type TitleRunOptions } from '../src/main/titleBatchRun'
 import type { TextFlickr } from '../src/main/textEditRun'
 import { textLog } from '../src/main/textEdit'
@@ -76,7 +76,11 @@ const db = (): NonNullable<ReturnType<typeof getDb>> => getDb()!
 const meta = (key: string, value: string): void => { db().prepare('INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES (?, ?)').run(key, value) }
 const HARBRO = ['Old Mill: Harbro Lights', 'Harbro  Pier', 'Clock Tower at Harbro', 'Harbro Wharf - Gulls', 'Harbro_8020 Pier']
 const list = (status: 'open' | 'plan' | 'fine' = 'open'): ReturnType<typeof healthList>['rows'] => healthList({ condition: 'titleSpelling', status, offset: 0, limit: 100 }).rows
-const plan = (word: string, to: string, ticked?: string[]): ReturnType<typeof planWord> => planWord(db(), misspelledRows(), word, to, ticked)
+const planWord = (d: ReturnType<typeof db>, rows: ReturnType<typeof misspelledRows>, word: string, to: string, ticked?: string[], place = false): ReturnType<typeof wordLines> | null => {
+  const f = findWord(d, rows, word, to, ticked, place)
+  return f && wordLines(d, f.fix, f.ask, !ticked, f.fix)
+}
+const plan = (word: string, to: string, ticked?: string[]): ReturnType<typeof wordLines> | null => planWord(db(), misspelledRows(), word, to, ticked)
 
 before(async () => {
   openDatabase('word@N00')
@@ -107,15 +111,13 @@ test('a row offers the fix for its misspellings, the one in most titles first, a
   assert.equal(list().find(r => r.photoId === '5')!.words, undefined, 'and has no button of its own: it would not fix that row')
   assert.equal(p.lines.find(l => l.photoId === '2')!.after, 'Harbor  Pier', 'its two spaces stay')
   assert.equal(p.lines.find(l => l.photoId === '23')!.after, 'Gardne Wall and Harbor', 'the other misspelling stays')
-  assert.deepEqual(p.word, { word: 'Harbro', to: 'Harbor', unsure: false, every: true })
+  assert.deepEqual(p.word, { word: 'Harbro', to: 'Harbor', unsure: false, every: true, offered: { from: 'Harbro', to: 'Harbor' } })
 })
 
-test('refused, changing nothing: a word that is not flagged, a spelling that is not the one offered, and a word with two likely answers', () => {
+test('refused, changing nothing: a word that is not flagged, and a spelling that is not the one offered', () => {
   assert.equal(plan('Harbor', 'Harbro'), null); assert.equal(plan('Pier', 'Peer'), null)
   assert.equal(plan('Harbro', 'Harbour'), null); assert.equal(plan('Harbro', 'harbor'), null); assert.equal(plan('', ''), null)
-  assert.equal(plan('Horrison', 'Morrison'), null, 'the tags say Harrison'); assert.equal(plan('Horrison', 'Harrison'), null)
-  assert.equal(plan('Hollyw', 'Holly'), null, 'cut off in one title, not in the other'); assert.equal(plan('Hollyw', 'Hollywood'), null)
-  for (const id of ['20', '21', '24', '25']) assert.equal(list().find(r => r.photoId === id)?.words, undefined, id)
+  assert.equal(plan('Horrison', 'Morrison'), null, 'the first of two is what names the offer')
 })
 
 test('only the ticked photos, and one that is not on the list for this word is shown as left out, never dropped', () => {
@@ -217,9 +219,9 @@ test('the buttons: all titles from a row, only the ticked ones from the bar, and
 
 test('the review shows every line of a word fix, never says the words stay the same, and nothing about it goes in the log', () => {
   const src = readFileSync(join(process.cwd(), 'src/renderer/components/TitleFixes.tsx'), 'utf8')
-  assert.match(src, /\{word && lines\.map\(l => \{/)
+  assert.match(src, /\{word && lines\.map\(l => <WordLine /)
   assert.match(src, /word \? 'Only the marked words change\.' : 'Only the marked parts change\. The words stay the same\.'/)
-  assert.match(src, /const showing = word \? lines\.length/)
+  assert.match(src, /const showing = word \|\| single \? lines\.length/)
   const main = readFileSync(join(process.cwd(), 'src/main/titleBatch.ts'), 'utf8')
   assert.ok(!/logError\([^)]*(word|title|before|after)\b/.test(main.replace(/'[^']*'/g, "''")))
 })
@@ -230,10 +232,10 @@ test('with two likely spellings, the button at the bottom left of the edit card 
   assert.match(src, /\? only \?\? keptSpelling\(/)
 })
 
-test('a title that also has a misspelling with no button of its own says which word the button fixes', () => {
+test('a title that also has another misspelling says which word the button fixes', () => {
   addPhotos(db(), [{ id: '26', title: 'Old Harbro and Horrison' }]); meta('last_scan_at', '2')
   const row = list().find(r => r.photoId === '26')!
-  assert.deepEqual(row.words!.map(w => w.word), ['Harbro']); assert.equal(row.otherSlip, true)
+  assert.deepEqual(row.words!.map(w => w.word), ['Harbro', 'Horrison']); assert.equal(row.otherSlip, true)
 })
 
 test('the calls themselves refuse an odd list, word or spelling, and Resume stops once the word is accepted', async () => {
@@ -275,7 +277,7 @@ test('a place the dictionary knows as a word can still be fixed in every title t
   assert.equal(list().find(r => r.photoId === '7010')!.words, undefined, 'typed another way, so it has no button')
   const p = planWord(db(), misspelledRows(), 'Lakport - Old Mill', 'Lakeport - Old Mill', undefined, true)!
   assert.deepEqual(p.lines.map(l => l.photoId).sort(), bad.map(b => b.id)); assert.deepEqual(p.left.map(l => l.photoId), ['7010'])
-  assert.deepEqual(p.word, { word: 'Lakport - Old Mill', to: 'Lakeport - Old Mill', unsure: false, every: true, place: true })
+  assert.deepEqual(p.word, { word: 'Lakport - Old Mill', to: 'Lakeport - Old Mill', unsure: false, every: true, place: true, offered: { from: 'Lakport', to: 'Lakeport' } })
   assert.equal(plan('Lakport - Old Mill', 'Lakeport - Old Mill'), null, 'a place is only fixed when a place is asked for'); assert.equal(planWord(db(), misspelledRows(), 'Harbro', 'Harbor', undefined, true), null)
   assert.equal(planWord(db(), misspelledRows(), 'Lakport - Old Mill', 'Lakeport', undefined, true), null)
   assert.deepEqual(planWord(db(), misspelledRows(), 'Lakport - Old Mill', 'Lakeport - Old Mill', ['7001', '1'], true)!.left.map(l => l.photoId), ['1'])

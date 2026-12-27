@@ -245,7 +245,7 @@ test('Start is refused, changing nothing, for a missing or wrong list of photos 
 
 test('the window never sends a title for many photos, and the calls to check are apart', () => {
   const main = readFileSync(join(process.cwd(), 'src/main/titleBatch.ts'), 'utf8'), pre = readFileSync(join(process.cwd(), 'src/preload/index.ts'), 'utf8')
-  assert.match(pre, /startTitleFixes: \(checkId: number, leaveOut: string\[\], count: number\)/)
+  assert.match(pre, /startTitleFixes: \(checkId: number, leaveOut: string\[\], count: number, to\?: string\)/)
   assert.match(main, /'titleBatch:checkAll'/); assert.match(main, /'titleBatch:checkSome'/)
   assert.ok(!/logError\([^)]*(title|photoId|before|after)\b[^')]*\)/.test(main.replace(/'[^']*'/g, "''")), 'no title or photo number in the log file')
 })
@@ -294,7 +294,7 @@ test('quit, sign-out, restore, library updates, counting and tag edits all know 
   assert.match(src('index.ts'), /pauseTitleBatch\(QUIT_PAUSED\), pauseTagEditForQuit\(\)/)
   assert.match(src('index.ts'), /await pauseTitleBatch\(\)/)
   assert.match(src('index.ts'), /if \(titleBatchGoing\(\)\) return 'Titles are being fixed\. Wait for that to finish, then restore/)
-  assert.match(src('tagIndex.ts'), /if \(!scanning && longEditGoing\('titles'\)\) \{\s*if \(!silent\) \{\s*asked = \{ mode: [^\n]*\n\s*throw new Error\(UPDATE_WAITS\)/)
+  assert.match(src('tagIndex.ts'), /if \(!scanning && longEditGoing\('titles'\)\) \{\s*if \(!silent\) \{\s*askAfterTitles\(mode\)\n\s*throw new Error\(UPDATE_WAITS\)/)
   // An Update or Rebuild pressed meanwhile is remembered, for the same account only, and is the one that runs afterward
   assert.match(src('tagIndex.ts'), /asked\?\.opened === dbGeneration\(\) && asked\.mode === 'full' \? 'full' : mode/)
   assert.match(src('tagIndex.ts'), /want\.opened !== dbGeneration\(\)\) \{ refreshAfterChange\(getWindow\); return \}\s*followUp\.ask\(\(\) => \{ if \(want\.opened === dbGeneration\(\)\) try \{ startTagScan\(want\.mode, getWindow\)/)
@@ -330,7 +330,7 @@ test('how it ends: its box has Undo all beside Close, and the button at the top 
   assert.equal(batchEnd(s.now()), 'Titles put back'); assert.equal(batchLook({ ...s.now(), kept: 1 }), 1)
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/TitleFixes.tsx'), 'utf8')
   assert.match(card, /\{ended \? <>\{p\.canUndo > 0 && <button style=\{quietBtn\} onClick=\{\(\) => setOver\('undo'\)\}>Undo all…<\/button>\}<button key="close" style=\{primaryBtn\}/, 'Close keeps its place')
-  assert.match(card, /return p && batchPill\(p\) \?/, 'one that has ended never holds up the Fix buttons')
+  assert.match(card, /inWay = fixInWay\(fixes, useTagRun\(\)\)/)
   assert.doesNotMatch(card, />Earlier title fixes|You can close this box/)
 })
 

@@ -1,15 +1,18 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Dialog from '../ui/Dialog'
 import CloseButton from '../ui/CloseButton'
 import Icon from '../ui/Icon'
 import EditingSetup from './EditingSetup'
+import EditProgress from './EditProgress'
 import MarkedTitle, { FixedTitle, RespelledTitle } from './MarkedTitle'
-import { headingDialog, linkBtn, pillBtn, primaryBtn, putAsideBtn, quietBtn } from '../ui/kit'
+import { doThisBtn, fieldBox, headingDialog, linkBtn, pillBtn, primaryBtn, quietBtn, selectedOn } from '../ui/kit'
+import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
 import { readTitleFixes, useFixBox, useFixNews, useTitleFixes } from '../ui/titleFixes'
+import { useTagRun } from '../ui/tagRun'
 import { TIDY_KINDS, TIDY_LABEL, type TidyKind } from '../../shared/titleTidy'
-import { placesAfter, saidAs, wordPlaces } from '../../shared/titleSpelling'
+import { placesAfter, plainWord, saidAs, wordPlaces } from '../../shared/titleSpelling'
 import { changedWords } from '../../shared/titleDiff'
-import { batchAt, batchEnded, batchEndPill, batchLine, batchList, batchLook, batchPill, batchName, titlesWord, titleTime, TITLE_BATCH_MAX, GOING, type TitleBatchLeft, type TitleBatchProgress, type TitleLine, type TitlePreview, type TitlePreviewReply } from '../../shared/titleBatch'
+import { fixInWay, batchAt, batchEnded, batchEndPill, batchLine, batchList, batchLook, batchPill, batchName, titlesWord, titleTime, TITLE_BATCH_MAX, GOING, type TitleBatchLeft, type TitleBatchProgress, type TitleLine, type TitlePreview, type TitlePreviewReply } from '../../shared/titleBatch'
 import type { EditingStatus, KeyStatus, WordOffer } from '../../shared/types'
 
 // Fix many titles at once (#372, 3.42): the check before it, how far it is, and what it did, from the approved mock-up
@@ -34,14 +37,54 @@ function Mixed({ on, some, label, onChange }: { on: boolean; some: boolean; labe
   return <input ref={ref} type="checkbox" style={styles.box} checked={on} aria-label={label} onChange={e => onChange(e.currentTarget.checked)} />
 }
 
-export function TitleCheckCard({ load, onClose, onStarted }: { load: () => Promise<TitlePreviewReply>; onClose: () => void; onStarted: () => void }): React.JSX.Element {
+/** One title of a word fix: as it is, and as it will be with the spelling in the box. to: '' while there's no spelling to show. */
+const WordLine = React.memo(function WordLine({ l, skip, word, to, place, dim, put }: { l: TitleLine; skip: boolean; word: string; to: string; place: boolean; dim: boolean; put: (ids: readonly string[], fix: boolean) => void }): React.JSX.Element {
+  const whole = place && saidAs({ word, to: to || word, place }).from === word
+  const before = !place ? wordPlaces(l.before, word) : whole || !to ? [{ at: 0, end: word.length }] : changedWords(l.before, l.after)
+  return (
+    <label style={{ ...styles.line, ...(skip ? { opacity: 0.6 } : {}) }}>
+      <input type="checkbox" style={styles.box} checked={!skip} aria-label={`Fix ${to ? l.after : l.before}`} onChange={e => put([l.photoId], e.currentTarget.checked)} />
+      <span style={styles.text}><MarkedTitle title={l.before} kinds={[]} words={before} /></span>
+      <span style={{ ...styles.text, ...(dim ? { opacity: 0.4 } : {}) }}>{skip ? <span style={styles.hint}>Left as it is</span> : !to ? <span style={styles.hint}>Waiting for a spelling</span>
+        : <RespelledTitle title={l.after} words={place ? (whole ? [{ at: 0, end: to.length }] : changedWords(l.after, l.before)) : placesAfter(l.before, l.after, word)} />}</span>
+    </label>
+  )
+})
+
+/** The box to type the right spelling in (#755), filled with the one suggested. The main process works every title out again from what's typed; until its answer is on screen, nothing can start. *
+ *  hold: the titles are being read again, so nothing is asked about the ones on screen; again: puts the spelling in the box on the titles just read. */
+function useSpelling(preview: TitlePreview | null, setPreview: (p: TitlePreview) => void, hold: boolean): { text: string; type: (t: string) => void; typed: boolean; ready: boolean; waiting: boolean; asking: boolean; note: string; noteFor: string; unknown: string; again: (p: TitlePreview) => void } {
+  const word = preview?.word, first = useRef<string | null>(null)
+  const [text, setText] = useState(''), settled = useDebouncedValue(text, DEBOUNCE.spelling)
+  const [said, setSaid] = useState<{ text: string; note: string; stuck?: boolean } | null>(null)   // what the titles on screen were worked out from, and why it can't be used
+  const [asking, setAsking] = useState(false)
+  const [unknown, setUnknown] = useState(''), lookedUp = useRef(0)   // the spelling typed that nothing knows
+  if (word && first.current === null) { first.current = word.to ? word.offered.to : ''; setText(first.current); setSaid({ text: first.current, note: '' }) }
+  useEffect(() => {
+    if (!preview || !said || asking || hold || settled !== text || text === said.text || said.stuck) return
+    setAsking(true)
+    void window.flickrAPI.typeSpelling(preview.id, text).then(r => {
+      if (!r.ok) { setSaid({ text, note: r.message, ...(r.retype ? {} : { stuck: true }) }); return }
+      setPreview(r.preview); setSaid({ text, note: '' })
+      // The warning about the last spelling stays until this one has been looked up, so the note doesn't come and go under the box while you type (Clara, 3.43)
+      const looked = lookedUp.current = r.preview.id
+      if (!r.preview.word?.typed) setUnknown('')
+      else void window.flickrAPI.spellingKnown(r.preview.id).then(known => { if (lookedUp.current === looked) setUnknown(known ? '' : text.trim()) }).catch(() => { if (lookedUp.current === looked) setUnknown('') })
+    }).catch(() => setSaid({ text, note: 'Couldn’t work out the new titles. Nothing was changed. Close this and try again.', stuck: true })).finally(() => setAsking(false))
+  }, [settled, text, said, asking, hold])   // eslint-disable-line react-hooks/exhaustive-deps
+  const again = (p: TitlePreview): void => { setPreview(p); if (p.word) setSaid({ text: p.word.to ? p.word.offered.to : '', note: '' }) }
+  const waiting = !!said && !said.stuck && said.text !== text
+  return { text, type: setText, typed: first.current !== null && text.trim() !== first.current, waiting, asking, ready: !!word?.to && !!said && !waiting && !said.note, note: said?.note ?? '', noteFor: said?.text.trim() ?? '', unknown, again }
+}
+
+export function TitleCheckCard({ load, onClose, onStarted, onFine }: { load: () => Promise<TitlePreviewReply>; onClose: () => void; onStarted: () => void; onFine?: (key: string, word: string, photoId: string) => void }): React.JSX.Element {
   const [preview, setPreview] = useState<TitlePreview | null>(null)
   const [message, setMessage] = useState('')
   const [off, setOff] = useState<Set<string>>(new Set())
   const [open, setOpen] = useState<Set<TidyKind>>(new Set())
   const [showLeft, setShowLeft] = useState(false)
   const [askClose, setAskClose] = useState(false)
-  const listRef = useRef<HTMLDivElement>(null)
+  const listRef = useRef<HTMLDivElement>(null), boxRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<EditingStatus | null>(null)
   const [keyStatus, setKeyStatus] = useState<KeyStatus | null>(null)
@@ -54,59 +97,103 @@ export function TitleCheckCard({ load, onClose, onStarted }: { load: () => Promi
   }, [])   // eslint-disable-line react-hooks/exhaustive-deps
   const lines = preview?.lines ?? []
   const word = preview?.word   // one misspelling in many titles (#594): every line is listed, with no groups and nothing folded away
-  const said = word ? saidAs(word) : null
+  // Another long edit in the way (#766): the titles can be checked meanwhile, and Fix turns on by itself when it ends. If it was a fix of titles, some of these may
+  // have been fixed by it, so they are read again first; the spelling typed and the boxes unchecked stay
+  const fixes = useTitleFixes(), inWay = fixInWay(fixes, useTagRun())
+  const [reread, setReread] = useState(false), [gone, setGone] = useState(false)
+  const blocker = useRef<{ titles: boolean; same: boolean; over: string } | null>(null)
+  const [waited, setWaited] = useState('')   // what finished while the check was open, or ''
+  const spelling = useSpelling(preview, setPreview, reread)
+  useEffect(() => {
+    if (inWay) { blocker.current = { titles: inWay.titles, over: inWay.over, same: inWay.titles && (fixes?.word ? fixes.word.from === word?.offered.from : !word) }; return }
+    if (!blocker.current) return
+    setWaited(blocker.current.over)
+    if (blocker.current.titles) setReread(true)
+  }, [inWay?.text, word?.offered.from])   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!reread || !preview || spelling.asking) return   // only an answer on its way is waited for: what's typed since is asked about once the titles are read
+    let alive = true
+    const same = blocker.current?.same ?? false
+    void load().then(r => {
+      if (!alive) return
+      if (r.ok && r.preview.lines.length > 0) spelling.again(r.preview)
+      else if (r.ok || same) { setPreview({ ...preview, lines: [], left: [], more: 0 }); setGone(true) }
+      else { setPreview({ ...preview, lines: [], left: [], more: 0 }); setMessage(r.message) }
+      setReread(false)
+    }).catch(() => { if (alive) { setPreview({ ...preview, lines: [], left: [], more: 0 }); setReread(false); setMessage('Couldn’t read the titles again. Nothing was changed. Close this and try again.') } })
+    return () => { alive = false }
+  }, [reread, !preview, spelling.asking])   // eslint-disable-line react-hooks/exhaustive-deps
+  const setup = !!editing && !!keyStatus && (!editing.available || !editing.on)
+  const typing = !!word && !setup
+  useEffect(() => { if (typing) { boxRef.current?.focus({ preventScroll: true }); boxRef.current?.select() } }, [typing])
   const groups = useMemo(() => (word ? [] : groupLines(lines)), [preview])
-  const on = lines.length - off.size
-  const showing = word ? lines.length : groups.reduce((n, g) => n + (open.has(g.kind) ? g.lines.length : Math.min(FIRST, g.lines.length)), 0)
-  const put = (ids: readonly string[], fix: boolean): void => setOff(prev => { const next = new Set(prev); for (const id of ids) { if (fix) next.delete(id); else next.add(id) } return next })
-  // Going through hundreds of titles is work: Esc, X and Cancel ask before losing what was unchecked (Clara, 3.42). Esc with the question up means stay
-  const close = (): void => { if (askClose) setAskClose(false); else if (off.size) setAskClose(true); else onClose() }
+  const single = groups.length === 1   // one kind of fix: every title is listed, with no heading and nothing to open (#757)
+  const skipped = lines.filter(l => off.has(l.photoId)), on = lines.length - skipped.length   // a title unchecked stays so when the spelling changes, even if it drops out for a while
+  const showing = word || single ? lines.length : groups.reduce((n, g) => n + (open.has(g.kind) ? g.lines.length : Math.min(FIRST, g.lines.length)), 0)
+  const put = useCallback((ids: readonly string[], fix: boolean): void => setOff(prev => { const next = new Set(prev); for (const id of ids) { if (fix) next.delete(id); else next.add(id) } return next }), [])
+  // Going through hundreds of titles is work, and so is a spelling typed: Esc, X and Cancel ask before losing it (Clara, 3.42). Esc with the question up means stay
+  const lose = !gone && (off.size > 0 || spelling.typed)
+  const close = (): void => { if (askClose) setAskClose(false); else if (lose) setAskClose(true); else onClose() }
   // Folding a long group goes back to its heading, not to whatever moved up into its place
   const fold = (kind: TidyKind): void => {
     setOpen(prev => { const next = new Set(prev); next.delete(kind); return next })
     requestAnimationFrame(() => { const box = listRef.current, head = box?.querySelector<HTMLElement>(`[data-kind="${kind}"]`); if (box && head) box.scrollTop = head.offsetTop - box.offsetTop - HEAD })
   }
+  const canStart = on > 0 && !busy && !inWay && !reread && (!word || spelling.ready)
   const start = async (): Promise<void> => {
-    if (!preview || !on || busy) return
+    if (!preview || !canStart) return
     setBusy(true); setMessage('')
     try {
-      const r = await window.flickrAPI.startTitleFixes(preview.id, [...off], on)
+      const r = await window.flickrAPI.startTitleFixes(preview.id, skipped.map(l => l.photoId), on, word?.to)
       if (!r.ok) { setMessage(r.message); return }
       await readTitleFixes()
       onStarted()
     } catch { setMessage('Couldn’t start. Nothing was changed. Close this and try again.') } finally { setBusy(false) }
   }
-  const setup = !!editing && !!keyStatus && (!editing.available || !editing.on)
-  const title = setup ? 'Turn on editing' : said ? `Change “${said.from}” to “${said.to}” in ${titlesWord(lines.length)}` : preview ? `Check the changes: ${titlesWord(lines.length)}` : 'Check the changes'
+  const fine = async (): Promise<void> => {
+    if (!preview || !word || busy) return
+    setBusy(true); setMessage('')
+    try {
+      const key = await window.flickrAPI.spellingIsFine(preview.id)
+      if (key) onFine?.(key, word.offered.from, lines[0]?.photoId ?? ''); else setMessage('That didn’t work. Nothing was changed. Close this and try again.')
+    } catch { setMessage('That didn’t work. Nothing was changed. Close this and try again.') } finally { setBusy(false) }
+  }
+  const title = setup ? 'Turn on editing' : word ? `Fix “${word.offered.from}”${lines.length ? ` in ${titlesWord(lines.length)}` : ''}` : preview ? `Check the changes: ${titlesWord(lines.length)}` : 'Check the changes'
   const left = preview?.left ?? []
+  // One note at most about the spelling: why it can't be used, or a reason to look twice
+  const note = !word ? null : spelling.note ? { text: spelling.note, warn: spelling.noteFor !== '' && plainWord(spelling.noteFor) !== plainWord(word.offered.from) } : !word.to ? { text: 'Pick a spelling, or type the right one.', warn: false }
+    : spelling.unknown ? { text: `“${spelling.unknown}” isn’t in your titles, your tags or your Mac’s dictionary. Check it before you fix.`, warn: true }
+    : word.unsure ? { text: `“${word.offered.from}” and “${word.offered.to}” could be two different names. Read each title, and uncheck any that’s already right.`, warn: true } : null
+  const to = !word || spelling.note || !word.to ? '' : word.to
   return (
-    <Dialog label={title} width="min(960px, 94vw)" onClose={close} onBackdrop={() => { if (!off.size) onClose() }} cardStyle={{ ...styles.card, ...(setup ? {} : word ? { maxHeight: 'min(720px, 88vh)' } : { height: 'min(720px, 88vh)' }) }}>
+    <Dialog label={title} width="min(960px, 94vw)" onClose={close} onBackdrop={() => { if (!lose) onClose() }} cardStyle={{ ...styles.card, ...(setup ? {} : { maxHeight: 'min(720px, 88vh)' }) }}>
       <div style={styles.head}><h2 style={headingDialog}>{title}</h2><CloseButton onClick={close} /></div>
       {setup ? <div style={styles.body}><EditingSetup editing={editing} keyStatus={keyStatus} onChanged={refresh} /></div> : <>
+        {word && !gone && <div style={styles.spell}>
+          <label style={styles.spellLabel}><b>Change it to</b><input ref={boxRef} style={{ ...fieldBox, width: word.place && word.offered.from === word.word ? 400 : 260 }} value={spelling.text} maxLength={200} spellCheck autoComplete="off" onChange={e => spelling.type(e.currentTarget.value)} /></label>
+          <span style={{ ...styles.spellLabel, marginLeft: 'auto' }}><span style={styles.hint}>Is “{word.offered.from}” right?</span><button style={quietBtn} disabled={busy} title={`Keeps “${word.offered.from}” in every title and stops listing it`} onClick={() => void fine()}>This spelling is fine</button></span>
+          {word.options && <span style={{ ...styles.spellLabel, flexBasis: '100%' }}><span style={styles.hint}>Likely:</span>{word.options.map(o => <button key={o} style={spelling.text === o ? { ...quietBtn, ...selectedOn } : quietBtn} aria-pressed={spelling.text === o} onClick={() => spelling.type(o)}>{o}</button>)}</span>}
+          <span role="status" style={{ flexBasis: '100%', ...(note ? {} : { display: 'none' }), ...(note?.warn ? styles.warn : {}) }}>{note?.text}</span>
+        </div>}
+        {/* What is in the way is said from the start, not when you press Fix. The count moves, so only the first and last words are read out */}
+        {lines.length > 0 && (inWay || waited) && <div style={styles.wait}>{inWay ? <span>{inWay.text}{!inWay.paused && <b> You can check the titles below now. The Fix button turns on when it finishes.</b>}</span> : <span>{waited} <b>{reread ? 'Checking these titles again…' : 'You can fix these titles now.'}</b></span>}</div>}
+        <span role="status" style={styles.hidden}>{inWay ? (inWay.paused ? inWay.text : 'Another edit is still going. You can check the titles below now.') : waited && !reread && !gone && lines.length > 0 ? `${waited} You can fix these titles now.` : ''}</span>
         <div style={styles.lead}>
+          {gone && <span role="status">The fix that just finished took care of these titles. There’s nothing left to fix here.</span>}
           {!preview && !message && <span>Reading the titles…</span>}
-          {preview && lines.length > 0 && <span>{word ? 'Only the marked words change.' : 'Only the marked parts change. The words stay the same.'} Uncheck any title you want to leave alone.</span>}
-          {word?.every && lines.length > 0 && <span>{left.length ? 'This includes titles in your plan or hidden by your filter.' : `Every title ${word.place ? 'that starts with' : 'with'} “${word.word}” is here, including any in your plan or hidden by your filter.`}</span>}
-          {word?.unsure && lines.length > 0 && <span style={styles.warn}><b>Less certain.</b> “{said?.from}” and “{said?.to}” could be two different names. Read each title, and uncheck any that’s already right.</span>}
+          {preview && lines.length > 0 && <span>{single && <b>{TIDY_LABEL[groups[0].kind]}. </b>}{word ? 'Only the marked words change.' : 'Only the marked parts change. The words stay the same.'} Uncheck any title you want to leave alone.{word?.every ? ' Titles in your plan or hidden by your filter are here too.' : ''}</span>}
           {preview && preview.more > 0 && <span>These are the first {N(TITLE_BATCH_MAX)}. Fix these, then press the button again for the other {N(preview.more)}.</span>}
-          {preview && lines.length === 0 && <span>None of these titles can be fixed together. Fix each one with Edit title….</span>}
+          {preview && lines.length === 0 && !gone && !message && <span>None of these titles can be fixed together{word ? ' this way' : ''}. Fix each one with Edit title….</span>}
           {left.length > 0 && <span>{titlesWord(left.length)} {left.length === 1 ? 'is' : 'are'} left out and won’t be changed. <button style={styles.link} aria-expanded={showLeft} onClick={() => setShowLeft(s => !s)}>{showLeft ? 'Hide them' : 'See why'}</button></span>}
-          {showLeft && <ul style={styles.leftList}>{left.map(l => <li key={l.photoId}><b>{l.title}</b> · {l.why}</li>)}</ul>}
+          {showLeft && left.length > 0 && <ul style={styles.leftList}>{left.map(l => <li key={l.photoId}><b>{l.title}</b> · {l.why}</li>)}</ul>}
         </div>
         {lines.length > 0 && <div ref={listRef} style={styles.lines} tabIndex={0} role="group" aria-label="The changes">
           <div style={{ ...styles.line, ...styles.lineHead }}><Mixed on={on === lines.length} some={on > 0} label="Fix every title" onChange={fix => put(lines.map(l => l.photoId), fix)} /><span>On Flickr now</span><span>After</span></div>
-          {word && lines.map(l => {
-            const skip = off.has(l.photoId)
-            return <label key={l.photoId} style={{ ...styles.line, ...(skip ? { opacity: 0.6 } : {}) }}>
-              <input type="checkbox" style={styles.box} checked={!skip} aria-label={`Fix ${l.after}`} onChange={e => put([l.photoId], e.currentTarget.checked)} />
-              <span style={styles.text}><MarkedTitle title={l.before} kinds={[]} words={word.place ? (said?.from === word.word ? [{ at: 0, end: word.word.length }] : changedWords(l.before, l.after)) : wordPlaces(l.before, word.word)} /></span>
-              <span style={styles.text}>{skip ? <span style={styles.hint}>Left as it is</span> : <RespelledTitle title={l.after} words={word.place ? (said?.from === word.word ? [{ at: 0, end: word.to.length }] : changedWords(l.after, l.before)) : placesAfter(l.before, l.after, word.word)} />}</span>
-            </label>
-          })}
+          {word && lines.map(l => <WordLine key={l.photoId} l={l} skip={off.has(l.photoId)} word={word.word} to={to} place={!!word.place} dim={spelling.waiting} put={put} />)}
           {groups.map(g => {
-            const out = g.lines.filter(l => off.has(l.photoId)).length, all = open.has(g.kind)
+            const out = g.lines.filter(l => off.has(l.photoId)).length, all = single || open.has(g.kind)
             return <React.Fragment key={g.kind}>
-              <div data-kind={g.kind} style={styles.group}><Mixed on={out === 0} some={out < g.lines.length} label={`Fix every title under ${TIDY_LABEL[g.kind]}`} onChange={fix => put(g.lines.map(l => l.photoId), fix)} /><b>{TIDY_LABEL[g.kind]}</b><span style={styles.hint}>{out ? `${N(g.lines.length - out)} of ` : ''}{titlesWord(g.lines.length)}</span>{all && g.lines.length > FIRST && <button style={{ ...styles.link, marginLeft: 'auto' }} aria-label={`Show fewer under ${TIDY_LABEL[g.kind]}`} onClick={() => fold(g.kind)}>Show fewer</button>}</div>
+              {!single && <div data-kind={g.kind} style={styles.group}><Mixed on={out === 0} some={out < g.lines.length} label={`Fix every title under ${TIDY_LABEL[g.kind]}`} onChange={fix => put(g.lines.map(l => l.photoId), fix)} /><b>{TIDY_LABEL[g.kind]}</b><span style={styles.hint}>{out ? `${N(g.lines.length - out)} of ` : ''}{titlesWord(g.lines.length)}</span>{all && g.lines.length > FIRST && <button style={{ ...styles.link, marginLeft: 'auto' }} aria-label={`Show fewer under ${TIDY_LABEL[g.kind]}`} onClick={() => fold(g.kind)}>Show fewer</button>}</div>}
               {(all ? g.lines : g.lines.slice(0, FIRST)).map(l => {
                 const skip = off.has(l.photoId)
                 return <label key={l.photoId} style={{ ...styles.line, ...(skip ? { opacity: 0.6 } : {}) }}>
@@ -121,19 +208,21 @@ export function TitleCheckCard({ load, onClose, onStarted }: { load: () => Promi
         </div>}
         {message && <div style={styles.error} role="alert">{message}</div>}
         {askClose && <div style={styles.ask} role="alert">
-          <span style={{ flex: 1 }}>You unchecked {titlesWord(off.size)}. If you close this, you’ll have to uncheck {off.size === 1 ? 'it' : 'them'} again next time.</span>
+          <span style={{ flex: 1 }}>{loseText(spelling.typed, off.size)}</span>
           <button style={quietBtn} autoFocus onClick={() => setAskClose(false)}>Go back</button>
           <button style={quietBtn} onClick={onClose}>Close anyway</button>
         </div>}
         <div style={styles.foot}>
           <span style={styles.facts}>{lines.length > 0 && <>{on > 0 && <b>{showing < lines.length ? `${on === lines.length ? `All ${N(on)}` : N(on)} checked titles will be fixed, not only the ones showing. ` : ''}It takes {titleTime(on)}. </b>}Keep FlickrFetch open; you can go on using it. You can undo it all afterward, but Flickr will still show these photos as recently updated.</>}</span>
           <button style={quietBtn} onClick={close}>{lines.length > 0 ? 'Cancel' : 'Close'}</button>
-          {lines.length > 0 && <button style={{ ...primaryBtn, whiteSpace: 'nowrap', opacity: on && !busy ? 1 : 0.5 }} disabled={!on || busy} title={on ? undefined : 'Check at least one title first.'} onClick={() => void start()}>Fix {titlesWord(on)}</button>}
+          {lines.length > 0 && <button style={{ ...primaryBtn, whiteSpace: 'nowrap', opacity: canStart ? 1 : 0.5 }} disabled={!canStart} title={canStart || busy ? undefined : inWay ? (inWay.paused ? inWay.text : `Turns on when the other ${inWay.titles ? 'fix' : 'edit'} finishes`) : on ? 'Pick or type the right spelling first' : 'Check at least one title first.'} onClick={() => void start()}>Fix {titlesWord(on)}</button>}
         </div>
       </>}
     </Dialog>
   )
 }
+const loseText = (typed: boolean, unchecked: number): string => !typed ? `You unchecked ${titlesWord(unchecked)}. If you close this, you’ll have to uncheck ${unchecked === 1 ? 'it' : 'them'} again next time.`
+  : `If you close this, your new spelling${unchecked ? ` and the ${unchecked === 1 ? 'box' : `${N(unchecked)} boxes`} you unchecked` : ''} won’t be kept.`
 
 const stopNote = (back: boolean): string => (back ? 'Titles already put back stay that way. The rest stay fixed.' : 'Fixed titles stay fixed, and you can undo them. Start again from the list to fix the rest.')
 
@@ -157,22 +246,23 @@ export function TitleProgressCard({ onClose }: { onClose: () => void }): React.J
       <div style={styles.body}>
         {ended ? <>
           <span role="status">{batchName(p)} · <b>{line.main}</b>{line.rest}{batchLook(p) > 0 && <> · <button style={styles.link} onClick={() => setOver('left')}>See which</button></>}</span>
-          {p.canUndo > 0 && <span style={styles.hint}>You can also undo this later in Health Check, above the “{batchList(p)}” list.</span>}
+          {p.mayReturn && p.word && <span>“{p.word.to}” may be listed as a misspelling later, because it isn’t in your other titles, your tags or your Mac’s dictionary. <button style={styles.link} onClick={() => void window.flickrAPI.newSpellingIsFine(p.batchId).then(readTitleFixes).catch(() => setMessage('That didn’t work. Try again.'))}>This spelling is fine</button></span>}
+          {p.canUndo > 0 && <span style={styles.hint}>You can also undo this later in Health Check: press Recent title fixes… above the “{batchList(p)}” list.</span>}
         </> : <>
-          <span><b>{N(at)} of {N(of)}</b> <span style={styles.hint}>· {titleTime(of - at)} left</span></span>
-          <div style={styles.bar} role="progressbar" aria-label={title} aria-valuemin={0} aria-valuemax={of} aria-valuenow={at}><div style={{ ...styles.fill, width: `${of ? (at / of) * 100 : 0}%` }} /></div>
+          <EditProgress name={batchName(p)} label={title} count={`${N(at)} of ${titlesWord(of)}`} state={going ? `${titleTime(of - at)} left` : ''} at={at} of={of} going={going} waiting={p.waiting} pill={batchPill(p).split(' · ')[0]} stopTitle={stopNote(back)}
+            onPause={() => void window.flickrAPI.pauseTitleFixes()} onStop={() => void window.flickrAPI.stopTitleFixes()} onResume={() => void ask(window.flickrAPI.resumeTitleFixes(p.batchId))}>
           {!back && p.left > 0 && <span style={styles.hint}>{N(p.left)} left as {p.left === 1 ? 'it was' : 'they were'} so far.</span>}
           {!back && p.unsure > 0 && <span style={styles.hint}>{N(p.unsure)} to check on Flickr. You’ll see which when this ends.</span>}
           {back && p.kept > 0 && <span style={styles.hint}>{N(p.kept)} left alone so far, because the title changed after it was fixed.</span>}
           {!going && p.message && <span style={styles.warn} role="alert">{p.message}</span>}
-          <span style={styles.hint} role="status">{going ? (p.waiting ? 'Waiting for Flickr’s hourly limit. This starts again by itself. You can close this.' : 'You can close this. It keeps going.') : 'Nothing more happens until you press Resume.'}</span>
+          </EditProgress>
         </>}
         {message && <div style={styles.error} role="alert">{message}</div>}
       </div>
       <div style={{ ...styles.foot, justifyContent: 'flex-end' }}>
         {ended ? <>{p.canUndo > 0 && <button style={quietBtn} onClick={() => setOver('undo')}>Undo all…</button>}<button key="close" style={primaryBtn} onClick={onClose}>Close</button></> : going
-          ? <><button style={quietBtn} title={stopNote(back)} onClick={() => void window.flickrAPI.stopTitleFixes()}>Stop</button><button key="hold" style={quietBtn} onClick={() => void window.flickrAPI.pauseTitleFixes()}>Pause</button></>
-          : <>{!back && p.canUndo > 0 && <button style={quietBtn} onClick={() => setOver('undo')}>Undo all…</button>}<button style={quietBtn} title={stopNote(back)} onClick={() => void ask(window.flickrAPI.finishTitleFixesHere(p.batchId))}>Finish here</button><button key="hold" style={primaryBtn} onClick={() => void ask(window.flickrAPI.resumeTitleFixes(p.batchId))}>Resume</button></>}
+          ? <button key="close" style={primaryBtn} onClick={onClose}>Close</button>
+          : <>{!back && p.canUndo > 0 && <button style={quietBtn} onClick={() => setOver('undo')}>Undo all…</button>}<button style={quietBtn} title={stopNote(back)} onClick={() => void ask(window.flickrAPI.finishTitleFixesHere(p.batchId))}>Finish here</button><button key="close" style={quietBtn} onClick={onClose}>Close</button></>}
       </div>
     </Dialog>
   )
@@ -216,50 +306,45 @@ function TitlesLeftCard({ p, onClose }: { p: TitleBatchProgress; onClose: () => 
   )
 }
 
-function EarlierFixesCard({ rows, onClose, onUndo }: { rows: TitleBatchProgress[]; onClose: () => void; onUndo: (p: TitleBatchProgress) => void }): React.JSX.Element {
+function RecentFixesCard({ rows, onClose, onUndo, onLook }: { rows: TitleBatchProgress[]; onClose: () => void; onUndo: (p: TitleBatchProgress) => void; onLook: (p: TitleBatchProgress) => void }): React.JSX.Element {
+  const when = (p: TitleBatchProgress): string => new Date(p.created).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
   return (
-    <Dialog label="Undo earlier title fixes" size="wide" onClose={onClose} cardStyle={{ ...styles.card, maxHeight: '80vh' }}>
-      <div style={styles.head}><h2 style={headingDialog}>Undo earlier title fixes</h2><CloseButton onClick={onClose} /></div>
+    <Dialog label="Recent title fixes" size="wide" onClose={onClose} cardStyle={{ ...styles.card, maxHeight: '80vh' }}>
+      <div style={styles.head}><h2 style={headingDialog}>Recent title fixes</h2><CloseButton onClick={onClose} /></div>
       <div style={{ ...styles.body, overflowY: 'auto' }}>
         <span style={styles.hint}>Each line is a group of titles you fixed together. Undo all puts those titles back as they were, except any that have changed since.</span>
-        {rows.map(p => { const l = batchLine(p); return <div key={p.batchId} style={styles.earlier}><span style={{ flex: 1 }}>{new Date(p.created).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })} · {batchName(p)} · <b>{l.main}</b>{l.rest}</span><button style={putAsideBtn} aria-label={`Undo all ${titlesWord(p.canUndo)}: ${batchName(p).replace(' → ', ' to ')}, ${new Date(p.created).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}`} onClick={() => onUndo(p)}>Undo all…</button></div> })}
+        {rows.map(p => { const l = batchLine(p); return (
+          <div key={p.batchId} style={styles.earlier}>
+            <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}><b>{batchName(p)}</b> · {l.main}{l.rest}<br /><span style={styles.hint}>{when(p)}</span></span>
+            {batchLook(p) > 0 && <button style={styles.link} aria-label={`See which titles need a look: ${batchName(p).replace(' → ', ' to ')}`} onClick={() => onLook(p)}>See which</button>}
+            {p.canUndo > 0 && <button style={quietBtn} aria-label={`Undo all ${titlesWord(p.canUndo)}: ${batchName(p).replace(' → ', ' to ')}, ${when(p)}`} onClick={() => onUndo(p)}>Undo all…</button>}
+          </div>) })}
       </div>
       <div style={{ ...styles.foot, justifyContent: 'flex-end' }}><button style={primaryBtn} onClick={onClose}>Close</button></div>
     </Dialog>
   )
 }
 
-/** The line in the list: what the last one did, with Undo all, until you close it. While one is going or paused, the button at the top of the window says so. */
-export function TitleFixLine(): React.JSX.Element | null {
+/** "Recent title fixes…" above the list: every group fixed together, newest first, each with what wasn't fixed and Undo all. One line in place of the green line
+ *  and the link that sat under it (3.43). While one is going or paused, the button at the top of the window says so. */
+export function RecentFixes(): React.JSX.Element | null {
   const p = useTitleFixes()
-  const [card, setCard] = useState<'undo' | 'left' | 'earlier' | 'progress' | null>(null)
-  const [undo, setUndo] = useState<TitleBatchProgress | null>(null)
+  const [card, setCard] = useState<'undo' | 'left' | 'list' | 'progress' | null>(null)
+  const [one, setOne] = useState<TitleBatchProgress | null>(null)
   const [earlier, setEarlier] = useState<TitleBatchProgress[]>([])
-  const ended = batchEnded(p) && !p.seen
   const key = p ? `${p.batchId}|${p.state}|${p.seen}` : ''
   useEffect(() => { void window.flickrAPI.getEarlierTitleFixes().then(setEarlier).catch(() => undefined) }, [key])
-  const others = earlier.filter(e => !ended || e.batchId !== p?.batchId)
-  const idle = !p || ended || p.seen
-  const l = p ? batchLine(p) : null
-  const look = p ? batchLook(p) : 0
-  const cards = <>
-    {card === 'undo' && undo && <UndoTitlesCard p={undo} onClose={() => setCard(null)} onStarted={() => setCard('progress')} />}
-    {card === 'progress' && <TitleProgressCard onClose={() => setCard(null)} />}
-    {card === 'left' && p && <TitlesLeftCard p={p} onClose={() => setCard(null)} />}
-    {card === 'earlier' && <EarlierFixesCard rows={others} onClose={() => setCard(null)} onUndo={e => { setUndo(e); setCard('undo') }} />}
-  </>
-  if (!ended && !(idle && others.length)) return cards
+  // The last one is listed even when it has nothing to undo, until this list has been looked at, so what it couldn't fix is never lost
+  const rows = batchEnded(p) && !p.seen && !earlier.some(e => e.batchId === p.batchId) ? [p, ...earlier] : earlier
+  const closeList = (): void => { setCard(null); if (batchEnded(p) && !p.seen) void window.flickrAPI.closeTitleFixes(p.batchId).then(readTitleFixes).catch(() => undefined) }
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 8 }}>
-      {ended && p && l && <div style={styles.done} role="status">
-        <span>{batchName(p)} · <b>{l.main}</b>{l.rest}</span>
-        {look > 0 && <button style={styles.link} onClick={() => setCard('left')}>See which</button>}
-        {p.canUndo > 0 && <button style={putAsideBtn} onClick={() => { setUndo(p); setCard('undo') }}>Undo all…</button>}
-        <button style={putAsideBtn} title={p.canUndo > 0 ? 'You can still undo it later, from Undo earlier title fixes' : undefined} onClick={() => void window.flickrAPI.closeTitleFixes(p.batchId).then(readTitleFixes).catch(() => undefined)}>Close</button>
-      </div>}
-      {idle && others.length > 0 && <div><button style={styles.link} onClick={() => setCard('earlier')}>Undo earlier title fixes…</button></div>}
-      {cards}
-    </div>
+    <>
+      {rows.length > 0 && <button style={{ ...styles.link, whiteSpace: 'nowrap' }} aria-haspopup="dialog" data-focus-home="" onClick={() => setCard('list')}>Recent title fixes…</button>}
+      {card === 'list' && <RecentFixesCard rows={rows} onClose={closeList} onUndo={e => { setOne(e); setCard('undo') }} onLook={e => { setOne(e); setCard('left') }} />}
+      {card === 'undo' && one && <UndoTitlesCard p={one} onClose={() => setCard('list')} onStarted={() => setCard('progress')} />}
+      {card === 'left' && one && <TitlesLeftCard p={one} onClose={() => setCard('list')} />}
+      {card === 'progress' && <TitleProgressCard onClose={() => setCard(null)} />}
+    </>
   )
 }
 
@@ -283,33 +368,29 @@ export default function TitleFixPill({ onShown }: { onShown?: (shown: boolean) =
 
 /** "Fix all 860…" beside the count. */
 export function FixAllButton({ total, onPress }: { total: number; onPress: () => void }): React.JSX.Element {
-  const why = useFixWait()
-  return <button style={{ ...quietBtn, border: '1px solid var(--ff-blue)', color: 'var(--ff-blue)', fontWeight: 700, whiteSpace: 'nowrap', opacity: why ? 0.5 : 1 }} disabled={!!why} title={why || `Shows every change first. Takes ${titleTime(Math.min(total, TITLE_BATCH_MAX))}`} onClick={onPress}>Fix {total > TITLE_BATCH_MAX ? `the first ${N(TITLE_BATCH_MAX)}` : total === 1 ? 'it' : `all ${N(total)}`}…</button>
+  return <button style={{ ...doThisBtn, whiteSpace: 'nowrap' }} title={`Shows every change first. Takes ${titleTime(Math.min(total, TITLE_BATCH_MAX))}`} onClick={onPress}>Fix {total > TITLE_BATCH_MAX ? `the first ${N(TITLE_BATCH_MAX)}` : total === 1 ? 'it' : `all ${N(total)}`}…</button>
 }
-/** "Fix it in all 19 titles…" on a row of Misspelled title (#594). named: the row has another misspelling too, so the button says which one it fixes. */
+/** "Fix it in all 19 titles…" on a row of Misspelled title (#594): the row's blue button, and never off while another fix is going (#766). named: the row has another misspelling too, so the button says which one it fixes. */
 export function FixWordButton({ offer, named, onPress }: { offer: WordOffer; named: boolean; onPress: () => void }): React.JSX.Element {
-  const why = useFixWait(), said = saidAs(offer)
+  const said = saidAs(offer)
   const all = offer.some ? titlesWord(offer.photos) : offer.photos === 2 ? 'both titles' : `all ${titlesWord(offer.photos)}`, name = `Fix ${named ? `“${said.from}”` : 'it'} in ${all}`
-  return <button style={{ ...quietBtn, opacity: why ? 0.5 : 1 }} disabled={!!why} title={why || 'You see every title before anything changes'} aria-label={`${name}…: ${said.from} to ${said.to}`} onClick={onPress}>{name}…</button>
+  return <button style={doThisBtn} title="You see every title before anything changes" aria-label={`${name}…: ${said.from}${offer.options ? '' : ` to ${said.to}`}`} onClick={onPress}>{name}…</button>
 }
 /** What the button for the ticked rows of Misspelled title fixes: the misspelling they all have, the one in most titles first; or why there isn't one. */
 export function sharedWord(rows: readonly { words?: WordOffer[]; otherSlip?: boolean }[]): { offer: WordOffer; named: boolean } | { why: string } {
   const each = rows.map(r => r.words ?? [])
   const shared = (each[0] ?? []).filter(o => each.every(ws => ws.some(w => w.word === o.word && !w.place === !o.place)))
   if (shared.length) return { offer: shared[0], named: rows.some(r => r.otherSlip) }
-  return { why: each.every(ws => ws.length) ? 'The selected titles have different misspellings. To fix titles together, select only ones with the same misspelling' : 'These titles can’t be fixed together. Press Edit title… on each one instead' }
-}
-
-/** Why no new fix can start now, or ''. */
-export function useFixWait(): string {
-  const p = useTitleFixes()
-  return p && batchPill(p) ? (GOING.includes(p.state) ? 'Other titles are being fixed. Wait for them to finish' : 'Other titles are paused. Press Titles paused at the top of the window first') : ''
+  return { why: each.every(ws => ws.length) ? 'These titles have different misspellings, so they can’t be fixed together. Select only ones with the same misspelling.' : 'These titles can’t be fixed together. Press Edit title… on each one instead.' }
 }
 
 const styles: Record<string, React.CSSProperties> = {
   card: { padding: 0, display: 'flex', flexDirection: 'column' },
   head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 24px 8px' },
   lead: { display: 'flex', flexDirection: 'column', gap: 4, padding: '0 24px 12px', fontSize: 13, color: 'var(--ff-text-secondary)', lineHeight: 1.5 },
+  spell: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px 12px', padding: '0 24px 12px', fontSize: 13, color: 'var(--ff-text)' },
+  wait: { margin: '0 24px 12px', padding: '8px 12px', borderRadius: 6, fontSize: 13, lineHeight: 1.5, color: 'var(--ff-text)', background: 'var(--ff-info-bg)', border: '1px solid var(--ff-info-line)' },
+  spellLabel: { display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
   body: { display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 24px 16px', fontSize: 13, color: 'var(--ff-text)', lineHeight: 1.5 },
   lines: { flex: 1, minHeight: 0, overflowY: 'auto', borderTop: '1px solid var(--ff-border)' },
   line: { display: 'grid', gridTemplateColumns: '14px 1fr 1fr', gap: 12, alignItems: 'start', padding: '6px 24px', fontSize: 13, color: 'var(--ff-text)', borderBottom: '1px solid var(--ff-border)', cursor: 'pointer' },
@@ -326,10 +407,7 @@ const styles: Record<string, React.CSSProperties> = {
   leftList: { margin: '4px 0 0', paddingLeft: 24, maxHeight: 160, overflowY: 'auto', overflowWrap: 'anywhere' },
   warn: { color: 'var(--ff-warning-text)', background: 'var(--ff-warning-bg)', border: '1px solid var(--ff-warning)', borderRadius: 6, padding: '6px 12px' },
   error: { fontSize: 12, color: 'var(--ff-error-ink)', padding: '0 24px 8px' },
-  bar: { height: 8, borderRadius: 8, background: 'var(--ff-border)', overflow: 'hidden' },
-  fill: { height: '100%', background: 'var(--ff-blue)' },
   earlier: { display: 'flex', alignItems: 'baseline', gap: 12, padding: '8px 0', borderBottom: '1px solid var(--ff-border)' },
-  done: { display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap', padding: '8px 12px', borderRadius: 8, background: 'var(--ff-success-bg)', color: 'var(--ff-text)', fontSize: 13 },
   hidden: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' },
   pill: { ...pillBtn, borderRadius: 12, padding: '4px 12px', fontSize: 13, maxWidth: 'min(360px, 100%)', minWidth: 0 },
   pillText: { overflow: 'hidden', textOverflow: 'ellipsis' },

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 export const DEBOUNCE = {
   typing: 200,          // a search box that filters a list
   tags: 250,            // a tag box that filters a list
+  spelling: 300,        // the right spelling for many titles: they're worked out again after it (#755)
   dates: 150,           // a date field
   albumSearch: 150,     // the album box suggestions
   flickrSearch: 600     // a search that asks Flickr (slower, so it waits longer)

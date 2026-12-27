@@ -2,8 +2,10 @@ import type Database from 'better-sqlite3'
 import { clearFineReason } from './fineReasons'
 import { askSpellChecker, spellKey } from './spellChecker'
 import { straightTitle } from '../shared/straighten'
-import { respellOne, respellPlace, doubledWord, repeatedInTags, withoutRepeat, oneEdit, deletes, respelled, letterChanged, startPlace, suspectPlaces, suspectWords, titleWords, wordKey, withPlace, type PlaceSuspect, type Suspect } from '../shared/titleSpelling'
+import { respellOne, respellPlace, doubledWord, repeatedInTags, withoutRepeat, oneEdit, deletes, respelled, letterChanged, startPlace, suspectPlaces, suspectWordSteps, titleWords, wordKey, withPlace, type PlaceSuspect, type Suspect } from '../shared/titleSpelling'
 import { logError } from './logSafe'
+import { checkTime } from './checkTime'
+import { allAtOnce, inSteps, type Steps } from './steps'
 import type { AcceptedWord, TitleChoice } from '../shared/types'
 
 // Health Check > Photos > Misspelled title (#347): the suspected words of your titles, less those the Mac's spell checker knows, and the places at
@@ -48,29 +50,37 @@ function sameLanguages(db: Database.Database): void {
   })()
 }
 
-const stampOf = (db: Database.Database): string => {
-  try { return (db.prepare("SELECT value FROM tag_index_meta WHERE key = 'last_scan_at'").get() as { value: string } | undefined)?.value ?? '' } catch { return '' }
-}
+const stampOf = (db: Database.Database): string => { try { return checkTime(db, 'last_scan_at') } catch { return '' } }
 
-function settle(db: Database.Database, s: State, counts: { title: string; n: number }[]): void {
+type Settled = Pick<State, 'flagged' | 'titles' | 'pending'>
+/** Which suspected words the spell checker doesn't know, and every title that has one. Put into the state all at once, never half done. */
+function* settleSteps(db: Database.Database, s: Pick<State, 'suspects' | 'places' | 'named'>, counts: { title: string; n: number }[]): Steps<Settled> {
   const verdict = db.prepare('SELECT known FROM title_spelling_word WHERE word = ?')
-  s.flagged = new Map(); s.titles = new Set(); s.pending = []
+  const flagged = new Map<string, Flagged>(), titles = new Set<string>(), pending: string[] = []
+  let i = 0
   for (const w of s.suspects) {
     const v = verdict.get(w.word) as { known: number } | undefined
-    if (!v) s.pending.push(w.word)
-    else if (!v.known) s.flagged.set(w.key, { ...w, photos: 0, used: 0, longerUsed: 0, titles: 0 })
+    if (!v) pending.push(w.word)
+    else if (!v.known) flagged.set(w.key, { ...w, photos: 0, used: 0, longerUsed: 0, titles: 0 })
   }
-  for (const { title } of counts) if (doubledWord(title, s.named)) s.titles.add(title)   // a word typed twice (#596): no spell checker needed
-  if (s.flagged.size === 0 && s.places.size === 0) return
+  for (const { title } of counts) { if (++i % 1000 === 0) yield; if (doubledWord(title, s.named)) titles.add(title) }   // a word typed twice (#596): no spell checker needed
+  if (flagged.size === 0 && s.places.size === 0) return { flagged, titles, pending }
+  const bySuggestion = new Map<string, Flagged[]>(), byLonger = new Map<string, Flagged[]>()
+  const file = (m: Map<string, Flagged[]>, word: string, f: Flagged): void => { const k = wordKey(word), l = m.get(k); if (l) l.push(f); else m.set(k, [f]) }
+  for (const f of flagged.values()) { file(bySuggestion, f.suggestion, f); if (f.longer) file(byLonger, f.longer, f) }
   for (const { title, n } of counts) {
-    const keys = new Set(titleWords(title).map(wordKey))
-    for (const key of keys) { const f = s.flagged.get(key); if (f) { f.photos += n; f.titles++; s.titles.add(title) } }
-    for (const f of s.flagged.values()) { if (keys.has(wordKey(f.suggestion))) f.used += n; if (f.longer && keys.has(wordKey(f.longer))) f.longerUsed += n }
-    if (placeIn(s, title)) s.titles.add(title)
+    if (++i % 500 === 0) yield
+    for (const key of new Set(titleWords(title).map(wordKey))) {
+      const f = flagged.get(key); if (f) { f.photos += n; f.titles++; titles.add(title) }
+      for (const x of bySuggestion.get(key) ?? []) x.used += n
+      for (const x of byLonger.get(key) ?? []) x.longerUsed += n
+    }
+    if (placeIn(s, title)) titles.add(title)
   }
+  return { flagged, titles, pending }
 }
 
-const placeIn = (s: State, title: string): PlaceSuspect | undefined => { const at = startPlace(title); return at ? s.places.get(at.key) : undefined }
+const placeIn = (s: Pick<State, 'places'>, title: string): PlaceSuspect | undefined => { const at = startPlace(title); return at ? s.places.get(at.key) : undefined }
 const PLACE_MARK = 'place:', TWICE_MARK = 'twice:'
 /** Everything flagged in one title, as the names "This spelling is fine" keeps: a word by itself, a place with "place:" in front. */
 function flaggedIn(s: State, title: string): string[] {
@@ -91,11 +101,26 @@ export function spellingNow(db: Database.Database): State {
   sameLanguages(db)
   const stamp = `${stampOf(db)}|${spellKey()}`
   if (state && state.stamp === stamp) return state
-  const counts = titleCounts(db)
-  state = { stamp, suspects: suspectWords(counts.map(c => c.title)), places: new Map(suspectPlaces(counts).map(p => [p.key, p])), flagged: new Map(), titles: new Set(), pending: [], named: repeatedInTags(tagNames(db)) }
-  settle(db, state, counts)
+  state = allAtOnce(stateSteps(db, stamp))
   syncAccepted(db, state)
   return state
+}
+function* stateSteps(db: Database.Database, stamp: string): Steps<State> {
+  const counts = titleCounts(db)
+  yield
+  const suspects = yield* suspectWordSteps(counts.map(c => c.title))
+  const places = new Map(suspectPlaces(counts).map(p => [p.key, p]))
+  yield
+  const found = { suspects, places, named: repeatedInTags(tagNames(db)) }
+  yield
+  return { stamp, ...found, ...(yield* settleSteps(db, found, counts)) }
+}
+/** After an update, before its answers are shown (#746): the flagged words worked out a little at a time. Gives what puts them in place, or null when
+ *  nobody has asked for them yet, so there is nothing to keep fresh. */
+export function* freshSpelling(db: Database.Database, stamp: string): Steps<(() => void) | null> {
+  if (on !== db || !state) return null
+  const next = yield* stateSteps(db, `${stamp}|${spellKey()}`)
+  return () => { if (on === db) { state = next; syncAccepted(db, next) } }
 }
 
 /** Whether every suspected word has been put to the spell checker: until then the list is not the whole list. */
@@ -116,7 +141,8 @@ export async function askAboutTitles(db: Database.Database): Promise<void> {
       const keep = db.prepare('INSERT OR REPLACE INTO title_spelling_word (word, known) VALUES (?, ?)')
       db.transaction(() => { for (const w of words) keep.run(w, answers.get(w) ? 1 : 0) })()
       failed = null
-      if (state === s) { settle(db, s, titleCounts(db)); syncAccepted(db, s) }
+      const settled = state === s ? await inSteps(settleSteps(db, s, titleCounts(db)), () => on !== db || state !== s) : null
+      if (settled) { Object.assign(s, settled.value); syncAccepted(db, s) }
     } catch (err) {
       failed = { stamp: s.stamp, at: Date.now() }
       logError('Failed to check title spelling', err)
@@ -228,14 +254,16 @@ export function spellingFix(db: Database.Database, title: string, keep = false, 
   return { filled, ...(open !== filled ? { guess: open } : {}), card, sure, choices, open, words, ...(place ? { place } : {}), shouldRead: respelled(corrected, to), why: [whyOf(words, place, inTags, picks), doubled].filter(Boolean).join(' · '), ...(inTags.length ? { inTags } : {}) }
 }
 
-/** One misspelling that can be put right in every title that has it (#594). photos: how many titles would change. unsure: one letter for another, often two real names. */
-export interface WordFix { key: string; word: string; to: string; unsure: boolean; photos: number; place?: true }
+/** One misspelling that can be put right in every title that has it (#594). photos: how many titles would change. unsure: one letter for another, often two real names.
+ *  options: it has more than one likely spelling, so none is filled in and you pick or type one (#755); to is then only the first of them. */
+export interface WordFix { key: string; word: string; to: string; unsure: boolean; photos: number; place?: true; options?: string[] }
 /** Every misspelled word in these titles (what Misspelled title lists now, To review and In plan): how many photos have it, and the fix, when it has one right
- *  answer in all of them. No fix for a word you accepted, one with two likely spellings, one read another way where a title was cut off (Hollyw: Holly or
- *  Hollywood) or in its place name, or one whose suggestion is itself flagged (Vera, docs/reviews/security-3.42-word-fix.md). */
+ *  answer in all of them, or several likely spellings to pick from (#755): one from your tags and one from your titles, or a word cut off at the end of a title
+ *  (Hollyw: Holly or Hollywood). No fix for a word you accepted, one its place name reads another way, or one whose suggestion is itself flagged (Vera,
+ *  docs/reviews/security-3.42-word-fix.md). */
 export function lookAtWords(db: Database.Database, rows: readonly { title: string }[]): { live: Map<string, number>; fixes: Map<string, WordFix> } {
   const s = spellingNow(db), ok = acceptedWords(db)
-  const live = new Map<string, number>(), offers = new Map<string, Set<string>>()   // offers: '' is no single answer
+  const live = new Map<string, number>(), offers = new Map<string, { to: Set<string>; pick: boolean; no: boolean }>()   // pick: more than one likely spelling, even in one title. no: no fix at all
   const titles = new Map<string, number>()
   for (const r of rows) titles.set(r.title, (titles.get(r.title) ?? 0) + 1)
   const wordsOf = new Map<string, string[]>()
@@ -250,16 +278,17 @@ export function lookAtWords(db: Database.Database, rows: readonly { title: strin
       const f = s.flagged.get(key) as Flagged
       const w = key === lastKey && f.longer ? { ...f, suggestion: f.longer, used: f.longerUsed } : f
       const pick = bestSpelling(tagAlternatives(db, s, w), w), to = straightTitle(pick.suggestion)
-      const elsewhere = placed !== null && !placed.has(key) && !placed.has(wordKey(to))   // the place's own fix puts another word there
-      const set = offers.get(key) ?? new Set<string>()
-      set.add(pick.fromTags || elsewhere || s.flagged.has(wordKey(to)) ? '' : to)
-      offers.set(key, set)
+      const likely = (pick.fromTags ? [to, straightTitle(pick.fromTags.titleWord), ...tagAlternatives(db, s, w).map(t => straightTitle(t.word))] : [to]).filter(t => !s.flagged.has(wordKey(t)))
+      const elsewhere = placed !== null && !placed.has(key) && !likely.some(t => placed.has(wordKey(t)))   // the place's own fix puts another word there
+      const had = offers.get(key) ?? { to: new Set<string>(), pick: false, no: false }
+      for (const t of likely) had.to.add(t)
+      offers.set(key, { to: had.to, pick: had.pick || !!pick.fromTags, no: had.no || elsewhere || !likely.length })
     }
   }
   const fixes = new Map<string, WordFix>()
-  for (const [key, set] of offers) {
-    const [to] = set
-    if (set.size === 1 && to) fixes.set(key, { key, word: (s.flagged.get(key) as Flagged).word, to, unsure: letterChanged(key, wordKey(to)), photos: 0 })
+  for (const [key, o] of offers) {
+    const [to] = o.to, many = o.pick || o.to.size > 1
+    if (!o.no) fixes.set(key, { key, word: (s.flagged.get(key) as Flagged).word, to, unsure: !many && letterChanged(key, wordKey(to)), photos: 0, ...(many ? { options: [...o.to] } : {}) })
   }
   // A misspelled place has its own fix, unless a word's fix already puts it right (3.42 UAT). None when the place suggested is itself flagged
   for (const [title, n] of titles) {
@@ -267,7 +296,7 @@ export function lookAtWords(db: Database.Database, rows: readonly { title: strin
     if (!place || !key || ok.has(key)) continue
     live.set(key, (live.get(key) ?? 0) + n)
     if (!fixes.has(key)) {
-      const byWord = [...fixes.values()].some(f => { const p = f.place ? null : respellOne(place.place, f.word, f.to); return !!p && 'after' in p && p.after === place.suggestion })
+      const byWord = [...fixes.values()].some(f => { const p = f.place || f.options ? null : respellOne(place.place, f.word, f.to); return !!p && 'after' in p && p.after === place.suggestion })
       if (byWord || s.places.has(startPlace(`${place.suggestion}: `)?.key ?? '') || titleWords(place.suggestion).some(w => s.flagged.has(wordKey(w)))) continue
       fixes.set(key, { key, word: place.place, to: straightTitle(place.suggestion), unsure: !!place.repeat, photos: 0, place: true })
     }
@@ -277,6 +306,26 @@ export function lookAtWords(db: Database.Database, rows: readonly { title: strin
   for (const [title, keys] of wordsOf) for (const k of keys) { const f = fixes.get(k), plan = f && respellOne(title, f.word, f.to); if (f && plan && 'after' in plan) f.photos += titles.get(title) as number }
   return { live, fixes }
 }
+/** Whether a typed spelling is one you use or the Mac knows: false says so above the titles, and it can still be used, because a name is often in no
+ *  dictionary (#755). Each word is looked for in your titles and tags first. The Mac's answer isn't kept. Null when the Mac can't be asked. */
+export async function spellingUsed(db: Database.Database, spelling: string): Promise<boolean | null> {
+  const s = spellingNow(db), tags = wordsOfTags(db, s.stamp), unknown = new Set<string>()
+  if (titlesWords?.stamp !== s.stamp) {
+    const made = await inSteps(titleWordSteps(db), () => on !== db)
+    if (!made) return null
+    titlesWords = { stamp: s.stamp, words: made.value }
+  }
+  for (const w of titleWords(spelling)) if (!titlesWords.words.has(wordKey(w)) && !tags.has(wordKey(w))) unknown.add(w)
+  if (!unknown.size) return true
+  try { const said = await askSpellChecker([...unknown]); return [...unknown].every(w => said.get(w)) } catch { return null }
+}
+function* titleWordSteps(db: Database.Database): Steps<Set<string>> {
+  const all = new Set<string>()
+  let i = 0
+  for (const { title } of titleCounts(db)) { if (++i % 1000 === 0) yield; for (const w of titleWords(title)) all.add(wordKey(w)) }
+  return all
+}
+let titlesWords: { stamp: string; words: Set<string> } | null = null   // every word of your titles, until the next library update
 /** What names a place's fix in lookAtWords and in the spellings you accepted. */
 export const placeFixKey = (place: string): string => PLACE_MARK + (startPlace(`${place}: `)?.key ?? '')
 /** The misspelled words of one title, and its place, that you haven't accepted. */

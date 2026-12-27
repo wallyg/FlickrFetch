@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Icon from '../ui/Icon'
+import { useToTop } from '../hooks/useToTop'
 import SelectBar, { tickRows } from './SelectBar'
 import { EmptyList, ALL_CLEAR_LINE } from './RuleRail'
 import RowActions from './RowActions'
@@ -55,6 +56,7 @@ function gapText(s: number): string {
 const sameTitle = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
 
 export default function DuplicatesList({ status, search, sort, selected, setSelected, refreshKey, planTick, onTicked, onChanged }: Props): React.JSX.Element {
+  const listRef = useToTop([status, search, sort].join('|'))
   const [groups, setGroups] = useState<DuplicateGroup[]>([])
   const [total, setTotal] = useState(0)
   const [photoTotal, setPhotoTotal] = useState(0)
@@ -119,7 +121,7 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
     <>
       {peekNode}
       <div style={styles.summary}>{total.toLocaleString()} group{total === 1 ? '' : 's'} · {photoTotal.toLocaleString()} photos{notice ? ` · ${notice}` : ''}</div>
-      <div style={styles.list}>
+      <div ref={listRef} style={styles.list}>
         {groups.map(g => {
           const first = g.photos[0]
           const groupSizes = g.photos.map(p => sizes[p.photoId])

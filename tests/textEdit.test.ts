@@ -256,7 +256,7 @@ test('a word added or taken away is shown against nothing, and several changes a
 
 test("the card's buttons never change places, and say nothing about reading from Flickr just now", () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTextCard.tsx'), 'utf8')
-  assert.match(card, /foot = <>\{fineFoot\}\{leaveButton\}\{saveButton\(!walk \|\| !walking\)\}\{walk && nextButton\(walking\)\}<\/>/)   // Cancel or Skip, Save, Save and next; only the pink one moves
+  assert.match(card, /foot = <>\{fineFoot\}\{leaveButton\}\{saveButton\(!walk \|\| !walking\)\}\{walk && nextButton\(walking\)\}<\/>/)   // Cancel or Close, Save, Save and next; only the pink one moves
   assert.doesNotMatch(card, /Read from Flickr just now/)
   assert.match(card, /<Dialog label=\{heading\} width=\{560\}/)   // the width of the agreed mock-up
   assert.match(card, /spellCheck=\{false\}/)   // the Mac's red underlines would compete with the marked change
@@ -265,7 +265,7 @@ test("the card's buttons never change places, and say nothing about reading from
 // UAT 5 Dec: with no count to push it across, the close mark sat right after the title
 test('the close mark is always at the right edge of the card, with or without a count', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTextCard.tsx'), 'utf8')
-  assert.match(card, /<h2 style=\{\{ \.\.\.headingDialog, flex: 1 \}\}>\{heading\}<\/h2>\{count && <span style=\{styles\.count\}>\{count\}<\/span>\}<CloseButton onClick=\{dismiss\} \/>/)
+  assert.match(card, /<h2 style=\{\{ \.\.\.headingDialog, flex: 1 \}\}>\{heading\}<\/h2>\s+\{walk && count && <CardWalk [^\n]*\/>\}\s+<CloseButton onClick=\{dismiss\} \/><\/div>/)
 })
 
 // The five findings of the 3.23 code review
@@ -289,15 +289,15 @@ test('review 3: a suggestion that changes no word is still shown, as the plain S
   assert.deepEqual(titleChanges('A  B', 'A B'), [], 'a change in spacing only has no word to show')
 })
 
-test('review 4 and #499: every way out of the card asks first when typing would be lost: a click outside, Esc, the X, Cancel, Skip and This one is fine', () => {
+test('review 4 and #499: every way out of the card asks first when typing would be lost: a click outside, Esc, the X, Cancel or Close, Previous, Next and This one is fine', () => {
   assert.match(read('src/renderer/ui/Dialog.tsx'), /\(onBackdrop \?\? onClose\)\(\)/)
   const card = read('src/renderer/components/EditTextCard.tsx')
   assert.match(card, /const typed = !!loaded && !busy && step === 'edit' && \(title !== started\.title \|\| description !== started\.description\)/)   // only typing beyond the filled-in suggestion
   assert.match(card, /if \(typed && !sure\) \{[^}]*setLeaving\(how\); return \}/)
   assert.match(card, /<Dialog label=\{heading\} width=\{560\} onClose=\{dismiss\} cardStyle/)   // Esc and a click outside
-  for (const how of ["leave\\('close'\\)\\}>Cancel", "leave\\('skip'\\)\\}>Skip", "leave\\('fine'\\)\\}>\\{fineText\\}"]) assert.match(card, new RegExp(how))
-  assert.doesNotMatch(card, /onClick=\{\(\) => void (?:markFine|advance)\(\)\}/)
-  assert.match(card, /'Close without saving' : leaving === 'skip' \? 'Skip without saving' : leaving === 'fine' \? 'Mark it fine without saving' : 'Open it without saving'/)
+  for (const how of ["leave\\('close'\\)\\}>\\{walking \\? 'Close' : 'Cancel'\\}", "onMove=\\{by => leave\\(by > 0 \\? 'next' : 'previous'\\)\\}", "leave\\('fine'\\)\\}><span style=\\{styles\\.cut\\}>\\{fineText\\}"]) assert.match(card, new RegExp(how))
+  assert.doesNotMatch(card, /onClick=\{\(\) => void (?:markFine|advance|move)\(\)\}/)
+  assert.match(card, /WITHOUT = \{ close: 'Close', previous: 'Move on', next: 'Move on', fine: 'Mark it fine' \}/); assert.match(card, /\{typeof leaving === 'object' \? 'Open it' : WITHOUT\[leaving\]\} without saving/)
   assert.match(card, /onClick=\{\(\) => leave\(e\)\}>Open it/, 'Open it on a save that failed, while typing on another photo (Clara, 3.42)')
   assert.equal((card.match(/sortOut\(/g) ?? []).length, 1, 'nothing opens it without asking')
 })

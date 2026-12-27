@@ -120,6 +120,7 @@ declare global {
       stopOddCount: () => Promise<void>
       onSpellingChecked: (cb: () => void) => () => void
       onTagSpellingChecked: (cb: () => void) => () => void
+      onChecksReady: (cb: () => void) => () => void
       getSpellLanguages: () => Promise<{ available: string[]; chosen: string[] }>
       onOddCountProgress: (cb: (s: { running: boolean }) => void) => () => void
       getHealthSummary: () => Promise<HealthSummary>
@@ -186,7 +187,11 @@ declare global {
       checkTitles: (photoIds: string[]) => Promise<import('../shared/titleBatch').TitlePreviewReply>
       checkWord: (word: string, to: string, place?: boolean) => Promise<import('../shared/titleBatch').TitlePreviewReply>
       checkWordIn: (word: string, to: string, photoIds: string[], place?: boolean) => Promise<import('../shared/titleBatch').TitlePreviewReply>
-      startTitleFixes: (checkId: number, leaveOut: string[], count: number) => Promise<import('../shared/titleBatch').TitleBatchReply>
+      typeSpelling: (checkId: number, typed: string) => Promise<import('../shared/titleBatch').TypedReply>   // #755
+      spellingKnown: (checkId: number) => Promise<boolean>
+      spellingIsFine: (checkId: number) => Promise<string>
+      newSpellingIsFine: (batchId: number) => Promise<boolean>
+      startTitleFixes: (checkId: number, leaveOut: string[], count: number, to?: string) => Promise<import('../shared/titleBatch').TitleBatchReply>
       getTitleFixes: () => Promise<import('../shared/titleBatch').TitleBatchProgress | null>
       pauseTitleFixes: () => Promise<void>
       stopTitleFixes: () => Promise<void>

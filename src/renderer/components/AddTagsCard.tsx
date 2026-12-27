@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import Dialog from '../ui/Dialog'
 import CloseButton from '../ui/CloseButton'
+import CardWalk from './CardWalk'
 import { TagBox } from '../ui/TagBox'
 import { headingDialog, primaryBtn, quietBtn, chip as chipLook, linkBtn } from '../ui/kit'
 import Icon from '../ui/Icon'
@@ -40,7 +41,9 @@ export default function AddTagsCard({ photos: given, start, more, total, onClose
   const [message, setMessage] = useState('')
   const [last, setLast] = useState<AddTagsSaved | null>(null)
   const [undoNote, setUndoNote] = useState('')
-  const [askClose, setAskClose] = useState(false)
+  // Tags typed and not saved: every way off this photo asks first, with what was pressed (#701, 3.43; only closing did)
+  const [leaving, setLeaving] = useState<'close' | 'previous' | 'next' | 'fine' | null>(null)
+  const [gone, setGone] = useState(0)   // marked fine here: they have left the list, so they aren't counted, and Previous and Next never come to them
   const [end, setEnd] = useState(false)
   const box = useRef<HTMLDivElement | null>(null)
   const busy = saving || reading
@@ -49,12 +52,12 @@ export default function AddTagsCard({ photos: given, start, more, total, onClose
   useEffect(() => {
     if (!p) return
     let alive = true
-    setTags([]); setDraft(''); setLive(null); setNear(null); setMessage('')
-    void window.flickrAPI.getPhotoTagsForEdit(p.photoId).then(r => { if (alive) setLive(r) }).catch(() => { if (alive) setLive({ ok: false, message: 'Couldn’t read this photo from Flickr. Check your internet connection, or press Skip.' }) })
+    setTags([]); setDraft(''); setLive(null); setNear(null); setMessage(''); setLeaving(null)   // a question is only ever about the photo it came up on
+    void window.flickrAPI.getPhotoTagsForEdit(p.photoId).then(r => { if (alive) setLive(r) }).catch(() => { if (alive) setLive({ ok: false, message: 'Couldn’t read this photo from Flickr. Check your internet connection, or press Next.' }) })
     void window.flickrAPI.getNeighborTags(p.photoId).then(r => { if (alive) setNear(r) }).catch(() => undefined)
     setTimeout(() => box.current?.querySelector('input')?.focus(), 0)   // the next photo opens with the tag box ready
     return () => { alive = false }
-  }, [at])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [p?.photoId])   // eslint-disable-line react-hooks/exhaustive-deps
 
   const wanted = addTypedTags(tags, parseTypedEntry(draft)).list
   const has = live?.ok ? live.tags : []
@@ -65,18 +68,19 @@ export default function AddTagsCard({ photos: given, start, more, total, onClose
   // Why Save is off, on its hover (Clara D4)
   const offWhy = !unsaved ? 'Type a tag, or press one below, first' : tooMany ? 'Remove some tags first: Flickr allows up to 75' : undefined
   // At the end of what is loaded, the rest of the list is read before the walk says it was the last photo
-  const next = (): void => {
-    if (at + 1 < photos.length) { setAt(at + 1); return }
+  const goTo = (list: HealthPhoto[], to: number): void => {
+    if (to < list.length) { setPhotos(list); setAt(to); return }
     if (!more) { setEnd(true); return }
     setReading(true)
     void more(new Set(photos.map(x => x.photoId))).then(rows => {
       const fresh = nextPhotos(photos, rows)
-      if (fresh.length) { setPhotos([...photos, ...fresh]); setAt(at + 1) } else setEnd(true)
-    }).catch(() => setMessage('Couldn’t load the next photos. Press Skip to try again. This photo stays as it is.')).finally(() => setReading(false))
+      if (fresh.length) { setPhotos([...list, ...fresh]); setAt(to) } else setEnd(true)
+    }).catch(() => setMessage('Couldn’t load the next photos. Press Next to try again. This photo stays as it is.')).finally(() => setReading(false))
   }
+  const next = (): void => goTo(photos, at + 1)
   const save = (thenNext: boolean): void => {
     if (!p || adding.length === 0 || busy || tooMany) return
-    setBusy(true); setMessage(''); setUndoNote('')
+    setBusy(true); setMessage(''); setUndoNote(''); setLeaving(null)
     void window.flickrAPI.startAddTagOnPhotos(adding, [p.photoId], true).then(r => {
       if (!r.ok) { setMessage(r.message); return }
       const s: AddTagsSaved = { photoId: p.photoId, tags: adding, runId: r.runId, queued: r.queued !== undefined, held: r.queued !== undefined ? r.heldBy : undefined }
@@ -88,20 +92,29 @@ export default function AddTagsCard({ photos: given, start, more, total, onClose
     if (!last?.runId) return
     void window.flickrAPI.undoTagEdit(last.runId).then(r => setUndoNote(r.ok ? 'Taking the tags off again…' : r.message)).catch(() => setUndoNote('Couldn’t undo. Nothing was changed.'))
   }
+  const markFine = (): void => { const id = p!.photoId; setBusy(true); void onFine!(id).then(() => { setGone(n => n + 1); goTo(photos.filter(x => x.photoId !== id), at) }).catch(() => setMessage('Couldn’t mark it. Try again.')).finally(() => setBusy(false)) }
+  const leave = (how: 'close' | 'previous' | 'next' | 'fine', sure = false): void => {
+    if (unsaved && !end && !sure) { setLeaving(how); return }
+    setLeaving(null)
+    if (how === 'close') onClose(); else if (how === 'fine') markFine(); else if (how === 'next') next(); else setAt(Math.max(0, at - 1))
+  }
+  const stay = (): void => { setLeaving(null); setTimeout(() => box.current?.querySelector('input')?.focus(), 0) }
   // Esc with the question up means Keep editing (Clara D3); the X or Esc with unsaved tags asks first, in a strip, with the photo and tags still in view
-  const close = (): void => { if (askClose) setAskClose(false); else if (unsaved && !end) setAskClose(true); else onClose() }
+  const close = (): void => { if (leaving) stay(); else leave('close') }
   const chip = (t: string): void => setTags(prev => addTypedTags(prev, [t]).list)
 
-  const of = Math.max(photos.length, total ?? 0, at + 1)
-  const heading = end ? 'Add tags' : `Add tags · ${at + 1} of ${of.toLocaleString('en-US')}`
+  const of = Math.max(photos.length, (total ?? 0) - gone, at + 1)
+  const heading = 'Add tags'
   const neighbors = [near?.before ? { label: 'Taken just before', ...near.before } : null, near?.after ? { label: 'Taken just after', ...near.after } : null]
     .filter((x): x is NonNullable<typeof x> => !!x && x.tags.length > 0)
 
   return (
     <Dialog label={heading} size="large" onClose={close} cardStyle={{ padding: 0, display: 'flex', flexDirection: 'column' }}>
-      <div style={styles.head}><h2 style={headingDialog}>{heading}</h2><CloseButton onClick={close} /></div>
+      <div style={styles.head}><h2 style={{ ...headingDialog, flex: 1 }}>{heading}</h2>
+        {!end && p && <CardWalk count={`${(at + 1).toLocaleString('en-US')} of ${of.toLocaleString('en-US')}`} first={at === 0} last={at + 1 >= of} disabled={busy} waiting={!!leaving} onMove={by => leave(by > 0 ? 'next' : 'previous')} />}
+        <CloseButton onClick={close} /></div>
       {/* Return adds a tag in the box, so ⌘Return is Save and next (Clara: two Returns must never save half-typed tags) */}
-      <div style={styles.body} onKeyDown={e => { if (e.key === 'Enter' && e.metaKey && !end && !askClose) { e.preventDefault(); save(true) } }}>
+      <div style={styles.body} onKeyDown={e => { if (e.key === 'Enter' && e.metaKey && !end && !leaving) { e.preventDefault(); save(true) } }}>
         {last && (
           <div style={styles.saved} role="status">
             {last.queued ? `Added to the queue: ${last.tags.join(', ')}. ${last.held === 'titles' ? HELD_BY_TITLES.replace('starts', 'saves') : last.held ? HELD_BY_PAUSED : 'It saves by itself when the tag edits ahead of it finish.'}` : `Saved: ${last.tags.join(', ')}.`}
@@ -146,18 +159,17 @@ export default function AddTagsCard({ photos: given, start, more, total, onClose
           </div>
         )}
       </div>
-      {askClose && !end && p && (
+      {leaving && !end && p && (
         <div style={styles.ask} role="alert">
-          <span>Your tags for this photo aren’t saved.</span>
-          <button style={quietBtn} autoFocus onClick={() => setAskClose(false)}>Keep editing</button>
-          <button style={quietBtn} onClick={onClose}>Close without saving</button>
+          <span>The tags you typed aren’t saved.</span>
+          <button style={quietBtn} autoFocus onClick={stay}>Keep editing</button>
+          <button style={quietBtn} onClick={() => leave(leaving, true)}>{leaving === 'close' ? 'Close' : leaving === 'fine' ? 'Mark it fine' : 'Move on'} without saving</button>
         </div>
       )}
       <div style={styles.foot}>
         {end || !p ? <button style={primaryBtn} onClick={onClose}>Close</button>
           : <>
-            {onFine && <button style={{ ...quietBtn, marginRight: 'auto' }} disabled={busy} title="Marks this photo fine, so it leaves No tags for good, and opens the next one" onClick={() => { const id = p.photoId; void onFine(id).then(next) }}>This one is fine, next</button>}
-            <button style={quietBtn} onClick={next} disabled={busy} title="Opens the next photo and keeps this one in the list for later">Skip</button>
+            {onFine && <button style={{ ...quietBtn, marginRight: 'auto' }} disabled={busy} title="Marks this photo fine, so it leaves No tags for good, and opens the next one" onClick={() => leave('fine')}>This one is fine, next</button>}
             <button style={{ ...quietBtn, opacity: unsaved && !tooMany && !busy ? 1 : 0.5 }} disabled={!unsaved || tooMany || busy} title={offWhy ?? 'Saves these tags and stays on this photo'} onClick={() => save(false)}>Save</button>
             <button style={{ ...primaryBtn, opacity: unsaved && !tooMany && !busy ? 1 : 0.5 }} disabled={!unsaved || tooMany || busy} title={offWhy ?? 'Saves these tags and opens the next photo (⌘Return)'} onClick={() => save(true)}>Save and next</button>
           </>}
@@ -167,7 +179,7 @@ export default function AddTagsCard({ photos: given, start, more, total, onClose
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 24px 8px' },
+  head: { display: 'flex', alignItems: 'center', gap: 8, padding: '16px 24px 8px' },
   body: { display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 24px 16px', fontSize: 13, color: 'var(--ff-text)', overflowY: 'auto', minHeight: 0 },
   row: { display: 'flex', gap: 24, alignItems: 'flex-start' },
   photoCol: { display: 'flex', flexDirection: 'column', gap: 4, width: 240, flexShrink: 0 },

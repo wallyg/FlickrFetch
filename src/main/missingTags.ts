@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import { countOf } from '../shared/counts'
 import { loadSettings } from './settings'
+import { allAtOnce, eachLink, type Steps } from './steps'
 import { foldAccents } from '../shared/tags'
 import { isWebAddressTag } from '../shared/cameraNames'
 import { levelFromSettings, loadPhotoInfos, nearbyPhotos, titlePlace, titleRulesOn } from './albumFit'
@@ -51,7 +52,9 @@ const kmBetween = (aLat: number, aLon: number, bLat: number, bLon: number): numb
 const pinned = (i: { lat: number | null; lon: number | null } | undefined): i is { lat: number; lon: number } => !!i && i.lat !== null && i.lon !== null && !(i.lat === 0 && i.lon === 0)
 
 /** skip: suggestions another check makes instead, as "photo|tag" (No country or state tag owns country and state tags, #303). */
-export function detectMissingTags(db: Database.Database, skip: Set<string> = new Set()): MissingResult {
+export const detectMissingTags = (db: Database.Database, skip: Set<string> = new Set()): MissingResult => allAtOnce(missingSteps(db, skip))
+export function* missingSteps(db: Database.Database, skip: Set<string> = new Set()): Steps<MissingResult> {
+  let i = 0   // counts work, so a rest comes every so often
   const set = missingSettings()
   const level = levelFromSettings()
   const names = new Map<number, { name: string; display: string; count: number }>()
@@ -59,10 +62,11 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
     if (!r.name.includes(':')) names.set(r.id, { name: r.name, display: r.display ?? r.name, count: r.photo_count })   // machine tags are not suggested
   }
   const tagsOf = new Map<string, number[]>()
-  for (const r of db.prepare('SELECT photo_id, tag_id FROM tag_photo').iterate() as IterableIterator<{ photo_id: string; tag_id: number }>) {
-    if (!names.has(r.tag_id)) continue
-    const a = tagsOf.get(r.photo_id); if (a) a.push(r.tag_id); else tagsOf.set(r.photo_id, [r.tag_id])
-  }
+  yield
+  yield* eachLink(db, (photo, tag) => {
+    if (!names.has(tag)) return
+    const a = tagsOf.get(photo); if (a) a.push(tag); else tagsOf.set(photo, [tag])
+  })
   const has = (pid: string, t: number): boolean => (tagsOf.get(pid) ?? []).includes(t)
   const hints = new Map<string, Map<number, number>>()     // photo -> tag -> which clues agree (bit flags)
   const because = new Map<number, Map<number, number>>()   // tag -> the tag it usually comes with -> photos (for the evidence line)
@@ -76,8 +80,9 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
 
   // 1. Tag habits: photos with tag A carry tag B nearly always
   const photosWith = new Map<number, string[]>()
-  for (const [pid, ts] of tagsOf) for (const t of ts) if ((names.get(t)?.count ?? 0) >= MIN_TAG_PHOTOS) { const l = photosWith.get(t); if (l) l.push(pid); else photosWith.set(t, [pid]) }
+  for (const [pid, ts] of tagsOf) { if (++i % 1000 === 0) yield; for (const t of ts) if ((names.get(t)?.count ?? 0) >= MIN_TAG_PHOTOS) { const l = photosWith.get(t); if (l) l.push(pid); else photosWith.set(t, [pid]) } }
   for (const [a, pids] of photosWith) {
+    yield
     const together = new Map<number, number>()
     for (const pid of pids) for (const b of tagsOf.get(pid) ?? []) if (b !== a && (names.get(b)?.count ?? 0) >= MIN_TAG_PHOTOS) together.set(b, (together.get(b) ?? 0) + 1)
     for (const [b, c] of together) {
@@ -110,24 +115,32 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
   }
   for (const pids of albumPhotos.values()) {
     if (pids.length < MIN_ALBUM) continue
+    yield
     for (const t of byShare(pids, set.albumShare / 100)) for (const pid of pids) if (!has(pid, t)) mark(pid, t, SIGNAL.album)
   }
 
   // 3. Title place, and 4. photos taken right beside it
+  yield
   const infos = loadPhotoInfos(db)
+  yield
   if (titleRulesOn(infos, level)) {
     const groups = new Map<string, string[]>()
-    for (const [pid, i] of infos) {
-      const p = titlePlace(i.title); if (!p) continue
+    yield
+    for (const [pid, info] of infos) {
+      if (++i % 2000 === 0) yield
+      const p = titlePlace(info.title); if (!p) continue
       const k = p.join('|'); const g = groups.get(k); if (g) g.push(pid); else groups.set(k, [pid])
     }
     for (const pids of groups.values()) {
       if (pids.length < MIN_TITLE_GROUP) continue
+      yield
       for (const t of byShare(pids, set.titleShare / 100)) for (const pid of pids) if (!has(pid, t)) mark(pid, t, SIGNAL.title)
     }
   }
+  yield
   for (const [pid, ns] of nearbyPhotos(infos, level.nearSeconds, level.nearKm)) {
     if (ns.length < level.nearMin) continue
+    if (++i % 200 === 0) yield
     for (const t of byShare(ns, 1)) if (!has(pid, t)) mark(pid, t, SIGNAL.nearby)
   }
 
@@ -135,10 +148,11 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
   // your library spells a tag two ways (Lipótváros, Lipotvaros) both are offered. Dana's 3.39 trial: the area clue is nearly always right on its own.
   const fold = (x: string): string => foldAccents(x.toLowerCase()).replace(/[^\p{L}\p{N}]+/gu, '')
   const byFold = new Map<string, number[]>()
-  for (const [id, t] of names) { if (t.count < 2) continue; const k = fold(t.name); if (k.length < 3) continue; const l = byFold.get(k); if (l) l.push(id); else byFold.set(k, [id]) }
+  for (const [id, t] of names) { if (++i % 2000 === 0) yield; if (t.count < 2) continue; const k = fold(t.name); if (k.length < 3) continue; const l = byFold.get(k); if (l) l.push(id); else byFold.set(k, [id]) }
   const areaGroups = new Map<string, { pids: string[]; area: number[] }>()   // the whole place -> its photos, and the tags its area names
-  for (const [pid, i] of infos) {
-    const parts = titlePlace(i.title); if (!parts) continue
+  for (const [pid, info] of infos) {
+    if (++i % 500 === 0) yield
+    const parts = titlePlace(info.title); if (!parts) continue
     const segs = parts.flatMap(p => p.split(/\s+[-\u2013\u2014]\s+/)).map(s => s.trim()).filter(Boolean)
     for (const sg of segs) for (const t of byFold.get(fold(sg)) ?? []) if (!has(pid, t)) mark(pid, t, SIGNAL.title)   // #603: a clue, so it still needs a second one
     if (parts.length < 2) continue
@@ -146,6 +160,7 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
     let g = areaGroups.get(key); if (!g) { g = { pids: [], area: byFold.get(fold(segs[segs.length - 1])) ?? [] }; areaGroups.set(key, g) }
     g.pids.push(pid)
   }
+  yield
   for (const g of areaGroups.values()) for (const t of g.area) {
     const have = g.pids.filter(pid => has(pid, t)).length
     if (have * 2 < g.pids.length) continue   // the area must be on at least half of that place's photos (#370, Dana)
@@ -160,8 +175,10 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
     const ph = norm(t.display)
     if (ph.length >= MIN_NAME_LETTERS && ph.includes(' ')) { const l = phrases.get(ph); if (l) l.push(id); else phrases.set(ph, [id]) }
   }
-  for (const [pid, i] of infos) {
-    const words = norm(i.title).split(' ').filter(Boolean)
+  yield
+  for (const [pid, info] of infos) {
+    if (++i % 500 === 0) yield
+    const words = norm(info.title).split(' ').filter(Boolean)
     for (let len = 2; len <= 5; len++) for (let k = 0; k + len <= words.length; k++) {
       const ids = phrases.get(words.slice(k, k + len).join(' '))
       if (ids) for (const t of ids) if (!has(pid, t)) mark(pid, t, SIGNAL.titleName)
@@ -196,6 +213,7 @@ export function detectMissingTags(db: Database.Database, skip: Set<string> = new
   const byTag = new Map<number, { pids: string[]; clues: number[]; strong: number; pairs: number; areas: number }>()
   for (const [pid, s] of areaHit) for (const t of s) mark(pid, t, 0)   // an area find counts even with no other clue
   for (const [pid, m] of hints) for (const [t, flags] of m) {
+    if (++i % 200 === 0) yield
     const k = bits(flags)
     const pair = paired.get(pid)?.has(t) ?? false
     const area = areaHit.get(pid)?.has(t) ?? false

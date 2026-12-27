@@ -7,13 +7,14 @@ import { createHash } from 'crypto'
 import { loadToken } from './auth'
 import { loadSettings } from './settings'
 import { signedGet, clearTagSearchMemory } from './flickr'
-import { getDb, dbGeneration, forgetGonePhotos } from './database'
+import { getDb, dbGeneration, forgetGonePhotos, onDatabaseChange } from './database'
 import { foldLatinAccents, cleanTag, listNames } from '../shared/tags'
 import { isGoneFromFlickr } from '../shared/goneFromFlickr'
 import { realWords } from './wordList'
 import { descriptionFlags } from '../shared/descriptionFlags'
 import { syncAlbums } from './albumSync'
 import { FollowUp } from './followUp'
+import { checksHeld, checkTime, holdChecks, savedTimes } from './checkTime'
 import type {
   FlickrTokenData, TagIndexStatus, TagScanProgress, TagListQuery, TagListPage, TagRow, TagLetterGroup
 } from '../shared/types'
@@ -196,7 +197,32 @@ function parsePhotosPage(data: Record<string, unknown>): PhotosPage {
 
 // ── Writing photos into the index ────────────────────────────────────────────
 
-function indexPhotos(db: Database.Database, photos: RawPhoto[], scanId: number, tagIds: Map<string, number>, history?: HistoryRun | null): void {
+// What an update found (#746): the photos it read again, and whether anything but titles and descriptions changed on any of them. Decided by comparing each
+// photo with what was saved, never by what was edited here, because an update also brings in whatever changed on Flickr (Vera, 3.43 W5).
+interface Found { photos: Set<string>; other: boolean }
+const KEPT_FACTS = 'date_taken, privacy, latitude, longitude, media, date_upload, geo_accuracy, date_unknown, license'
+const nothing = (): Found => ({ photos: new Set(), other: false })
+let owed = nothing()            // since the checks were last worked out: an update can follow another before they are
+let given: Found | null = null  // the part of it the checks are being worked out for now. It comes back if they are stopped before they're ready
+function takeBack(): void {
+  if (!given) return
+  for (const id of given.photos) owed.photos.add(id)
+  owed.other ||= given.other
+  given = null
+}
+
+/** Photos went off the library list, so the tag checks are owed again too, not only the ones about words: their counts and rows still have them. */
+export const photosLeft = (): void => { owed.other = true }
+
+/** Photos read again since the lists on screen were worked out: never given a tag from one of those lists. Also while the update is still going, and
+ *  after one that failed partway (Vera, 3.43 W2). */
+export const changedSince = (photoId: string): boolean => owed.photos.has(photoId) || !!given?.photos.has(photoId)
+
+function indexPhotos(db: Database.Database, photos: RawPhoto[], scanId: number, tagIds: Map<string, number>, history?: HistoryRun | null, all = false): void {
+  const factsOf = db.prepare(`SELECT ${KEPT_FACTS} FROM photo_meta WHERE photo_id = ?`).raw(), wordsOf = db.prepare('SELECT title, description FROM photo_meta WHERE photo_id = ?').raw()
+  const linksOf = db.prepare('SELECT tag_id FROM tag_photo WHERE photo_id = ? ORDER BY tag_id').pluck()
+  const facts = (id: string): string => JSON.stringify([factsOf.get(id) ?? null, linksOf.all(id)])
+
   // Library history (#579): how the changed photos looked until now, before they're overwritten. Never allowed to stop an Update.
   if (history) { try { history.note(photos) } catch (err) { logError('Library history: noting changes failed', err) } }
   const insertTag = db.prepare('INSERT INTO tag_names (name) VALUES (?)')
@@ -217,6 +243,7 @@ function indexPhotos(db: Database.Database, photos: RawPhoto[], scanId: number, 
 
   db.transaction(() => {
     for (const photo of photos) {
+      const before = facts(photo.id), said = all ? JSON.stringify(wordsOf.get(photo.id)) : ''
       deleteLinks.run(photo.id)
       upsertPhoto.run(photo.id, Number(photo.lastupdate ?? 0), scanId)
       const names = new Set((photo.tags ?? '').split(' ').filter(Boolean))
@@ -237,6 +264,9 @@ function indexPhotos(db: Database.Database, photos: RawPhoto[], scanId: number, 
         }
         insertLink.run(photo.id, id)
       }
+      const other = facts(photo.id) !== before
+      if (other) owed.other = true
+      if (!all || other || JSON.stringify(wordsOf.get(photo.id)) !== said) owed.photos.add(photo.id)   // a Rebuild reads every photo, so there only the ones that differ
     }
   })()
 }
@@ -272,6 +302,7 @@ async function verifyUntagged(db: Database.Database, tokenData: FlickrTokenData,
         if (tagId === undefined) { tagId = Number(insertTag.run(name).lastInsertRowid); tagIds.set(name, tagId) }
         insertLink.run(id, tagId)
       }
+      owed.other = true; owed.photos.add(id)
       markTagged.run(id)
     })()
   }
@@ -368,7 +399,8 @@ async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenDat
   // Nothing changed since the last time: keep what is stored instead of rewriting ~100,000 rows
   const signature = createHash('sha1').update(`${DISPLAY_RULE}:${JSON.stringify(entries)}`).digest('hex')
   const stored = (db.prepare('SELECT COUNT(*) AS n FROM tag_raw').get() as { n: number }).n
-  if (stored > 0 && getMeta(db, 'raw_signature') === signature) { fillFromPhotoReads(db); return true }
+  if (stored > 0 && getMeta(db, 'raw_signature') === signature) { if (fillFromPhotoReads(db)) owed.other = true; return true }
+  owed.other = true
   const tagIds = loadTagIds(db)
   const insertRaw = db.prepare('INSERT OR IGNORE INTO tag_raw (tag_id, raw, raw_lower) VALUES (?, ?, ?)')
   const setDisplay = db.prepare('UPDATE tag_names SET display = ? WHERE id = ?')
@@ -468,6 +500,13 @@ function finishHistory(db: Database.Database, history: HistoryRun | null, flickr
   } catch (err) { logError('Library history: writing today\'s entry failed', err) }
 }
 
+/** Health Check goes on showing the lists of the update before, until the new ones are ready (#746). Called just before an update's own time is saved. */
+function keepOldLists(db: Database.Database): void {
+  const at = { last_scan_at: checkTime(db, 'last_scan_at'), albums_scanned_at: checkTime(db, 'albums_scanned_at') }
+  firstEver = !at.last_scan_at
+  holdChecks(db, at)
+}
+
 async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, send: Sender): Promise<void> {
   const startedAt = Date.now()
   const scanId = startedAt
@@ -492,7 +531,7 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
     const parsed = parsePhotosPage(data)
     pages = parsed.pages
     total = parsed.total
-    indexPhotos(db, parsed.photos, scanId, tagIds, history)
+    indexPhotos(db, parsed.photos, scanId, tagIds, history, true)
     photosDone += parsed.photos.length
     send({ mode: 'full', phase: 'scanning', page, pages, photos: photosDone, total })
     page++
@@ -512,7 +551,7 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
     // Anything not seen in this scan is gone from Flickr
     db.prepare('DELETE FROM tag_photo WHERE photo_id IN (SELECT photo_id FROM tag_indexed_photo WHERE scan_id != ?)').run(scanId)
     db.prepare('DELETE FROM photo_meta WHERE photo_id IN (SELECT photo_id FROM tag_indexed_photo WHERE scan_id != ?)').run(scanId)
-    db.prepare('DELETE FROM tag_indexed_photo WHERE scan_id != ?').run(scanId)
+    if (db.prepare('DELETE FROM tag_indexed_photo WHERE scan_id != ?').run(scanId).changes) photosLeft()
   })()
   // Photos the list showed without tags are asked for one by one before they count as untagged
   if (!(await verifyUntagged(db, tokenData, tagIds))) { recomputeCounts(db); send({ mode: 'full', phase: 'cancelled', page: pages, pages, photos: photosDone, total }); return }
@@ -520,6 +559,7 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
   setMeta(db, 'has_spellings', (await syncRawSpellings(db, tokenData)) ? 1 : 0)
   setMeta(db, 'scan_id', scanId)
   setMeta(db, 'last_scan_start', startedAt)
+  keepOldLists(db)
   setMeta(db, 'last_scan_at', Date.now())
   setMeta(db, 'last_full_scan_at', Date.now())
   setMeta(db, 'has_photo_meta', 1)
@@ -600,6 +640,7 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
     if (sweepDue(localCount, flickrTotal, getMeta(db, 'last_sweep_day'), new Date().toDateString())) sweepPending = true
   }
   setMeta(db, 'last_scan_start', startedAt)
+  keepOldLists(db)
   setMeta(db, 'last_scan_at', Date.now())
   clearTagSearchMemory()
   const tTotal = lap()
@@ -616,12 +657,31 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
   send({ mode: 'refresh', phase: 'done', page: pages, pages, photos: photosDone, total: photosDone })
 }
 
+// Health Check's lists are worked out again once an update has ended (freshChecks.ts, #746). starting: a new update is about to write, so stop.
+// due: an update has ended and the lists are for the one before.
+export interface AfterUpdate { starting: () => void; due: (db: Database.Database, since: { times: ReturnType<typeof savedTimes>; onlyWords: boolean }, done: () => void, getWindow: () => BrowserWindow | null) => void }
+let after: AfterUpdate | null = null
+export function onUpdateEnd(a: AfterUpdate): void { after = a }
+let firstEver = false   // the library was just read for the first time: there are no older lists to keep up
+function checksDue(getWindow: () => BrowserWindow | null): void {
+  const db = getDb()
+  if (scanning || !db) return
+  if (!checksHeld(db)) { if (firstEver) owed = nothing(); firstEver = false; return }
+  takeBack()
+  const mine = given = owed
+  owed = nothing()
+  after?.due(db, { times: savedTimes(db), onlyWords: !mine.other }, () => { if (given === mine) given = null }, getWindow)
+}
+onDatabaseChange(() => { owed = nothing(); given = null })
+
 /** Whether any scan, quiet or not, is writing the library list. */
 export const scanRunning = (): boolean => scanning
 
 // True while an automatic (background) Update is running: it sends no progress and the UI does not show it as a scan
 let quiet = false
 let runningMode: 'full' | 'refresh' | 'sweep' = 'refresh'   // what the running scan is, so a different request is not mistaken for it
+let runningShort = false   // the running one is the short update after an edit: no albums, no look for deleted photos
+let allToo = false         // Update was pressed during that one: a whole update runs right after it, as part of the same one on screen (#746)
 
 // Stops a running scan and waits for it to finish (up to 10 seconds), so the database can be closed without it still writing
 export async function stopTagScan(): Promise<void> {
@@ -651,7 +711,7 @@ function startQuietSweep(getWindow: () => BrowserWindow | null): void {
   sweepDeleted(db, tokenData)
     .then(r => {
       if (r.checked) { setMeta(db, 'last_sweep_day', new Date().toDateString()); setMeta(db, 'last_sweep_at', Date.now()) }
-      if (r.removed) { recomputeCounts(db); clearTagSearchMemory(); logLine(`Took ${r.removed} photos deleted on Flickr off the library list`) }
+      if (r.removed) { photosLeft(); recomputeCounts(db); clearTagSearchMemory(); logLine(`Took ${r.removed} photos deleted on Flickr off the library list`) }
       if (r.tooMany) logLine('More photos are missing than a quick check should remove: a Rebuild will sort them out')
       if (r.removed) getWindow()?.webContents.send('tags:scanProgress', { mode: 'refresh', phase: 'done', page: 0, pages: 0, photos: 0, total: 0 })
     })
@@ -663,6 +723,7 @@ function startQuietSweep(getWindow: () => BrowserWindow | null): void {
 export const UPDATE_WAITS = 'Titles are being fixed, so the library update will wait. It starts by itself when they finish or you pause them.'
 
 let asked: { mode: 'full' | 'refresh'; opened: number } | null = null   // the Update or Rebuild pressed meanwhile, for this account only
+const askAfterTitles = (mode: 'full' | 'refresh'): void => { asked = { mode: asked?.opened === dbGeneration() && asked.mode === 'full' ? 'full' : mode, opened: dbGeneration() } }   // a Rebuild asked for isn't turned into an Update by a later press
 /** The titles have ended or are paused: runs what was asked for meanwhile, on screen as usual, or else the quiet update. */
 export function updateAfterTitles(getWindow: () => BrowserWindow | null): void {
   const want = asked
@@ -674,7 +735,7 @@ export function updateAfterTitles(getWindow: () => BrowserWindow | null): void {
 export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserWindow | null, silent = false, skipAlbums = false): { started: boolean } {
   if (!scanning && longEditGoing('titles')) {
     if (!silent) {
-      asked = { mode: asked?.opened === dbGeneration() && asked.mode === 'full' ? 'full' : mode, opened: dbGeneration() }   // a Rebuild asked for isn't turned into an Update by a later press
+      askAfterTitles(mode)
       throw new Error(UPDATE_WAITS)
     }
     return { started: false }
@@ -684,7 +745,8 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
     if (quiet && !silent) {
       if (runningMode === 'sweep') { followUp.ask(() => { try { startTagScan(mode, getWindow, false, skipAlbums) } catch { /* signed out meanwhile */ } }); return { started: false } }   // asked for during the quiet deleted-photo check: runs as soon as it ends (code review)
       if (mode !== runningMode) throw new Error('An automatic update is running in the background. Try again in a minute.')
-      quiet = false; return { started: true }
+      if (runningShort && !skipAlbums && longEditGoing('titles')) { askAfterTitles(mode); throw new Error(UPDATE_WAITS) }   // the short one goes on; the whole one waits for the titles, as when nothing is running
+      quiet = false; allToo ||= runningShort && !skipAlbums; return { started: true }
     }
     return { started: false }
   }
@@ -692,15 +754,24 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
   if (!tokenData) throw new Error('Not authenticated')
   const db = requireDb()
   // A background (automatic) update stays quiet: no progress screen, only the final "done" so open screens refresh
-  const send: Sender = progress => { if (!quiet || progress.phase === 'done') getWindow()?.webContents.send('tags:scanProgress', progress) }
+  const send: Sender = progress => { if (progress.phase === 'done' && allToo) return; if (!quiet || progress.phase === 'done') getWindow()?.webContents.send('tags:scanProgress', progress) }
 
+  after?.starting()
+  takeBack()
   scanning = true
   scanStartedAt = Date.now()
   quiet = silent
   runningMode = mode
+  runningShort = skipAlbums; allToo = false
   cancelRequested = false
   const run = mode === 'full' ? runFullScan : (d: Database.Database, t: FlickrTokenData, s: Sender) => runRefresh(d, t, s, skipAlbums)
   run(db, tokenData, send)
+    .then(() => {
+      if (!allToo) return
+      allToo = false
+      if (!cancelRequested && longEditGoing('titles')) { askAfterTitles(mode); send({ mode, phase: 'done', page: 0, pages: 0, photos: 0, total: 0 }); return }   // titles began being fixed after the press: no update starts among them (Vera, 3.43 F2)
+      if (cancelRequested) send({ mode, phase: 'cancelled', page: 0, pages: 0, photos: 0, total: 0 }); else return runRefresh(db, tokenData, send)
+    })
     .then(() => { if (!cancelRequested) setTimeout(() => afterScan.forEach(cb => { try { cb() } catch (err) { logError('After an update', err) } }), 0) })
     .catch(err => {
       const message = err instanceof Error ? err.message : String(err)
@@ -710,6 +781,7 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
       scanning = false; quiet = false; followUp.ended(cancelRequested)
       if (sweepPending && !cancelRequested) setTimeout(() => startQuietSweep(getWindow), 0)
       else sweepPending = false
+      checksDue(getWindow)
     })
   return { started: true }
 }
@@ -730,6 +802,7 @@ export function getTagIndexStatus(): TagIndexStatus {
     hasIndex: metaNumber(db, 'last_full_scan_at') !== null,
     scanning: scanning && !quiet,
     lastScanAt: metaNumber(db, 'last_scan_at'),
+    checksAt: Number(checkTime(db, 'last_scan_at')) || null,
     lastFullScanAt: metaNumber(db, 'last_full_scan_at'),
     indexedPhotos,
     tagCount,

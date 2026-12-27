@@ -6,6 +6,8 @@ import { setPlanned } from './fixRecord'
 import { ownerNsid } from './owner'
 import { foldAccents } from '../shared/tags'
 import { loadSettings } from './settings'
+import { allAtOnce, eachLink, type Steps } from './steps'
+import { checkTime } from './checkTime'
 import type { AlbumExportQuery, AlbumFitPhoto, AlbumFitSettings, AlbumFitStats, AlbumItem, AlbumKind, AlbumKindRow, AlbumListPage, AlbumSetRequest, PlanStatus } from '../shared/types'
 
 // Album fit (3.8): which photos may not belong in their album, and which albums may be missing photos. Worked out on this computer from the
@@ -202,20 +204,23 @@ export function loadPhotoInfos(db: Database.Database): Map<string, Info> {
   return infos
 }
 
-export function compute(db: Database.Database, level: Level): Fit {
+export const compute = (db: Database.Database, level: Level): Fit => allAtOnce(fitSteps(db, level))
+export function* fitSteps(db: Database.Database, level: Level): Steps<Fit> {
+  let i = 0   // counts work, so a rest comes every so often
   const infos = loadPhotoInfos(db)
+  yield
   const tags = new Map<string, number[]>()
-  for (const r of db.prepare('SELECT photo_id, tag_id FROM tag_photo').iterate() as IterableIterator<{ photo_id: string; tag_id: number }>) {
-    const a = tags.get(r.photo_id); if (a) a.push(r.tag_id); else tags.set(r.photo_id, [r.tag_id])
-  }
+  yield* eachLink(db, (photo, tag) => { const a = tags.get(photo); if (a) a.push(tag); else tags.set(photo, [tag]) })
   const memberOf = new Map<string, string[]>()
   for (const r of db.prepare('SELECT album_id, photo_id FROM album_photo').iterate() as IterableIterator<{ album_id: string; photo_id: string }>) {
     const a = memberOf.get(r.album_id); if (a) a.push(r.photo_id); else memberOf.set(r.album_id, [r.photo_id])
   }
+  yield
   const libCount = new Map((db.prepare('SELECT tag_id, COUNT(*) AS n FROM tag_photo GROUP BY tag_id').all() as { tag_id: number; n: number }[]).map(r => [r.tag_id, r.n]))
   const chosen = new Map((db.prepare('SELECT album_id, kind FROM album_kind').all() as { album_id: string; kind: AlbumKind }[]).map(r => [r.album_id, r.kind]))
   const profiles = new Map<string, Profile>()
   for (const a of db.prepare('SELECT id, title, thumb_url, date_create FROM album').all() as { id: string; title: string; thumb_url: string; date_create: number | null }[]) {
+    yield
     profiles.set(a.id, profileOf(a.id, a.title, a.thumb_url, a.date_create, memberOf.get(a.id) ?? [], infos, tags, libCount, infos.size, level, chosen.get(a.id)))
   }
 
@@ -226,11 +231,12 @@ export function compute(db: Database.Database, level: Level): Fit {
   // Which albums each photo is in, the photos taken right beside each photo, and the place each title starts with
   const photoAlbums = new Map<string, string[]>()
   for (const [albumId, ids] of memberOf) for (const id of ids) { const l = photoAlbums.get(id); if (l) l.push(albumId); else photoAlbums.set(id, [albumId]) }
+  yield
   const nearby = nearbyPhotos(infos, level.nearSeconds, level.nearKm)
   const placeCache = new Map<string, string[] | null>()
   // How many titles start with a place. When too few do (someone who names photos another way), the title rules switch themselves off
   let titled = 0
-  for (const i of infos.values()) if (titlePlace(i.title)) titled++
+  for (const info of infos.values()) { if (++i % 2000 === 0) yield; if (titlePlace(info.title)) titled++ }
   const titledShare = infos.size ? titled / infos.size : 0
   const titlesOn = level.titleMode !== 0 && titledShare >= level.titleAuto
   const placeOf = (id: string): string[] | null => {
@@ -243,6 +249,7 @@ export function compute(db: Database.Database, level: Level): Fit {
   const placeAlbums = new Set<string>()
   for (const [albumId, ids] of memberOf) {
     if (ids.length < 10) continue
+    yield
     const places = ids.map(placeOf).filter((p): p is string[] => !!p)
     if (places.length < ids.length * 0.5) continue
     const cities = new Map<string, number>()
@@ -269,6 +276,7 @@ export function compute(db: Database.Database, level: Level): Fit {
   // Photos grouped by the place their title starts with, which albums hold each group, and the one album that holds most of a group
   const groups = new Map<string, string[]>()
   for (const id of infos.keys()) {
+    if (++i % 2000 === 0) yield
     const p = placeOf(id); if (!p) continue
     const k = p.join('|'); const g = groups.get(k); if (g) g.push(id); else groups.set(k, [id])
   }
@@ -316,6 +324,7 @@ export function compute(db: Database.Database, level: Level): Fit {
 
   for (const prof of profiles.values()) {
     if (!prof.eligible || prof.kind === 'anything') continue
+    yield
     const memberSet = new Set(prof.members)
     // An album that is not made of a few visits is judged on its overall window instead (only when you chose Date for it)
     const margin = Math.max(60, Math.round(prof.span * 0.5))
@@ -376,7 +385,9 @@ export function compute(db: Database.Database, level: Level): Fit {
     if (ids.length < level.titleMin) continue
     for (const [a, c] of titleVotes.get(k) ?? []) if (c / ids.length >= level.titleShare) for (const id of ids) if (!isIn(id, a)) suggest(a, id, 'title')
   }
+  yield
   for (const [id, ns] of nearby) {
+    if (++i % 200 === 0) yield
     if (ns.length < level.nearMin) continue
     const votes = new Map<string, number>()
     for (const n of ns) for (const a of photoAlbums.get(n) ?? []) votes.set(a, (votes.get(a) ?? 0) + 1)
@@ -386,6 +397,7 @@ export function compute(db: Database.Database, level: Level): Fit {
   for (const [albumId, hits] of candidates) {
     const prof = profiles.get(albumId)
     if (!prof || !prof.eligible || prof.kind === 'anything') continue
+    yield
     const usual = prof.kind === 'tag' ? (prof.family.length ? prof.family : prof.defining) : prof.defining
     const pad = prof.isolated ? VISIT_PAD_DAYS : 0
     // A word from the album's name in a photo's tag or title makes a suggestion more likely to be right. It is only a hint, never a requirement:
@@ -429,12 +441,17 @@ export function compute(db: Database.Database, level: Level): Fit {
   return { titledPercent: Math.round(titledShare * 100), titlesOn, profiles, infos, tagNames, nameOf, misfits, missing }
 }
 
+const fitKey = (scanned: string, albums: string): string => `${scanned}|${albums}|${kindVersion}|${JSON.stringify(levelFromSettings())}`
 function fit(): Fit {
-  const db = albumsDb()
-  const row = (k: string): string => (db.prepare('SELECT value FROM tag_index_meta WHERE key = ?').get(k) as { value: string } | undefined)?.value ?? ''
-  const key = `${row('last_scan_at')}|${row('albums_scanned_at')}|${kindVersion}|${JSON.stringify(levelFromSettings())}`
+  const db = albumsDb(), key = fitKey(checkTime(db, 'last_scan_at'), checkTime(db, 'albums_scanned_at'))
   if (!cache || cache.key !== key) cache = { key, fit: compute(db, levelFromSettings()) }
   return cache.fit
+}
+/** After an update (#746): the same, a little at a time. Null when nothing has asked for it yet. */
+export function* freshFit(db: Database.Database, times: { last_scan_at: string; albums_scanned_at: string }): Steps<(() => void) | null> {
+  if (!cache) return null
+  const next = { key: fitKey(times.last_scan_at, times.albums_scanned_at), fit: yield* fitSteps(db, levelFromSettings()) }
+  return () => { cache = next }
 }
 
 /** The kind an album is judged as (yours when you chose one, otherwise the app's guess), for the Map's Far from the rest list (3.31). */

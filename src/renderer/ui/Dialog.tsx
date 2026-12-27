@@ -45,7 +45,8 @@ export default function Dialog({ label, onClose, onBackdrop, size = 'medium', wi
     const before = document.activeElement as HTMLElement | null
     const el = card.current
     if (el && !el.contains(document.activeElement)) el.focus()
-    return () => { if (before && document.contains(before)) before.focus() }
+    // What opened it may be gone or off by now, such as Fix 12 titles… once they are fixed (#754): then the list's own link that says what was done
+    return () => { (before && document.contains(before) && !before.matches(':disabled') && before !== document.body ? before : document.querySelector<HTMLElement>('[data-focus-home]'))?.focus() }
   }, [])
   // When the focused button goes away (a screen inside the dialog changes, like Pause turning into Resume), focus comes back to the card instead of
   // dropping to the page, so the next Tab stays inside (#664, Clara 3.38)

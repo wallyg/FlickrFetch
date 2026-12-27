@@ -19,7 +19,7 @@ function listen(): void {
   if (listening) return
   listening = true
   window.flickrAPI.onTitleFixes(p => {
-    if (p.last) textNews({ photoId: p.last.photoId, text: p.last.text, mark: { editId: p.last.editId, sure: true, note: '' }, changed: true, many: true })
+    if (p.last) textNews({ photoId: p.last.photoId, text: p.last.text, mark: { editId: p.last.editId, sure: true, note: '', group: true }, changed: true, many: true })
     if (now?.batchId === p.batchId && GOING.includes(now.state) && batchEnded(p) && boxes === 0) news = keyOf(p)
     set(p)
   })

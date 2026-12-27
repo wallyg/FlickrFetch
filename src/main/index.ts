@@ -20,13 +20,14 @@ import { noteSize, resetSizeTally, smallerSoFar } from './sizeTally'
 import { changedSinceSaved } from './smartFilter'
 import { endExifTool } from './exiftool'
 import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from './settings'
-import { registerTagIpc, stopTagScan, flickrCall, onScanFinished, scanRunning, searchReadiness } from './tagIndex'
+import { registerTagIpc, stopTagScan, flickrCall, onScanFinished, photosLeft, scanRunning, searchReadiness } from './tagIndex'
 import { canSearchLibrary, librarySearchPage } from './librarySearch'
 import { registerRenameIpc } from './renameOnFlickr'
 import { editInWay, registerTagEditIpc, pauseTagEditForSignOut, pauseTagEditForQuit, latestProgress, tagEditRunning } from './tagEdit'
 import { registerAuditIpc, holdCounting, stopCounting } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerPlanIpc } from './healthPlan'
+import { registerFreshChecks } from './freshChecks'
 import { registerMyAuditsIpc } from './myAudits'
 import { registerContextMenus } from './contextMenu'
 import { registerVideoSaverIpc, saveWindowBusy } from './videoSaver'
@@ -504,6 +505,7 @@ registerTitleBatchIpc(() => mainWindow)
 registerAuditIpc(() => mainWindow)
 registerHealthIpc(() => mainWindow)
 registerPlanIpc(() => mainWindow)
+registerFreshChecks()
 registerMyAuditsIpc()
 registerContextMenus()   // the right-click menu with Copy in every window (#590)
 registerVideoSaverIpc(() => mainWindow)
@@ -667,7 +669,7 @@ function tryAgainAfterPause(err: unknown): boolean {
 async function whyFailed(err: unknown, photo: { id: string; title: string; seq?: number }, tokenData: FlickrTokenData): Promise<{ gone: boolean; photo: FailedPhoto }> {
   if (await confirmGone(err, () => withTimeout(getPhotoInfo(photo.id, tokenData), 30000))) {
     const removed = forgetGonePhotos([photo.id]).length > 0
-    if (removed) clearTagSearchMemory()
+    if (removed) { photosLeft(); clearTagSearchMemory() }
     return { gone: true, photo: { id: photo.id, title: photo.title, reason: removed ? GONE_REMOVED : GONE_REASON } }
   }
   // Its number goes with it, so Try again names it as the first try would have (#432)

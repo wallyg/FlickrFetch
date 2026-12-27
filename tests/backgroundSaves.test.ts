@@ -127,7 +127,7 @@ test('the card shows the title on Flickr on one line under the box, never says t
   assert.match(card, /<span style=\{styles\.onFlickrLabel\}>On Flickr now:<\/span>/)
   assert.doesNotMatch(card, /Filled in above\. /, 'the old run-together sentence is gone')
   assert.match(card, /saved to Flickr<\/span>/)
-  assert.match(card, /if \(last\?\.photoId === e\.photoId\) setLast\(null\)/)
+  assert.match(card, /setLast\(l => \(l\?\.photoId === e\.photoId \? null : l\)\)/)
   assert.match(read('src/renderer/components/SuggestedChange.tsx'), /'Suggested fix:'/)
 })
 

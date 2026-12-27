@@ -9,6 +9,8 @@ import { ipcMain } from 'electron'
 import type { BrowserWindow } from 'electron'
 import type Database from 'better-sqlite3'
 import { getDb } from './database'
+import { checksHeld, checkTime } from './checkTime'
+import { allAtOnce, inSteps, type Steps } from './steps'
 import { ownerNsid } from './owner'
 import { loadToken } from './auth'
 import { getPhotoSizes } from './flickr'
@@ -275,8 +277,7 @@ export function farFromNeighbors(all: { id: string; t: number; lat: number; lon:
 }
 let farKey = ''
 function refreshFar(db: Database.Database): void {
-  const meta = db.prepare("SELECT value FROM tag_index_meta WHERE key = 'last_scan_at'").get() as { value: string } | undefined
-  const key = `${meta?.value ?? ''}`
+  const key = checkTime(db, 'last_scan_at')
   if (key === farKey) return
   const rows = db.prepare("SELECT photo_id AS id, date_taken AS d, latitude AS lat, longitude AS lon FROM photo_meta WHERE has_location = 1 AND latitude IS NOT NULL AND length(date_taken) >= 19 AND substr(date_taken, 12, 5) <> '00:00' ORDER BY date_taken, photo_id").all() as { id: string; d: string; lat: number; lon: number }[]
   const at = (d: string): number => new Date(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)), Number(d.slice(11, 13)), Number(d.slice(14, 16)), Number(d.slice(17, 19))).getTime() / 1000
@@ -313,28 +314,43 @@ export function setPublicOk(db: Database.Database, name: string, ok: boolean): v
   privateKey = ''
 }
 let privateKey = ''
-function refreshPrivate(db: Database.Database): void {
+function refreshPrivate(db: Database.Database): void { allAtOnce(privateSteps(db, { last_scan_at: checkTime(db, 'last_scan_at'), albums_scanned_at: checkTime(db, 'albums_scanned_at') }))?.() }
+/** After an update (#746): the same, a little at a time. Null when nothing has asked for it yet. */
+export function* freshPrivate(db: Database.Database, times: { last_scan_at: string; albums_scanned_at: string }): Steps<(() => void) | null> {
+  if (!privateKey) return null
+  healthDb()
+  return yield* privateSteps(db, times)
+}
+function* privateSteps(db: Database.Database, times: { last_scan_at: string; albums_scanned_at: string }): Steps<(() => void) | null> {
   const meta = (k: string): string => (db.prepare('SELECT value FROM tag_index_meta WHERE key = ?').get(k) as { value: string } | undefined)?.value ?? ''
   const ok = publicOkTags(db)
   const okAlbums = new Set(publicOkAlbums(db))
-  const key = `${meta('last_scan_at')}|${meta('albums_scanned_at')}|${meta('has_catalog_v2')}|${ok.join(',')}|${[...okAlbums].join(',')}`
-  if (key === privateKey) return
+  const key = `${times.last_scan_at}|${times.albums_scanned_at}|${meta('has_catalog_v2')}|${ok.join(',')}|${[...okAlbums].join(',')}`
+  if (key === privateKey) return null
   const found = new Map<string, { strong: number; tag: string; share: number; album: number; albumId: string | null }>()
   if (meta('has_catalog_v2') === '1') {
     const skip = new Set(ok)
-    const learned = (db.prepare(`SELECT t.id, t.name, COALESCE(t.display, t.name) AS display, COUNT(*) AS n, SUM(p.privacy <> 0) AS np FROM tag_photo tp JOIN tag_names t ON t.id = tp.tag_id JOIN photo_meta p ON p.photo_id = tp.photo_id
-      WHERE t.name NOT LIKE '%:%' GROUP BY t.id HAVING n >= ${PRIVATE_TAG_MIN} AND np * 100 >= ${PRIVATE_TAG_SHARE} * n`).all() as { id: number; name: string; display: string; n: number; np: number }[]).filter(t => !skip.has(t.name))
+    // One tag at a time: over the whole library in one read this took most of a second
+    const share = db.prepare('SELECT COUNT(*) AS n, SUM(p.privacy <> 0) AS np FROM tag_photo tp JOIN photo_meta p ON p.photo_id = tp.photo_id WHERE tp.tag_id = ?')
+    const learned: { id: number; name: string; display: string; n: number; np: number }[] = []
+    for (const t of db.prepare(`SELECT id, name, COALESCE(display, name) AS display FROM tag_names WHERE photo_count >= ${PRIVATE_TAG_MIN} AND name NOT LIKE '%:%' ORDER BY id`).all() as { id: number; name: string; display: string }[]) {
+      yield
+      const { n, np } = share.get(t.id) as { n: number; np: number | null }
+      if (n >= PRIVATE_TAG_MIN && (np ?? 0) * 100 >= PRIVATE_TAG_SHARE * n && !skip.has(t.name)) learned.push({ ...t, n, np: np ?? 0 })
+    }
     const byId = new Map(learned.map(t => [t.id, t]))
     let privateAlbums = new Set<string>()
     try {
       privateAlbums = new Set((db.prepare(`SELECT ap.album_id AS id FROM album_photo ap JOIN photo_meta p ON p.photo_id = ap.photo_id GROUP BY ap.album_id HAVING COUNT(*) >= ${PRIVATE_ALBUM_MIN} AND SUM(p.privacy <> 0) * 100 >= ${PRIVATE_ALBUM_SHARE} * COUNT(*)`).all() as { id: string }[]).map(r => r.id).filter(id => !okAlbums.has(id)))
     } catch { /* no album list yet */ }
+    yield
     const hits = new Map<string, number[]>()
     if (byId.size) {
       for (const r of db.prepare(`SELECT tp.photo_id AS pid, tp.tag_id AS tid FROM tag_photo tp JOIN photo_meta p ON p.photo_id = tp.photo_id WHERE p.privacy = 0 AND tp.tag_id IN (${[...byId.keys()].join(',')})`).all() as { pid: string; tid: number }[]) {
         const a = hits.get(r.pid); if (a) a.push(r.tid); else hits.set(r.pid, [r.tid])
       }
     }
+    yield
     // Every public photo in such an album, and the album (#601: being in one is a reason of its own)
     const inPrivateAlbum = new Map<string, string>()
     if (privateAlbums.size) {
@@ -353,9 +369,11 @@ function refreshPrivate(db: Database.Database): void {
     // In such an album, with no such tag: Possible (#601)
     for (const [pid, aid] of inPrivateAlbum) if (!found.has(pid)) found.set(pid, { strong: 0, tag: '', share: 0, album: 1, albumId: aid })
   }
-  const insert = db.prepare('INSERT OR IGNORE INTO health_private (photo_id, strong, tag, share, album, album_id) VALUES (?, ?, ?, ?, ?, ?)')
-  db.transaction(() => { db.exec('DELETE FROM health_private'); for (const [id, f] of found) insert.run(id, f.strong, f.tag, f.share, f.album, f.albumId) })()
-  privateKey = key
+  return () => {
+    const insert = db.prepare('INSERT OR IGNORE INTO health_private (photo_id, strong, tag, share, album, album_id) VALUES (?, ?, ?, ?, ?, ?)')
+    db.transaction(() => { db.exec('DELETE FROM health_private'); for (const [id, f] of found) insert.run(id, f.strong, f.tag, f.share, f.album, f.albumId) })()
+    privateKey = key
+  }
 }
 
 // Geotags far from the place their title names, worked out in locationHints.ts and kept in a temporary table
@@ -376,7 +394,7 @@ const asStatus = (s: string | null): PlanStatus => (s === 'fine' || s === 'plan'
  *  One that the check stopped flagging for another reason (a setting, a nearby photo) stays, labeled No longer flagged. */
 export function settlePlan(condition: HealthCondition): void {
   const db = healthDb()
-  if (condition === 'titleSpelling' && !spellingKnown(db)) return
+  if (checksHeld(db) || (condition === 'titleSpelling' && !spellingKnown(db))) return   // an old list proves nothing: the look when the new ones are in does it (Vera, 3.43)
   try {
     const stale = db.prepare(`SELECT 1 FROM photo_meta p JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? AND s.status = 'plan' WHERE NOT (${whereFor(db, condition)}) LIMIT 1`).get(condition)
     if (stale) observe(db, [{ check: `photos:${condition}`, keys: photoFlagged(condition) }])
@@ -430,11 +448,14 @@ function videosCounted(): boolean {
 }
 const NOT_VIDEO = "COALESCE(p.media, 'photo') <> 'video'"
 
-export function healthSummary(): HealthSummary {
+export const healthSummary = (): HealthSummary => allAtOnce(summarySteps())
+function* summarySteps(): Steps<HealthSummary> {
   const db = healthDb()
   if (!hasData(db)) return { hasData: false, photos: 0, rows: [] }
   const photos = (db.prepare(`SELECT COUNT(*) AS n FROM photo_meta p${videosCounted() ? '' : ` WHERE ${NOT_VIDEO}`}`).get() as { n: number }).n
-  const rows = HEALTH_CONDITIONS.map(condition => {
+  const rows: HealthSummary['rows'] = []
+  for (const condition of HEALTH_CONDITIONS) {
+    yield
     const where = whereFor(db, condition)
     const count = (status: string): number => (db.prepare(`
       SELECT COUNT(*) AS n FROM photo_meta p
@@ -442,8 +463,10 @@ export function healthSummary(): HealthSummary {
       WHERE ${where} AND ${status}
     `).get(condition) as { n: number }).n
     const plan = (db.prepare("SELECT COUNT(*) AS n FROM photo_health_state s JOIN photo_meta p ON p.photo_id = s.photo_id WHERE s.condition = ? AND s.status = 'plan'").get(condition) as { n: number }).n
-    return { condition, open: count('s.status IS NULL'), fine: count("s.status = 'fine'"), plan }
-  })
+    const open = count('s.status IS NULL')
+    yield
+    rows.push({ condition, open, fine: count("s.status = 'fine'"), plan })
+  }
   const spelling = spellingFailed(db) ? 'unavailable' as const : !spellingKnown(db) && ruleState(loadSettings().cleanupRules, 'photos:titleSpelling') !== 'off' ? 'checking' as const : undefined
   return { hasData: true, photos, rows, ...(spelling ? { spelling } : {}) }
 }
@@ -542,7 +565,7 @@ function queryRows(q: HealthExportQuery, limit: number, offset: number): { rows:
       // A word with two likely spellings isn't filled in, only named in the why line (#499)
       const fixed = (spelling ? (spelling.choices.length ? (spelling.open !== r.title ? spelling.open : undefined) : spelling.shouldRead) : undefined) ?? garbled?.shouldRead
       const why = spelling?.why
-      const offers = words && r.status !== 'fine' ? wordsToFix(db, r.title).flatMap(k => { const f = words.fixes.get(k), own = f && respell(r.title, f); return f && own && 'after' in own ? [{ word: f.word, to: f.to, photos: f.photos, ...(f.place ? { place: true } : {}), ...(f.photos < (words.live.get(k) ?? 0) ? { some: true } : {}) }] : [] }).sort((a, b) => b.photos - a.photos) : []
+      const offers = words && r.status !== 'fine' ? wordsToFix(db, r.title).flatMap(k => { const f = words.fixes.get(k), own = f && respell(r.title, f); return f && own && 'after' in own ? [{ word: f.word, to: f.to, photos: f.photos, ...(f.place ? { place: true } : {}), ...(f.options ? { options: f.options } : {}), ...(f.photos < (words.live.get(k) ?? 0) ? { some: true } : {}) }] : [] }).sort((a, b) => b.photos - a.photos) : []
       const shouldRead = fixed ? `Should read: ${fixed}${why ? ` · ${why}` : ''}` : undefined
       return {
       ...(slips?.length ? { slips } : {}), ...(number ? { endNumber: number.tail } : {}), ...(hint?.clue ? { clue: hint.clue } : {}),
@@ -662,7 +685,7 @@ export function healthCsvRows(q: HealthExportQuery): string[][] {
 
 export function registerHealthIpc(getWindow: () => BrowserWindow | null): void {
   const soon = (): Promise<void> => spellingSoon(() => getWindow()?.webContents.send('health:spelling'))
-  ipcMain.handle('health:summary', async () => { await soon(); noteHealthFixes(); return healthSummary() })
+  ipcMain.handle('health:summary', async () => { await soon(); noteHealthFixes(); const db = getDb(); return (await inSteps(summarySteps(), () => getDb() !== db))?.value ?? { hasData: false, photos: 0, rows: [] } })
   ipcMain.handle('health:hintStats', () => hintStats(healthDb()))
   // May not be meant to be public: a tag you say is fine to be public, taken back, and the list of them (#373)
   ipcMain.handle('health:publicOk', (_event, tag: unknown, ok: unknown) => {

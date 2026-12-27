@@ -7,6 +7,21 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.43',
+    date: 'December 2026',
+    highlights: [
+      'Type the right spelling — in Health Check › Photos › Misspelled title, press Fix it in… on a row. The new Change it to box holds the spelling FlickrFetch suggests, and you can type a different one, or two words if a space was missed. Every new title is shown before you start. When two spellings are likely, there\'s a button for each. If the word isn\'t in your titles, your tags or your Mac\'s dictionary, you\'re told to check it first',
+      'Previous and Next while you edit — the Edit title… and Add tags… cards now have Previous and Next at the top when you open them from a Health Check list, so you can look around without saving, or go back to one you just saved. They replace Skip. If you\'ve typed something that isn\'t saved, the card asks first. Command-[ and Command-] work too',
+      'No freeze after a save — Health Check used to stop for several seconds after each change, while it checked your whole library again. It now does that in the background. The list on screen stays as it was until the new one is ready, a few seconds later',
+      'One progress box for titles and tags — fixing many titles and editing a tag on many photos now show the same box, with Pause, Stop and the time left. It says that you can close it and the work goes on, and where to press to see it again',
+      'Recent title fixes… — this link above Misspelled title and Spacing and punctuation in title opens a list of the titles you fixed together, with Undo all for each group. It replaces the green line and the Undo earlier title fixes… link',
+      'Easier to check before you fix — when every title needs the same kind of fix, the Check the changes box lists them all at once, with nothing to open',
+      'Check titles while another edit runs — in Health Check › Photos, you can now press Fix it in all… or Fix all… while other titles or tags are being changed. A box opens where you can check every title, and its Fix button turns on when the other edit finishes. When several titles share a misspelling, Fix it in all… is now blue, so it\'s easier to spot',
+      'Undo asks first for tags too — undoing a tag edit on several photos now asks before it puts the old tags back, as it does for titles. Right after an edit to one photo, it\'s still one press',
+      'Lists open at the top — when you pick another list in Health Check, or change its filter or sort, you start at the first row. If you leave Health Check and come back to the same list, it still keeps your place'
+    ]
+  },
+  {
     version: '3.42',
     date: 'December 2026',
     highlights: [

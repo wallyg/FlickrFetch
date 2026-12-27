@@ -224,7 +224,7 @@ test('a number taken off after a dash names the word before it, and a joined acc
 
 test('questions and boxes from the 3.42 smoke test', () => {
   const card = src('src/renderer/components/EditTextCard.tsx')
-  assert.match(card, /<div style=\{styles\.bodyBox\}>\{body\}<\/div>\n\s*\{pinned\}/, 'outside the part that scrolls')
+  assert.match(card, /<div style=\{styles\.bodyBox\}[^\n]*>\{body\}<\/div>\n\s*\{pinned\}/, 'outside the part that scrolls')
   const pinned = card.slice(card.indexOf('pinned = ('), card.indexOf('const off ='))
   for (const said of ['This removes the description from the photo', 'Your changes here aren’t saved.', '{message}']) assert.ok(pinned.includes(said), said)
   const page = src('src/renderer/pages/MainPage.tsx')
@@ -254,7 +254,7 @@ test('which is wrong, the title or the pin (#548): only when the photos taken ar
   assert.equal(farClue([at('a', 10.01, 10), at('b', 40, 40)], f, none), null, 'they disagree')
   assert.equal(farClue([at('a', 10.01, 10), at('b', 10, 10.01)], f, () => true), null, 'photos listed themselves have no say')
   const panel = src('src/renderer/components/HealthPanel.tsx')
-  assert.match(panel, /p\.clue === 'location' \? quietBtn : doThisBtn/)
+  assert.match(panel, /p\.clue === 'location' \|\| groupFix \? quietBtn : doThisBtn/)
   assert.doesNotMatch(src('src/main/locationHints.ts'), /geotagged \$\{d\} km/)
 })
 

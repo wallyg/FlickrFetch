@@ -1,6 +1,9 @@
 import { ipcMain, clipboard } from 'electron'
 import type { BrowserWindow } from 'electron'
 import { getDb } from './database'
+import { checksHeld, checkTime, titlesNoted } from './checkTime'
+import { allAtOnce, inSteps, type Steps } from './steps'
+import { longEditGoing } from './longEdit'
 import { csvCell, saveCsvFile } from './csv'
 import { healthAll, healthIds, healthSet, photoFlagged, titleSpellingKnown } from './photoHealth'
 import { albumAll, albumFlagged, albumPhotoIds, albumSet } from './albumChecks'
@@ -22,8 +25,24 @@ const ALBUM_ONLY: readonly string[] = ['empty', 'oneItem', 'noDesc', 'noCollecti
 
 const meta = (key: string): string => (getDb()?.prepare('SELECT value FROM tag_index_meta WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? ''
 
-/** After a scan: what every check finds now, compared with last time. Does nothing while a scan is writing, or until there is a newer scan than the last look. */
-export function lookForFixes(busy: boolean = scanRunning()): number {
+/** After a scan: what every check finds now, compared with last time. Does nothing while a scan is writing, or until there is a newer scan than the last look.
+ *  Nor while the lists are still the old ones or titles are being fixed: the update that ends those takes the look (Vera, 3.43). */
+export const lookForFixes = (busy: boolean = scanRunning()): number => (looking || behind() ? 0 : allAtOnce(lookSteps(busy)))
+const behind = (): boolean => { const db = getDb(); return longEditGoing('titles') || (!!db && checksHeld(db)) }
+let looking = false   // the same look is being taken a little at a time: nothing else takes it meanwhile
+/** The look after an update, a little at a time (#746). It starts over when a title is saved partway, or that fix would never be noticed. */
+export async function lookSlowly(stopped: () => boolean): Promise<void> {
+  if (looking) return
+  looking = true
+  const off = (): boolean => stopped() || longEditGoing('titles')
+  try {
+    for (;;) {
+      const was = titlesNoted()
+      if (await inSteps(lookSteps(scanRunning()), () => off() || titlesNoted() !== was) || off()) return
+    }
+  } finally { looking = false }
+}
+function* lookSteps(busy: boolean): Steps<number> {
   const db = getDb()
   if (!db || busy) return 0
   let stamp: string
@@ -32,18 +51,21 @@ export function lookForFixes(busy: boolean = scanRunning()): number {
     if (meta('has_photo_meta') !== '1') return 0
     // Misspelled title is only compared once every word has been put to the spell checker: half a list would look like a lot of fixes
     spelling = titleSpellingKnown()
-    stamp = `${meta('last_scan_at')}|${meta('albums_scanned_at')}|${spelling ? 'spelled' : ''}`
+    stamp = `${checkTime(db, 'last_scan_at')}|${checkTime(db, 'albums_scanned_at')}|${spelling ? 'spelled' : ''}`
   } catch { return 0 }   // no library list yet
   db.exec('CREATE TABLE IF NOT EXISTS health_fix_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
   const last = (db.prepare("SELECT value FROM health_fix_state WHERE key = 'stamp'").get() as { value: string } | undefined)?.value
   if (last === stamp) return 0
-  const found: Found[] = HEALTH_CONDITIONS.filter(c => c !== 'titleSpelling' || spelling).map(c => ({ check: `photos:${c}`, keys: photoFlagged(c) }))
+  const found: Found[] = []
+  for (const c of HEALTH_CONDITIONS) { if (c === 'titleSpelling' && !spelling) continue; yield; found.push({ check: `photos:${c}`, keys: photoFlagged(c) }) }
   if (meta('has_albums_37') === '1') {
-    for (const c of ALBUM_CONDITIONS) if (c !== 'misfit' && c !== 'missing') found.push({ check: `albums:${c}`, keys: albumFlagged(c) })
+    for (const c of ALBUM_CONDITIONS) if (c !== 'misfit' && c !== 'missing') { yield; found.push({ check: `albums:${c}`, keys: albumFlagged(c) }) }
+    yield
     const fit = fitFlagged()
     found.push({ check: 'albums:misfit', keys: fit.misfits.map(m => m.key) })
     found.push({ check: 'albums:missing', keys: fit.missing.map(m => m.albumId), suggested: new Map(fit.missing.map(m => [m.albumId, m.photoIds])) })
   }
+  yield
   const logged = observe(db, found)
   db.prepare("INSERT OR REPLACE INTO health_fix_state (key, value) VALUES ('stamp', ?)").run(stamp)
   return logged

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import RowActions from '../src/renderer/components/RowActions'
-import { afterUpdate, appended, nextUnsaved, withSaved, type Held } from '../src/shared/textWalk'
+import { afterUpdate, appended, nextUnsaved, oneStep, withSaved, type Held } from '../src/shared/textWalk'
 import { textFieldOf } from '../src/shared/textEdit'
 import { HEALTH_CONDITIONS } from '../src/shared/healthChecks'
 
@@ -58,4 +58,10 @@ test('a screen can never slide up out of its frame (#695)', () => {
   for (const name of ['tabPane', 'tabPaneHidden']) assert.match(main, new RegExp(`  ${name}: \\{[^}]*overflow: 'clip'`), `${name} clips`)
   const dot = readFileSync(join(process.cwd(), 'src/renderer/ui/StatusDot.tsx'), 'utf8')
   assert.match(dot, /position: 'relative', display: 'inline-flex'/, 'the hidden word stays with its dot')
+})
+
+test('Previous and Next go one row at a time, saved rows too, stop at the ends, and take the place of a row marked fine (#744)', () => {
+  const list = rows('a', 'b', 'c'), step = (l: typeof list, id: string, by: 1 | -1, from = 0): string | undefined => oneStep(l, id, from, by)?.photoId
+  assert.deepEqual([step(list, 'a', 1), step(list, 'b', -1), step(list, 'a', -1), step(list, 'c', 1)], ['b', 'a', undefined, undefined])
+  assert.deepEqual([step(rows('a', 'c'), 'b', 1, 1), step(rows('a', 'c'), 'b', -1, 1), step(rows('b', 'c'), 'a', -1, 0)], ['c', 'a', undefined], 'b, or a, was marked fine')
 })

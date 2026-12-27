@@ -17,7 +17,7 @@ import { decodeEntities } from '../shared/description'
 import { isGarbled, repairWhole, lostHalfGuesses } from '../shared/garbled'
 import { oddReason, withoutStrayQuote, LOOKALIKE_REASONS, splitSpellings, reasonMatches } from '../shared/oddTags'
 import { oddTable, oddPhotos, readSpellings } from './oddCounts'
-import { flickrCall, onScanFinished, scanRunning } from './tagIndex'
+import { changedSince, flickrCall, onScanFinished, scanRunning } from './tagIndex'
 import { requestLog } from './flickr'
 import { flickrAnswer, settledSpellings } from './renameOnFlickr'
 import { COUNT_PACE_MS, TWO_CAPS, type CountScope } from '../shared/oddTags'
@@ -25,14 +25,16 @@ import { offersFlickr } from '../shared/renameNames'
 import { AutoCounter, type HoldReason, type ListScope } from './autoCount'
 import { loadToken } from './auth'
 import { loadSettings } from './settings'
+import { allAtOnce, inSteps, type Steps } from './steps'
+import { checksHeld, checkTime } from './checkTime'
 import { photoCards } from './photoCards'
 import { ruleById, ruleState, DEFAULT_GENERIC_WORDS } from '../shared/cleanupRules'
-import { detectMissingTags, missingSettings } from './missingTags'
-import { detectPlaceTags, placePrivacy, confirmPlaceTag, confirmedPlaceTags } from './placeTags'
-import { detectPlurals } from './pluralTags'
+import { missingSteps, missingSettings, type MissingResult } from './missingTags'
+import { placeSteps, type PlaceResult, placePrivacy, confirmPlaceTag, confirmedPlaceTags } from './placeTags'
+import { pluralSteps } from './pluralTags'
 import { detectNameVariants } from './nameVariants'
-import { brokenNamesSlowly, type BrokenResult } from './brokenNames'
-import { detectPossessives } from './possessiveTags'
+import { brokenNamesSlowly, findBrokenNames, type BrokenResult } from './brokenNames'
+import { possessiveSteps } from './possessiveTags'
 import { askSpelling, availableSpellLanguages, spellKey, spellLanguages, type SpellVerdict } from './spellChecker'
 import { acceptTitleWord, titleTypoWords, unacceptTitleWord } from './titleSpelling'
 import { respelled, titleWords, wordKey } from '../shared/titleSpelling'
@@ -158,7 +160,9 @@ function pairEvidence(t: TagRecord, target: TagRecord, fix: string): string {
 const GLUE_PIECE_MIN_PHOTOS = 20   // names stuck together: each piece must be a tag used on at least this many photos
 const GLUE_WORD_MIN = 6           // and the stuck word at least this long: 8 until 3.30, when a trial on the owner's library found ParkNYC with nothing else new (#454)
 
-export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAULT_GENERIC_WORDS, answeredRunons: ReadonlySet<string> = new Set(), sentenceMin: number = SENTENCE_MIN): Draft[] {
+export const detectFindings = (tags: TagRecord[], genericWords?: string[], answeredRunons?: ReadonlySet<string>, sentenceMin?: number): Draft[] => allAtOnce(findingSteps(tags, genericWords, answeredRunons, sentenceMin))
+export function* findingSteps(tags: TagRecord[], genericWords: string[] = DEFAULT_GENERIC_WORDS, answeredRunons: ReadonlySet<string> = new Set(), sentenceMin: number = SENTENCE_MIN): Steps<Draft[]> {
+  let done = 0   // tags looked at, over every check: a rest comes every so often
   const sentenceStrong = sentenceMin + SENTENCE_STEP
   const out: Draft[] = []
   const add = (t: TagRecord, category: AuditCategory, replacement: string, evidence: string, confidence: AuditConfidence, display?: string): void => {
@@ -175,6 +179,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
   const runFreq = new Map<string, number>()
   const bump = (m: Map<string, number>, k: string): void => { m.set(k, (m.get(k) ?? 0) + 1) }
   for (const t of tags) {
+    if (++done % 500 === 0) yield
     const tokens = new Set<string>(), ws = new Set<string>(), runs = new Set<string>()
     for (const r of rawsOf(t)) {
       for (const w of r.split(/\s+/)) {
@@ -190,6 +195,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
 
   // 1. Names stuck together
   for (const t of tags) {
+    if (++done % 500 === 0) yield
     if (isMachine(t) || t.count > 25) continue   // a tag on many photos was written that way on purpose
     for (const raw of rawsOf(t)) {
       const segments: string[] = []
@@ -236,6 +242,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
     return best[n]
   }
   for (const t of tags) {
+    if (++done % 500 === 0) yield
     if (isMachine(t) || t.count > 12 || t.name.length < 10 || !alnumOnly(t.name)) continue
     if (words.has(t.name)) continue   // a real word such as cheesecake or storehouse, not several tags run together
     if (!rawsOf(t).some(alnumOnly)) continue
@@ -253,9 +260,10 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
   const pop = tags.filter(t => t.count >= TYPO_WIDER.popular && t.name.length >= 5 && !isMachine(t) && lettersOnly(t.name))
   const delIndex = new Map<string, TagRecord[]>()
   const put = (k: string, t: TagRecord): void => { const a = delIndex.get(k); if (a) a.push(t); else delIndex.set(k, [t]) }
-  for (const t of pop) { put(t.name, t); for (const d of deletes(t.name)) put(d, t) }
+  for (const t of pop) { if (++done % 200 === 0) yield; put(t.name, t); for (const d of deletes(t.name)) put(d, t) }
   const wordsOfTag = (t: TagRecord): string[] => rawsOf(t)[0].split(/\s+/).map(cleanTag).filter(Boolean)
   for (const t of tags) {
+    if (++done % 500 === 0) yield
     if (t.name.length < 6 || !lettersOnly(t.name) || isMachine(t)) continue
     const s = t.name
     const cands = new Map<number, TagRecord>()
@@ -293,6 +301,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
   // hyphen (Miami Miami-Dade), short words (Goo Goo), and a repeat that is part of a name you use as its own tag (Luna Luna beside Luna Luna Restaurant).
   const ownTags = new Set(tags.flatMap(t => [t.name, sigma(t.name)]))
   for (const t of tags) {
+    if (++done % 500 === 0) yield
     if (isMachine(t)) continue
     const raw = rawsOf(t)[0]
     const twice = doubledWord(raw)   // the same rule as Misspelled title's
@@ -318,6 +327,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
   // can't tell their photos apart, and Flickr has made no such names since 2008.
   const paired = new Set<string>()
   for (const t of tags) {
+    if (++done % 500 === 0) yield
     if (isMachine(t)) continue
     const own = straightTag(t.name)
     if (own === t.name) continue
@@ -334,6 +344,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
 
   // 4. Accents: keep both spellings (accented AND plain), and accent every word that needs it
   for (const t of tags) {
+    if (++done % 500 === 0) yield
     if (isMachine(t) || paired.has(t.name) || scrambled.has(t.name)) continue
     const plain = foldLatinAccents(t.name)
     if (plain !== t.name && !byName.has(plain)) {
@@ -343,12 +354,14 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
   }
   const variants = new Map<string, Map<string, number>>()   // plain letter run -> { spelling: how many tags use it }
   for (const [run, f] of runFreq) {
+    if (++done % 2000 === 0) yield
     const key = foldLatinAccents(run)
     const m = variants.get(key) ?? new Map<string, number>()
     m.set(run, f)
     variants.set(key, m)
   }
   for (const t of tags) {
+    if (++done % 500 === 0) yield
     if (isMachine(t) || foldLatinAccents(t.name) !== t.name) continue
     let changed = false, strong = true
     const accented = t.display.replace(/\p{L}+/gu, run => {
@@ -370,6 +383,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
 
   // 5. Odd characters
   for (const t of tags) {
+    if (++done % 500 === 0) yield
     if (isMachine(t) || paired.has(t.name)) continue
     for (const r of rawsOf(t)) {
       const reason = oddReason(r)
@@ -392,6 +406,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
   // this Mac, with no reading of photos. A tag listed here is left out of Typed more than one way, so one tag is on one list.
   const twoCaps = new Set<string>()
   for (const t of tags) {
+    if (++done % 500 === 0) yield
     if (isMachine(t)) continue
     const raws = rawsOf(t)
     const slip = raws.find(r => r.split(/\s+/).some(w => TWO_CAPS.test(w)))
@@ -407,6 +422,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
 
   // 6. Typed more than one way (cosmetic)
   for (const t of tags) {
+    if (++done % 500 === 0) yield
     if (t.raws.length < 2 || isMachine(t) || twoCaps.has(t.name)) continue
     const lowers = new Set(t.raws.map(r => r.split(/\s+/).filter(Boolean).join(' ').toLowerCase()))
     const kind = lowers.size === 1 ? CASE_ONLY_KIND : 'spacing or punctuation differs'
@@ -422,6 +438,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
     if (w.trim().endsWith('*')) startsGeneric.push(c); else exactGeneric.add(c)
   }
   for (const t of tags) {
+    if (++done % 500 === 0) yield
     if (isMachine(t)) continue
     if (t.count === 1) add(t, 'usedonce', '', 'on a single photo', 'low')
     if (exactGeneric.has(t.name) || startsGeneric.some(g => t.name.startsWith(g))) add(t, 'generic', '', 'a word that says nothing about the photo', 'medium')
@@ -434,6 +451,7 @@ export function detectFindings(tags: TagRecord[], genericWords: string[] = DEFAU
     else if (rawsOf(t).some(isWebAddressTag)) add(t, 'filename', '', 'Looks like a web address', 'high')   // #597
   }
 
+  yield
   // Strongest suspicion first; for stuck-together names the rarest come first (a slip is rarely repeated)
   out.sort((a, b) => order[a.confidence] - order[b.confidence] ||
     (a.category === 'glued' && b.category === 'glued' ? a.count - b.count : b.count - a.count))
@@ -480,7 +498,7 @@ const PAIR_FINE: ReadonlySet<AuditCategory> = new Set<AuditCategory>(['plural', 
 // Checks whose answer depends on a rule or a list you can edit (or on other tags), so a plan item for one drops off the plan only when the tag itself is gone
 export const RULE_DEPENDENT: ReadonlySet<AuditCategory> = new Set<AuditCategory>(['glued', 'runon', 'plural', 'variant', 'possessive', 'generic', 'sentence', 'several'])
 
-let cache: { builtFor: number; words: string; computedAt: number; findings: Finding[]; ids: Map<string, number>; raws: Map<string, string[]>; missingIds: Map<string, string[]>; missingSuggestions: number; placeIds: Map<string, string[]>; brokenIds: Map<string, string[]>; variantIds: Map<string, string[]> } | null = null
+let cache: { builtFor: number; words: string; computedAt: number; findings: Finding[]; raws: Map<string, string[]>; missingIds: Map<string, string[]>; missingSuggestions: number; placeIds: Map<string, string[]>; brokenIds: Map<string, string[]>; variantIds: Map<string, string[]> } | null = null
 
 function loadTagRecords(db: Database.Database): TagRecord[] {
   const byId = new Map<number, TagRecord>()
@@ -494,14 +512,17 @@ function loadTagRecords(db: Database.Database): TagRecord[] {
 }
 
 function indexStamp(db: Database.Database): number | null {
-  const row = db.prepare("SELECT value FROM tag_index_meta WHERE key = 'last_scan_at'").get() as { value: string } | undefined
-  return row ? Number(row.value) : null
+  const at = checkTime(db, 'last_scan_at')
+  return at ? Number(at) : null
 }
+/** A tag's number, looked up by its name each time: the number of a tag that has gone can be given to a new one (Vera, 3.43 W6). */
+const tagNumber = (db: Database.Database, tag: string): number | undefined => (db.prepare('SELECT id FROM tag_names WHERE name = ?').get(tag) as { id: number } | undefined)?.id
 
 // Runs the detection when the tag list has changed since the last run, then applies the user's marks.
 // The tag-by-tag findings depend only on the tag list and the generic words; the missing-tag findings also depend on albums, titles and
 // their own numbers. They are kept apart so changing one number does not rerun every check.
-let baseCache: { stamp: number; words: string; drafts: Draft[]; records: TagRecord[]; variantIds: Map<string, string[]> } | null = null
+interface Base { stamp: number; words: string; drafts: Draft[]; records: TagRecord[]; variantIds: Map<string, string[]> }
+let baseCache: Base | null = null
 // Names broken into pieces (#690) takes most of a second on a big library, so it is worked out a little at a time after each update, never while a screen
 // waits, and kept with the library for the next start. Until the new answer is in, the list shows the one from before the update.
 export const BROKEN_RULE = 4   // raise when the rule changes, so a saved answer is worked out again
@@ -522,19 +543,23 @@ export function brokenNames(db: Database.Database, stamp: number): { stamp: numb
     brokenJob = job
     void brokenNamesSlowly(db, () => job.stop || db !== getDb()).then(result => {
       if (!result || job.stop || db !== getDb()) return
-      broken = { stamp, result }
-      db.prepare("INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES ('broken_names', ?)").run(JSON.stringify({ rule: BROKEN_RULE, stamp, result }))
-      brokenJob = null
+      keepBroken(db, stamp, result)
       countWindow()?.webContents.send('audit:spelling')   // the tag lists are read again
     }).catch(err => { job.failed = true; logError('Names broken into pieces', err) })   // the job stays, so a failure is not tried again until the next update
   }
   return broken
 }
+function keepBroken(db: Database.Database, stamp: number, result: BrokenResult): void {
+  if (brokenJob) brokenJob.stop = true
+  broken = { stamp, result }
+  db.prepare("INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES ('broken_names', ?)").run(JSON.stringify({ rule: BROKEN_RULE, stamp, result }))
+  brokenJob = null
+}
 const brokenPending = (): boolean => !!brokenJob && !brokenJob.failed && !broken && !brokenOff()
 onDatabaseChange(() => { if (brokenJob) brokenJob.stop = true; broken = null; brokenJob = null })
 
-let missingCache: { stamp: number; key: string; result: ReturnType<typeof detectMissingTags> } | null = null
-let placeCache: { stamp: number; key: string; result: ReturnType<typeof detectPlaceTags> } | null = null
+let missingCache: { stamp: number; key: string; result: MissingResult } | null = null
+let placeCache: { stamp: number; key: string; result: PlaceResult } | null = null
 onDatabaseChange(() => { cache = null; baseCache = null; missingCache = null; placeCache = null })   // another account's data is never answered from these
 
 // A tag with a word Misspelled title has flagged in your titles (and you haven't accepted) is a Possible typo too, with the same fix (#483): the title
@@ -699,38 +724,63 @@ function movedLookalikes(db: Database.Database, states: Map<string, StateRow>, t
   }
 }
 
+/** What each kind of answer depends on besides the library itself: when one of these changes, that answer is worked out again. */
+function checkKeys(db: Database.Database, albumsStamp: string): { genericWords: string[]; sentenceMin: number; words: string; missing: string; place: string } {
+  const set = loadSettings(), genericWords = set.auditGenericWords ?? DEFAULT_GENERIC_WORDS, sentenceMin = sentenceMinSetting()
+  return { genericWords, sentenceMin,
+    words: `${genericWords.join('\n')}|${sentenceMin}|${JSON.stringify(set.possessiveVenueWords ?? null)}|${set.possessiveVenueShare ?? ''}`,   // the venue words change the possessive answer (#498)
+    // The missing-tag numbers, the album numbers they share (nearby photos, titles) and the album scan all change the missing-tag answer
+    missing: `${missingSettings().key}|${albumsStamp}|${JSON.stringify(set.albumFit ?? {})}`,
+    place: `${placePrivacy()}|${JSON.stringify(confirmedPlaceTags(db))}` }
+}
+/** The checks that read only tags and the photos they are on: a new title never changes them. */
+function* baseSteps(db: Database.Database, stamp: number, keys: ReturnType<typeof checkKeys>, answeredRunons: ReadonlySet<string>): Steps<Base> {
+  const records = loadTagRecords(db)
+  yield
+  const variants = detectNameVariants(db)
+  yield
+  // A tag you usually write another way is listed there only, not also under Typed more than one way, so one tag is on one list (#691, Clara)
+  const rareForms = new Set(variants.drafts.map(d => d.tag))
+  const simple = yield* findingSteps(records, keys.genericWords, answeredRunons, keys.sentenceMin)
+  const base = dropBothTagged(db, simple, records).filter(d => !(d.category === 'spelling' && rareForms.has(d.tag)))
+  yield
+  const several = detectSeveral(db, records)
+  yield
+  const plurals = yield* pluralSteps(db), possessives = yield* possessiveSteps(db)
+  return { stamp, words: keys.words, records, drafts: [...base, ...several, ...plurals, ...variants.drafts, ...possessives], variantIds: variants.photoIds }
+}
+const runonsAnswered = (db: Database.Database): Set<string> => new Set((db.prepare("SELECT tag_name FROM tag_audit_state WHERE category = 'runon'").pluck().all() as string[]))
+
+/** After an update (#746): every tag check worked out again a little at a time, put in place together. onlyWords: nothing but titles and descriptions
+ *  changed since the answers there are, so the ones that don't read titles are kept. Null when the tag lists haven't been asked for yet. */
+export function* freshTagChecks(db: Database.Database, times: { last_scan_at: string; albums_scanned_at: string }, onlyWords: boolean): Steps<(() => void) | null> {
+  if (!baseCache) return null
+  auditDb()
+  const stamp = Number(times.last_scan_at), was = indexStamp(db), keys = checkKeys(db, times.albums_scanned_at)
+  const base: Base = onlyWords && baseCache.stamp === was && baseCache.words === keys.words ? { ...baseCache, stamp } : yield* baseSteps(db, stamp, keys, runonsAnswered(db))
+  const place = onlyWords && placeCache?.stamp === was && placeCache.key === keys.place ? { ...placeCache, stamp } : { stamp, key: keys.place, result: yield* placeSteps(db) }
+  const missing = { stamp, key: keys.missing, result: yield* missingSteps(db, place.result.owned) }
+  const pieces = brokenOff() ? null : yield* findBrokenNames(db)
+  return () => { baseCache = base; placeCache = place; missingCache = missing; if (pieces) keepBroken(db, stamp, pieces) }
+}
+
 function currentFindings(db: Database.Database): Finding[] | null {
   const stamp = indexStamp(db)
   if (stamp === null) return null
-  const genericWords = loadSettings().auditGenericWords ?? DEFAULT_GENERIC_WORDS
-  const albumsStamp = (db.prepare("SELECT value FROM tag_index_meta WHERE key = 'albums_scanned_at'").get() as { value: string } | undefined)?.value ?? ''
-  const sentenceMin = sentenceMinSetting()
-  const set = loadSettings()
-  const wordsKey = `${genericWords.join('\n')}|${sentenceMin}|${JSON.stringify(set.possessiveVenueWords ?? null)}|${set.possessiveVenueShare ?? ''}`   // the venue words change the possessive answer (#498)
-  // The missing-tag numbers, the album numbers they share (nearby photos, titles) and the album scan all change the missing-tag answer
-  const missingKey = `${missingSettings().key}|${albumsStamp}|${JSON.stringify(loadSettings().albumFit ?? {})}`
+  const keys = checkKeys(db, checkTime(db, 'albums_scanned_at')), wordsKey = keys.words, missingKey = keys.missing, placeKey = keys.place
   const fromTitles = titleTypoWords(db)
-  const placeKey = `${placePrivacy()}|${JSON.stringify(confirmedPlaceTags(db))}`
   const pieces = brokenNames(db, stamp)
   const fullKey = `${wordsKey}|${missingKey}|${placeKey}|${pieces?.stamp ?? (brokenPending() ? 'wait' : 'off')}|${spellKey()}|${spellAnswered}|${fromTitles.map(w => w.key).join(',')}`
   if (cache && cache.builtFor === stamp && cache.words === fullKey) return cache.findings
   const states = new Map<string, StateRow>()
   for (const s of db.prepare('SELECT * FROM tag_audit_state').all() as StateRow[]) states.set(`${s.tag_name}|${s.category}`, s)
-  if (!baseCache || baseCache.stamp !== stamp || baseCache.words !== wordsKey) {
-    const records = loadTagRecords(db)
-    const answeredRunons = new Set([...states.values()].filter(s => s.category === 'runon').map(s => s.tag_name))
-    const variants = detectNameVariants(db)
-    // A tag you usually write another way is listed there only, not also under Typed more than one way, so one tag is on one list (#691, Clara)
-    const rareForms = new Set(variants.drafts.map(d => d.tag))
-    const base = dropBothTagged(db, detectFindings(records, genericWords, answeredRunons, sentenceMin), records).filter(d => !(d.category === 'spelling' && rareForms.has(d.tag)))
-    baseCache = { stamp, words: wordsKey, records, drafts: [...base, ...detectSeveral(db, records), ...detectPlurals(db), ...variants.drafts, ...detectPossessives(db)], variantIds: variants.photoIds }
-  }
+  if (!baseCache || baseCache.stamp !== stamp || baseCache.words !== wordsKey) baseCache = allAtOnce(baseSteps(db, stamp, keys, new Set([...states.values()].filter(s => s.category === 'runon').map(s => s.tag_name))))
   // Lookalike characters left Odd characters in 3.36: a row marked fine or planned there moves with it (once; the saved row is renamed)
   movedLookalikes(db, states, new Set(baseCache.drafts.filter(d => d.category === 'lookalike').map(d => d.tag)))
   // No country or state tag first: Photos missing a tag leaves the country and state tags it suggests to it (3.35 review of every check)
-  if (!placeCache || placeCache.stamp !== stamp || placeCache.key !== placeKey) { placeCache = { stamp, key: placeKey, result: detectPlaceTags(db) }; missingCache = null }
+  if (!placeCache || placeCache.stamp !== stamp || placeCache.key !== placeKey) { placeCache = { stamp, key: placeKey, result: allAtOnce(placeSteps(db)) }; missingCache = null }
   const places = placeCache.result
-  if (!missingCache || missingCache.stamp !== stamp || missingCache.key !== missingKey) missingCache = { stamp, key: missingKey, result: detectMissingTags(db, places.owned) }
+  if (!missingCache || missingCache.stamp !== stamp || missingCache.key !== missingKey) missingCache = { stamp, key: missingKey, result: allAtOnce(missingSteps(db, places.owned)) }
   const { records, drafts } = baseCache
   const missing = missingCache.result
   const fineTwins = new Set([...states.values()].filter(s => s.status === 'fine' && sharesFine(s.category)).map(s => twinKey(s.category, s.tag_name)))
@@ -760,7 +810,7 @@ function currentFindings(db: Database.Database): Finding[] | null {
   }
   // What a plan item or a tag fixed elsewhere looked like, kept for good so the checks can be calibrated (#322). Never lets a failure here stop the checks.
   try { noteCorrections(db, drafts.map(d => ({ tag: d.tag, category: d.category, display: d.display, suggested: d.replacement, count: d.count })), names, wordsKey, dropped) } catch (err) { logError('Failed to log corrections', err) }
-  cache = { builtFor: stamp, words: fullKey, computedAt: Date.now(), findings, ids: new Map(records.map(r => [r.name, r.id])), raws: new Map(records.map(r => [r.name, rawsOf(r)])), missingIds: missing.photoIds, missingSuggestions: missing.suggestions, placeIds: places.photoIds, variantIds: baseCache.variantIds, brokenIds: new Map(pieces?.result.photoIds ?? []) }
+  cache = { builtFor: stamp, words: fullKey, computedAt: Date.now(), findings, raws: new Map(records.map(r => [r.name, rawsOf(r)])), missingIds: missing.photoIds, missingSuggestions: missing.suggestions, placeIds: places.photoIds, variantIds: baseCache.variantIds, brokenIds: new Map(pieces?.result.photoIds ?? []) }
   return findings
 }
 
@@ -801,7 +851,7 @@ function spellingsFor(category: AuditCategory, raws: readonly string[]): { odd: 
 function narrowOdd(db: Database.Database, f: Finding): Narrowed {
   const whole: Narrowed = { finding: f, ids: [], unread: [] }
   if (!COUNTED.has(f.category)) return whole
-  const tagId = cache?.ids.get(f.tag)
+  const tagId = tagNumber(db, f.tag)
   const { odd, normal } = spellingsFor(f.category, cache?.raws.get(f.tag) ?? [])
   if (tagId === undefined || odd.length === 0 || normal.length === 0) return whole   // every spelling is odd: the tag's count is right
   const { ids, unread } = oddPhotos(db, tagId, odd)
@@ -846,7 +896,7 @@ function lookalikeWork(db: Database.Database): { rows: number; ids: string[]; ta
   const ids = new Set<string>(), tags: string[] = []
   for (const f of currentFindings(db) ?? []) {
     if (f.category !== 'lookalike' || f.status === 'fine') continue
-    const tagId = cache?.ids.get(f.tag)
+    const tagId = tagNumber(db, f.tag)
     const { odd } = splitSpellings(cache?.raws.get(f.tag) ?? [])
     if (tagId === undefined || odd.length === 0) continue
     const { unread, ids: found } = oddPhotos(db, tagId, odd)
@@ -951,7 +1001,7 @@ export function nothingLeftNote(spellings: readonly string[], kept = 0): string 
 
 /** A Lookalike row whose odd spelling no photo on the tag carries, by the spellings read photo by photo (by a count or a tag edit). Unread photos keep the row. */
 function lookalikeGone(db: Database.Database, f: Finding): boolean {
-  const tagId = cache?.ids.get(f.tag)
+  const tagId = tagNumber(db, f.tag)
   const { odd } = splitSpellings(cache?.raws.get(f.tag) ?? [])
   if (tagId === undefined || odd.length === 0) return false
   const { ids, unread } = oddPhotos(db, tagId, odd)
@@ -977,7 +1027,7 @@ function shownFindings(db: Database.Database): Finding[] | null {
     if (f.status === 'plan') done.push(f)
     return false
   })
-  if (done.length) {
+  if (done.length && !checksHeld(db)) {   // never from lists an update has already overtaken (Vera, 3.43 W6)
     const parked = db.prepare("SELECT * FROM tag_audit_state WHERE tag_name = ? AND category = ? AND status = 'plan'")
     const forget = db.prepare('DELETE FROM tag_audit_state WHERE tag_name = ? AND category = ?')
     const rows = done.flatMap(f => parked.all(f.tag, f.category) as StateRow[])
@@ -1045,7 +1095,16 @@ function matchingRows(q: AuditExportQuery): Finding[] {
 const DASHBOARD_CATEGORIES: AuditCategory[] = ['notwin', 'noaccent', 'typo', 'glued', 'several', 'junk', 'pairs', 'lookalike', 'runon', 'broken', 'sentence', 'spelling', 'twocaps', 'plural', 'variant', 'possessive', 'missing', 'placetag', 'generic', 'numbers', 'filename', 'usedonce']
 
 // The numbers behind the dashboard: how many tags and photos are affected, and how the work is going
-export function auditOverview(): AuditOverview {
+export const auditOverview = (): AuditOverview => allAtOnce(overviewSteps())
+let counting: Promise<AuditOverview> | null = null, nextCount: Promise<AuditOverview> | null = null
+/** The same, a little at a time. One at once: the counting goes through temporary tables. Asked while one is going, a new one starts after it: something
+ *  may have been marked, or the lists brought up to date, since that one began. */
+export function overviewSlowly(): Promise<AuditOverview> {
+  if (counting) return nextCount ??= counting.catch(() => undefined).then(() => { nextCount = null; return overviewSlowly() })
+  const db = getDb()
+  return counting = inSteps(overviewSteps(), () => getDb() !== db).then(r => r?.value ?? auditOverview()).finally(() => { counting = null })
+}
+function* overviewSteps(): Steps<AuditOverview> {
   const db = auditDb()
   const listed = shownFindings(db)
   const findings = listed?.filter(f => !f.unflagged)
@@ -1053,7 +1112,7 @@ export function auditOverview(): AuditOverview {
   if (!findings) return empty
   const totalTags = (db.prepare('SELECT COUNT(*) AS n FROM tag_names WHERE photo_count > 0').get() as { n: number }).n
   const totalPhotos = (db.prepare('SELECT COUNT(*) AS n FROM tag_indexed_photo').get() as { n: number }).n
-  const ids = cache?.ids ?? new Map<string, number>()
+  const ids = new Map((db.prepare('SELECT name, id FROM tag_names').raw().all() as [string, number][]))
   // How many different photos these findings cover: every photo on the tag, or for an oddly typed tag that has been counted, only the photos typed
   // that way (#338). The ids go through temporary tables instead of a huge IN (...) list, which would hit SQLite's limit in a very large library.
   db.exec('CREATE TEMP TABLE IF NOT EXISTS audit_pick (tag_id INTEGER PRIMARY KEY); CREATE TEMP TABLE IF NOT EXISTS audit_set (photo_id TEXT PRIMARY KEY); CREATE TEMP TABLE IF NOT EXISTS audit_except (photo_id TEXT PRIMARY KEY)')
@@ -1093,17 +1152,20 @@ export function auditOverview(): AuditOverview {
   // In plan counts the planned rows the check still finds, the same rows its photo count covers (#638: "5 tags on 3 photos" counted two No longer
   // flagged rows in the tags but not the photos). No longer flagged rows show in the plan's Done group instead.
   const listCount = (category: AuditCategory, status: 'plan' | 'fine'): number => (status === 'plan' ? live : listed ?? []).filter(f => f.category === category && f.status === status).length
-  const byType = shown.map(category => {
+  const byType: AuditOverview['byType'] = []
+  for (const category of shown) {
+    yield
     const mine = live.filter(f => f.category === category)
-    return {
+    byType.push({
       category,
       state: stateOf(category) as 'optional' | 'on',
       open: mine.filter(f => f.status === 'open').length,
       plan: listCount(category, 'plan'),
       fine: listCount(category, 'fine'),
       photos: category === 'spelling' ? 0 : category === 'missing' ? photosMissing([...new Set(mine.map(f => f.tag))]) : category === 'placetag' ? new Set(mine.flatMap(f => cache?.placeIds.get(f.tag) ?? [])).size : photosFor(mine)
-    }
-  })
+    })
+  }
+  yield
   // Suggestions of a tag to add are not tag problems, so they stay out of the headline counts of tags and photos with problems
   // Counted apart from tag problems: suggestions of a tag to add, and Typed more than one way, which can't know which photos have the odd spelling
   // without reading them, so it is counted in tags only (one odd spelling on a tag used 3,000 times marked all 3,000; 3.35 review)
@@ -1224,7 +1286,8 @@ export function addTarget(tag: string, category: AuditCategory): { tag: string; 
   const db = auditDb()
   const f = (currentFindings(db) ?? []).find(x => x.category === category && x.tag === tag)
   if (!f || !f.display.trim()) return null
-  return { tag: f.display, ids: auditPhotoIds(tag, category) }
+  // While the lists catch up with an update, a photo that changed gets nothing from an old one (Vera, 3.43 W5). If it still needs the tag, the new list has it
+  return { tag: f.display, ids: auditPhotoIds(tag, category).filter(id => !changedSince(id)) }
 }
 
 export function auditPhotoIds(tag: string, category?: AuditCategory): string[] {
@@ -1320,7 +1383,7 @@ export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
   onScanFinished(() => { const db = auditDb(), stamp = indexStamp(db); if (stamp !== null) brokenNames(db, stamp) })   // ready before Health Check is opened (#690)
   ipcMain.handle('audit:summary', () => auditSummary())
   ipcMain.handle('audit:separateTags', () => separateTags())
-  ipcMain.handle('audit:overview', () => auditOverview())
+  ipcMain.handle('audit:overview', () => overviewSlowly())
   ipcMain.handle('audit:list', (_event, q: AuditListQuery) => auditList(q))
   // Only a mark the app has, on a check it has (Vera, 3.40 H4)
   ipcMain.handle('audit:set', (_event, req: AuditSetRequest) => {

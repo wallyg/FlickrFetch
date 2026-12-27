@@ -58,11 +58,15 @@ const stem = (w: string): string => w.replace(/'?s+$/, '')
 const series = (title: string): string => title.toLowerCase().replace(/[^\p{L}\p{M}]+/gu, ' ').trim()
 
 /** The suspected typos in a set of titles. Each title counts once, however many photos carry it. */
-export function suspectWords(titles: Iterable<string>): Suspect[] {
+export function suspectWords(titles: Iterable<string>): Suspect[] { const work = suspectWordSteps(titles); for (;;) { const s = work.next(); if (s.done) return s.value } }
+/** The same, a little at a time (#746). */
+export function* suspectWordSteps(titles: Iterable<string>): Generator<void, Suspect[], void> {
+  let done = 0
   const seen = new Map<string, number>()
   const typed = new Map<string, Map<string, number>>()
   const apart = new Map<string, Set<string>>()   // by word: the series it is in
   for (const title of new Set(titles)) {
+    if (++done % 1000 === 0) yield
     const inTitle = new Map<string, string>()
     for (const w of titleWords(title)) inTitle.set(wordKey(w), w.normalize('NFC'))
     for (const [key, w] of inTitle) {
@@ -80,11 +84,13 @@ export function suspectWords(titles: Iterable<string>): Suspect[] {
   const near = new Map<string, string[]>()
   for (const [key, n] of seen) {
     if (n < COMMON_TITLES || key.length < SHORTEST_COMMON) continue
+    if (++done % 500 === 0) yield
     for (const part of new Set([key, ...deletes(key)])) { const list = near.get(part); if (list) list.push(key); else near.set(part, [key]) }
   }
   const common = [...seen].filter(([, n]) => n >= COMMON_TITLES)
   const out: Suspect[] = []
   for (const [key, titlesWith] of seen) {
+    if (++done % 1000 === 0) yield
     // How many times you really wrote it: its titles, or for a short numbered series the series
     const n = titlesWith <= RARE_TITLES ? titlesWith : titlesWith <= SERIES_TITLES ? apart.get(key)!.size : titlesWith
     const repeat = n > RARE_TITLES, need = repeat ? REPEAT_TIMES * titlesWith : TIMES_AS_COMMON * n   // how many titles the right word has to be in
@@ -136,7 +142,7 @@ export const WORD_SKIP_WHY: Record<WordSkip, string> = {
 }
 const UNSEEN = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFE0F\uFEFF]/
 const ADDRESS = /:\/\/|[\p{L}\p{N}]\.[\p{L}\p{N}]|^[^\p{L}\p{N}]*[@#]/u   // a web address, a file name, or a username or hashtag (@old-harbro)
-const plainWord = (w: string): string => w.normalize('NFC').toLowerCase().replace(/’/g, "'")
+export const plainWord = (w: string): string => w.normalize('NFC').toLowerCase().replace(/’/g, "'")
 
 /** Every place a title has this word, as a whole word. */
 export function wordPlaces(title: string, word: string): { at: number; end: number }[] {
@@ -158,25 +164,42 @@ export function respellOne(title: string, word: string, spelling: string): { aft
   if (title !== title.trim()) return { skip: 'ends' }
   const to = straightTitle(spelling)   // the spelling can come from a title with a curly apostrophe
   let after = '', from = 0
+  const put: { at: number; end: number }[] = []   // where the new spelling is in the new title
   for (const { at, end } of places) {
     const w = title.slice(at, end)
     const token = (/\S*$/.exec(title.slice(0, at))?.[0] ?? '') + (/^\S*/.exec(title.slice(at))?.[0] ?? '')   // everything it is written together with
     if (UNSEEN.test(title.slice(Math.max(at - 1, 0), end + 1)) || /[\p{N}_@#]$/u.test(title.slice(0, at)) || /^[\p{N}_@#]/u.test(title.slice(end)) || ADDRESS.test(token)) return { skip: 'joined' }
     if (plainWord(w) !== plainWord(word)) return { skip: 'accent' }
-    after += title.slice(from, at) + inCaseOf(w, to)
+    after += title.slice(from, at)
+    put.push({ at: after.length, end: after.length + inCaseOf(w, to).length })
+    after += inCaseOf(w, to)
     from = end
   }
   after += title.slice(from)
   // The new word beside another copy of itself (Harbro Harbor View): that needs a different fix
   const now = wordPlaces(after, to)
-  if (now.some(({ at }, i) => i > 0 && /^\s+$/.test(after.slice(now[i - 1].end, at)))) return { skip: 'twice' }
+  if (now.some(({ at }, i) => i > 0 && /^\s+$/.test(after.slice(now[i - 1].end, at))) || put.some(p => besideItself(after, p))) return { skip: 'twice' }
   return after === title ? null : { after }
 }
 
-/** Which word a fix like that changed, from the title before and after: what its finish line calls it. */
+/** Whether a spelling of one or more words, put in at this place, now repeats the word before or after it, or stands twice in a row (New Harbor Harbor View). */
+function besideItself(title: string, { at, end }: { at: number; end: number }): boolean {
+  const ws = [...title.matchAll(WORD)].map(m => ({ at: m.index, end: m.index + m[0].length, key: wordKey(m[0]) }))
+  const i = ws.findIndex(w => w.at === at), j = ws.findIndex(w => w.end === end), n = j - i + 1
+  if (i < 0 || j < i) return false
+  const follows = (x: number, y: number): boolean => !!ws[x] && !!ws[y] && /^\s+$/.test(title.slice(ws[x].end, ws[y].at))
+  const same = (x: number, y: number): boolean => ws[x].key === ws[y].key
+  if ((follows(i - 1, i) && same(i - 1, i)) || (follows(j, j + 1) && same(j, j + 1))) return true
+  return n > 1 && follows(j, j + 1) && ws.slice(i, j + 1).every((w, k) => ws[j + 1 + k]?.key === w.key)
+}
+
+/** Which word a fix like that changed, from the title before and after: what its finish line calls it. One word can have become several (Oldmill: Old Mill). */
 export function changedWord(before: string, after: string): { from: string; to: string } | null {
-  const a = before.match(WORD) ?? [], b = after.match(WORD) ?? [], i = a.findIndex((w, n) => w !== b[n])
-  return i >= 0 && b[i] ? { from: a[i], to: b[i] } : null
+  const a = [...before.matchAll(WORD)], b = [...after.matchAll(WORD)], i = a.findIndex((w, n) => w[0] !== b[n]?.[0])
+  if (i < 0 || !b[i]) return null
+  const more = (b.length - a.length) / wordPlaces(before, a[i][0]).length
+  const last = b[i + (Number.isInteger(more) && more > 0 ? more : 0)] ?? b[i]
+  return { from: a[i][0], to: after.slice(b[i].index, last.index + last[0].length) }
 }
 
 // ── The place at the start of a title (#369) ─────────────────────────────────
@@ -221,6 +244,7 @@ export function respellPlace(title: string, place: string, spelling: string): { 
   if (title !== title.trim()) return { skip: 'ends' }
   if (PLACE.exec(title)?.[2] !== place) return { skip: 'place' }
   const after = withPlace(title, straightTitle(spelling))
+  if (titleProblem(after)) return { skip: 'garbled' }
   return after === title ? null : { after }
 }
 /** One misspelling to put right in many titles: a word wherever it is, or the place a title starts with. */
@@ -230,9 +254,52 @@ export const respell = (title: string, m: Misspelling): ReturnType<typeof respel
 export function saidAs(m: Misspelling): { from: string; to: string } {
   const whole = { from: m.word, to: m.to }
   if (!m.place) return whole
-  const a = [...m.word.matchAll(WORD)], b = m.to.match(WORD) ?? [], i = a.findIndex((w, n) => w[0] !== b[n])
-  if (i < 0 || !b[i]) return whole
-  return m.word.slice(0, a[i].index) + b[i] + m.word.slice(a[i].index + a[i][0].length) === m.to ? { from: a[i][0], to: b[i] } : whole
+  const at = wrongPart(m)
+  if (at.at === 0 && at.end === m.word.length) return whole
+  return { from: m.word.slice(at.at, at.end), to: m.to.slice(at.at, m.to.length - (m.word.length - at.end)) }
+}
+/** Where the one wrong word of a misspelled place is, or all of it when more than one word changes: what the box to type in holds. */
+function wrongPart(m: Misspelling): { at: number; end: number } {
+  const all = { at: 0, end: m.word.length }
+  if (!m.place) return all
+  const a = [...m.word.matchAll(WORD)], b = [...m.to.matchAll(WORD)], i = a.findIndex((w, n) => w[0] !== b[n]?.[0]), more = b.length - a.length
+  if (i < 0 || more < 0 || !b[i + more]) return all
+  const at = a[i].index, end = at + a[i][0].length, last = b[i + more]
+  return m.word.slice(0, at) + m.to.slice(b[i].index, last.index + last[0].length) + m.word.slice(end) === m.to ? { at, end } : all
+}
+
+// ── The right spelling, typed by you (#755, 3.43) ────────────────────────────
+// The window sends what was typed and never a title. What is allowed is listed, not what is forbidden, so line breaks, direction marks, emoji, web codes
+// and look-alike letters of another alphabet never get into a title (Vera, docs/reviews/security-3.43-start.md). One word can become several: a missed
+// space is a slip too (Oldmill: Old Mill).
+export const TYPED_WORD_MAX = 60
+export const TYPED_PLACE_MAX = 120
+const WORD_ONLY = /^\p{L}[\p{L}\p{M}]*(?:[ '-]\p{L}[\p{L}\p{M}]*)*$/u
+const PLACE_ONLY = /^[\p{L}\p{N}(][\p{L}\p{M}0-9 '(),./&\u2013\u2014-]*$/u
+const WEB = /\bwww\.|\.(?:com|org|net|edu|gov|info|io)\b/i
+const OKINA = /[\u02BB\u02BC]/   // letters that belong to no one alphabet
+const ALPHABETS = [/\p{Script=Latin}/u, /\p{Script=Greek}/u, /\p{Script=Cyrillic}/u, /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\u30FC]/u, /\p{Script=Hangul}/u, /\p{Script=Hebrew}/u, /\p{Script=Arabic}/u, /\p{Script=Thai}/u, /\p{Script=Devanagari}/u, /\p{Script=Armenian}/u, /\p{Script=Georgian}/u]
+/** Only letters of an alphabet the misspelling uses, each an ordinary one: no wide or joined look-alikes, no letter that can't be seen, no loose marks but accents. */
+function sameAlphabet(typed: string, word: string): boolean {
+  if (typed.normalize('NFKC') !== typed || /[\u034F\uFE00-\uFE0F]/.test(typed)) return false
+  const used = ALPHABETS.filter(a => a.test(word)), own = used.length ? used : [ALPHABETS[0]]
+  return [...typed].every(c => !/[\p{L}\p{M}]/u.test(c) || OKINA.test(c) || own.some(a => a.test(c)) || (/\p{M}/u.test(c) && (/[\u0300-\u036F]/.test(c) || own.some(a => a !== ALPHABETS[0] && a.test(c)))))
+}
+/** What a typed spelling makes of this misspelling: the whole new word or place, or why it can't be used. m is the misspelling as it was offered: when one
+ *  word of a place is wrong, only that word is typed. */
+export function typedSpelling(typed: string, m: Misspelling): { to: string } | { why: string } {
+  const part = wrongPart(m), was = m.word.slice(part.at, part.end), whole = !!m.place && was === m.word, max = whole ? TYPED_PLACE_MAX : TYPED_WORD_MAX
+  if (typed.length > 1000) return { why: `That’s too long. Use ${max} characters or fewer.` }
+  const own = straightTitle(typed.trim().replace(/ {2,}/g, ' '))
+  if (!own) return { why: 'Type the right spelling.' }
+  if (own.length > max) return { why: `That’s too long. Use ${max} characters or fewer.` }
+  if (!(whole ? PLACE_ONLY : WORD_ONLY).test(own) || (whole && WEB.test(own))) return { why: whole ? 'Use only letters, numbers, spaces and simple punctuation, with no colon.' : 'Use only letters, spaces, hyphens and apostrophes.' }
+  if (!sameAlphabet(own, m.word)) return { why: 'One of these letters is from another alphabet or isn’t an ordinary letter. Type it again.' }
+  if (plainWord(own) === plainWord(was)) return { why: 'That’s how it’s spelled now. If it’s right, press This spelling is fine.' }
+  if (!whole && wordPlaces(own, was).some(p => plainWord(own.slice(p.at, p.end)) === plainWord(was))) return { why: `That still has “${was}” in it. Type only the right spelling.` }
+  const to = m.word.slice(0, part.at) + own + m.word.slice(part.end)
+  if (m.place && (startPlace(`${to}: x`)?.place !== to || titleProblem(to))) return { why: 'A title can’t start with that place. Type it another way.' }
+  return { to }
 }
 
 /** How many letters apart two places are (changed, added, dropped, or neighbors swapped), up to 2; 3 means further. */

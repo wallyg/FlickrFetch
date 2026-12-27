@@ -33,8 +33,9 @@ interface Loaded { audit: AuditOverview; health: HealthOverview; stats: LibraryS
 const noop = (): void => { /* a print-only copy of a view has no switches to answer */ }
 // The last numbers fetched, by refreshKey, so switching away and back does not read the whole library list again
 let lastOverview: { key: number; data: Loaded } | null = null
+let forgotten = 0   // numbers asked for before the last forgetOverview are out of date when they come, so they aren't remembered
 // Called when a finding is marked fine, planned or put back: the counts and scores change without a new scan
-export function forgetOverview(): void { lastOverview = null }
+export function forgetOverview(): void { lastOverview = null; forgotten++ }
 
 export default function LibraryOverview({ refreshKey, offCount, onGoTags, onGoPhotos, onGoAlbums, onOpenPhotos, onTune, go, toolbarRight }: Props): React.JSX.Element {
   const same = lastOverview?.key === refreshKey ? lastOverview.data : null
@@ -54,6 +55,7 @@ export default function LibraryOverview({ refreshKey, offCount, onGoTags, onGoPh
   useEffect(() => {
     if (lastOverview?.key === refreshKey) { setData(lastOverview.data); return }
     let cancelled = false
+    const asked = forgotten
     setFailed(false)
     void (async () => {
       try {
@@ -62,7 +64,7 @@ export default function LibraryOverview({ refreshKey, offCount, onGoTags, onGoPh
           window.flickrAPI.getLibraryStats().catch(() => null), window.flickrAPI.getAlbumSummary().catch(() => null), window.flickrAPI.getSettings().catch(() => null)
         ])
         const loaded: Loaded = { audit, health, stats, albums, videosInChecks: normalizeScope(settings?.healthScope).videos }
-        lastOverview = { key: refreshKey, data: loaded }
+        if (asked === forgotten) lastOverview = { key: refreshKey, data: loaded }
         if (!cancelled) setData(loaded)
       } catch { if (!cancelled) setFailed(true) }
     })()
