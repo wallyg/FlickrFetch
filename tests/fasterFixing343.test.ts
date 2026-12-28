@@ -8,33 +8,41 @@ import EditProgress, { type EditProgressProps } from '../src/renderer/components
 import SelectBar from '../src/renderer/components/SelectBar'
 import CardWalk from '../src/renderer/components/CardWalk'
 import { sharedWord } from '../src/renderer/components/TitleFixes'
-import { pillWords } from '../src/shared/tagEdit'
 import type { TagEditProgress } from '../src/shared/types'
 
 // 3.43 Faster Fixing: the shared progress box (#758), every title listed when there is one kind of fix (#757), and a tidier Misspelled title.
 
 const src = (p: string): string => readFileSync(join(process.cwd(), 'src', p), 'utf8')
 const none = (): void => undefined
-const show = (p: Partial<EditProgressProps>): string => renderToStaticMarkup(React.createElement(EditProgress, { label: 'Fixing titles', count: '2 of 47 titles', at: 2, of: 47, going: true, pill: 'Fixing titles', onPause: none, onResume: none, onStop: none, ...p }))
+const show = (p: Partial<EditProgressProps>): string => renderToStaticMarkup(React.createElement(EditProgress, { label: 'Fixing titles', count: '2 of 47 titles', at: 2, of: 47, going: true, onPause: none, onResume: none, onStop: none, ...p }))
 const buttons = (html: string): string[] => [...html.matchAll(/<button[^>]*>([^<]*)</g)].map(m => m[1])
 
-test('the progress box: Pause then Stop under the bar, Resume in the same spot, and words that say it can be closed and how to come back', () => {
+test('the progress box: Pause then Stop under the bar, Resume in the same spot with Stop still beside it, and one short line', () => {
   const going = show({})
   assert.deepEqual(buttons(going), ['Pause', 'Stop']); assert.ok(going.indexOf('progressbar') < going.indexOf('Pause'))
-  assert.match(going, /<b>You can close this\. It keeps going\.<\/b> To see it again, press Fixing titles at the top of the window\./)
+  assert.match(going, />You can close this\. It keeps going\.<\/div>/)
   assert.match(going, /aria-valuemax="47" aria-valuenow="2"/)
-  assert.match(show({ waiting: true }), /Waiting for Flickr’s hourly limit\. It starts again by itself\. <b>You can close this/)
-  const held = show({ going: false, pill: 'Titles paused' })
-  assert.deepEqual(buttons(held), ['Resume']); assert.match(held, /<b>Nothing more happens until you press Resume\.<\/b> To come back here, press Titles paused at the top of the window\./)
+  assert.match(show({ waiting: true }), /Waiting for Flickr’s hourly limit\. You can close this\. It starts again by itself\./)
+  const held = show({ going: false, held: 'Resume finishes this edit. Stop keeps what’s done and leaves the rest.' })
+  assert.deepEqual(buttons(held), ['Resume', 'Stop'], 'Stop stays where it was')
+  const says = held.match(/<div id="([^"]+)"[^>]*>Resume finishes this edit\. Stop keeps what’s done and leaves the rest\.</)![1]
+  assert.equal(held.split(`aria-describedby="${says}"`).length, 3, 'a screen reader hears what Resume and Stop do on both')
+  assert.doesNotMatch(going, /aria-describedby/)
   assert.deepEqual(buttons(show({ onPause: undefined })), ['Stop'], 'putting tags back can only be stopped')
-  assert.deepEqual(buttons(show({ going: false, onResume: undefined })), [])
+  assert.deepEqual(buttons(show({ going: false, onResume: undefined })), ['Stop'], 'editing is off: it can still be ended')
+})
+
+test('the name and the count share a line; a press on Pause or Stop shows at once and rests both buttons without dropping the keyboard’s place (3.44)', () => {
+  assert.match(show({ name: 'Harbro → Harbor', state: 'about 3 minutes left' }), /<b>Harbro → Harbor<\/b><span[^>]*> · 2 of 47 titles · about 3 minutes left<\/span>/)
+  const pausing = show({ ending: 'pause' }), stopping = show({ ending: 'stop', stopLabel: 'Stop this edit' })
+  assert.deepEqual(buttons(pausing), ['Pausing…', 'Stop']); assert.deepEqual(buttons(stopping), ['Pause', 'Stopping…'])
+  for (const h of [pausing, stopping]) { assert.equal(h.split('aria-disabled="true"').length, 3); assert.doesNotMatch(h, / disabled=""|keeps going/) }
 })
 
 test('titles and tags use the same progress box, with Close at the bottom of both', () => {
-  for (const f of ['TitleFixes', 'EditTagCard']) assert.match(src(`renderer/components/${f}.tsx`), /<EditProgress /)
-  assert.match(src('renderer/components/TitleFixes.tsx'), /\? <button key="close" style=\{primaryBtn\} onClick=\{onClose\}>Close<\/button>/)
-  const p = { state: 'running', done: 3, total: 9, waiting: 2, dropped: 1 } as unknown as TagEditProgress
-  assert.equal(pillWords(p), 'Editing tags'); assert.equal(pillWords({ ...p, state: 'paused' }), 'Tag edit paused'); assert.equal(pillWords({ ...p, state: 'stopped' }), 'Tag edit stopped')
+  for (const f of ['TitleFixes', 'EditTagCard']) assert.match(src(`renderer/components/${f}.tsx`), /<EditQueueBox /)
+  assert.equal(src('renderer/components/EditQueue.tsx').match(/<EditProgress /g)?.length, 1)
+  assert.match(src('renderer/components/EditQueue.tsx'), /<button key="close"[^\n]*onClick=\{close\}>Close<\/button>/)
 })
 
 test('one kind of fix lists every title with no heading; the box grows with its titles instead of leaving an empty space', () => {

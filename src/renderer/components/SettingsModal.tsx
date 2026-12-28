@@ -389,7 +389,7 @@ export default function SettingsModal({ onClose, updateVersion, initialTab }: { 
                 <div style={s.sectionRow}>
                   <p style={s.sectionTitle}>Your data on this Mac</p>
                 </div>
-                <p style={s.dataText}>FlickrFetch keeps your library list, download record, edit history and other lists on this Mac, so they&rsquo;re here each time you sign in. Signing out keeps them. To remove them, click Sign out and remove my data. Your downloaded photos and videos always stay.</p>
+                <p style={s.dataText}>FlickrFetch keeps your library list, download record, edit history and other lists on this Mac, so they&rsquo;re here each time you sign in. Signing out keeps them. To remove them, press Sign out and remove my data. Your downloaded photos and videos always stay.</p>
                 <HistoryRow />
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
                   <button style={quietBtn} onClick={() => window.dispatchEvent(new Event(OPEN_BACKUP))}>Back up…</button>

@@ -7,6 +7,19 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.44',
+    date: 'December 2026',
+    highlights: [
+      'One queue for all your edits — fixes to titles and edits to tags now wait in one queue, and each one starts by itself when the one before it is done. You no longer have to wait for one to finish before you start the next: press Fix or Change and it takes its turn. On the lists in Health Check, a row says Queued until then',
+      'One button at the top of the window — it says what\'s going on and how many edits are queued. Press it to see them all in one box: how far along the current edit is, what\'s next, and what\'s finished. The two separate buttons, one for titles and one for tags, are gone',
+      'Undo any finished edit — each finished edit in the box has its own Undo… button, even while other edits wait. The Undo goes next. Before, a tag edit lost its Undo when the next one finished',
+      'Take back a Remove — if you take an edit out of the queue by mistake, press Undo on its row within a few seconds and it keeps its place',
+      'Pause and Stop — Pause holds everything in the queue until you press Resume. Stop this edit ends only the current one, going or paused: what\'s done stays done, and the next edit starts',
+      'Quitting pauses the queue — if you close FlickrFetch while edits are waiting, they\'re still there when you open it again. They start when you press Resume',
+      'Fixed — if your internet connection drops while tags are being changed, the queue now pauses after three photos in a row can\'t be reached. Before, it went on through every edit in the queue without changing anything'
+    ]
+  },
+  {
     version: '3.43',
     date: 'December 2026',
     highlights: [

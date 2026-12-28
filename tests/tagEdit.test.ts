@@ -162,7 +162,7 @@ test('the finished screen says what was changed and what was left alone and why'
   assert.deepEqual(finishLines(prog({ changed: 8, skipped: 1, tooMany: 1 })), [
     '8 photos changed.', '1 photo left alone: already right, or carrying tags added by someone else.', "1 photo left alone: the change would pass Flickr's limit of 75 tags on a photo."
   ])
-  assert.deepEqual(finishLines(prog({ changed: 9, failed: 1 })).at(-1), "1 photo couldn't be saved. It is as it was.")
+  assert.deepEqual(finishLines(prog({ changed: 9, failed: 1 })).at(-1), "1 photo couldn't be saved. It hasn’t changed.")
   assert.deepEqual(finishLines(prog({ state: 'undone', changed: 0, undone: 3 })), ['Undone. 3 photos have the earlier tags back.', ])
 })
 
@@ -213,7 +213,7 @@ test('the card offers Delete, never lets a replace run with an empty box, and pa
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
   assert.match(card, /disabled=\{!fromAll\.length \|\| \(!deleting && !toAll\.length\) \|\| busy\}/)
   assert.match(card, /const toAll = deleting \? \[\] : withDraft\(to, toDraft\)/)
-  assert.match(card, /startTagEdit\(fromAll, toAll, scope\?\.id, limit, limit \? typed\?\.category : undefined, queueIt\)/)
+  assert.match(card, /startTagEdit\(fromAll, toAll, scope\?\.id, limit, limit \? typed\?\.category : undefined\)/)
   const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
   assert.match(main, /if \(a\.photo \|\| a\.onlyPhotoId\) return a\.onlyPhotoId \? \{ ids: \[a\.onlyPhotoId\] \}/)
 })
@@ -223,7 +223,7 @@ test('the card has a Replace | Delete switch at the top (not a hidden checkbox),
   assert.match(card, /role="tablist" aria-label="What to do with the tag"/)
   assert.match(card, /\[\[false, 'Replace'\], \[true, 'Delete'\]\]/)
   assert.doesNotMatch(card, /type="checkbox"/)
-  assert.match(card, /: shownTags\.length > 1 \? `Edit \$\{shownTags\.length\} tags: \$\{shownTags\.map\(t => `“\$\{t\}”`\)\.join\(', '\)\}` : shownTags\.length \? `Edit “\$\{shownTags\[0\]\}” \$\{scope \? 'on this photo' : 'in FlickrFetch'\}` : 'Edit a tag in FlickrFetch'/, 'the title names the tag, never Replace or Delete (3.38: several are counted)')
+  assert.match(card, /: fromAll\.length > 1 \? `Edit \$\{fromAll\.length\} tags: \$\{fromAll\.map\(t => `“\$\{t\}”`\)\.join\(', '\)\}` : fromAll\.length \? `Edit “\$\{fromAll\[0\]\}” \$\{scope \? 'on this photo' : 'in FlickrFetch'\}` : 'Edit a tag in FlickrFetch'/, 'the title names the tag, never Replace or Delete (3.38: several are counted)')
   assert.doesNotMatch(card, /title = deleting/)
   assert.match(card, /tabActive: \{ color: 'var\(--ff-pink\)', borderBottom: '2px solid var\(--ff-pink\)' \}/)   // the screens' own tabs (a pink underline), not a pink box that looks like a tag beside the tag chips
   assert.doesNotMatch(card, /segGroup|selectedOn/)
@@ -265,8 +265,8 @@ test('a retyping that found no photo with the old spelling says so plainly, inst
 })
 
 test('the finished screen offers those photos in the organizer, and main can list them', () => {
-  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
-  assert.match(card, /getTagEditLeftAlone\(p\.runId\)\)\.ids/)
+  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditQueue.tsx'), 'utf8')
+  assert.match(card, /getTagEditLeftAlone\(d\.ref\)\)\.ids/)
   const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
   assert.match(main, /ipcMain\.handle\('tagEdit:leftAlone'/)
   assert.match(main, /note LIKE \?/)
@@ -352,7 +352,7 @@ import { longRunNotice, isVeryLongRun, timeWord } from '../src/shared/tagEdit'
 test('a run over 10 minutes gets a plain notice with its time; from an hour up the button says anyway', () => {
   assert.equal(longRunNotice(314), null)                                  // 10 minutes: not long
   assert.match(longRunNotice(315) ?? '', /about 11 minutes/)
-  assert.match(longRunNotice(7148) ?? '', /long edit: about 4 hours\. You can pause it, .* press Undo this edit\./)
+  assert.match(longRunNotice(7148) ?? '', /long edit: about 4 hours\. You can pause it, and it picks up where it left off\.$/)
   assert.equal(isVeryLongRun(1784), false)
   assert.equal(isVeryLongRun(1785), true)                                 // 60 minutes, as the card rounds it
   assert.equal(timeWord(75), '75 minutes')
@@ -360,7 +360,7 @@ test('a run over 10 minutes gets a plain notice with its time; from an hour up t
 })
 test('the card shows the notice in the warning look and adds anyway to the button, but never for one photo', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
-  assert.match(card, /const notice = scope \? null : longRunNotice\(preview\.willChange, !!preview\.noUndo, adding\)/)
+  assert.match(card, /const notice = scope \? null : longRunNotice\(preview\.willChange, adding\)/)
   assert.match(card, /notice && !tooBig && <div style=\{styles\.warn\} role="note">/)
   assert.match(card, /!scope && isVeryLongRun\(preview\.willChange, adding\) \? ' anyway' : ''/)
   assert.match(card, /warn: \{[^}]*var\(--ff-warning-text\)[^}]*var\(--ff-warning-bg\)/)
@@ -373,18 +373,14 @@ test('a blocked spelling-only run says so in the headline and its button, instea
 })
 
 // ── Editing that is not lost (#349) ──
-test('turning editing back on in the card goes to a paused edit if one is waiting, and the main side never starts a new one on top of it', () => {
+test('turning editing back on in the card goes on to your edit; nothing starts on top of a paused one (the queue\'s own tests check that)', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
   assert.match(card, /setStep\('loading'\); load\(\) \}\}>Continue/)
-  const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
-  assert.match(main, /const held = \(\): boolean => \['paused', 'stopped'\]\.includes\(latestProgress\(\)\?\.state \?\? ''\)/)
-  assert.match(main, /if \(!queue\) return \{ ok: false, message: busy \|\| waiting > 0 \? BUSY_MESSAGE : PAUSED_MESSAGE \}/, 'a new edit only waits behind a paused one (3.38), never starts on top of it')
 })
 
-test('an edit that finished while the card was closed is shown when it opens, until that screen is closed', () => {
-  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
-  assert.match(card, /\|\| p\.unseen\)\)/)
-  assert.match(card, /markTagEditSeen/)
+test('an edit that finished while the box was closed stays there until the box is closed with nothing left to go', () => {
+  const box = readFileSync(join(process.cwd(), 'src/renderer/components/EditQueue.tsx'), 'utf8')
+  assert.match(box, /const seen = \(\): void => \{ if \(!now && !n\) void window\.flickrAPI\.editsSeen\(\)/)
 })
 
 test('signing out pauses a running edit before the database closes', () => {
@@ -393,11 +389,9 @@ test('signing out pauses a running edit before the database closes', () => {
 })
 
 // ── The buttons under a run (#389, #349) ──
-test('a paused or stopped run that changed photos offers Finish here between Undo all and Resume; clearing offers it unless a tag may be on a photo that Resume has not yet tried', () => {
-  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
-  assert.match(card, /\{undoWords\(p\.kind\)\}[^\n]*?<\/button>\}\{changedSome && finishHere\}[\s\S]*?>Discard<\/button>\}<button style=\{quietBtn\} onClick=\{close\}>Close<\/button>/)
-  assert.match(card, /onResume=\{left > 0 && p\.undone === 0 \? \(\) => act\(\(\) => window\.flickrAPI\.resumeTagEdit\(p\.runId\)\) : undefined\}/, 'Resume sits where Pause was, under the bar (Clara, 3.38; EditProgress since 3.43)')
-  assert.match(card, /const canGiveUp = midway === \(p\.clearing\.blocked \?\? 0\)/)
-  assert.match(card, /\{canGiveUp && finishHere\}<button style=\{quietBtn\} onClick=\{close\}>Close/)
-  assert.match(card, /\{retry && <button[\s\S]{0,160}>Try Undo again<\/button>\}\{\(asAsked \|\| !nextHere\) && <button style=\{\{ \.\.\.\(asAsked \? primaryBtn : quietBtn\), \.\.\.styles\.cutBtn \}\}[^>]*onClick=\{newEdit\}><span style=\{styles\.cutLabel\}>\{asAsked \? `Now edit/, 'Edit another tag steps aside when Fix the next… is offered, so the row fits (3.38 UAT)')
+test('a paused edit offers Undo and, under its bar, Resume and Stop; an Undo that was paused only goes on or ends (Clara, 3.38; one queue, 3.44)', () => {
+  const box = readFileSync(join(process.cwd(), 'src/renderer/components/EditQueue.tsx'), 'utf8')
+  assert.match(box, /const canPutBack = now && !now\.going && !now\.back && !p\?\.clearing \? undoable\(now\) : 0/)
+  assert.match(box, /onResume=\{off \? undefined : /, 'Resume sits where Pause was')
+  assert.match(box, /'Try Undo again' : onePress \? 'Undo' : 'Undo…'/)
 })

@@ -1,4 +1,5 @@
 import { noteCorrections, noteDonePlan } from './correctionLog'
+import { fixTags } from '../shared/tagEdit'
 import { countOf } from '../shared/counts'
 import { ipcMain, clipboard } from 'electron'
 import type { BrowserWindow } from 'electron'
@@ -1222,6 +1223,11 @@ function plannedUnderOtherNumbers(db: Database.Database, tag: string, category: 
   return parked !== undefined && parked !== parkedNumbers(category)
 }
 
+/** A row just marked as fine: its tag, the tags its fix puts there, and whether its button adds a tag instead of changing one. */
+export interface FineRow { display: string; to: string[]; adds: boolean }
+/** Told which rows were just marked as fine, so a waiting edit of one can leave the queue (3.44). */
+export const tagsFine: ((rows: FineRow[]) => void)[] = []
+const fineRow = (f: { display: string; replacement: string }, c: AuditCategory): FineRow => ({ display: f.display, to: fixTags(f.replacement, c), adds: c === 'missing' || c === 'placetag' })
 /** Saves a mark on a finding. Returns the other findings the same mark covered (accent twins), so the screen can take them off the list too. */
 export function auditSet(req: AuditSetRequest): { tag: string; display: string }[] {
   const db = auditDb()
@@ -1241,6 +1247,7 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
     // Planned, and no longer found: it can still be taken off the plan, or marked fine
     if (req.status === 'open') db.prepare("DELETE FROM tag_audit_state WHERE tag_name = ? AND category = ? AND status = 'plan'").run(req.tag, req.category)
     else if (req.status === 'fine') db.prepare("UPDATE tag_audit_state SET status = 'fine', updated_at = ? WHERE tag_name = ? AND category = ?").run(Date.now(), req.tag, req.category)
+    if (req.status === 'fine') for (const tell of tagsFine) tell([fineRow({ display: req.tag, replacement: req.replacement ?? '' }, req.category)])
     return []
   }
   const twins = sharesFine(req.category) ? findings.filter(f => f !== finding && f.category === req.category && twinKey(f.category, f.tag) === twinKey(req.category, req.tag)) : []
@@ -1274,6 +1281,10 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
   if (req.status === 'fine') for (const f of twins) if (f.status === 'open') move(f, 'fine')
   if (req.status === 'fine' && finding.fromTitles) {   // one mark covers both (#483); the word is remembered so Undo can take it back
     try { acceptTitleWord(db, finding.fromTitles); db.prepare('INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES (?, ?)').run(titleOkKey(req.tag), finding.fromTitles) } catch (err) { logError('Failed to accept the title spelling', err) }
+  }
+  if (req.status === 'fine') {
+    const rows = [{ display: finding.display, replacement }, ...findings.filter(f => f !== finding && f.category === req.category && covered.some(c => c.tag === f.tag))]
+    for (const tell of tagsFine) tell(rows.map(f => fineRow(f, req.category)))
   }
   return covered
 }

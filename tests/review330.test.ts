@@ -20,7 +20,7 @@ test('3.30 review: Undo of a fine mark clears it first, then puts an In plan row
 test('3.30 review: every Cancel and Close of Edit tag goes through close(), so edited tags leave the Tags tray', () => {
   const src = readFileSync('src/renderer/components/EditTagCard.tsx', 'utf8')
   assert.doesNotMatch(src, /onClick=\{\(\) => onClose\(\)\}/)
-  assert.match(src, /const close = \(\): void => \{ noteSeen\(\); noteEdited\(\); onClose\(/)
+  assert.match(src, /const close = \(\): void => \{ noteEdited\(\); onClose\(/)
 })
 
 test('3.30 review: Esc that closes the Plan box is marked handled, so it does not clear the selected rows', () => {

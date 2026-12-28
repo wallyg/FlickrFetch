@@ -45,6 +45,7 @@ export interface DataBackupDeps {
   getDb: () => Database.Database | null
   signedIn: () => { nsid: string; username: string } | null
   busy: () => string | null          // why a restore must wait (a download, an edit, an Update), or null
+  hold: (on: boolean) => void        // no edit of titles or tags may start while a restore goes on; false: it didn't happen
   reopen: (nsid: string) => void     // closes and opens the account's database again, so nothing remembered from before is reused
 }
 
@@ -106,14 +107,16 @@ export function registerDataBackupIpc(deps: DataBackupDeps): void {
     const wait = deps.busy()
     if (wait) return { error: wait }
     const { backup } = pending
+    deps.hold(true)   // no edit starts from here on; the restore empties their queue (Vera, 3.44 rules 13 and 15)
     // First, what's here now goes into a backup file you can see, with photo locations (it stays on this Mac)
     const savedCurrent = notePicked(join(backupsFolder(), `FlickrFetch backup before restore ${safe(who.username)} ${today()} ${clock()}.${BACKUP_EXTENSION}`))
     try { await writeBackup(db, savedCurrent, infoFor(deps, true)) } catch (err) {
       logError('Backup before restore failed', err)
-      return { error: 'Couldn\'t save a copy of what\'s here now, so nothing was restored. Free up space on your Mac, then click Restore again.' }
+      deps.hold(false)
+      return { error: 'Couldn\'t save a copy of what\'s here now, so nothing was restored. Free up space on your Mac, then press Restore again.' }
     }
     const now = deps.busy()   // something queued may have started while the copy was saved (Vera, 3.42)
-    if (now) return { error: now }
+    if (now) { deps.hold(false); return { error: now } }
     try {
       ensureAllTables(db)
       restoreTables(db, backup, who.nsid)
@@ -126,6 +129,7 @@ export function registerDataBackupIpc(deps: DataBackupDeps): void {
       return { ok: true, savedCurrent, auditsFolder }
     } catch (err) {
       logError('Restore failed', err)
+      deps.hold(false)
       return { error: `Couldn't restore that backup. What was here before is saved in ${savedCurrent.split('/').pop()}.` }
     }
   })

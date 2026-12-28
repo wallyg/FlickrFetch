@@ -37,8 +37,7 @@ import AppHealthModal from '../components/AppHealthModal'
 import FreeAccountBanner from '../components/FreeAccountBanner'
 import DownloadConfirmModal, { type PendingDownload, type DownloadChoices } from '../components/DownloadConfirmModal'
 import HistoryPanel from '../components/HistoryPanel'
-import TagEditPill from '../components/TagEditPill'
-import TitleFixPill from '../components/TitleFixes'
+import EditQueueButton from '../components/EditQueue'
 import SmartDownloadButton from '../components/SmartDownloadButton'
 import DiscoverPage from './DiscoverPage'
 import { electronSupport } from '../../shared/electronSupport'
@@ -86,6 +85,17 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const displayName = user.realname || user.username
   const [appMode, setAppMode] = useState<'you' | 'discover'>('you')
   const [showAvatarPopover, setShowAvatarPopover] = useState(false)
+  // Esc closes the account menu and nothing behind it, and the keyboard goes back to its button, as on every other menu (Tess, 3.44)
+  useEffect(() => {
+    if (!showAvatarPopover) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape') return
+      e.preventDefault(); e.stopPropagation(); setShowAvatarPopover(false)
+      document.querySelector<HTMLElement>('[data-focus-account]')?.focus({ preventScroll: true })
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [showAvatarPopover])
   const [view, setView] = useState<MainView>('photostream')
   // Each tab keeps how far you had scrolled when you click away and come back
   const youMainRef = useRef<HTMLElement | null>(null)
@@ -139,8 +149,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   // With the words the bar needs about 630 to 650 px (measured from the owner's screenshots at 564 and 764 pt).
   // With the tag-edit button there too it needs about 300 px more, so they go to icons sooner (Clara, 3.40)
   const [room, setRoom] = useState<Room>(typeof window !== 'undefined' ? roomFor(window.innerWidth) : 'wide')
-  const [tagPill, setTagPill] = useState(false), [titlePill, setTitlePill] = useState(false)
-  const pillShown = tagPill || titlePill
+  const [pillShown, setPillShown] = useState(false)
   const compactHeader = room === 'small' || (room === 'middle' && pillShown)
   const snug = room === 'small' && pillShown ? { padding: '0 8px' } : {}   // the narrowest window: less space around the name and the two tabs, so the button keeps a few words
   useEffect(() => {
@@ -763,9 +772,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           </div>
         </div>
         <div style={{ ...styles.headerActions, ...snug }}>
-          {/* Tag edits running, queued, stuck or just finished, on every screen (Clara's 3.38 queue review) */}
-          <TagEditPill onShown={setTagPill} />
-          <TitleFixPill onShown={setTitlePill} />
+          {/* Every edit of titles and tags: going, queued, stuck or just finished, on every screen (#765, 3.44) */}
+          <EditQueueButton onShown={setPillShown} />
           <IconBtn label="History" onClick={() => setShowHistory(true)} showLabel={!compactHeader}>
             <Icon name="clock" size={18} />
           </IconBtn>
@@ -773,7 +781,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
             <Icon name="cog" size={18} />
           </IconBtn>
           <div style={{ position: 'relative', flexShrink: 0 }}>
-            <button style={styles.avatarBtn} onClick={() => setShowAvatarPopover(o => !o)} aria-label={`Account menu for ${displayName}${upkeepNote ? ' · App health has a note' : ''}`} aria-haspopup="menu" aria-expanded={showAvatarPopover}>
+            <button style={styles.avatarBtn} data-focus-account="" onClick={() => setShowAvatarPopover(o => !o)} aria-label={`Account menu for ${displayName}${upkeepNote ? ' · App health has a note' : ''}`} aria-haspopup="menu" aria-expanded={showAvatarPopover}>
               {upkeepNote && <span style={styles.upkeepDot} title="App health has a note" />}
               <img
                 src={user.avatarUrl}

@@ -969,11 +969,9 @@ export interface TagEditProgress {
   clearing?: ClearCounts      // present once clearing leftovers was started on this run
   to?: string[]               // the tags the run puts on
   kind?: TagEditKind          // a selection or one photo's whole list (3.38); absent for an edit of a tag
-  waiting?: number            // edits waiting to start after this one (#489)
-  dropped?: number            // queued edits that couldn't start, until dismissed (Clara, 3.38 queue review)
-  titlesFirst?: boolean       // the next one waits for the titles being fixed (3.42)
-  nextSoon?: boolean          // this one finished and the next waits for the library update (3.38 UAT)
   label?: string              // what the edit does, in a few words, as on the queue rows
+  resting?: boolean           // waiting for Flickr's hourly limit (3.44)
+  back?: boolean              // its tags are being put back, or that is what paused (3.44): Resume goes on putting them back
 }
 /** Clearing leftover tags (#390): photos Flickr's search lists under a tag they do not have, each given the tag and then relieved of it again. */
 export interface ClearCounts {
@@ -995,9 +993,6 @@ export interface TagEditPreview { photos: number; willChange: number; alreadyHav
 export type TagEditKind = '' | 'selected' | 'photo' | 'add' | 'others'   // add: one tag put on picked photos from a Health Check finding (#412); others: tags someone else added, taken off (#657)
 /** A tag another Flickr member added to one of your photos: the word as typed, their account and their name ('' when Flickr gives none). */
 export interface TheirTag { tag: string; by: string; name: string }
-/** A tag edit waiting its turn (#489), or one that couldn't start when its turn came (message says why). photos: about how many, from the library list. */
-export interface TagEditWaiting { id: number; label: string; from: string[]; to: string[]; kind: TagEditKind; photos: number | null; message?: string; limited?: boolean }   // limited: only the photos counted with an odd spelling (#681)
-export interface TagEditQueue { waiting: TagEditWaiting[]; dropped: TagEditWaiting[] }
 /** One queued edit, by its number: still waiting, started (with how it stands), couldn't start, or taken off the list. */
 export interface QueuedEdit { state: 'waiting' | 'started' | 'dropped' | 'removed'; message: string; progress: TagEditProgress | null }
 /** The last finished edit that changed photos, so Undo stays reachable after the card is closed (#500). */
@@ -1007,7 +1002,7 @@ export interface TagEditLast { runId: number; label: string; changed: number; at
 export type RenameOffer = { ok: true; tag: string; shown: string; photos: number; account: string; opened?: boolean } | { ok: false; kind: 'no' | 'wait'; message: string; opened?: boolean }
 export type RenameReply = { ok: true } | { ok: false; message: string }
 /** Starting an edit: it started (runId), or it was added to the waiting list behind `ahead` edits. */
-export type TagEditStartReply = { ok: true; runId: number; queued?: undefined } | { ok: true; queued: number; ahead: number; runId?: undefined; already?: boolean; heldBy?: 'paused' | 'titles' } | { ok: false; message: string }
+export type TagEditStartReply = { ok: true; runId: number; queued?: undefined } | { ok: true; queued: number; ahead: number; runId?: undefined; already?: boolean } | { ok: false; message: string }
 /** A photo's tags as Flickr has them now, for the viewer's Edit this photo's tags… (#559): your own tags (machine tags are kept but not shown), and any added by someone else. */
 /** Tags on the photos taken just before and after one photo, offered as a start in Add tags (#145). */
 export interface NeighborTags { before: { photoId: string; title: string; taken: string; tags: string[] } | null; after: { photoId: string; title: string; taken: string; tags: string[] } | null }
@@ -1057,8 +1052,7 @@ export type KeptResult = { ok: boolean; count: number; reason?: 'signedOut' | 'f
 export interface SignOutRunning {
   download: boolean                         // a download is running
   waiting: number                           // downloads waiting their turn
-  tagEdit: 'running' | 'paused' | null      // a tag edit or Undo running, or paused waiting to be resumed
-  titles?: 'running' | 'paused' | null      // many titles being fixed or put back, or paused (3.42)
+  edits: { halfway: boolean; going: boolean; queued: number } | null   // edits of titles and tags (3.44): one going or paused partway, whether they're moving, and how many wait
   textSaving: boolean                       // a title or description is being saved
   keptReading: boolean                      // someone's list of photos is being read
 }

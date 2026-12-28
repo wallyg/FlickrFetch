@@ -25,6 +25,7 @@ export interface TitleRunOptions {
   line: <T>(job: () => Promise<T>) => Promise<T>    // runs one photo in the save queue, once nothing else is waiting there, so a title saved by hand goes first
   shouldWait?: () => boolean                        // Flickr's hour is nearly used
   noted?: (photoId: string, text: PhotoText) => void
+  lost?: { n: number }                              // how many failed one after another, carried on from the edit before (#774)
   onChange?: (now: { waiting: boolean; last?: TitleDone }) => void
   sleep?: Wait
   now?: () => number
@@ -33,7 +34,7 @@ export interface TitleRunOptions {
 const LIMIT_LOOK_MS = 15_000
 const FAILS = 3
 export const THREE_FAILED = 'Three titles in a row couldn’t be saved, so it paused. Check your internet connection, then press Resume.'
-export const THREE_NOT_BACK = 'Three titles in a row couldn’t be put back, so it paused. Check your internet connection, then press Resume. If those photos are no longer on Flickr, press Finish here.'
+export const THREE_NOT_BACK = 'Three titles in a row couldn’t be put back, so it paused. Check your internet connection, then press Resume. If those photos are no longer on Flickr, press Stop.'
 export const descriptionMoved = (title: string): string => `The description of “${title}” has changed too, and FlickrFetch only changes titles, so it paused. Check that photo on Flickr, then press Resume.`
 
 export class TitleBatchRunner {
@@ -45,6 +46,8 @@ export class TitleBatchRunner {
 
   pause(): void { this.flag ??= 'pause'; this.wake?.() }
   stop(): void { this.flag = 'stop'; this.wake?.() }
+  /** Which of the two was pressed, while the photo in hand is still being finished. */
+  get ending(): 'pause' | 'stop' | null { return this.flag }
 
   private now = (): number => (this.opts.now ?? Date.now)()
   private wait: Wait = ms => (this.opts.sleep ?? ((n: number) => new Promise<void>(r => setTimeout(r, n))))(ms)
@@ -65,7 +68,7 @@ export class TitleBatchRunner {
     const held = way === 'run' ? 'paused' : 'undopaused'
     this.store.setState(batchId, way === 'run' ? 'running' : 'undoing')
     this.opts.onChange?.({ waiting: false })
-    let bad = 0
+    const bad = this.opts.lost ?? { n: 0 }
     for (;;) {
       if (!nextRow()) return true   // the end of the list, even when Pause was pressed on the last photo
       if (this.flag) { this.store.setState(batchId, this.flag === 'stop' ? 'done' : held); return false }
@@ -83,10 +86,10 @@ export class TitleBatchRunner {
         return work(row)
       })
       this.opts.onChange?.({ waiting: false, last: this.done })
-      if (outcome === 'ok') bad = 0
-      else if (outcome === 'bad') bad++
-      const why = typeof outcome === 'object' ? outcome.pause : this.stopped || (bad >= FAILS ? (way === 'run' ? THREE_FAILED : THREE_NOT_BACK) : '')
-      if (why) { this.store.setState(batchId, held, why); return false }
+      if (outcome === 'ok') bad.n = 0
+      else if (outcome === 'bad') bad.n++
+      const why = typeof outcome === 'object' ? outcome.pause : this.stopped || (bad.n >= FAILS ? (way === 'run' ? THREE_FAILED : THREE_NOT_BACK) : '')
+      if (why) { bad.n = 0; this.store.setState(batchId, held, why); return false }
       if (nextRow()) await this.rest(started + TITLE_PACE_MS - this.now())
     }
   }

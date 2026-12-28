@@ -48,7 +48,7 @@ test('a backup holds the library and history but never picture links, other peop
   assert.ok(gunzipSync(readFileSync(withPlaces)).toString('utf8').includes('40.71234'), 'coordinates only when asked')
 })
 
-test('restore replaces this account\'s data from the backup\'s rows, brings paused edits back stopped, and keeps kept people without photos', async () => {
+test('restore replaces this account\'s data from the backup\'s rows, ends edits that weren\'t finished, and keeps kept people without photos', async () => {
   const d = dir(), f = join(d, 'b.ffbackup')
   await writeBackup(library(), f, info(true))
   const target = memoryDb()
@@ -59,7 +59,7 @@ test('restore replaces this account\'s data from the backup\'s rows, brings paus
   restoreTables(target, readBackup(f), ME)
   const titles = (target.prepare('SELECT title FROM photo_meta ORDER BY photo_id').all() as { title: string }[]).map(r => r.title)
   assert.deepEqual(titles, ['Beach', 'Private one'], 'replaced, not merged')
-  assert.equal((target.prepare("SELECT state FROM tag_edit_run").get() as { state: string }).state, 'stopped')
+  assert.equal((target.prepare("SELECT state FROM tag_edit_run").get() as { state: string }).state, 'done', 'it can\'t hold the queue (Vera, 3.44 rule 9)')
   assert.equal((target.prepare('SELECT COUNT(*) AS n FROM kept_person').get() as { n: number }).n, 1)
   assert.ok(Date.now() - ((target.prepare('SELECT refreshed_at FROM kept_person').get() as { refreshed_at: number }).refreshed_at) > 86400000, 'their photos are read again (marked older than a day)')
 })

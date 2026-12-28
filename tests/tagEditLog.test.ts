@@ -47,7 +47,7 @@ test('photos that could not be put back, or may not have been saved, are all the
   dbStore.saveRow(id, { photoId: '1', status: 'undofailed', before: ['x'], after: ['y'] })
   dbStore.saveRow(id, { photoId: '2', status: 'unsure', before: ['x'], after: ['y'] })
   dbStore.saveRow(id, { photoId: '3', status: 'writing', before: ['x'], after: ['y'] })
-  assert.deepEqual(dbStore.undoRows(id).map(r => r.photoId), ['1', '2', '3'])
+  assert.deepEqual(dbStore.undoRows(id).map(r => r.photoId), ['2', '3', '1'], 'one that already failed is tried last, so it never holds up the rest')
   const c = dbStore.counts(id)
   assert.equal(c.changed, 1); assert.equal(c.undoFailed, 1); assert.equal(c.unsure, 1); assert.equal(c.cutOff, 1)
 })

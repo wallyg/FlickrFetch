@@ -20,6 +20,9 @@ export default function MoreMenu({ items = [], children, label = 'More', small =
   useEffect(() => { if (openSignal > 0 && !offNote) setOpen(true) }, [openSignal])   // offNote: the menu is off, and this says why (it stays visible so you can see it is there)
   useEffect(() => { if (offNote) setOpen(false) }, [offNote])
   const wrap = useRef<HTMLDivElement | null>(null)
+  const opener = useRef<HTMLButtonElement | null>(null)
+  // A menu that closes takes its lines with it, so the keyboard goes back to its button: a box one of them opens then gives it back there too (Tess, 3.44)
+  const shut = (): void => { setOpen(false); opener.current?.focus({ preventScroll: true }) }
   const menuEl = useRef<HTMLDivElement | null>(null)
   const [place, setPlace] = useState<Place | null>(null)   // null: under the button, lined up with its right edge (the usual)
   const [hot, setHot] = useState<string | null>(null)   // the item under the pointer or the keyboard, so you can see what you are about to pick
@@ -66,7 +69,7 @@ export default function MoreMenu({ items = [], children, label = 'More', small =
   }, [open])
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); setOpen(false) } }
+    const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); if (wrap.current?.contains(document.activeElement)) shut(); else setOpen(false) } }
     const onDown = (e: MouseEvent): void => { if (wrap.current && !wrap.current.contains(e.target as Node)) setOpen(false) }
     document.addEventListener('keydown', onKey, true)
     document.addEventListener('mousedown', onDown)
@@ -76,12 +79,12 @@ export default function MoreMenu({ items = [], children, label = 'More', small =
     <div ref={wrap} style={{ position: 'relative', display: 'inline-block' }} onClick={trigger === 'button' ? undefined : e => e.stopPropagation()}>
       {trigger === 'button'
         ? (
-          <button style={{ ...(small ? smallBtn : quietBtn), display: 'inline-flex', alignItems: 'center', gap: 4 }} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+          <button ref={opener} style={{ ...(small ? smallBtn : quietBtn), display: 'inline-flex', alignItems: 'center', gap: 4 }} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
             {label} <Icon name="chevronDown" />
           </button>
         ) : (
-          <button style={{ ...styles.iconBtn, ...(trigger === 'arrow' ? { width: 18, height: 18 } : { fontSize: 18 }), ...(!offNote && (btnHot || open) ? { background: 'var(--ff-wash-hover)', color: 'var(--ff-text)' } : {}), ...(offNote ? { opacity: 0.4, cursor: 'default' } : { opacity: faded && !open && !focused && !btnHot ? 0 : 1 }) }} onMouseEnter={() => setBtnHot(true)} onMouseLeave={() => setBtnHot(false)} aria-haspopup="menu" aria-expanded={open} aria-label={ariaLabel ?? label} aria-disabled={offNote ? true : undefined} title={offNote}
-            onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} onClick={() => { if (!offNote) setOpen(o => !o) }}>
+          <button ref={opener} style={{ ...styles.iconBtn, ...(trigger === 'arrow' ? { width: 18, height: 18 } : { fontSize: 18 }), ...(!offNote && (btnHot || open) ? { background: 'var(--ff-wash-hover)', color: 'var(--ff-text)' } : {}), ...(offNote ? { opacity: 0.4, cursor: 'default' } : { opacity: faded && !open && !focused && !btnHot ? 0 : 1 }) }} onMouseEnter={() => setBtnHot(true)} onMouseLeave={() => setBtnHot(false)} aria-haspopup="menu" aria-expanded={open} aria-label={ariaLabel ?? label} aria-disabled={offNote ? true : undefined} title={offNote}
+            onFocus={e => setFocused(e.currentTarget.matches(':focus-visible'))} onBlur={() => setFocused(false)} onClick={() => { if (!offNote) setOpen(o => !o) }}>
             <Icon name={trigger === 'dots' ? 'more' : 'chevronDown'} />
           </button>
         )}
@@ -91,7 +94,7 @@ export default function MoreMenu({ items = [], children, label = 'More', small =
             <React.Fragment key={it.key}>
               {it.rule && <div role="separator" style={styles.rule} />}
               {it.node ?? (
-                <button role="menuitem" style={{ ...styles.item, ...(hot === it.key && !it.disabled ? { background: 'var(--ff-wash-hover)' } : {}), ...(it.disabled ? { color: 'var(--ff-text-muted)', cursor: 'default', ...(it.note ? { opacity: 1 } : {}) } : {}) }} disabled={it.disabled} title={it.title} onMouseEnter={() => setHot(it.key)} onMouseLeave={() => setHot(null)} onFocus={() => setHot(it.key)} onBlur={() => setHot(null)} onClick={() => { setOpen(false); it.onClick() }}>{it.label}{it.external && <span aria-hidden style={{ marginLeft: 6 }}><Icon name="external" /></span>}{it.hint && <span style={styles.hint}>{it.hint}</span>}{it.note && <span style={styles.note}>{it.note}</span>}</button>
+                <button role="menuitem" style={{ ...styles.item, ...(hot === it.key && !it.disabled ? { background: 'var(--ff-wash-hover)' } : {}), ...(it.disabled ? { color: 'var(--ff-text-muted)', cursor: 'default', ...(it.note ? { opacity: 1 } : {}) } : {}) }} disabled={it.disabled} title={it.title} onMouseEnter={() => setHot(it.key)} onMouseLeave={() => setHot(null)} onFocus={() => setHot(it.key)} onBlur={() => setHot(null)} onClick={() => { shut(); it.onClick() }}>{it.label}{it.external && <span aria-hidden style={{ marginLeft: 6 }}><Icon name="external" /></span>}{it.hint && <span style={styles.hint}>{it.hint}</span>}{it.note && <span style={styles.note}>{it.note}</span>}</button>
               )}
             </React.Fragment>
           ))}

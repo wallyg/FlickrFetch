@@ -52,11 +52,10 @@ test('the 200-photo limit leaves Keep both alone, as the edit itself does', () =
   assert.equal(overLimit(f, 'kantō, Kanto'), true, 'a new way of typing it')
 })
 
-test('a long edit that can’t be undone doesn’t say to press Undo', () => {
-  assert.match(longRunNotice(7148)!, /press Undo this edit\.$/)
-  assert.match(longRunNotice(7148, true)!, /it picks up where it left off\.$/)
-  assert.match(src('renderer/components/EditTagCard.tsx'), /longRunNotice\(preview\.willChange, !!preview\.noUndo, adding\)/)
-  assert.match(src('renderer/components/PutBothCard.tsx'), /longRunNotice\(total, !!noUndo, true\)/)
+test('a long edit that can’t be undone says nothing about Undo, and the line under it follows noUndo', () => {
+  assert.doesNotMatch(longRunNotice(7148)!, /undo/i)
+  assert.match(src('renderer/components/EditTagCard.tsx'), /undo=\{preview\.willChange > 0 && !preview\.noUndo && \(scope \? 'You can usually undo it later\.' : 'You can undo it later\.'\)\}/)
+  assert.match(src('renderer/components/PutBothCard.tsx'), /undo=\{!noUndo && \(two \? 'You can undo each tag later\.' : 'You can undo it later\.'\)\}/)
 })
 
 test('the menu knows a tag’s Flickr page was opened, even when that page is off for it', () => {

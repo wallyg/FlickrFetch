@@ -3,14 +3,13 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openDatabase, getDb } from '../src/main/database'
-import { dbStore, laterTouched, lastEdit, cleanPhotoIds, previewOnPhotos, previewEdit, tagsOnPhotos, tagEditQueue, MAX_SELECTED } from '../src/main/tagEdit'
+import { dbStore, laterTouched, lastEdit, cleanPhotoIds, previewOnPhotos, previewEdit, tagsOnPhotos, MAX_SELECTED } from '../src/main/tagEdit'
 import { TagEditor, type EditFlickr, type EditableTag } from '../src/main/tagEditRun'
 import { applyPhotoEdit, editLabel, finishLines } from '../src/shared/tagEdit'
 import { listNames } from '../src/shared/tags'
 import { separateReason, separateNote, separateParts } from '../src/shared/separateTag'
 import { changeLine, savedForm } from '../src/renderer/components/PhotoTagsCard'
 import { separateTags } from '../src/main/tagAudit'
-import { pillText } from '../src/renderer/components/TagEditPill'
 import type { TagEditProgress } from '../src/shared/types'
 
 // 3.38 Tag Editing Upgrades: one photo's whole tag list (#559), removing a tag from selected photos (#560), waiting edits (#489), Undo of the last
@@ -59,7 +58,7 @@ test('a one-photo run keeps machine tags and anything added on Flickr since, and
   assert.deepEqual(sets, [['30', ['geo:lat=1', 'added later', 'NYC', 'night']]])
   assert.equal(dbStore.getRun(runId)?.kind, 'photo')
   const main = src('main/tagEdit.ts')
-  assert.match(main, /if \(!owner \|\| !me \|\| owner !== me\) throw new Error\(NOT_YOURS_NOTE\)/, 'never written to unless it is certainly yours (W5)')
+  assert.match(main, /if \(!owner \|\| !me \|\| owner !== me\) throw new LeaveAlone\(NOT_YOURS_NOTE\)/, 'never written to unless it is certainly yours (W5)')
   assert.match(main, /if \(!sameSet\(now\.tags, shown\)\) return \{ message: CHANGED_SINCE \}/, 'stops when the photo changed since the card opened')
   assert.doesNotMatch(main, /OTHERS_ON_PHOTO/, 'since the trial, a photo with someone else\'s tags is saved one tag at a time (W9)')
   assert.match(main, /if \(!got\.owner \|\| !me \|\| got\.owner !== me\) return \{ ok: false/, 'the viewer card fails closed too')
@@ -120,29 +119,10 @@ test('Undo stays for the newest edit that changed photos, and an older edit a la
   assert.equal(lastEdit()?.changed, 1)
   getDb()!.prepare("UPDATE tag_edit_row SET status = 'undone' WHERE run_id = ?").run(b); dbStore.setState(b, 'undone')
   assert.equal(lastEdit(), null, 'once the newest is undone, nothing older is offered')
-  assert.match(src('main/tagEdit.ts'), /if \(laterTouched\(runId\)\) return \{ ok: false, message: LATER_TOUCHED \}/)
+  assert.match(src('main/tagEdit.ts'), /laterTouched\(runId\) \? LATER_TOUCHED : undoOffFor\(runId\)/)
 })
 
 // ── #489 ──
-test('waiting edits live in the account\'s database, start one after another from the main process, and hold on a stop (#489, Vera)', () => {
-  assert.deepEqual(tagEditQueue(), { waiting: [], dropped: [] })
-  const main = src('main/tagEdit.ts')
-  assert.match(main, /if \(run\?\.state === 'done' \|\| run\?\.state === 'undone'\) startNextAfter\(runId, getWindow\)/, 'only a finished edit lets the next start')
-  assert.match(main, /function startNext\([\s\S]*?if \(isBusy\(\) \|\| held\(\) \|\| waitingForUpdate\) return[^\n]*\s+try \{ requireEditing\(\) \} catch \{ return \}/)
-  // 3.38 UAT (owner): after an edit that changed photos, the next waits for the library update that began after it ended, or 90 s at most
-  assert.match(main, /if \(!asked \|\| waitingCount\(\) === 0\) \{ setTimeout\(\(\) => startNext\(getWindow\), PACE_MS\); return \}/)
-  assert.match(main, /if \(!waitingForUpdate \|\| lastScanStartedAt\(\) < waitingForUpdate\.since\) return/)
-  assert.match(main, /onScanFinished\(\(\) => updateFinished\(getWindow\)\)/)
-  assert.match(src('main/tagIndex.ts'), /scanning = true\n  scanStartedAt = Date\.now\(\)/)
-  assert.match(main, /const found = photosFor\(a\)\s+if \('message' in found\) \{[^\n]*\n[^\n]*\n\s+d\.prepare\("UPDATE tag_edit_queue SET state = \?, message = \? WHERE id = \?"\)\.run\(found\.message === NO_PHOTOS \|\| found\.message === ALL_HAVE \? 'removed' : 'dropped'/, 'each worked out at its turn; one an earlier edit took care of leaves quietly (Clara)')
-  assert.match(main, /if \(twin\) return \{ ok: true, queued: twin\.id, ahead: waiting, already: true/, 'the same edit is not queued twice (Clara)')
-  assert.equal(pillText({ runId: 1, state: 'running', message: '', total: 1200, done: 340, changed: 0, skipped: 0, tooMany: 0, failed: 0, undone: 0, waiting: 2 } as TagEditProgress), 'Editing tags · 340 of 1,200 photos · 2 queued')
-  const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /const queueIt = true/)   // Change is one action: now, or after what's running (owner, 3.38 UAT)
-  assert.doesNotMatch(card, /'Add to queue'/)
-  assert.match(card, /`It starts when \$\{queuedAhead === 1 \? 'the edit ahead of it finishes'/)
-})
-
 test('labels for the waiting list and Last edit line', () => {
   assert.equal(editLabel({ from: ['Pairis'], to: ['Paris'] }), 'Pairis → Paris')
   assert.equal(editLabel({ from: ['brooklyn'], to: [] }), 'Delete the tag \u201cbrooklyn\u201d')   // a whole-library delete says Delete, as its tab and result do (Clara)
@@ -192,12 +172,10 @@ test('a viewer save straightens only the tags you typed, never one already on th
 
 test('Clara\'s 3.38 screenshot pass, as the owner chose: Queue words, a quiet Last edit Undo with a check, a gray spellings chip, Remove opens on its preview, viewer Edit', () => {
   const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /<div style=\{styles\.queueHead\} aria-label=\{`[^`]*in the queue`\}>Queue · \{queue\.waiting\.length\.toLocaleString\('en-US'\)\}<\/div>/)
+  assert.match(src('renderer/components/EditQueue.tsx'), /<h3 style=\{styles\.group\}>Queue\{n > 0 && ` · \$\{N\(n\)\}`\}<\/h3>/)
   assert.doesNotMatch(card, /waiting list|Waiting to start/, 'the owner chose Queue over waiting list (20 Dec)')
-  assert.match(card, /const lastLine = last && !inWay && !selection && !initialFrom\?\.length/, 'never under another tag\'s name')
-  assert.match(card, /style=\{putAsideBtn\}[^>]*onClick=\{\(\) => setAskUndo\(true\)\}>\{undoWords\(last\.kind\)\}/, 'Undo asks first')
-  assert.match(card, /\{undoAsk\(last\.kind, last\.changed\)\}/)
-  assert.match(card, /'Cancel' : 'Keep edit'\}<\/button>/)
+  assert.match(card, /const lastLine = last && line\.now\?\.kind !== 'tags' && !selection && !initialFrom\?\.length/, 'never under another tag\'s name')
+  assert.match(card, /if \(lastOne\) undoLast\(\); else setUndoing\(true\) \}\}>\{lastOne \? 'Undo' : 'Undo…'\}<\/button>/, 'Undo asks first')
   assert.match(card, /\|\| !!selection\?\.tag\)/, 'Remove X from N photos opens on its preview')
   assert.match(src('renderer/components/TagsPanel.tsx'), /variantChip: \{ \.\.\.chipLabel, background: 'var\(--ff-grey-100\)'/)
   assert.match(src('renderer/components/PhotoDetail.tsx'), /aria-label="Edit this photo's tags"[^\n]{0,300}?setEditAllTags\(true\)\}>Edit<\/button>/)
@@ -215,36 +193,21 @@ test('a curly-apostrophe spelling Flickr filed inside the plain tag is found, an
   db.exec("DELETE FROM tag_photo WHERE tag_id = 60; DELETE FROM tag_raw WHERE tag_id = 60; DELETE FROM tag_names WHERE id = 60")
 })
 
-test('opened for a tag, a clean result that finished while the card was closed doesn\'t take over; one with photos to deal with still does (3.38 UAT)', () => {
-  const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /if \(e\.on && p && p\.unseen && initialFrom\?\.length && \(p\.state === 'done' \|\| p\.state === 'undone'\) && !leftToDeal\(p\)\) \{ void window\.flickrAPI\.markTagEditSeen\(p\.runId\)/)
-  assert.match(card, /\(p\.failed \?\? 0\) \+ \(p\.tooMany \?\? 0\)[^\n]*\(p\.othersTags \?\? 0\)[^\n]*> 0/)
-})
-
-test('Clara\'s queue review: honest waiting words, a short queue in the card, a warned viewer save, named viewer saves and a quit warning (3.38)', () => {
-  const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /'It starts once you resume or finish the paused edit\. To do that, press Tag edit paused at the top of the window\.'/)
-  assert.match(card, /'Already in the queue\. '/)
-  assert.match(card, /If you quit FlickrFetch, queued edits stay here\. A running edit pauses until you resume it, and the queue waits for it\./)
-  assert.match(card, /queue\.waiting\.slice\(0, QUEUE_SHORT\)/)
-  const viewer = src('renderer/components/PhotoTagsCard.tsx')
-  assert.match(viewer, /When you press Save tags, your changes join the queue and are saved when that edit finishes\./)
-  assert.match(viewer, /\{waitNote && <div style=\{styles\.warn\} role="status">/)
+test('a one-photo save says it waits, is named in the queue, and quitting asks first (Clara, 3.38 queue review)', () => {
+  assert.match(src('renderer/components/PhotoTagsCard.tsx'), /const waitNote = aheadLine\(line, true\)/)
   assert.equal(editLabel({ from: [], to: [], kind: 'photo', title: 'Brooklyn Bridge at dusk' }), 'Save tags on \u201cBrooklyn Bridge at dusk\u201d')
   assert.equal(editLabel({ from: [], to: [], kind: 'photo', title: '' }), 'Save tags on an untitled photo')
-  const index = src('main/index.ts')
-  assert.match(index, /const edit = n === 0 \? tagEditRunning\(\) : null/)
-  assert.match(index, /buttons: \["Don't quit", 'Quit'\], defaultId: 0, cancelId: 0/)
+  assert.match(src('main/index.ts'), /buttons: \['Don’t quit', 'Quit'\], defaultId: 0, cancelId: 0/)
 })
 
 // ── Paige's 3.38 words ──
 test('the Edit tag card uses the 3.38 words (Paige)', () => {
   const card = src('renderer/components/EditTagCard.tsx')
-  for (const w of ["placeholder={deleting ? 'The tag to delete' : 'The tag to replace'}", '`Edit ${shownTags.length} tags: ', '`Now edit ${initialFrom?.join', "Fix Flickr's search for {photosWord(offer)}", "'Undo this edit'", "This photo doesn't have this tag."]) assert.ok(card.includes(w), w)
+  for (const w of ["placeholder={deleting ? 'The tag to delete' : 'The tag to replace'}", '`Edit ${fromAll.length} tags: ', "This photo doesn't have this tag."]) assert.ok(card.includes(w), w)
   assert.ok(!card.includes('until you close this window'))
   assert.ok(!card.includes('Go on to'))
   const p = { runId: 1, state: 'done', message: '', total: 3, done: 3, changed: 2, skipped: 0, tooMany: 0, failed: 0, undone: 0, unsure: 1 } as TagEditProgress
-  assert.match(finishLines(p).join(' '), /Undo this edit checks it/)
+  assert.match(finishLines(p).join(' '), /Undo checks it/)
 })
 
 // ── 3.38 fix pass ──
@@ -261,7 +224,7 @@ test('a tag id is only used on the photo it was read from (H2), and only the own
 
 test('every progress update carries the edit\'s name, so the pill and progress screen say what is running (3.38 UAT)', () => {
   const main = src('main/tagEdit.ts')
-  assert.match(main, /webContents\.send\('tagEdit:progress', \{ \.\.\.p, waiting: waitingCount\(\), dropped: droppedCount\(\), label: runLabel\(p\) \}\)/)
+  assert.match(main, /webContents\.send\('tagEdit:progress', \{ \.\.\.p, label: runLabel\(p\)/)
 })
 
 test('Lookalike characters can check its rows\' photos, so spellings no photo has anymore leave the list (owner, 3.38)', async () => {
@@ -284,21 +247,21 @@ test('after a library update the Tags list keeps its rows until the new ones arr
 
 test('a fix already waiting in the queue says so, and offers only Next, not a second Change (3.38 UAT)', () => {
   const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /const alreadyQueued = !selection && !scope \? queue\?\.waiting\.find\(/)
-  assert.match(card, /This edit is already in the queue and will run on its own\. There's nothing more to do here\. \{next \? 'Press Next to go on\.' : 'Press Close\.'\}/)
+  assert.match(card, /const alreadyQueued = !selection && !scope \? inQueue\(line\)\.find\(/)
+  assert.match(card, /runningSame \|\| alreadyQueued \? <div style=\{styles\.ok\} role=\"status\">\{runningSame \? 'This edit is going now\.' : 'This edit is already in the queue\.'\}<\/div>/)
   assert.match(card, /const can = preview\.willChange > 0 && !busy && !tooBig && !done/)
   assert.match(card, /onClick=\{\(\) => next\.go\(true, fromAll\)\}>Next<\/button>/)
 })
 
 test('queue rows are one line each with the full name on hover, and the list scrolls after about six (3.38 UAT)', () => {
-  const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /<span style=\{styles\.queueLine\} title=\{w\.label\}>\{w\.label\}<\/span>/)
-  assert.match(card, /queueRows: \{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 6 \* 22, overflowY: 'auto' \}/)
-  assert.match(card, /queueLine: \{ flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' \}/)
+  const box = src('renderer/components/EditQueue.tsx')
+  assert.match(box, /<span style=\{styles\.rowName\} title=\{w\.name\}>\{w\.name\}<\/span>/)
+  assert.match(box, /rows: \{[^}]*maxHeight: 220, overflowY: 'auto' \}/)
+  assert.match(box, /rowName: \{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' \}/)
 })
 
-test('Pause and Stop sit under the running edit\'s bar, not below the queue; the footer has Close (owner, 3.38 UAT)', () => {
-  const card = src('renderer/components/EditTagCard.tsx')
-  assert.equal(card.match(/<EditProgress /g)?.length, 2)
-  assert.match(card, /foot = going\n\s*\? <button style=\{primaryBtn\} onClick=\{close\}>Close<\/button>/)
+test('Pause and Stop sit under the bar of the edit that\'s going, above the queue; the footer has Close (owner, 3.38 UAT)', () => {
+  const box = src('renderer/components/EditQueue.tsx')
+  assert.ok(box.indexOf('<EditProgress ') > 0 && box.indexOf('<EditProgress ') < box.indexOf('<section aria-label="Queue">'))
+  assert.match(box, /stopLabel=\{n \? 'Stop this edit' : 'Stop'\}/)
 })

@@ -6,18 +6,20 @@ import { TagBox } from '../ui/TagBox'
 import { headingDialog, primaryBtn, quietBtn, chip as chipLook, linkBtn } from '../ui/kit'
 import Icon from '../ui/Icon'
 import { SR_ONLY } from '../ui/StatusDot'
-import { addTypedTags, parseTypedEntry, MAX_TAGS_PER_PHOTO, HELD_BY_PAUSED, HELD_BY_TITLES, type HeldBy } from '../../shared/tagEdit'
+import { addTypedTags, parseTypedEntry, MAX_TAGS_PER_PHOTO } from '../../shared/tagEdit'
+import { useEditLine } from '../ui/editLine'
+import { undoGone, undoWaits } from '../../shared/editLine'
 import { cleanTag } from '../../shared/tags'
 import type { HealthPhoto, NeighborTags, PhotoTagsForEdit } from '../../shared/types'
 
 // Add tags (#145): walk Health Check › Photos › No tags one photo at a time. The photo is shown big enough to tag (Clara F1a), with the tags of the
 // photos taken just before and after as chips to press (F1b). Save and next puts the tags on with addTags only, so nothing else on the photo is sent
-// (Vera W2), in the tag-edit queue like any other edit, and opens the next photo straight away.
+// (Vera W2), in the queue like any other edit, and opens the next photo straight away.
 
 /** The photos from the next part of the list that the walk doesn't have yet. */
 export const nextPhotos = (have: HealthPhoto[], rows: HealthPhoto[]): HealthPhoto[] => { const ids = new Set(have.map(p => p.photoId)); return rows.filter(r => !ids.has(r.photoId)) }
 
-export interface AddTagsSaved { photoId: string; tags: string[]; runId?: number; queued?: boolean; held?: HeldBy }
+export interface AddTagsSaved { photoId: string; tags: string[]; runId?: number; queued?: boolean }
 
 const bigger = (url: string): string => url.replace(/_[a-z]\.jpg$/, '_z.jpg')   // 640 on the long side, so 240 points stay sharp on a Retina screen (Clara D1)
 
@@ -40,6 +42,7 @@ export default function AddTagsCard({ photos: given, start, more, total, onClose
   const [saving, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [last, setLast] = useState<AddTagsSaved | null>(null)
+  const line = useEditLine(), now = line.now, held = now?.kind === 'tags' && !now.going   // a tag edit is paused, so a save waits behind it
   const [undoNote, setUndoNote] = useState('')
   // Tags typed and not saved: every way off this photo asks first, with what was pressed (#701, 3.43; only closing did)
   const [leaving, setLeaving] = useState<'close' | 'previous' | 'next' | 'fine' | null>(null)
@@ -81,16 +84,27 @@ export default function AddTagsCard({ photos: given, start, more, total, onClose
   const save = (thenNext: boolean): void => {
     if (!p || adding.length === 0 || busy || tooMany) return
     setBusy(true); setMessage(''); setUndoNote(''); setLeaving(null)
-    void window.flickrAPI.startAddTagOnPhotos(adding, [p.photoId], true).then(r => {
+    void window.flickrAPI.startAddTagOnPhotos(adding, [p.photoId]).then(r => {
       if (!r.ok) { setMessage(r.message); return }
-      const s: AddTagsSaved = { photoId: p.photoId, tags: adding, runId: r.runId, queued: r.queued !== undefined, held: r.queued !== undefined ? r.heldBy : undefined }
+      const s: AddTagsSaved = { photoId: p.photoId, tags: adding, runId: r.runId, queued: r.queued !== undefined }
       setLast(s); onSaved(s)
       if (thenNext) next(); else { setTags([]); setDraft('') }
     }).catch(() => setMessage('Couldn’t save. Nothing was changed. Check your internet connection, then press Save again.')).finally(() => setBusy(false))
   }
+  // The Undo of what was just saved: waiting, going, done, or not done and why
+  const undoing = useRef<number | null>(null)
+  useEffect(() => window.flickrAPI.onTagEditProgress(p => {
+    if (p.runId !== undoing.current) return
+    if (p.state === 'undone') { undoing.current = null; setUndoNote(p.undone > 0 ? 'The added tags are removed.' : 'The tags couldn’t be taken off.') }
+    else if (p.state === 'paused' || p.state === 'stopped') { undoing.current = null; setUndoNote('Undo stopped partway. To go on, close this and press the button that shows your edits, at the top of the window.') }
+  }), [])
+  const undoOff = undoing.current === null ? '' : undoGone(line, undoing.current)
+  useEffect(() => { if (undoOff) { undoing.current = null; setUndoNote(undoOff) } }, [undoOff])
   const undo = (): void => {
     if (!last?.runId) return
-    void window.flickrAPI.undoTagEdit(last.runId).then(r => setUndoNote(r.ok ? 'Taking the tags off again…' : r.message)).catch(() => setUndoNote('Couldn’t undo. Nothing was changed.'))
+    undoing.current = last.runId
+    setUndoNote('Taking the tags off again…')
+    void window.flickrAPI.undoTagEdit(last.runId).then(r => { if (!r.ok) { undoing.current = null; setUndoNote(r.message) } }).catch(() => { undoing.current = null; setUndoNote('Couldn’t undo. Nothing was changed.') })
   }
   const markFine = (): void => { const id = p!.photoId; setBusy(true); void onFine!(id).then(() => { setGone(n => n + 1); goTo(photos.filter(x => x.photoId !== id), at) }).catch(() => setMessage('Couldn’t mark it. Try again.')).finally(() => setBusy(false)) }
   const leave = (how: 'close' | 'previous' | 'next' | 'fine', sure = false): void => {
@@ -117,9 +131,9 @@ export default function AddTagsCard({ photos: given, start, more, total, onClose
       <div style={styles.body} onKeyDown={e => { if (e.key === 'Enter' && e.metaKey && !end && !leaving) { e.preventDefault(); save(true) } }}>
         {last && (
           <div style={styles.saved} role="status">
-            {last.queued ? `Added to the queue: ${last.tags.join(', ')}. ${last.held === 'titles' ? HELD_BY_TITLES.replace('starts', 'saves') : last.held ? HELD_BY_PAUSED : 'It saves by itself when the tag edits ahead of it finish.'}` : `Saved: ${last.tags.join(', ')}.`}
+            {last.queued ? `Queued: ${last.tags.join(', ')}. ${held ? 'Waits until you resume or stop the paused tag edit, at the top of the window.' : 'Saves after the current tag edit.'}` : `Saved: ${last.tags.join(', ')}.`}
             {last.runId !== undefined && !undoNote && <button style={styles.link} onClick={undo}>Undo</button>}
-            {undoNote && <span> {undoNote}</span>}
+            {undoNote && <span> {undoWaits(line, undoing.current) || undoNote}</span>}
           </div>
         )}
         {end || !p ? <span style={styles.ok} role="status">That was the last photo in this list.</span> : (

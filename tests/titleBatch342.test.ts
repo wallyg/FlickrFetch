@@ -11,7 +11,7 @@ import { StopEdit } from '../src/main/tagEditRun'
 import { oneAtATime } from '../src/main/saveQueue'
 import { groupLines } from '../src/renderer/components/TitleFixes'
 import { tidyPlan, markFixed, markSlips, TIDY_DEFAULT } from '../src/shared/titleTidy'
-import { batchAt, batchEnd, batchEnded, batchEndPill, batchLine, batchLook, batchPill, titleTime, type TitleLine } from '../src/shared/titleBatch'
+import { batchAt, batchEnd, batchEnded, batchLine, batchLook, titleTime, type TitleLine } from '../src/shared/titleBatch'
 import { restoreTables } from '../src/main/backup'
 import type { PhotoText, TextChange } from '../src/shared/types'
 
@@ -213,7 +213,7 @@ test('Pause finishes the photo in hand, Stop keeps what is fixed, and a pause on
   const stop = s.runner({ onChange: c => { if (c.last) stop.stop() } })
   await stop.run(s.id)
   assert.equal(s.now().state, 'done'); assert.equal(s.now().notReached, 2); assert.equal(s.now().canUndo, 3)
-  assert.equal(batchLine(s.now()).rest, ' · stopped with 2 to go')
+  assert.equal(batchLine(s.now()).rest, ' · ended with 2 to go')
   const last = setup(['Lakeport -  Pier']); const lr = last.runner({ onChange: c => { if (c.last) lr.pause() } })
   await lr.run(last.id)
   assert.equal(last.now().state, 'done')
@@ -290,47 +290,39 @@ test('a restore from a backup clears the saved fixes, and a backup never holds t
 
 test('quit, sign-out, restore, library updates, counting and tag edits all know about a run', () => {
   const src = (f: string): string => readFileSync(join(process.cwd(), 'src/main', f), 'utf8')
-  assert.match(src('index.ts'), /const titles = n === 0 \? titleBatchRunning\(\) : null/)
   assert.match(src('index.ts'), /pauseTitleBatch\(QUIT_PAUSED\), pauseTagEditForQuit\(\)/)
   assert.match(src('index.ts'), /await pauseTitleBatch\(\)/)
-  assert.match(src('index.ts'), /if \(titleBatchGoing\(\)\) return 'Titles are being fixed\. Wait for that to finish, then restore/)
+  assert.match(src('index.ts'), /if \(line\?\.now\?\.going \|\| line\?\.soon \|\| longEditGoing\('tags'\)\) return 'Edits to your photos are running\. Restore when/)
   assert.match(src('tagIndex.ts'), /if \(!scanning && longEditGoing\('titles'\)\) \{\s*if \(!silent\) \{\s*askAfterTitles\(mode\)\n\s*throw new Error\(UPDATE_WAITS\)/)
   // An Update or Rebuild pressed meanwhile is remembered, for the same account only, and is the one that runs afterward
   assert.match(src('tagIndex.ts'), /asked\?\.opened === dbGeneration\(\) && asked\.mode === 'full' \? 'full' : mode/)
   assert.match(src('tagIndex.ts'), /want\.opened !== dbGeneration\(\)\) \{ refreshAfterChange\(getWindow\); return \}\s*followUp\.ask\(\(\) => \{ if \(want\.opened === dbGeneration\(\)\) try \{ startTagScan\(want\.mode, getWindow\)/)
   // A restore asks again whether something is running once its safety copy is saved
-  assert.match(src('backupIpc.ts'), /await writeBackup\(db, savedCurrent[\s\S]*?const now = deps\.busy\(\)[^\n]*\n\s*if \(now\) return \{ error: now \}\s*try \{\s*ensureAllTables\(db\)\s*restoreTables/)
+  assert.match(src('backupIpc.ts'), /await writeBackup\(db, savedCurrent[\s\S]*?const now = deps\.busy\(\)[^\n]*\n\s*if \(now\) \{ deps\.hold\(false\); return \{ error: now \} \}\s*try \{\s*ensureAllTables\(db\)\s*restoreTables/)
   assert.match(src('titleBatch.ts'), /holdCounting\(\(\) => \(titleBatchGoing\(\) \? 'edit' : ''\)\)/)
-  assert.match(src('titleBatch.ts'), /if \(longEditGoing\('tags'\)\) return TAGS_BUSY/)
-  assert.match(src('tagEdit.ts'), /if \(titles && found\.ids\.length > 1\) return/)
-  assert.match(src('tagEdit.ts'), /if \(titlesFirst\(runId\)\) return \{ ok: false, message: TITLES_BUSY \}/)
 })
 
 test('the words: time, the button at the top, and the finish line', async () => {
   assert.equal(titleTime(1), 'less than a minute'); assert.equal(titleTime(120), 'about 8 minutes'); assert.equal(titleTime(15), 'about 1 minute'); assert.equal(titleTime(860), 'about 55 minutes')
   const s = setup()
-  assert.equal(batchPill(s.now()), 'Titles paused · 0 of 5')
   await s.runner().run(s.id)
-  assert.equal(batchPill(s.now()), ''); assert.deepEqual(batchLine(s.now()), { main: '5 titles fixed', rest: '' })
+  assert.deepEqual(batchLine(s.now()), { main: '5 titles fixed', rest: '' })
   assert.deepEqual(batchAt(s.now()), { at: 5, of: 5 })
   await s.runner().undo(s.id)
   assert.deepEqual(batchLine(s.now()), { main: '5 titles put back', rest: '' })
 })
 
-test('how it ends: its box has Undo all beside Close, and the button at the top says so until someone looks (3.42 UAT)', async () => {
+test('how it ends: what was fixed, left alone or put back is named (3.42 UAT)', async () => {
   const s = setup()
   assert.equal(batchEnded(s.now()), false)
   await s.runner().run(s.id)
   const done = s.now()
-  assert.ok(batchEnded(done)); assert.equal(batchEnd(done), 'Titles fixed'); assert.equal(batchEndPill(done), 'Titles fixed'); assert.equal(batchLook(done), 0)
-  assert.equal(batchEndPill({ ...done, unsure: 1 }), 'Titles fixed · 1 to check')
+  assert.ok(batchEnded(done)); assert.equal(batchEnd(done), 'Titles fixed'); assert.equal(batchLook(done), 0)
   assert.equal(batchLook({ ...done, left: 2, unsure: 1 }), 3)
   assert.equal(batchEnd({ ...done, fixed: 0 }), 'No titles fixed'); assert.equal(batchEnd({ ...done, fixed: 1 }), 'Title fixed')
   await s.runner().undo(s.id)
   assert.equal(batchEnd(s.now()), 'Titles put back'); assert.equal(batchLook({ ...s.now(), kept: 1 }), 1)
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/TitleFixes.tsx'), 'utf8')
-  assert.match(card, /\{ended \? <>\{p\.canUndo > 0 && <button style=\{quietBtn\} onClick=\{\(\) => setOver\('undo'\)\}>Undo all…<\/button>\}<button key="close" style=\{primaryBtn\}/, 'Close keeps its place')
-  assert.match(card, /inWay = fixInWay\(fixes, useTagRun\(\)\)/)
   assert.doesNotMatch(card, />Earlier title fixes|You can close this box/)
 })
 
@@ -407,6 +399,6 @@ test('a stray emoji marker is marked in the check, and a real emoji is not', () 
 
 test('signing out or quitting starts nothing new, and an old run that ends late never ends the new one', () => {
   const src = readFileSync(join(process.cwd(), 'src/main/titleBatch.ts'), 'utf8')
-  assert.match(src, /if \(current\?\.runner !== runner\) return[\s\S]{0,400}if \(leaving\) return[^\n]*\n\s*updateAfterTitles\(getWindow\)[^\n]*\n\s*longEditEnded\('titles'\)/)
-  assert.match(src, /c\.leaving = true\s*c\.runner\.pause\(\)/)
+  assert.match(src, /if \(current\?\.runner !== runner\) return[\s\S]{0,400}if \(leaving\) return/)
+  assert.match(src, /c\.leaving = true[\s\S]{0,60}?c\.runner\.pause\(\)/)
 })

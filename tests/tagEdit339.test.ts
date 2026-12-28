@@ -8,34 +8,13 @@ const src = (p: string): string => readFileSync(join(process.cwd(), 'src', p), '
 
 test('the edit that is running or paused is never queued behind itself, and limited edits only match limited ones (#663, #681)', async () => {
   const main = src('main/tagEdit.ts')
-  assert.match(main, /if \(now && \(busy \|\| paused\) && !now\.kind && kindOf\(a\) === '' && !a\.onlyPhotoId && !a\.oddTag && sameList\(now\.from, a\.from\) && sameList\(now\.to, a\.to\)\) return \{ ok: false, message: RUNNING_SAME \}/)
+  assert.match(main, /kindOf\(a\) === '' && !a\.onlyPhotoId && !a\.oddTag && now\.some\(r => r && !r\.kind && !r\.limited [^\n]*sameList\(r\.from, a\.from\) && sameList\(r\.to, a\.to\)\)\) return \{ ok: false, message: RUNNING_SAME \}/)
   assert.match(main, /\.\.\.\(a\.oddTag \? \{ limited: true \} : \{\}\)/, 'queue rows say whether they are limited to counted photos')
   const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /queue\?\.waiting\.find\(w => w\.kind === '' && !!w\.limited === !!limit && sameEdit\(w\.from, w\.to\)\)/)
-  assert.match(card, /This edit is running now\. There's nothing more to do here\./)
+  assert.match(card, /w\.tagKind === '' && !!w\.limited === !!limit && sameEdit\(/)
+  assert.match(card, /runningSame \? 'This edit is going now\.'/)
   const { RUNNING_SAME } = await import('../src/main/tagEdit')
   assert.equal(RUNNING_SAME, 'This edit is running now. There’s nothing more to do here.')
-})
-
-test('quitting mid-edit finishes the photo in hand and pauses first, with its own words for an Undo (#680)', async () => {
-  const idx = src('main/index.ts')
-  assert.match(idx, /const quitAfterPause = async \(\): Promise<void> => \{\s*try \{ await Promise\.all\(\[pauseTitleBatch\(QUIT_PAUSED\), pauseTagEditForQuit\(\)\]\) \}/)
-  assert.match(idx, /if \(r\.response !== 1\) return\s*void quitAfterPause\(\)/)
-  assert.match(idx, /await quitAfterPause\(\)   \/\/ a tag edit running at the same time pauses too/)
-  assert.match(idx, /Tags are being put back \(/)
-  const main = src('main/tagEdit.ts')
-  assert.match(main, /export const pauseTagEditForQuit = \(\): Promise<void> => pauseTagEditForSignOut\(QUIT_PAUSED_MESSAGE, 15_000, QUIT_UNDO_MESSAGE\)/)
-})
-
-test('quitting during an Undo says to press Undo this edit, never Resume, which a stopped Undo doesn\'t have (3.39 code review)', async () => {
-  const main = src('main/tagEdit.ts')
-  const { QUIT_UNDO_MESSAGE, QUIT_PAUSED_MESSAGE } = await import('../src/main/tagEdit')
-  assert.match(QUIT_UNDO_MESSAGE, /Press Undo this edit/)
-  assert.doesNotMatch(QUIT_UNDO_MESSAGE, /Resume/)
-  assert.match(QUIT_PAUSED_MESSAGE, /Press Resume/)
-  // the message follows what was running before the pause: an Undo, or the edit itself
-  assert.match(main, /const was = dbStore\.getRun\(going\.runId\)\?\.state \?\? ''/)
-  assert.match(main, /dbStore\.setState\(going\.runId, next, was === 'undoing' \? undoMessage : message\)/)
 })
 
 test('Add tags reads the rest of No tags when it gets to the end of what is loaded, and counts the whole list (3.39 code review)', async () => {
@@ -66,25 +45,31 @@ test('focus stays inside a dialog when the focused button goes away (#664)', () 
   assert.match(d, /if \(card\.current && document\.activeElement === document\.body\) card\.current\.focus\(\)/)
 })
 
-test('opened from the top bar for edits that could not start, the screen shows only those (#665)', () => {
-  const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /const onlyStuck = activity && finished && !p\.unseen && \(p\.waiting \?\? 0\) === 0 && \(queue\?\.dropped\.length \?\? 0\) > 0/)
-  assert.match(card, /'A queued edit couldn’t start\. The reason is below\.'/)
-})
-
 test('no screen text calls the top-bar button "the pill", and finished lines say what changed, not "N of M" (#666)', async () => {
-  for (const f of ['renderer/components/EditTagCard.tsx', 'renderer/components/PhotoTagsCard.tsx']) {
+  for (const f of ['renderer/components/EditTagCard.tsx', 'renderer/components/EditQueue.tsx', 'renderer/components/PhotoTagsCard.tsx']) {
     const text = src(f).split('\n').filter(l => !/^\s*\/\//.test(l)).join('\n')
-    assert.doesNotMatch(text, /['`][^'`\n]*\bpill\b[^'`\n]*['`]/, `${f} still says "pill" in screen text`)
+    assert.doesNotMatch(text, /['`>][^'`\n<>{}=]*\bpill\b[^'`\n<>{}.=]*['`<]/, `${f} still says "pill" in screen text`)
   }
-  const { watchedLine } = await import('../src/renderer/components/EditTagCard')
-  assert.equal(watchedLine({ runId: 1, state: 'done', message: '', total: 173, done: 173, changed: 163, skipped: 10, tooMany: 0, failed: 0, undone: 0, label: 'A → B' } as never), 'A → B · 163 photos changed, 10 photos already right')
+  const { doneLine } = await import('../src/shared/editLine')
+  assert.deepEqual(doneLine({ id: 1, kind: 'tags', ref: 1, back: false, name: 'A → B', tags: { runId: 1, state: 'done', message: '', total: 173, done: 173, changed: 163, skipped: 10, tooMany: 0, failed: 0, undone: 0 } }), { main: '163 photos changed', rest: ' · 10 already right' })
 })
 
-test('a Health Check row whose fix is waiting in the queue says Queued (#669)', () => {
+test('a tag\'s row says Queued, Saving… or Saved to Flickr while its edit waits, goes or has just finished, and both rows of a Put both edit do (#669, #765)', async () => {
+  const { tagsInLine } = await import('../src/renderer/ui/editLine')
+  const { NO_LINE } = await import('../src/shared/editLine')
+  const tags = (p: object): never => ({ runId: 1, state: 'running', message: '', total: 9, done: 2, changed: 9, skipped: 0, tooMany: 0, failed: 0, undone: 0, kind: '', from: ['Harbro'], to: ['Harbor'], ...p }) as never
+  const w = (p: object): never => ({ id: 5, kind: 'tags', back: false, name: '', photos: 3, tagKind: '', from: ['Old Mil'], to: ['Old Mill'], ...p }) as never
+  const l = { ...NO_LINE, now: { id: 1, kind: 'tags' as const, ref: 1, back: false, going: true, name: '', tags: tags({}) },
+    waiting: [w({}), w({ id: 6, from: ['NYC'], to: ['NYC', 'New York City'] }), w({ id: 7, tagKind: 'add', from: [], to: ['Pier'] }), w({ id: 8, from: ['Gone'], removed: true }), w({ id: 9, from: ['One'], tagKind: 'photo' })],
+    finished: [{ id: 2, kind: 'tags' as const, ref: 2, back: false, name: '', tags: tags({ state: 'done', from: ['Galery'], to: ['Gallery'] }) },
+      { id: 3, kind: 'tags' as const, ref: 3, back: false, name: '', tags: tags({ state: 'done', from: ['Partly'], to: ['Part'], failed: 2 }) },
+      { id: 4, kind: 'tags' as const, ref: 4, back: false, name: '', undoing: 'queued' as const, tags: tags({ state: 'done', from: ['Undone'], to: ['Un'] }) }] }
+  const { edits, adds } = tagsInLine(l)
+  assert.equal(edits.get('harbro'), 'going'); assert.equal(edits.get('oldmil'), 'queued'); assert.equal(edits.get('nyc'), 'queued'); assert.equal(edits.get('newyorkcity'), 'queued')
+  assert.equal(edits.get('galery'), 'saved'); assert.equal(adds.get('pier'), 'queued')
+  for (const k of ['harbor', 'oldmill', 'gone', 'one', 'partly', 'undone']) assert.equal(edits.get(k), undefined, k)
   const panel = src('renderer/components/AuditPanel.tsx')
-  assert.match(panel, /q\.waiting\.filter\(w => w\.kind === ''\)\.flatMap\(w => \(w\.to\.some\(t => w\.from\.includes\(t\)\) \? \[\.\.\.w\.from, \.\.\.w\.to\] : w\.from\)\.map\(cleanTag\)\)/)
-  assert.match(panel, /\{queued\.has\(cleanTag\(f\.display\)\) && <span style=\{styles\.queuedLabel\} title="This fix is in the tag-edit queue\. It runs by itself when its turn comes\.">Queued<\/span>\}/)
+  assert.match(panel, /edit=\{state \? <span style=\{styles\.queuedLabel\} role="status" title=\{ROW_STATE\[state\]\.why\}>\{ROW_STATE\[state\]\.text\}<\/span>/, 'the label takes the fix button\'s place')
 })
 
 test('a counted spelling no photo has leaves every counted list, not only Odd characters (Vice PResident stayed on Two capitals)', () => {
@@ -156,7 +141,7 @@ test('Add tags walks No tags one photo at a time, adding with addTags only, seve
   const health = src('renderer/components/HealthPanel.tsx')
   assert.match(health, /tagsList && !added\[p\.photoId\] \? <button style=\{doThisBtn\}[^\n]*>Add tags…<\/button>/)
   const card = src('renderer/components/AddTagsCard.tsx')
-  assert.match(card, /window\.flickrAPI\.startAddTagOnPhotos\(adding, \[p\.photoId\], true\)/)
+  assert.match(card, /window\.flickrAPI\.startAddTagOnPhotos\(adding, \[p\.photoId\]\)/)
   assert.match(card, /e\.key === 'Enter' && e\.metaKey/, '⌘Return saves; Return stays for adding a tag')
   assert.match(card, /The tags you typed aren’t saved\./)
   const main = src('main/tagEdit.ts')
@@ -213,7 +198,6 @@ test('Clara 3.39 screenshot fixes: Add card shows up to 120, Return never sends,
   assert.match(walk, /aria-live="polite">\{`Photo \$\{at \+ 1\} of/, 'the next photo is spoken (D5)')
   assert.match(walk, /if \(leaving\) stay\(\); else leave\('close'\)/, 'Esc with the question up means Keep editing (D3)')
   const panel = src('renderer/components/AuditPanel.tsx')
-  assert.match(panel, /w\.kind === 'add'\)\.flatMap\(w => w\.to\.map\(cleanTag\)\)/)
   assert.match(panel, /queuedLabel: \{ \.\.\.chipLabel/)
   assert.match(src('renderer/components/HealthPanel.tsx'), /if \(at >= 0\) keep\(new Map\(keptRef\.current\)\.set\(p\.photoId, \{ row: p, at \}\)\)\n\s*await set\(true\)/)
   assert.match(src('renderer/ui/MoreMenu.tsx'), /whiteSpace: 'nowrap' \},   \/\/ one line each/)
@@ -295,7 +279,7 @@ test('Edit tag says when some photos already have the new tag and only lose the 
   assert.equal(p.photos, 2); assert.equal(p.willChange, 2); assert.equal(p.bothForms, 1)
   assert.equal(previewReplace([['theatre']], ['Theatre'], ['Theater'], false).bothForms, undefined)
   const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /of these photos already \$\{preview\.bothForms === 1 \? 'has' : 'have'\} \$\{straightTag\(toAll\[0\]\)\}, so only \$\{fromAll\[0\]\} comes off/)
+  assert.match(card, /both > 0 && `\$\{both\.toLocaleString\('en-US'\)\} of these photos already \$\{both === 1 \? 'has' : 'have'\} \$\{straightTag\(toAll\[0\]\)\}, so only \$\{fromAll\[0\]\} comes off/)
 })
 
 test('Names you usually write another way: its own list, place, words and photos (#691, Clara)', async () => {
@@ -328,7 +312,7 @@ test('Names you usually write another way: its own list, place, words and photos
 
 test('3.39 screenshot pass: the Add card never repeats a refused tag, its error is read out, a long viewer name stays short, one background on the Tags box (Clara D1, D2, D4; #676)', () => {
   const card = src('renderer/components/AddTagCard.tsx')
-  assert.match(card, /\{tag && !typedProblem \? `These photos get the tag “\$\{tag\}”\.` : 'These photos get the tag you type\.'\}/)
+  assert.match(card, /`Add “\$\{tag\}” to /)
   assert.match(card, /<span id="add-tag-problem" role="status"/)
   assert.match(card, /aria-describedby=\{typedProblem \? 'add-tag-problem' : undefined\}/)
   assert.match(src('renderer/components/PhotoDetail.tsx'), /backBtnOverlay: \{[^}]*maxWidth: 'min\(60%, 520px\)', overflow: 'hidden', textOverflow: 'ellipsis'/)
@@ -359,21 +343,17 @@ test('Put both on every photo: two edits that each keep their tag and add the ot
   const p = previewReplace([['kevinrochejohndinkelooassociates'], ['kevinrochejohndinkelooassociates', 'kevinrochejohndinkelooandassociates']], [a], [a, b], false)
   assert.equal(p.photos, 2); assert.equal(p.willChange, 1)
   const card = src('renderer/components/PutBothCard.tsx')
-  assert.match(card, /window\.flickrAPI\.startTagEdit\(from, to, undefined, undefined, undefined, true\)/, 'tags go as lists, queued')
-  assert.match(card, /“\$\{b\}” is added first, then “\$\{a\}”[\s\S]*?takes off only the “\$\{a\}” it added\. The “\$\{b\}” it added stays\./, 'true to how Undo works: the newest edit only')
-  assert.match(card, /“\$\{a\}” but not “\$\{b\}”/)
+  assert.match(card, /window\.flickrAPI\.startTagEdit\(from, to, undefined, undefined, undefined\)/, 'tags go as lists, queued')
+  assert.match(card, /'You can undo each tag later\.'[\s\S]*?two && 'This makes two edits\.'/)
+  assert.match(card, /that only \$\{counts\[0\] === 1 \? 'has' : 'have'\} “\$\{a\}”/)
   assert.match(card, /n >= BIG_SIDE && <span key=\{i\} style=\{styles\.warn\}>\{`This adds “\$\{i === 0 \? b : a\}” to \$\{photosWord\(n\)\}\. That’s a lot of photos, so check that it’s what you want\.`\}/)
   const panel = src('renderer/components/AuditPanel.tsx')
   assert.match(panel, /\(f\.category === 'variant' \|\| f\.category === 'plural'\) && f\.replacement && <button style=\{styles\.secondaryBtn\}[^\n]*>Put both on every photo…<\/button>/)
-  assert.match(panel, /w\.to\.some\(t => w\.from\.includes\(t\)\) \? \[\.\.\.w\.from, \.\.\.w\.to\] : w\.from/, 'both rows say Queued while the edits wait')
 })
 
-test('3.39 code review: a queued add or Put both says when a paused edit holds the queue, and the Add card\'s error area is always in the page', async () => {
-  const { HELD_BY_PAUSED } = await import('../src/shared/tagEdit')
-  assert.match(HELD_BY_PAUSED, /resume or finish the paused tag edit/)
-  assert.match(src('renderer/components/AddTagCard.tsx'), /queued\.held \? HELD_BY_PAUSED/)
-  assert.match(src('renderer/components/AddTagsCard.tsx'), /last\.held \? HELD_BY_PAUSED/)
-  assert.match(src('renderer/components/PutBothCard.tsx'), /if \(r\.queued !== undefined && r\.heldBy\) setHeld\(r\.heldBy\)/)
+test('3.39 code review: an add or Put both says when its turn comes, and the Add card\'s error area is always in the page', () => {
+  for (const f of ['AddTagCard', 'PutBothCard']) { assert.match(src(`renderer/components/${f}.tsx`), /behind = aheadLine\(/, f); assert.match(src(`renderer/components/${f}.tsx`), /<EditQueueBox /, f) }
+  assert.match(src('renderer/components/AddTagsCard.tsx'), /Waits until you resume or stop the paused tag edit, at the top of the window\./)
   assert.match(src('renderer/components/AddTagCard.tsx'), /<span id="add-tag-problem" role="status" style=\{styles\.error\}>\{typedProblem\}<\/span>/)
 })
 

@@ -32,7 +32,7 @@ test('the counter sees click in text and skips comments, code names and gestures
 })
 
 test('the tag editing screens say press, never click (Paige, 3.38)', () => {
-  for (const f of ['components/EditTagCard.tsx', 'components/TagEditPill.tsx', 'components/PhotoTagsCard.tsx']) assert.equal(clickWords(readFileSync(join(SRC, f), 'utf8')), 0, f)
+  for (const f of ['components/EditTagCard.tsx', 'components/EditQueue.tsx', 'components/EditProgress.tsx', 'components/PhotoTagsCard.tsx']) assert.equal(clickWords(readFileSync(join(SRC, f), 'utf8')), 0, f)
   assert.doesNotMatch(readFileSync(join(SRC, 'components/TagsPanel.tsx'), 'utf8'), /or click Clear selection/)
   assert.doesNotMatch(readFileSync(join(SRC, 'components/PhotoDetail.tsx'), 'utf8'), /Click anywhere in the FlickrFetch window/)
 })

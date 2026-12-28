@@ -9,7 +9,7 @@ import { dash, SectionSwitch } from './DashboardParts'
 import RuleRail, { RailHead, RailRow, ListHead, SortBox, EmptyList, ALL_CLEAR_LINE } from './RuleRail'
 import { listCount, emptyKind } from '../ui/listCount'
 import { forgetOverview } from './LibraryOverview'
-import { quietBtn, primaryBtn, selectedOn, filterInput, linkBtn, chip as kitChip, headingCard, faded } from '../ui/kit'
+import { quietBtn, primaryBtn, selectedOn, filterInput, linkBtn, chip as kitChip, chipLabel, headingCard, faded } from '../ui/kit'
 import BatchEditButton from './BatchEditButton'
 import RowActions, { type RowPlace } from './RowActions'
 import NotFlagged from './NotFlagged'
@@ -30,7 +30,10 @@ import TextUndoLine from './TextUndoLine'
 import AddTagsCard from './AddTagsCard'
 import SuggestedChange from './SuggestedChange'
 import MarkedTitle from './MarkedTitle'
-import { FixAllButton, FixWordButton, sharedWord, TitleCheckCard, RecentFixes, TitleProgressCard } from './TitleFixes'
+import { FixAllButton, FixWordButton, sharedWord, TitleCheckCard, RecentFixes } from './TitleFixes'
+import { EditQueueBox } from './EditQueue'
+import { ROW_STATE, useTitlesInLine } from '../ui/editLine'
+import { inQueue, wordInLine } from '../../shared/editLine'
 import { useFixBoxOpen, useTitleFixes } from '../ui/titleFixes'
 import { titlesWord, GOING } from '../../shared/titleBatch'
 import type { TitlePreviewReply } from '../../shared/titleBatch'
@@ -179,8 +182,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     const limit = offset === 0 && loaded.current.key === key ? Math.min(500, Math.max(PAGE, loaded.current.count)) : PAGE
     try {
       const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined, offset, limit })
-      const left = offset === 0 && Object.keys(addedRef.current).length > 0 && await Promise.all([window.flickrAPI.getTagEditQueue(), window.flickrAPI.getTagEditStatus()])
-        .then(([q, now]) => q.waiting.length > 0 || (!!now && now.state !== 'done' && now.state !== 'undone')).catch(() => false)
+      const left = offset === 0 && Object.keys(addedRef.current).length > 0 && await window.flickrAPI.getEditLine()
+        .then(l => !!l && (l.now?.kind === 'tags' || inQueue(l).some(w => w.kind === 'tags'))).catch(() => false)
       if (req !== requestRef.current) return
       loaded.current.key = key
       setRows(prev => (offset === 0 ? page.rows : appended(prev, page.rows)))
@@ -302,6 +305,13 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const fixTicked = (): void => { const ids = [...selected]; setFixing({ load: () => window.flickrAPI.checkTitles(ids) }) }
   // One misspelling in many titles (#594): from a row, every title that has it; from the bar at the bottom, only the ones ticked. A row saved since is left out
   const canFixWord = condition === 'titleSpelling' && status !== 'fine'
+  // Titles in the queue: their row says Queued, and the fix it's queued for isn't offered again (#765)
+  const inLine = useTitlesInLine()
+  const queuedFor = (p: HealthPhoto, o: WordOffer): boolean => !!inLine[p.photoId]?.includes(wordInLine(o))
+  // How many titles are in the queue for each misspelling, or for spacing, so a button that fixes several counts only what's left (Clara, 3.44)
+  const queuedIn = useMemo(() => { const n = new Map<string, number>(); for (const keys of Object.values(inLine)) for (const k of keys) n.set(k, (n.get(k) ?? 0) + 1); return n }, [inLine])
+  const leftOf = (o: WordOffer): WordOffer => { const n = queuedIn.get(wordInLine(o)) ?? 0; return n ? { ...o, photos: Math.max(1, o.photos - n), some: true } : o }
+  const wordsLeft = (p: HealthPhoto): WordOffer[] => (p.words ?? []).filter(o => !queuedFor(p, o)).map(leftOf)
   const fixWord = (o: WordOffer): void => setFixing({ load: () => window.flickrAPI.checkWord(o.word, o.to, o.place) })
   // This spelling is fine, from the check: only that word is accepted, in every title, with the same bar and Undo as on a row
   const wordFine = (key: string, word: string, photoId: string): void => {
@@ -314,7 +324,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const barFix = (): { label: string; run: () => void; wait?: string } | undefined => {
     if (canFixAll) return { label: `Fix ${titlesWord(selected.size)}…`, run: fixTicked }
     if (!canFixWord || !selected.size) return undefined
-    const ticked = shown.filter(r => selected.has(r.photoId) && !savedRow(r.photoId)), found = sharedWord(ticked), ids = ticked.map(r => r.photoId)
+    const ticked = shown.filter(r => selected.has(r.photoId) && !savedRow(r.photoId)), found = sharedWord(ticked.map(r => ({ ...r, words: wordsLeft(r) }))), ids = ticked.map(r => r.photoId)
+    if (ticked.length && ticked.every(r => (r.words ?? []).length > 0 && wordsLeft(r).length === 0)) return { label: `Fix ${titlesWord(ticked.length)}…`, run: () => undefined, wait: 'These titles are in the queue already' }
     if ('why' in found) return ticked.length ? { label: `Fix ${titlesWord(ticked.length)}…`, run: () => undefined, wait: found.why } : undefined
     const { offer, named } = found
     return { label: `Fix ${named ? `“${saidAs(offer).from}” in ` : ''}${titlesWord(ids.length)}…`, run: () => setFixing({ load: () => window.flickrAPI.checkWordIn(offer.word, offer.to, ids, offer.place) }) }
@@ -408,7 +419,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           walkFrom.current = at
           await mark(shownRef.current[at], 'fine')
         } }} />}
-      {fixing === 'progress' ? <TitleProgressCard onClose={() => setFixing(null)} /> : fixing && <TitleCheckCard load={fixing.load} onClose={() => setFixing(null)} onStarted={() => { setSelected(new Set()); setFixing('progress') }} onFine={wordFine} />}
+      {fixing === 'progress' ? <EditQueueBox onClose={() => setFixing(null)} /> : fixing && <TitleCheckCard load={fixing.load} onClose={() => setFixing(null)} onStarted={() => { setSelected(new Set()); setFixing('progress') }} onFine={wordFine} />}
       {toolbarLeft ? createPortal(sectionSwitch, toolbarLeft) : <div style={dash.switchRow}>{sectionSwitch}</div>}
 
       {section === 'overview' && (
@@ -463,7 +474,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' },
             { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)} count={condition === 'duplicates' || (loading && shown.length === 0) ? '' : `${listCount(total, 'photo', status)}${reason && total > 0 ? ` · Reason: ${reasonChosen(reasonMenuLines, reason)}` : ''}`}
             selectAll={condition === 'duplicates' ? undefined : { ticked: selected.size, shown: shown.length, onAll: () => setSelected(new Set(shown.map(r => r.photoId))), onNone: () => setSelected(new Set()) }}
-            action={condition === 'titleSpacing' || condition === 'titleSpelling' ? <>{canFixAll && total > 0 && <FixAllButton total={total} onPress={fixAll} />}<RecentFixes /></> : undefined}>{INFO(condition).blurb}</ListHead>
+            action={condition === 'titleSpacing' || condition === 'titleSpelling' ? <>{canFixAll && total > 0 && <FixAllButton total={total} queued={search || year || reason ? shown.filter(p => inLine[p.photoId]?.includes('spacing')).length : queuedIn.get('spacing') ?? 0} onPress={fixAll} />}<RecentFixes /></> : undefined}>{INFO(condition).blurb}</ListHead>
 
           {condition === 'titleSpelling' && status === 'fine' && onTuneCheck && <div style={{ marginBottom: 8 }}><button style={styles.linkBtn} onClick={() => onTuneCheck('photos:titleSpelling', 'accepted')}>See every spelling you said is fine</button></div>}
           {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
@@ -479,7 +490,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                 // Saved here since you came to this list (#337): the row says so and offers Undo, instead of what the check said about the old text
                 const held = kept.has(p.photoId)
                 const done = savedRow(p.photoId)
-                const offer = canFixWord && !done && !p.unflagged ? p.words?.[0] : undefined
+                const offer = canFixWord && !done && !p.unflagged ? wordsLeft(p)[0] : undefined
+                const waits = done ? [] : canFixWord ? (p.words ?? []).filter(o => queuedFor(p, o)).map(o => ((p.words ?? []).length > 1 || p.otherSlip ? `“${saidAs(o).from}”: ` : '')) : condition === 'titleSpacing' && inLine[p.photoId]?.includes('spacing') ? [''] : []
                 const groupFix = !!offer && offer.photos > 1   // then fixing them all is the blue button, not Edit title… (#766)
                 return (
                 <div key={p.photoId} style={{ ...styles.card, ...(selected.has(p.photoId) ? styles.cardOn : {}) }}>
@@ -513,8 +525,9 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                       <RowActions status={p.status} onStatus={next => void mark(p, next)} fineLabel={fineLabel} unflagged={p.unflagged}
                         fix={textField || tagsList ? undefined : photoPage(p)}
                         edit={textField ? <>
-                            <button style={p.clue === 'location' || groupFix ? quietBtn : doThisBtn} aria-label={`${textField === 'title' ? 'Edit title…' : 'Edit description…'} ${p.title || '(no title)'}`} onClick={() => setEditText(target(p))}>{textField === 'title' ? 'Edit title…' : 'Edit description…'}</button>
-                            {offer && groupFix && <FixWordButton offer={offer} named={!!p.otherSlip} onPress={() => fixWord(offer)} />}
+                            <button style={p.clue === 'location' || groupFix || waits.length ? quietBtn : doThisBtn} aria-label={`${textField === 'title' ? 'Edit title…' : 'Edit description…'} ${p.title || '(no title)'}`} onClick={() => setEditText(target(p))}>{textField === 'title' ? 'Edit title…' : 'Edit description…'}</button>
+                            {waits.map(w => <span key={w} style={styles.queuedLabel} role="status" title={ROW_STATE.queued.why}>{w}{ROW_STATE.queued.text}</span>)}
+                            {offer && groupFix && <FixWordButton offer={offer} named={!!p.otherSlip || waits.length > 0} onPress={() => fixWord(offer)} />}
                             {/* Far from the place its title names: either can be wrong, and the pin is moved on Flickr. That button is blue only when the photos taken around it say so (#548) */}
                             {condition === 'locTitle' && <button style={p.clue === 'location' ? doThisBtn : quietBtn} onClick={photoPage(p).go}>Open on Flickr <Icon name="external" /></button>}
                           </>
@@ -547,6 +560,7 @@ const REASON_MENU: Partial<Record<HealthCondition, { options: [string, string][]
 }
 
 const styles: Record<string, React.CSSProperties> = {
+  queuedLabel: { ...chipLabel, alignSelf: 'center' },   // a label, not a button, as on the tag lists
   wrap: { flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' },
   top: { display: 'flex', alignItems: 'center', padding: '6px 24px' },
   muted: { fontSize: 13, color: 'var(--ff-text-secondary)' },

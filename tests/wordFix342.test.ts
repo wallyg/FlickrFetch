@@ -220,7 +220,7 @@ test('the buttons: all titles from a row, only the ticked ones from the bar, and
 test('the review shows every line of a word fix, never says the words stay the same, and nothing about it goes in the log', () => {
   const src = readFileSync(join(process.cwd(), 'src/renderer/components/TitleFixes.tsx'), 'utf8')
   assert.match(src, /\{word && lines\.map\(l => <WordLine /)
-  assert.match(src, /word \? 'Only the marked words change\.' : 'Only the marked parts change\. The words stay the same\.'/)
+  assert.match(src, /lines\.length === 1 \? 'Only the marked part changes\.' : word \? 'Only the marked words change\.' : 'Only the marked parts change\.'/)
   assert.match(src, /const showing = word \|\| single \? lines\.length/)
   const main = readFileSync(join(process.cwd(), 'src/main/titleBatch.ts'), 'utf8')
   assert.ok(!/logError\([^)]*(word|title|before|after)\b/.test(main.replace(/'[^']*'/g, "''")))
@@ -251,7 +251,7 @@ test('the calls themselves refuse an odd list, word or spelling, and Resume stop
   assert.equal(acceptedSince(db(), id), '')
   healthSet({ photoId: '22', condition: 'titleSpelling', status: 'fine' })
   assert.match(acceptedSince(db(), id), /You marked “Gardne” as a correct spelling/)
-  assert.match(readFileSync(join(process.cwd(), 'src/main/titleBatch.ts'), 'utf8'), /if \(accepted\) return \{ ok: false, message: accepted \}/)
+  assert.match(readFileSync(join(process.cwd(), 'src/main/titleBatch.ts'), 'utf8'), /return stateOf\(id\) === 'paused' \? acceptedSince\(db\(\), id\) : ''/)
   healthSet({ photoId: '22', condition: 'titleSpelling', status: 'open' })
 })
 

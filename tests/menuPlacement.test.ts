@@ -39,8 +39,8 @@ test('a menu over the window follows its button when the list scrolls, and close
   assert.match(src, /btn\.bottom <= top \|\| btn\.top >= bottom\)\) \{ setOpen\(false\); return \}/)
 })
 
-test("the tag-edit button gives way in a narrow window, so Settings and the account button are never pushed off (Clara, 3.40)", () => {
-  const main = readFileSync(join(process.cwd(), 'src/renderer/pages/MainPage.tsx'), 'utf8'), pill = readFileSync(join(process.cwd(), 'src/renderer/components/TagEditPill.tsx'), 'utf8')
+test("the queue button gives way in a narrow window, so Settings and the account button are never pushed off (Clara, 3.40)", () => {
+  const main = readFileSync(join(process.cwd(), 'src/renderer/pages/MainPage.tsx'), 'utf8'), pill = readFileSync(join(process.cwd(), 'src/renderer/components/EditQueue.tsx'), 'utf8')
   assert.match(main, /room === 'small' \|\| \(room === 'middle' && pillShown\)/)
   assert.match(main, /headerActions: \{[^}]*minWidth: 0/)
   assert.match(pill, /wrap: \{ position: 'relative', minWidth: 0, flexShrink: 1 \}/)
@@ -49,4 +49,12 @@ test("the tag-edit button gives way in a narrow window, so Settings and the acco
 
 test('the reason a menu line is off is drawn at full strength', () => {
   assert.match(readFileSync(join(process.cwd(), 'src/renderer/ui/MoreMenu.tsx'), 'utf8'), /it\.note \? \{ opacity: 1 \} : \{\}/)
+})
+
+// A box opened from a menu's line gave the keyboard back to the page, since the line it was opened from had gone (Tess, 3.44)
+test('a menu that closes gives the keyboard back to its button before it does what was picked', () => {
+  const src = readFileSync(join(process.cwd(), 'src/renderer/ui/MoreMenu.tsx'), 'utf8')
+  assert.match(src, /const shut = \(\): void => \{ setOpen\(false\); opener\.current\?\.focus\(\{ preventScroll: true \}\) \}/)
+  assert.match(src, /onClick=\{\(\) => \{ shut\(\); it\.onClick\(\) \}\}/)
+  assert.equal(src.match(/<button ref=\{opener\}/g)?.length, 2, 'the word button and the small icon button')
 })

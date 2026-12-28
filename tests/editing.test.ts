@@ -243,13 +243,10 @@ test('the Tags screen un-ticks tags that no longer have any photo once the list 
 })
 
 // A paused run that changed nothing can be let go (Discard); one that changed photos keeps Undo, so it cannot be discarded
-test('Discard is offered only for a run that has changed nothing, and the main side refuses otherwise', () => {
-  const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
-  assert.match(card, /!changedSome && <button[\s\S]{0,120}discardTagEdit/)
-  assert.match(card, /const changedSome = toPutBack\(p\) > 0 \|\| p\.undone > 0/)
-  const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
-  assert.match(main, /tagEdit:discard/)
-  assert.match(main, /c\.changed \+ \(c\.unsure \?\? 0\) \+ \(c\.cutOff \?\? 0\) > 0\) return \{ ok: false/)
+test('a paused edit is ended with Stop, whether or not it changed anything: Discard is gone (3.44)', () => {
+  const read = (f: string): string => readFileSync(join(process.cwd(), 'src', f), 'utf8')
+  assert.match(read('renderer/components/EditQueue.tsx'), /onStop=\{now \? \(\) => act\(\(\) => \(now\.going \? window\.flickrAPI\.stopEdit\(now\.id\) : window\.flickrAPI\.finishEditHere\(now\.id\)\)\) : undefined\}/)
+  for (const f of ['main/tagEdit.ts', 'preload/index.ts', 'renderer/components/EditTagCard.tsx', 'renderer/components/EditQueue.tsx']) assert.doesNotMatch(read(f), /tagEdit:discard|>Discard</, f)
 })
 
 // The class of mistake this prevents (#318): viewing signed with the editing key or sign-in, which would break Discover again (Flickr limits a personal key to your own photos)

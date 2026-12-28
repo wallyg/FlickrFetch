@@ -29,34 +29,26 @@ test('rows that cannot be edited are passed over, and the end of the list has no
 test('a finding opens straight on Before and After, and the finished screen offers the next one with Close made quiet', () => {
   const card = read('src/renderer/components/EditTagCard.tsx')
   assert.match(card, /if \(step !== 'choose' \|\| !straightOnce\.current\) return[\s\S]*toPreview\(\)/)
-  assert.match(card, /onClick=\{close\}>Close<\/button>\{nextHere && <button[\s\S]{0,120}?onClick=\{fixNext\}>\{next\.label\}/)
-  assert.match(card, /offer > 0 \|\| nextHere \|\| asAsked \? quietBtn : primaryBtn/)
+  assert.match(card, /<EditQueueBox onClose=\{close\}/)
+  const box = read('src/renderer/components/EditQueue.tsx')
+  assert.match(box, /\{ended && next && <button style=\{primaryBtn\} onClick=\{\(\) => \{ seen\(\); next\.go\(\) \}\}>\{next\.label\}<\/button>\}/)
+  assert.match(box, /going && !\(ended && next\) \? primaryBtn : quietBtn\} onClick=\{close\}>Close/)
   assert.match(card, /<button style=\{quietBtn\} onClick=\{close\}>Cancel<\/button>\s+[\s\S]{0,1400}?foot = <>\{skip\}<button[^\n]*\{straight && !editedFix \? 'Edit the fix' : 'Back'\}/, 'Before and After has Cancel (Skip while walking, 3.38), and Edit the fix when opened from a finding')
   const panel = read('src/renderer/components/AuditPanel.tsx')
   assert.match(panel, /'Fix the next typo'/)
 })
 
-test('a second edit while one runs or waits keeps your fix on screen, with Change off and the reason beside it (#488)', () => {
+test('a second edit while one goes or waits keeps your fix on screen; Change stays on and the card says when its turn comes (#488, #489, #765)', () => {
   const card = readFileSync('src/renderer/components/EditTagCard.tsx', 'utf8')
-  assert.match(card, /if \(e\.on && p && WAITING\.includes\(p\.state\) && initialFrom\?\.length\) \{ setProgress\(p\); setStep\('choose'\); return \}/, 'opened with a fix, the card opens on the fix, not on the other edit')
-  assert.match(card, /Another edit is running \(\$\{tagsOf\(inWay\)\}, /)
-  assert.match(card, /is \$\{inWay\.state === 'stopped' \? 'stopped' : 'paused'\}\. Edits wait for it: resume it, finish it here or discard it, and they start\./, 'a paused edit is named too')
-  // 3.38 (#489): Change is no longer off while another edit runs; it keeps its name and joins the queue, with a note saying so (owner, 20 Dec)
   assert.match(card, /const can = preview\.willChange > 0 && !busy && !tooBig/)
-  assert.match(card, /const queueIt = true/)   // Change is one action: now, or after what's running (owner, 3.38 UAT)
-  assert.doesNotMatch(card, /'Add to queue'/)
-  assert.match(card, />Show it<\/button>/)
-  assert.match(card, />Back to \{initialFrom\?\.join\(', '\)\}<\/span><\/button>/, 'from the other edit, Back returns to your fix')
-  assert.match(card, /const nextHere = !!next && p\.state === 'done' && !earlier && startedHere/, 'the next finding is offered only after an edit started from this card')
-  assert.match(card, /setStartedHere\(true\)/)
+  assert.match(card, /const behind = aheadLine\(line, /)
+  assert.doesNotMatch(card, /'Add to queue'|setProgress/, 'Change is one action, now or later, and another edit never takes the card over')
 })
 
 test('a stray click or Esc never throws away typed tags; since 3.38 a finished result closes, as Undo stays on the Tags toolbar (3.30 review; Clara, 3.38)', () => {
   const card = readFileSync('src/renderer/components/EditTagCard.tsx', 'utf8')
-  assert.match(card, /const keep = typedHere   \/\/ Undo stays available later/)
-  assert.match(card, /onClose=\{escape\} onBackdrop=\{keep \? \(\) => undefined : close\}/)
-  assert.match(card, /if \(fromDraft \|\| toDraft\) \{ setFromDraft\(''\); setToDraft\(''\); return \}/, 'Esc first clears a half-typed tag')
-  assert.match(card, /useEffect\(\(\) => \{ if \(ended\) resultRef\.current\?\.focus\(\) \}, \[ended\]\)/, 'focus moves to the result when an edit finishes')
+  assert.match(card, /onClose=\{escape\} onBackdrop=\{typedHere \? \(\) => undefined : close\}/)
+  assert.match(card, /if \(fromDraft \|\| toDraft\) \{ setFromDraft\(''\); setToDraft\(''\); return \} if \(!typedHere\) close\(\)/, 'Esc first clears a half-typed tag')
 })
 
 test('the Edit tag card and its messages say what to press (3.30 copy review)', () => {
@@ -64,11 +56,8 @@ test('the Edit tag card and its messages say what to press (3.30 copy review)', 
   const main = readFileSync('src/main/tagEdit.ts', 'utf8')
   for (const gone of ['pick it up again', 'Pick it up again', 'Try Undo again.\'', 'Undo them first', 'This edit is not paused', 'still waiting', 'in hand to finish', 'picks up where it left off', "Couldn't do that. Try again."])
     assert.ok(!card.includes(gone) && !main.includes(gone), gone)
-  assert.match(main, /export const BUSY_MESSAGE = 'Another tag edit is still running\. Nothing was changed\. Wait for it to finish, then try again\.'/)
-  assert.match(main, /'The edit stopped partway\. Press Resume to carry on\.'/)
-  assert.match(main, /'Undo stopped partway\. Press Undo this edit to finish putting photos back\.'/)
-  assert.match(card, /pill=\{pillWords\(p\)\}/, 'it names the pill you press to come back (top bar since 3.38)')
-  assert.match(card, /of \$\{photosWord\(p\.total\)\}/, '"1 of 1 photo", not "1 of 1 photos"')
+  assert.match(readFileSync('src/renderer/components/EditQueue.tsx', 'utf8'), /label=\{title\}/, 'the bar is named for what is going')
+  assert.match(readFileSync('src/renderer/components/EditQueue.tsx', 'utf8'), /of \$\{photosWord\(of\)\}/, '"1 of 1 photo", not "1 of 1 photos"')
   assert.match(card, /deleting \? \{ \.\.\.dangerBtn, fontWeight: 700 \} : primaryBtn/, 'Delete has the red-edged look')
 })
 
@@ -83,42 +72,33 @@ test('the tag lists hold still while they are read again, so Edit tag can\'t lan
   assert.match(panel, /\$\{updating \? ' · Updating…' : ''\}/, 'the count says the list is updating')
 })
 
-test('the tag-edit pill sits in the top bar on every screen and says what\'s going on, queued, stuck or just finished (3.30 review; Clara, 3.38 queue review)', async () => {
-  const { pillText, pillState, newsOf } = await import('../src/renderer/components/TagEditPill')
-  const base = { runId: 1, total: 400, done: 120, changed: 100, undone: 0, skipped: 0, failed: 0, state: 'running' } as never
-  assert.equal(pillText(base), 'Editing tags · 120 of 400 photos')
-  assert.equal(pillText({ ...(base as object), state: 'paused' } as never), 'Tag edit paused')
-  assert.equal(pillText({ ...(base as object), state: 'stopped' } as never), 'Tag edit stopped')
-  assert.equal(pillText({ ...(base as object), state: 'done' } as never), '', 'nothing once it has finished and been seen')
-  assert.equal(pillText(null), '')
-  // 3.38: between two queued edits, a queued edit that couldn't start, and a finish nobody saw yet each keep it showing, with an icon and words
-  assert.deepEqual(pillState({ ...(base as object), state: 'done', waiting: 3 } as never), { text: 'Tag edits · 3 queued · next starts in a moment', icon: 'soon' })
-  assert.deepEqual(pillState({ ...(base as object), state: 'done', waiting: 1, titlesFirst: true } as never), { text: 'Tag edits · 1 queued · waiting for title fixes', icon: 'soon' })
-  assert.deepEqual(pillState({ ...(base as object), state: 'done', dropped: 1 } as never), { text: "1 tag edit couldn't start", icon: 'warning' })
-  assert.deepEqual(pillState({ ...(base as object), state: 'done', unseen: true } as never), { text: 'Tag edit finished', icon: 'check' })
-  assert.equal(pillText({ ...(base as object), waiting: 2, dropped: 1 } as never), "Editing tags · 120 of 400 photos · 2 queued · 1 couldn't start")
-  // VoiceOver hears a start, a finish or a failure, not every photo
-  assert.equal(newsOf({ ...(base as object) } as never, { ...(base as object), done: 121 } as never), '')
-  assert.equal(newsOf({ ...(base as object) } as never, { ...(base as object), state: 'done', label: 'Pairis → Paris', changed: 398 } as never), 'Pairis → Paris finished, 398 photos changed')
+test('the one queue button sits in the top bar on every screen, left of History, and opens the queue\'s box (Clara, 3.38 queue review; one button since 3.44)', () => {
   const main = readFileSync('src/renderer/pages/MainPage.tsx', 'utf8')
-  assert.match(main, /<div style=\{\{ \.\.\.styles\.headerActions, \.\.\.snug \}\}>[\s\S]{0,200}<TagEditPill onShown=\{setTagPill\} \/>\s*<TitleFixPill onShown=\{setTitlePill\} \/>\s*<IconBtn label="History"/, 'top bar, left of History')
-  for (const f of ['CleanupPanel.tsx', 'TagScanParts.tsx']) assert.doesNotMatch(readFileSync(`src/renderer/components/${f}`, 'utf8'), /<TagEditPill/, `${f}: moved to the top bar`)
-  const pill = readFileSync('src/renderer/components/TagEditPill.tsx', 'utf8')
-  // 3.38 UAT: pressing the pill goes straight to the Tags edits screen (running with Pause and Stop, the queue with Remove), no panel in between
-  assert.match(pill, /onClick=\{\(\) => setCard\(true\)\} aria-haspopup="dialog" aria-label=\{`\$\{text\}\. \$\{icon === 'check' \? 'Shows what was done' : 'Shows progress'\}`\}/)
-  assert.match(pill, /\{card && <EditTagCard activity onClose=\{closeCard\} \/>\}/)
-  assert.match(pill, /setTimeout\(\(\) => \(pillRef\.current \?\? document\.querySelector<HTMLElement>\('button\[aria-label="History"\]/, 'focus goes back to the pill, or History when the pill has gone')
-  const card = readFileSync('src/renderer/components/EditTagCard.tsx', 'utf8')
-  assert.match(card, /if \(activity && e\.on && p\) \{ setProgress\(p\); setStep\('run'\); return \}/, 'opened from the pill, it shows what is going on')
-  const { watchedLine } = await import('../src/renderer/components/EditTagCard')
-  assert.equal(watchedLine({ ...(base as object), state: 'done', label: 'A → B', changed: 163, total: 173, othersTags: 6, failed: 2 } as never), "A → B · 163 photos changed · 6 photos left alone for someone else's tag, 2 photos couldn't be saved", 'a queued edit\'s problems are said on its line')
-  assert.match(card, /const earlierDone = between \? watched : watched\.filter/, 'between two edits the one that just finished is listed too')
+  assert.match(main, /<EditQueueButton onShown=\{setPillShown\} \/>\s*<IconBtn label="History"/, 'top bar, left of History')
+  assert.equal(main.match(/<EditQueueButton/g)?.length, 1)
+  for (const f of ['CleanupPanel.tsx', 'TagScanParts.tsx']) assert.doesNotMatch(readFileSync(`src/renderer/components/${f}`, 'utf8'), /EditQueueButton/, `${f}: it's in the top bar`)
+  const box = readFileSync('src/renderer/components/EditQueue.tsx', 'utf8')
+  assert.match(box, /aria-label=\{`\$\{text\}\. \$\{pill\.icon === 'check' \? 'Shows what was done' : 'Shows progress'\}`\}/)
+  assert.match(box, /setTimeout\(\(\) => \(button\.current \?\? document\.querySelector<HTMLElement>\('button\[aria-label="History"\]/, 'focus goes back to the button, or History when it has gone')
+})
+
+test('VoiceOver hears a start, a pause, a finish or one that couldn\'t start, not every photo (Clara; one queue, 3.44)', async () => {
+  const { lineNews } = await import('../src/renderer/components/EditQueue')
+  const { NO_LINE } = await import('../src/shared/editLine')
+  const tags = { runId: 1, total: 400, done: 120, changed: 100, undone: 0, skipped: 0, failed: 0, state: 'running' } as never
+  const now = { id: 1, kind: 'tags', ref: 1, back: false, going: true, name: 'Pairis → Paris', tags } as never
+  const going = { ...NO_LINE, now }
+  assert.equal(lineNews(NO_LINE, going), 'Editing tags: Pairis → Paris')
+  assert.equal(lineNews(going, { ...NO_LINE, now: { ...(now as object), tags: { ...(tags as object), done: 121 } } as never }), '')
+  assert.equal(lineNews(going, { ...NO_LINE, now: { ...(now as object), going: false } as never }), 'Paused: Pairis → Paris')
+  assert.equal(lineNews(going, { ...NO_LINE, finished: [{ id: 1, kind: 'tags', ref: 1, back: false, name: 'Pairis → Paris', tags: { ...(tags as object), state: 'done', changed: 398 } as never }] }), 'Pairis → Paris: 398 photos changed')
+  assert.equal(lineNews(NO_LINE, { ...NO_LINE, dropped: [{ id: 2, kind: 'tags', back: false, name: 'Chicgo → Chicago', photos: 3 }] }), 'Couldn’t start: Chicgo → Chicago')
 })
 
 test('a finished edit started from the Tags tray leaves none of its tags ticked; Cancel, closing early and Undo all keep them (3.30)', () => {
   const card = readFileSync('src/renderer/components/EditTagCard.tsx', 'utf8')
   const tags = readFileSync('src/renderer/components/TagsPanel.tsx', 'utf8')
-  assert.match(card, /const noteEdited = \(\): void => \{ if \(step === 'run' && startedHere && progress\?\.state === 'done' && progress\.changed > 0\)/, 'only an edit started here that finished and changed photos (Undo all leaves it undone)')
+  assert.match(card, /!d\.back && !d\.undoing && \(d\.id === started\?\.id[\s\S]{0,200}?\(d\.tags\?\.changed \?\? 0\) > 0\)\) edited\.current =/, 'only an edit started here that finished and changed photos, not one put back')
   assert.match(card, /onClose\(edited\.current\.length \? edited\.current : undefined\)/)
   assert.ok(!/onClick=\{onClose\}/.test(card), 'a click never reaches onClose as the edited tags')
   assert.match(tags, /onClose=\{edited => \{ setEditCard\(null\); if \(edited\) untickEdited\(edited\) \}\}/)

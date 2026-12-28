@@ -11,6 +11,7 @@ import ReasonMenu, { reasonLines, reasonChosen, filteredLine, type ReasonLine } 
 import { forgetOverview } from './LibraryOverview'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
+import { ROW_STATE, tagsInLine, useEditLine, type RowState } from '../ui/editLine'
 import { GLUE_BOUNDARY_SOURCE, searchMisses, listNames, cleanTag } from '../../shared/tags'
 import { planChanged, usePlanChanged } from '../ui/planBus'
 import { editStart, counted, typedPhotos, nextAfter, CARD_PAGE } from '../ui/tagFinding'
@@ -165,7 +166,7 @@ const NEVER_FOUND: Partial<Record<AuditCategory, string>> = {
 const OTHER = '\u0000other'   // the picker's "Type a different tag…" choice
 // A Photos missing a tag row: the tag, how sure, how many photos may need it, why (on hover), and the photos themselves on request.
 // No country or state tag uses the same row (#303): the place's tag, its photos, and the first time, a line to confirm the tag or pick another.
-function MissingRow({ f, onChange, onShow, onConfirm, addState }: { f: AuditFinding; onChange: (f: AuditFinding, next: 'open' | 'plan' | 'fine') => void; onShow: () => void; onConfirm?: (tag: string) => void; addState?: 'queued' | 'running' }): React.JSX.Element {
+function MissingRow({ f, onChange, onShow, onConfirm, addState }: { f: AuditFinding; onChange: (f: AuditFinding, next: 'open' | 'plan' | 'fine') => void; onShow: () => void; onConfirm?: (tag: string) => void; addState?: RowState }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [photos, setPhotos] = useState<AlbumFitPhoto[] | null>(null)
   const [ticked, setTicked] = useState<Set<string>>(new Set())
@@ -226,7 +227,7 @@ function MissingRow({ f, onChange, onShow, onConfirm, addState }: { f: AuditFind
           lead={f.unflagged ? undefined : <button style={styles.secondaryBtn} aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Hide the photos' : `Show the ${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</button>}
           noFix={unconfirmed ? 'Press That\'s right or Pick another tag to add it' : picking && ticked.size === 0 ? (photos && photos.length === 0 ? 'Couldn\'t load the photos.' : 'Select a photo to add the tag') : undefined}
           // Add the tag from FlickrFetch, after seeing the photos (#412); Flickr's organizer moves under Open (owner, 3.39 moved-controls list)
-          edit={addState ? <span style={styles.queuedLabel} role="status" title={addState === 'queued' ? 'Adding this tag is in the tag-edit queue. It runs by itself when its turn comes.' : 'This tag is being added now.'}>{addState === 'queued' ? 'Queued' : 'Adding…'}</span>
+          edit={addState ? <span style={styles.queuedLabel} role="status" title={ROW_STATE[addState].why}>{ROW_STATE[addState].text}</span>
             : f.unflagged || unconfirmed || (picking && ticked.size === 0) ? undefined
             : <button style={doThisBtn} title={`Shows the photos first. You can uncheck any, and Undo takes the tag off again.`} onClick={startAdd}>{`Add "${f.display}" to ${pickedCount.toLocaleString()} photo${pickedCount === 1 ? '' : 's'}…`}</button>}
           places={[
@@ -355,25 +356,9 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
     void loadRows(0, same)
   }, [loadRows, refreshKey])
 
-  // Fixes waiting in the tag-edit queue, so their rows say Queued until they run (#669). Read again when the queue changes.
-  const [queued, setQueued] = useState<Set<string>>(new Set())
+  // Fixes in the queue, so their rows say Queued until their turn, then Saving… and Saved to Flickr (#669, #765). A Put both edit keeps its tag and adds the other, so both rows say it
+  const editLine = useEditLine(), inLine = useMemo(() => tagsInLine(editLine), [editLine])
   const [putBoth, setPutBoth] = useState<{ a: string; b: string } | null>(null)   // Put both on every photo (owner, 3.39 UAT)
-  const [addsQueued, setAddsQueued] = useState<Set<string>>(new Set())
-  const [addRunning, setAddRunning] = useState<Set<string>>(new Set())
-  const addState = (display: string): 'queued' | 'running' | undefined => (addRunning.has(cleanTag(display)) ? 'running' : addsQueued.has(cleanTag(display)) ? 'queued' : undefined)
-  useEffect(() => {
-    const read = (): void => { void window.flickrAPI.getTagEditQueue().then(q => {
-      // A Put both edit keeps its tag and adds the other, so both tags' rows say Queued until both edits have run (Clara)
-      setQueued(new Set(q.waiting.filter(w => w.kind === '').flatMap(w => (w.to.some(t => w.from.includes(t)) ? [...w.from, ...w.to] : w.from).map(cleanTag))))
-      setAddsQueued(new Set(q.waiting.filter(w => w.kind === 'add').flatMap(w => w.to.map(cleanTag))))   // adds too (Clara D6)
-    }).catch(() => undefined) }
-    read()
-    let last = -1
-    return window.flickrAPI.onTagEditProgress(p => {
-      const n = p.waiting ?? 0; if (n !== last) { last = n; read() }
-      setAddRunning(p.state === 'running' && (p.from ?? []).length === 0 && (p.to ?? []).length > 0 ? new Set((p.to ?? []).map(cleanTag)) : new Set())
-    })
-  }, [])
 
   // A check that never found anything says why, instead of "everything is fixed" (#691, Clara 2.2): nothing open, planned or marked fine
   const sumRow = summary?.rows.find(r => r.category === category)
@@ -546,8 +531,8 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                 : <EmptyList>{k === 'filtered' ? filteredLine({ search, reason: narrowed, menu: menu?.label }) : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || narrowed)))
               : rows.map(f => {
                 const key = keyOf(f)
-                if (category === 'missing') return <MissingRow key={key} f={f} addState={addState(f.display)} onChange={(x, st) => void change(x, st)} onShow={() => showTag(f.display)} />
-                if (category === 'placetag') return <MissingRow key={key} f={f} addState={addState(f.display)} onChange={(x, st) => void change(x, st)} onShow={() => showTag(f.display)} onConfirm={tag => { if (f.place) void window.flickrAPI.confirmPlaceTag(f.place.key, tag).then(() => loadRows(0)) }} />
+                if (category === 'missing') return <MissingRow key={key} f={f} addState={inLine.adds.get(cleanTag(f.display))} onChange={(x, st) => void change(x, st)} onShow={() => showTag(f.display)} />
+                if (category === 'placetag') return <MissingRow key={key} f={f} addState={inLine.adds.get(cleanTag(f.display))} onChange={(x, st) => void change(x, st)} onShow={() => showTag(f.display)} onConfirm={tag => { if (f.place) void window.flickrAPI.confirmPlaceTag(f.place.key, tag).then(() => loadRows(0)) }} />
                 if (category === 'broken') return (
                   <div key={key} style={{ ...styles.card, ...styles.cardRow, ...(ticked.has(key) ? styles.cardOn : {}) }}>
                     <input type="checkbox" style={styles.tick} checked={ticked.has(key)} aria-label={`Select ${f.display}`} onClick={e => pickRow(e, key)} onChange={() => undefined} />
@@ -556,6 +541,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                     </div>
                   </div>
                 )
+                const state = inLine.edits.get(cleanTag(f.display))
                 return (
                   <div key={key} style={{ ...styles.card, ...styles.cardRow, ...(ticked.has(key) ? styles.cardOn : {}) }}>
                     <input type="checkbox" style={styles.tick} checked={ticked.has(key)} aria-label={`Select ${f.display}`}
@@ -566,7 +552,6 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                       <span style={styles.tagName}>{category === 'glued' ? <GluedName text={f.display} /> : category === 'junk' || category === 'pairs' || category === 'lookalike' ? <MarkedName text={f.display} /> : category === 'twocaps' ? <TwoCapsName text={f.display} /> : f.display}</span>
                       {!f.unflagged && CONF_VARIES.includes(category) && <span title={confHint(category, f.confidence)} style={{ ...styles.pill, ...(f.confidence === 'high' ? styles.confVery : f.confidence === 'low' ? styles.pillLow : styles.confPossible) }}>{confLabel(category, f.confidence)}</span>}
                       {(category === 'junk' || category === 'lookalike') && <span style={styles.reasonLabel}>{f.evidence}</span>}
-                      {queued.has(cleanTag(f.display)) && <span style={styles.queuedLabel} title="This fix is in the tag-edit queue. It runs by itself when its turn comes.">Queued</span>}
                       {category === 'sentence' && <span style={styles.reasonLabel} title="Counted the way Flickr stores a tag: spaces and punctuation don’t count. You can change the length in Settings › Health Check › Tune checks.">{f.tag.length.toLocaleString()} letters and digits</span>}
                       <span style={f.odd ? styles.countLong : styles.count}>{f.odd ? oddCountLabel(f.odd) : `${f.count.toLocaleString()} photo${f.count === 1 ? '' : 's'}`}</span>
                     </div>
@@ -590,7 +575,8 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
                     <div style={{ ...styles.actions, ...(updating ? styles.dim : {}) }} title={updating ? 'Updating the list…' : undefined}>
                       <div style={updating ? styles.waiting : styles.asIs} onClickCapture={updating ? e => { e.preventDefault(); e.stopPropagation() } : undefined}>
                       <RowActions status={f.status} onStatus={next => void change(f, next)} unflagged={f.unflagged}
-                        edit={f.odd && f.odd.unread === 0 && f.odd.found === 0 ? null
+                        edit={state ? <span style={styles.queuedLabel} role="status" title={ROW_STATE[state].why}>{ROW_STATE[state].text}</span>
+                          : f.odd && f.odd.unread === 0 && f.odd.found === 0 ? null
                           : <>
                             <EditPair f={f} box={drafts[key] ?? f.replacement} onEdit={() => openEdit(f, rows.indexOf(f))} onFlickr={() => setFlickrCard(flickrStart(f, drafts[key] ?? f.replacement))} />
                             {(f.category === 'variant' || f.category === 'plural') && f.replacement && <button style={styles.secondaryBtn} title="Puts both tags on every photo that has either, so a search for either finds them all. You see the counts first." onClick={() => setPutBoth({ a: f.display, b: (drafts[key] ?? f.replacement).trim() || f.replacement })}>Put both on every photo…</button>}

@@ -216,12 +216,6 @@ export function previewTyped(photos: number, spellings: readonly string[], to: r
 
 // ── Words for the Edit tag card (#311), kept here so they can be tested ─────────────────────────────────────────────────────────────
 
-/** Said when a queued edit waits behind a paused one: it won't start by itself (3.39 code review). */
-/** What a queued edit waits for, when it isn't the tag edits ahead of it: a paused one, or titles being fixed (3.42). */
-export type HeldBy = 'paused' | 'titles'
-export const HELD_BY_TITLES = 'It starts by itself when the title fixes finish, or when you pause them.'
-export const HELD_BY_PAUSED = 'It starts once you resume or finish the paused tag edit. To do that, press Tag edit paused at the top of the window.'
-
 export const photosWord = (n: number): string => `${n.toLocaleString('en-US')} photo${n === 1 ? '' : 's'}`
 
 /** About how many minutes a run over this many photos takes: two requests a photo, paced at about a photo a second. Shown only when it is long. */
@@ -240,10 +234,10 @@ export function alsoAdds(from: readonly string[], to: readonly string[]): string
   const names = to.filter(t => !from.some(f => sameTag(t, f))).map(t => `“${t}”`)
   return names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 }
-export function longRunNotice(photos: number, noUndo = false, adds = false): string | null {
+export function longRunNotice(photos: number, adds = false): string | null {
   const minutes = editMinutes(photos, adds)
   if (minutes <= LONG_RUN_MINUTES) return null
-  return `This is a long edit: about ${timeWord(minutes)}. You can pause it, and it picks up where it left off.${noUndo ? '' : adds ? ' To take off what it added, press Undo this edit afterward.' : ' To put the old tag back afterward, press Undo this edit.'}`
+  return `This is a long edit: about ${timeWord(minutes)}. You can pause it, and it picks up where it left off.`
 }
 /** From an hour up, the run button also says "anyway", so a long run takes a deliberate click. */
 export const isVeryLongRun = (photos: number, adds = false): boolean => editMinutes(photos, adds) >= VERY_LONG_RUN_MINUTES
@@ -290,6 +284,9 @@ export function needsListUpdate(p: TagEditProgress): boolean {
   return (p.state === 'done' && (p.changed > 0 || (p.unsure ?? 0) > 0 || (p.clearing?.cleared ?? 0) > 0)) || (p.state === 'undone' && p.undone > 0)
 }
 
+/** What a restored edit that wasn't finished says: it's over, and it isn't undone from here. */
+export const RESTORED = 'Brought back from a backup, so it can’t be resumed or undone from FlickrFetch.'
+
 /** One for each set of changes the list has not been asked to show. A run comes to 'done' or 'undone' more than once (Finish here on a stopped Undo, Try Undo
  *  again, clearing leftovers), so the counts are part of it. */
 export const listUpdateKey = (p: TagEditProgress): string => `${p.runId}:${p.state}:${p.changed}:${p.undone}:${p.clearing?.cleared ?? 0}`
@@ -307,7 +304,7 @@ export function finishLines(p: TagEditProgress, leftoversSaid = false): string[]
     const which = names.length === 1 ? names[0] : names.length <= 5 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : `${names.slice(0, 5).join(', ')} or ${names.length - 5} more`
     const them = n === 1 ? 'it' : 'them'
     // Undo reaches every photo of the edit, not only these, so it says so (Paige, 3.41)
-    const how = p.state === 'undone' ? `Try Undo again tries to put ${them} back.` : `Undo this edit tries to put ${them} back${p.changed > 0 ? ', and undoes the edit on your other photos too' : ''}.`
+    const how = p.state === 'undone' ? `Try Undo again tries to put ${them} back.` : `Undo tries to put ${them} back${p.changed > 0 ? ', and undoes the edit on your other photos too' : ''}.`
     const line = `${n === 1 ? 'One photo is' : names.length === 1 ? `${photosWord(n)} are` : 'Some photos are'} missing the tag ${which}. ${how}`
     const rest = finishLines({ ...p, missing: undefined, unsure: Math.max(0, (p.unsure ?? 0) - (p.missingAs?.unsure ?? 0)), undoFailed: Math.max(0, (p.undoFailed ?? 0) - (p.missingAs?.undoFailed ?? 0)) })
     return [rest[0], line, ...rest.slice(1)]
@@ -330,8 +327,8 @@ export function finishLines(p: TagEditProgress, leftoversSaid = false): string[]
     if (p.othersTags > 0) lines.push(`${photosWord(p.othersTags)} left alone: someone else added this tag to ${p.othersTags === 1 ? 'it' : 'them'}, and edits change only your own tags. To remove it, open the photo in FlickrFetch, point at the tag, press its arrow and choose Remove.`)
   }
   if (p.tooMany) lines.push(`${photosWord(p.tooMany)} left alone: the change would pass Flickr's limit of 75 tags on a photo.`)
-  if (p.failed) lines.push(`${photosWord(p.failed)} couldn't be saved. ${p.failed === 1 ? 'It is as it was.' : 'They are as they were.'}`)
-  if (p.unsure) lines.push(`${photosWord(p.unsure)} may or may not have been saved: Flickr gave no answer. ${p.state === 'undone' ? 'Try Undo again' : 'Undo this edit'} checks ${p.unsure === 1 ? 'it' : 'them'} and puts back whatever was saved.`)
+  if (p.failed) lines.push(`${photosWord(p.failed)} couldn't be saved. ${p.failed === 1 ? 'It hasn’t changed.' : 'They haven’t changed.'}`)
+  if (p.unsure) lines.push(`${photosWord(p.unsure)} may or may not have been saved: Flickr gave no answer. ${p.state === 'undone' ? 'Try Undo again' : 'Undo'} checks ${p.unsure === 1 ? 'it' : 'them'} and puts back whatever was saved.`)
   if (p.undoFailed) lines.push(`${photosWord(p.undoFailed)} couldn't be put back. ${p.undoFailed === 1 ? 'It still has' : 'They still have'} the change.`)
   if (p.state === 'done' && p.undone) lines.push(`${photosWord(p.undone)} ${p.undone === 1 ? 'has' : 'have'} the earlier tags back.`)   // an Undo given up on partway (#389)
   if (p.notReached) lines.push(p.notReached === 1 ? 'You stopped before the other photo. It is unchanged.' : `You stopped before the other ${photosWord(p.notReached)}. They are unchanged.`)
@@ -393,10 +390,10 @@ export function clearedLines(p: TagEditProgress): string[] {
   const lines = [`Flickr's search is fixed for ${photosWord(c.cleared)}.`]
   if (c.cleared) lines.push(`${c.cleared === 1 ? 'Its' : 'Their'} tags are as they were, so there is nothing to undo.`)
   if (c.left) lines.push(`${photosWord(c.left)} left alone: ${c.left === 1 ? 'it has' : 'they have'} changed since the delete, or can't take another tag.`)
-  if (c.failed) lines.push(`${photosWord(c.failed)} couldn't be cleared. ${c.failed === 1 ? 'It is as it was.' : 'They are as they were.'} Delete the tag again to retry.`)
+  if (c.failed) lines.push(`${photosWord(c.failed)} couldn't be cleared. ${c.failed === 1 ? 'It hasn’t changed.' : 'They haven’t changed.'} Delete the tag again to retry.`)
   if (c.stuck) lines.push(`${photosWord(c.stuck)} may still have ${severalTags(p) ? 'one of these tags' : 'this tag'}, which couldn't be removed: ${(p.from ?? []).join(', ')}. Remove it from ${c.stuck === 1 ? 'that photo' : 'those photos'} on Flickr.`)
   if (c.dropped) lines.push(`${photosWord(c.dropped)} ${c.dropped === 1 ? "wasn't" : "weren't"} cleared. Delete the tag again to clear ${c.dropped === 1 ? 'it' : 'them'}.`)
-  if (p.changed) lines.push(`The delete itself changed ${photosWord(p.changed)}. Undo this edit still puts ${severalTags(p) ? 'the tags' : 'the tag'} back on ${p.changed === 1 ? 'it' : 'them'}.`)
+  if (p.changed) lines.push(`The delete itself changed ${photosWord(p.changed)}. Undo still puts ${severalTags(p) ? 'the tags' : 'the tag'} back on ${p.changed === 1 ? 'it' : 'them'}.`)
   return lines
 }
 
@@ -412,26 +409,3 @@ export const toPutBack = (p: TagEditProgress): number => p.changed + (p.unsure ?
 
 /** Photos of a stopped or paused run that were never reached. */
 export const stillToDo = (p: TagEditProgress): number => Math.max(0, p.total - (p.changed + p.skipped + p.tooMany + p.failed + (p.unsure ?? 0) + (p.notReached ?? 0) + p.undone))
-
-// ── The button at the top of the window (3.38), also named in the edit's own box so you can find your way back to it (#758) ──
-const ON_PILL = ['running', 'undoing', 'paused', 'stopped']
-const pillCount = (n: number, one: string, many: string): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
-
-/** What the pill shows, and its icon. Words always, never color alone (3.37). '' when there is nothing to show. */
-export function pillState(p: TagEditProgress | null): { text: string; icon: 'on' | 'paused' | 'check' | 'warning' | 'soon' | null } {
-  if (!p) return { text: '', icon: null }
-  const queued = p.waiting ? ` · ${p.waiting.toLocaleString('en-US')} queued` : ''   // edits lined up behind it (#489)
-  const stuck = p.dropped ? ` · ${p.dropped.toLocaleString('en-US')} couldn't start` : ''   // kept short beside the rest (Paige)
-  if (p.state === 'undoing') return { text: `Putting tags back · ${p.undone.toLocaleString('en-US')} of ${photosWord(p.undone + toPutBack(p))}${queued}${stuck}`, icon: 'on' }
-  if (p.state === 'running') return { text: `${p.kind === 'others' ? 'Removing tags' : 'Editing tags'} · ${p.done.toLocaleString('en-US')} of ${photosWord(p.total)}${queued}${stuck}`, icon: 'on' }
-  if (ON_PILL.includes(p.state)) return { text: `${p.state === 'stopped' ? 'Tag edit stopped' : 'Tag edit paused'}${queued}${stuck}`, icon: 'paused' }
-  // Finished: between two queued edits, while the library list updates, the queue is still there (3.38 UAT)
-  if (p.waiting) return { text: `Tag edits${queued} · ${p.titlesFirst ? 'waiting for title fixes' : 'next starts in a moment'}${stuck}`, icon: 'soon' }
-  if (p.dropped) return { text: pillCount(p.dropped, "tag edit couldn't start", "tag edits couldn't start"), icon: 'warning' }
-  if (p.unseen) return { text: p.state === 'undone' ? 'Undo finished' : 'Tag edit finished', icon: 'check' }
-  return { text: '', icon: null }
-}
-/** The pill's words alone (older callers and tests). */
-export const pillText = (p: TagEditProgress | null): string => pillState(p).text
-/** Just what it's doing, without the numbers: what a box calls the button. */
-export const pillWords = (p: TagEditProgress): string => pillText({ ...p, waiting: 0, dropped: 0 }).split(' · ')[0]

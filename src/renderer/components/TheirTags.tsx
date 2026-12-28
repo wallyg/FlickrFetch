@@ -5,6 +5,8 @@ import TagMenu from './TagMenu'
 import EditingSetup from './EditingSetup'
 import { headingDialog, linkBtn, primaryBtn, quietBtn } from '../ui/kit'
 import { finishLines } from '../../shared/tagEdit'
+import { useEditLine } from '../ui/editLine'
+import { undoGone, undoWaits } from '../../shared/editLine'
 import { editNames, listNames, searchMisses } from '../../shared/tags'
 import { useTagPeek } from './useTagPeek'
 import type { EditingStatus, KeyStatus, TagEditProgress, TheirTag } from '../../shared/types'
@@ -26,7 +28,7 @@ type Step = 'removing' | 'queued' | 'removed' | 'putting' | 'back' | 'failed'
 interface Job { tag: string; step: Step; runId?: number; queueId?: number; message?: string }   // with step 'removed', message says why Put back didn't start
 
 /** What the page says when a removal or Put back stopped partway: the photo's page covers the top bar, so it says to close it first. */
-export const stoppedLine = (p: Pick<TagEditProgress, 'state' | 'message'>): string => `${p.message || 'This change stopped partway.'} To finish it, close this photo and press ${p.state === 'stopped' ? 'Tag edit stopped' : 'Tag edit paused'} at the top of the window.`
+export const stoppedLine = (p: Pick<TagEditProgress, 'message'>): string => `${p.message || 'This change stopped partway.'} To finish it, close this photo and press the button that shows your edits, at the top of the window.`
 
 /** One result line. The menu or button just pressed goes away, so the keyboard goes to the line, then to Put back once it's there. */
 function JobLine({ step, children }: { step: Step; children: React.ReactNode }): React.JSX.Element {
@@ -67,6 +69,7 @@ function TheirTagChip({ t, tagStyle, onShow, busy, onRemove }: { t: TheirTag; ta
 
 export default function TheirTags({ photoId, tags, tagStyle, onTagClick, onChanged }: { photoId: string; tagStyle: React.CSSProperties; tags: TheirTag[]; onTagClick: (tag: string) => void; onChanged: () => void }): React.JSX.Element | null {
   const [jobs, setJobs] = useState<Job[]>([])
+  const line = useEditLine(), now = line.now, held = now?.kind === 'tags' && !now.going
   const [setup, setSetup] = useState<{ editing: EditingStatus; keyStatus: KeyStatus } | null>(null)
   const jobsRef = useRef<Job[]>([])
   jobsRef.current = jobs
@@ -113,9 +116,9 @@ export default function TheirTags({ photoId, tags, tagStyle, onTagClick, onChang
     if (!editing.on) { setSetup({ editing, keyStatus }); return }   // turning editing on never removes the tag by itself: the person picks Remove again
     setJobs(list => [...list.filter(j => j.tag !== t.tag), { tag: t.tag, step: 'removing' }])
     try {
-      const r = await window.flickrAPI.startRemoveTheirTags(t.by, photoId, t.tag, true)
+      const r = await window.flickrAPI.startRemoveTheirTags(t.by, photoId, t.tag)
       if (!r.ok) change(t.tag, { step: 'failed', message: r.message })
-      else if (r.queued !== undefined) change(t.tag, { step: 'queued', queueId: r.queued, message: r.heldBy === 'titles' ? 'when the title fixes finish, or when you pause them' : r.heldBy === 'paused' ? 'when you resume or finish the paused tag edit' : 'when the tag edits ahead of it finish' })
+      else if (r.queued !== undefined) change(t.tag, { step: 'queued', queueId: r.queued })
       else change(t.tag, { runId: r.runId })
     } catch { change(t.tag, { step: 'failed', message: 'Couldn’t start. Nothing was changed. Check your internet connection, then try again.' }) }
   }
@@ -127,6 +130,8 @@ export default function TheirTags({ photoId, tags, tagStyle, onTagClick, onChang
       if (!r.ok) change(j.tag, { step: 'removed', message: r.message.replace('Nothing was changed. ', '') })   // not started: the button stays
     } catch { change(j.tag, { step: 'removed', message: 'Couldn’t put it back. Try again.' }) }
   }
+  // Its Put back was taken out of the queue, or couldn't start: the button comes back
+  useEffect(() => { for (const j of jobsRef.current) if (j.step === 'putting') { const why = undoGone(line, j.runId); if (why) change(j.tag, { step: 'removed', message: why }) } }, [line])
   const refreshSetup = (): void => { void Promise.all([window.flickrAPI.getEditingStatus(), window.flickrAPI.getKeyStatus()]).then(([editing, keyStatus]) => setSetup({ editing, keyStatus })).catch(() => undefined) }
 
   if (tags.length === 0 && jobs.length === 0) return null
@@ -142,8 +147,8 @@ export default function TheirTags({ photoId, tags, tagStyle, onTagClick, onChang
       {jobs.map(j => (
         <JobLine key={j.tag} step={j.step}>
           {j.step === 'removing' ? `Removing “${j.tag}”…`
-            : j.step === 'queued' ? `“${j.tag}” will be removed ${j.message}.`
-            : j.step === 'putting' ? `Putting “${j.tag}” back…`
+            : j.step === 'queued' ? `“${j.tag}” will be removed when ${held ? 'you resume or stop the paused tag edit' : 'the tag edit ahead of it finishes'}.`
+            : j.step === 'putting' ? undoWaits(line, j.runId) || `Putting “${j.tag}” back…`
             : j.step === 'back' ? `“${j.tag}” is back on this photo, as your own tag.`
             : j.step === 'failed' ? j.message
             : <>Removed “{j.tag}”.{j.runId !== undefined && <> <button style={linkBtn} disabled={busy} onClick={() => void putBack(j)}>Put back as my tag</button></>}{j.message && <> {j.message}</>}</>}

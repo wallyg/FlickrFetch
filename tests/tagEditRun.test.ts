@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { cleanTag } from '../src/shared/tags'
 import { alsoAdds, longRunNotice, respellTooBig } from '../src/shared/tagEdit'
-import { TagEditor, StopEdit, TagLimitError, NOT_CARRIED_NOTE, STUCK_MESSAGE, OTHERS_TAGS_NOTE, NO_OWNER_NOTE, PER_TAG_NOTE, THEIRS_STAYS_NOTE, THEIRS_GONE_NOTE, halfwayMessage, TRIED_NOTE, type Lost, type EditStore, type EditRow, type EditFlickr, type EditableTag, type EditRunInfo, type ClearRow } from '../src/main/tagEditRun'
+import { TagEditor, StopEdit, TagLimitError, NOT_CARRIED_NOTE, STUCK_MESSAGE, OTHERS_TAGS_NOTE, NO_OWNER_NOTE, PER_TAG_NOTE, THEIRS_STAYS_NOTE, THEIRS_GONE_NOTE, halfwayMessage, TRIED_NOTE, type Lost, type EditStore, type EditRow, type EditFlickr, type EditableTag, type EditRunInfo, type ClearRow, SaidNo } from '../src/main/tagEditRun'
 import type { TagEditState, TagEditProgress } from '../src/shared/types'
 
 // Running a tag edit across photos (#311): the log, Undo, stopping and picking up again.
@@ -31,7 +31,12 @@ function memoryStore(theirs: Record<string, { tag: string; author: string }[]> =
       const c = (s: string): number => [...rows.values()].filter(r => r.status === s).length
       return { total: rows.size, changed: c('changed') + c('undofailed'), skipped: c('skipped'), tooMany: c('toomany'), failed: c('failed'), undone: c('undone') }
     },
-    setState(_r, state) { if (info) info.state = state }
+    setState(_r, state) { if (info) info.state = state },
+    statusOf: (_r, id) => rows.get(id)?.status ?? null,
+    endHere() {   // as the app's own store does it: what wasn't reached is given up on, and one cut off in the middle may have been saved
+      for (const r of rows.values()) { if (r.status === 'pending') r.status = 'dropped'; else if (r.status === 'writing') r.status = 'unsure' }
+      if (info) info.state = 'done'
+    }
   }
 }
 const tag = (raw: string, extra: Partial<EditableTag> = {}): EditableTag => ({ raw, machine: false, author: 'me', ...extra })
@@ -93,7 +98,7 @@ test('a photo with tags added by someone else is changed one tag at a time; one 
   const store = memoryStore(); const id = store.createRun(['old'], ['a', 'b'], ['1', '2', '3', '4'])
   const full = Array.from({ length: 74 }, (_, i) => tag(`t${i}`)).concat(tag('old'))
   const flickr = fakeFlickr({ '1': [tag('old'), tag('theirs', { author: 'someone' })], '2': full, '3': [tag('old')], '4': [tag('old')] },
-    { failSet: id => (id === '3' ? new Error('Flickr said no') : null) })
+    { failSet: id => (id === '3' ? new SaidNo('Flickr said no') : null) })
   await editor(store, flickr).run(id)
   assert.equal(store.rows.get('1')?.status, 'changed')   // since 3.38: changed one tag at a time, and their tag stays
   assert.deepEqual(flickr.photos['1'].map(t => `${t.raw}:${t.author}`), ['theirs:someone', 'a:me', 'b:me'])
@@ -252,7 +257,7 @@ test('Stop waits for the photo in hand to be finished, and a tag added by hand i
   queue(store, ['1', '2'])
   ed = editor(store, flickr)
   await ed.run(id)
-  assert.equal(store.state(), 'stopped')
+  assert.equal(store.state(), 'done')
   assert.deepEqual(raws(flickr, '1'), ['a', 'new'])
   assert.deepEqual([...store.clears.values()].map(c => c.state), ['cleared', 'todo'])
 })
@@ -287,14 +292,17 @@ test('a photo whose Undo fails is not dropped: it stays marked, and Undo can be 
   assert.deepEqual(raws(flickr, '1'), ['x'])
 })
 
-test('a save that gets no answer is checked: gone through counts as changed, not gone through as failed', async () => {
+test('a save that gets no answer is checked: gone through counts as changed, not seen yet as not known, and a no from Flickr as failed (Vera, 3.44)', async () => {
   const store = memoryStore(); const id = store.createRun(['x'], ['y'], ['1', '2'])
   const flickr = fakeFlickr({ '1': [tag('x')], '2': [tag('x')] })
   const set = flickr.setTags
   flickr.setTags = async (p, t) => { if (p === '1') await set(p, t); throw new Error('timed out') }
   await editor(store, flickr).run(id)
   assert.equal(store.rows.get('1')?.status, 'changed')
-  assert.equal(store.rows.get('2')?.status, 'failed')
+  assert.equal(store.rows.get('2')?.status, 'unsure'); assert.deepEqual(store.rows.get('2')?.before, ['x'], 'it may still land, so Undo can look')
+  const again = memoryStore(), no = again.createRun(['x'], ['y'], ['1']), said = fakeFlickr({ '1': [tag('x')] })
+  said.setTags = async () => { throw new SaidNo('Flickr said: no') }
+  await editor(again, said).run(no); assert.equal(again.rows.get('1')?.status, 'failed')
 })
 
 test('a save that gets no answer and cannot be checked is kept for Undo, which looks and puts back only what was saved', async () => {
@@ -889,14 +897,14 @@ test('a Resume whose read fails keeps the photo marked as missing its tag (must-
   await ed.run(id)
   assert.equal(store.state(), 'paused'); assert.equal(store.rows.get('1')?.status, 'writing')
 })
-test('an Undo that leaves a photo without the tag says so, and never says Resume (must-fix 3)', async () => {
+test('an Undo that leaves a photo without the tag pauses and says so, and Resume finishes it (must-fix 3; 3.44)', async () => {
   const store = memoryStore(); const id = store.createRun(['ff trial'], ['FF Trial'], ['1'])
   const flickr = fakeFlickr({ '1': [tag('ff trial'), theirs('t')] })
   const seen: TagEditProgress[] = [], ed = editor(store, flickr, { onProgress: p => seen.push(p) })
   await ed.run(id)
   deafAfterRemove(flickr)
   await ed.undo(id)
-  assert.equal(store.state(), 'stopped'); assert.equal(seen[seen.length - 1].message, halfwayMessage('FF Trial', 'Undo this edit'))
+  assert.equal(store.state(), 'stopped'); assert.equal(seen[seen.length - 1].message, halfwayMessage('FF Trial'))
   await ed.undo(id)
   assert.equal(store.lost.get('1')?.length, 1)
 })
@@ -1040,6 +1048,5 @@ test('a new spelling and a new tag at once: both are said, and over the limit th
   assert.equal(alsoAdds(['Cemetery'], ['cemetery']), '')
   assert.equal(alsoAdds(['a'], ['A', 'b', 'c', 'd']), '“b”, “c” and “d”')
   assert.match(respellTooBig(true, 5000, '“graveyard”')!, /You can still add “graveyard”: keep the tag as it's spelled now/)
-  assert.match(longRunNotice(3000, false, true)!, /To take off what it added, press Undo this edit afterward\.$/)
-  assert.match(longRunNotice(3000)!, /put the old tag back/)
+  assert.equal(longRunNotice(3000), 'This is a long edit: about 1.7 hours. You can pause it, and it picks up where it left off.')
 })

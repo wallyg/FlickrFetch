@@ -57,6 +57,6 @@ test('while clearing, progress counts the leftovers; afterward it says what was 
   const after = prog({ changed: 27, clearing: { total: 100, cleared: 99, left: 1, failed: 0, midway: 0 } })
   assert.equal(isClearing(after), false)
   assert.deepEqual(clearedLines(after), ["Flickr's search is fixed for 99 photos.", 'Their tags are as they were, so there is nothing to undo.',
-    "1 photo left alone: it has changed since the delete, or can't take another tag.", 'The delete itself changed 27 photos. Undo this edit still puts the tag back on them.'])
+    "1 photo left alone: it has changed since the delete, or can't take another tag.", 'The delete itself changed 27 photos. Undo still puts the tag back on them.'])
   assert.equal(needsListUpdate(prog({ clearing: { total: 2, cleared: 2, left: 0, failed: 0, midway: 0 } })), true)
 })

@@ -1,10 +1,11 @@
 // A stand-in for Electron's own module, so app code that asks for the user data folder or registers a handler can be loaded in a test.
 // The "user data" folder is a fresh empty folder in the system's temporary files, so a test can open the app's real database code and
 // settings file without ever touching your own library.
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 const userData = mkdtempSync(join(tmpdir(), 'flickrfetch-tests-'))
+process.on('exit', () => { try { rmSync(userData, { recursive: true, force: true }) } catch { /* the Mac clears it later */ } })   // each test file takes its own folder away
 export const app = { getPath: (): string => userData, getVersion: (): string => '0.0.0', isPackaged: false, on: (): void => {} }
 export const ipcMain = { handle: (): void => {}, on: (): void => {} }
 // Tests set isEncryptionAvailable, encryptString and decryptString; the newer calls the app uses (#420) follow them

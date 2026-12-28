@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { lineDb } from '../src/main/editLine'
 import { openDatabase, getDb } from '../src/main/database'
 import { renamePageUrl, flickrTagOf, flickrAnswer, renameOffer, noteRename, hasSample, openRenames, renamedSince, renamedDuring, lookForOthers, readAgain, worked, settleRenames, settledSpellings, WHY_NOT, SAMPLE, LOOK_MAX, WAIT_DAYS } from '../src/main/renameOnFlickr'
 import { newNamesFor, offersFlickr } from '../src/shared/renameNames'
@@ -207,7 +208,7 @@ test('an edit begun before the page was opened can’t be undone, a later one ca
   assert.equal(undoOffFor(held), '', 'a paused edit can still be put back or finished')
   assert.match(editInWay('tokio'), /paused/); assert.match(editInWay('rome'), /paused/); assert.equal(editInWay('pairis'), '')
   db.prepare("UPDATE tag_edit_run SET state = 'done' WHERE id = ?").run(held)
-  db.prepare("INSERT INTO tag_edit_queue (created, ask_json, state) VALUES (1, ?, 'waiting')").run(JSON.stringify({ from: ['New York'], to: ['NYC'] }))
+  lineDb().prepare("INSERT INTO edit_line (created, kind, state, place, ask_json, photos) VALUES (1, 'tags', 'waiting', 1, ?, 1)").run(JSON.stringify({ from: ['New York'], to: ['NYC'] }))
   assert.match(editInWay('newyork'), /queue/)
   assert.equal(undoOffFor(run(3000, 'done', ['Oslo'])), '')
   assert.ok((BACKUP_TABLES as readonly string[]).includes('tag_flickr_rename'), 'a restore keeps Undo off too')
@@ -218,7 +219,7 @@ test('the window never gets or opens the address, it is never logged, and Undo i
   assert.doesNotMatch(main, /logError|console\.|BrowserWindow\(|loadURL|url[,:}] *(url)? *\}/)
   assert.equal((main.match(/shell\.openExternal\(url\)/g) ?? []).length, 1)
   assert.doesNotMatch(src('renderer/components/RenameCard.tsx') + src('renderer/ui/renames.ts'), /openExternal|flickr\.com\//)
-  assert.match(src('main/tagEdit.ts'), /const off = undoOffFor\(runId\)\n    if \(off\) return \{ ok: false, message: off \}/)
+  assert.match(src('main/tagEdit.ts'), /laterTouched\(runId\) \? LATER_TOUCHED : undoOffFor\(runId\)/)
 })
 
 test('both ways to edit are on the Tags screen, on a photo and on Health Check rows and plan lines, with the same names (owner, 3.40 UAT)', () => {

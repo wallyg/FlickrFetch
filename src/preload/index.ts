@@ -1,7 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { TitleBatchLeft, TitleBatchProgress, TitleBatchReply, TitlePreviewReply, TypedReply } from '../shared/titleBatch'
 import type { IpcRendererEvent } from 'electron'
-import type { AcceptedWord, RenameOffer, RenameReply, SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, QueuedEdit, TagEditQueue, TagEditLast, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, SignOutRunning, SignOutResult, DataBackupInspect, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
+import type { EditLine, LineReply, TitlesInLine } from '../shared/editLine'
+import type { AcceptedWord, RenameOffer, RenameReply, SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, QueuedEdit, TagEditLast, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, SignOutRunning, SignOutResult, DataBackupInspect, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
 import type { PixelSize } from '../shared/duplicateSizes'
 
 // Expose a safe, limited API surface to the renderer process.
@@ -97,13 +98,11 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   getLastTextEdit: (photoId: string): Promise<TextLastEdit | null> => ipcRenderer.invoke('textEdit:last', photoId),
   previewTagEdit: (from: string[], to: string[], oddTag?: string, oddCategory?: AuditCategory): Promise<TagEditPreview> => ipcRenderer.invoke('tagEdit:preview', from, to, oddTag, oddCategory),
   getTagEditStatus: (): Promise<TagEditProgress | null> => ipcRenderer.invoke('tagEdit:status'),
-  startTagEdit: (from: string[], to: string[], onlyPhotoId?: string, oddTag?: string, oddCategory?: AuditCategory, queue?: boolean): Promise<TagEditStartReply> => ipcRenderer.invoke('tagEdit:start', from, to, onlyPhotoId, oddTag, oddCategory, queue),
-  startRemoveTheirTags: (by: string, photoId: string, tag: string, queue?: boolean): Promise<TagEditStartReply> => ipcRenderer.invoke('tagEdit:startRemoveTheirs', by, photoId, tag, queue),
-  startTagEditOnPhotos: (from: string[], photoIds: string[], queue?: boolean): Promise<TagEditStartReply> => ipcRenderer.invoke('tagEdit:startOnPhotos', from, photoIds, queue),
+  startTagEdit: (from: string[], to: string[], onlyPhotoId?: string, oddTag?: string, oddCategory?: AuditCategory): Promise<TagEditStartReply> => ipcRenderer.invoke('tagEdit:start', from, to, onlyPhotoId, oddTag, oddCategory),
+  startRemoveTheirTags: (by: string, photoId: string, tag: string): Promise<TagEditStartReply> => ipcRenderer.invoke('tagEdit:startRemoveTheirs', by, photoId, tag),
+  startTagEditOnPhotos: (from: string[], photoIds: string[]): Promise<TagEditStartReply> => ipcRenderer.invoke('tagEdit:startOnPhotos', from, photoIds),
   previewTagEditOnPhotos: (from: string[], photoIds: string[]): Promise<TagEditPreview> => ipcRenderer.invoke('tagEdit:previewOnPhotos', from, photoIds),
   getTagsOnPhotos: (photoIds: string[]): Promise<{ tag: string; photos: number }[]> => ipcRenderer.invoke('tagEdit:tagsOnPhotos', photoIds),
-  getTagEditQueue: (): Promise<TagEditQueue> => ipcRenderer.invoke('tagEdit:queue'),
-  unqueueTagEdit: (id: number): Promise<void> => ipcRenderer.invoke('tagEdit:unqueue', id),
   getQueuedEdit: (id: number): Promise<QueuedEdit | null> => ipcRenderer.invoke('tagEdit:queuedEdit', id),
   getLastTagEdit: (): Promise<TagEditLast | null> => ipcRenderer.invoke('tagEdit:last'),
   // Edit on Flickr (#660)
@@ -111,16 +110,11 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   openRenamePage: (tag: string, to: string[]): Promise<RenameReply> => ipcRenderer.invoke('rename:open', tag, to),
   getPhotoTagsForEdit: (photoId: string): Promise<PhotoTagsForEdit> => ipcRenderer.invoke('tagEdit:photoTags', photoId),
   savePhotoTags: (photoId: string, shown: string[], wanted: string[]): Promise<TagEditStartReply> => ipcRenderer.invoke('tagEdit:savePhoto', photoId, shown, wanted),
-  discardTagEdit: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:discard', runId),
   getTagEditLeftAlone: (runId: number): Promise<LeftAlone> => ipcRenderer.invoke('tagEdit:leftAlone', runId),
   getTagEditLeftovers: (runId: number): Promise<Leftovers> => ipcRenderer.invoke('tagEdit:leftovers', runId),
   clearTagLeftovers: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:clearLeftovers', runId),
-  finishTagEditHere: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:finishHere', runId),
   markTagEditSeen: (runId: number): Promise<void> => ipcRenderer.invoke('tagEdit:seen', runId),
-  pauseTagEdit: (): Promise<void> => ipcRenderer.invoke('tagEdit:pause'),
-  stopTagEdit: (): Promise<void> => ipcRenderer.invoke('tagEdit:stop'),
-  resumeTagEdit: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:resume', runId),
-  undoTagEdit: (runId: number): Promise<{ ok: true; runId: number } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:undo', runId),
+  undoTagEdit: (runId: number): Promise<{ ok: true; runId: number; waits?: true } | { ok: false; message: string }> => ipcRenderer.invoke('tagEdit:undo', runId),
   // Fix many titles at once (#372, 3.42): the main process works out every line; the window sends the check's number and the photos to leave out
   checkAllTitles: (q: HealthExportQuery): Promise<TitlePreviewReply> => ipcRenderer.invoke('titleBatch:checkAll', q),
   checkTitles: (photoIds: string[]): Promise<TitlePreviewReply> => ipcRenderer.invoke('titleBatch:checkSome', photoIds),
@@ -132,10 +126,6 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   newSpellingIsFine: (batchId: number): Promise<boolean> => ipcRenderer.invoke('titleBatch:newFine', batchId),
   startTitleFixes: (checkId: number, leaveOut: string[], count: number, to?: string): Promise<TitleBatchReply> => ipcRenderer.invoke('titleBatch:start', checkId, leaveOut, count, to),
   getTitleFixes: (): Promise<TitleBatchProgress | null> => ipcRenderer.invoke('titleBatch:status'),
-  pauseTitleFixes: (): Promise<void> => ipcRenderer.invoke('titleBatch:pause'),
-  stopTitleFixes: (): Promise<void> => ipcRenderer.invoke('titleBatch:stop'),
-  resumeTitleFixes: (batchId: number): Promise<TitleBatchReply> => ipcRenderer.invoke('titleBatch:resume', batchId),
-  finishTitleFixesHere: (batchId: number): Promise<TitleBatchReply> => ipcRenderer.invoke('titleBatch:finishHere', batchId),
   undoTitleFixes: (batchId: number): Promise<TitleBatchReply> => ipcRenderer.invoke('titleBatch:undo', batchId),
   getTitlesLeft: (batchId: number): Promise<TitleBatchLeft[]> => ipcRenderer.invoke('titleBatch:left', batchId),
   closeTitleFixes: (batchId: number): Promise<void> => ipcRenderer.invoke('titleBatch:close', batchId),
@@ -145,6 +135,22 @@ contextBridge.exposeInMainWorld('flickrAPI', {
     ipcRenderer.on('titleBatch:progress', handler)
     return () => ipcRenderer.removeListener('titleBatch:progress', handler)
   },
+  // One queue for every fix of titles and tags (#765, 3.44). Each edit has its own number there, and the main process looks up what kind it is
+  getEditLine: (): Promise<EditLine | null> => ipcRenderer.invoke('line:status'),
+  onEditLine: (cb: (l: EditLine) => void): (() => void) => {
+    const handler = (_: IpcRendererEvent, l: EditLine): void => cb(l)
+    ipcRenderer.on('line:changed', handler)
+    return () => ipcRenderer.removeListener('line:changed', handler)
+  },
+  pauseEdits: (): Promise<void> => ipcRenderer.invoke('line:pause'),
+  resumeEdits: (id: number | null): Promise<LineReply> => ipcRenderer.invoke('line:resume', id),
+  stopEdit: (id: number): Promise<LineReply> => ipcRenderer.invoke('line:stop', id),
+  finishEditHere: (id: number): Promise<LineReply> => ipcRenderer.invoke('line:finishHere', id),
+  undoEdit: (id: number): Promise<LineReply> => ipcRenderer.invoke('line:undo', id),
+  removeEdit: (id: number): Promise<LineReply> => ipcRenderer.invoke('line:remove', id),
+  takeBackEdit: (id: number): Promise<LineReply> => ipcRenderer.invoke('line:takeBack', id),
+  editsSeen: (): Promise<void> => ipcRenderer.invoke('line:seen'),
+  getTitlesInLine: (): Promise<TitlesInLine> => ipcRenderer.invoke('titleBatch:inLine'),
   onTagEditProgress: (cb: (p: TagEditProgress) => void): (() => void) => {
     const handler = (_evt: IpcRendererEvent, p: TagEditProgress): void => cb(p)
     ipcRenderer.on('tagEdit:progress', handler)
@@ -205,10 +211,10 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   hasMyAudits: (): Promise<boolean> => ipcRenderer.invoke('audits:hasMine'),
   openMyAudits: (): Promise<MyAuditsResult> => ipcRenderer.invoke('audits:openMine'),
   saveAuditListCsv: (query: AuditExportQuery): Promise<string | null> => ipcRenderer.invoke('audit:saveListCsv', query),
-  startAddTagOnPhotos: (tag: string | string[], photoIds: string[], queue?: boolean): Promise<TagEditStartReply> => ipcRenderer.invoke('tagEdit:startAddOnPhotos', tag, photoIds, queue),
+  startAddTagOnPhotos: (tag: string | string[], photoIds: string[]): Promise<TagEditStartReply> => ipcRenderer.invoke('tagEdit:startAddOnPhotos', tag, photoIds),
   getNeighborTags: (photoId: string): Promise<NeighborTags> => ipcRenderer.invoke('tagEdit:neighborTags', photoId),
   countInLibrary: (photoIds: string[]): Promise<number> => ipcRenderer.invoke('tagEdit:countInLibrary', photoIds),
-  startAddTag: (findingTag: string, category: 'missing' | 'placetag', photoIds: string[], queue?: boolean): Promise<TagEditStartReply> => ipcRenderer.invoke('tagEdit:startAdd', findingTag, category, photoIds, queue),
+  startAddTag: (findingTag: string, category: 'missing' | 'placetag', photoIds: string[]): Promise<TagEditStartReply> => ipcRenderer.invoke('tagEdit:startAdd', findingTag, category, photoIds),
   getOddCountStatus: (scope?: string): Promise<OddCountStatus> => ipcRenderer.invoke('audit:oddStatus', scope),
   startOddCount: (): Promise<void> => ipcRenderer.invoke('audit:oddStart'),
   oddCountSeen: (scope?: string): Promise<void> => ipcRenderer.invoke('audit:oddSeen', scope),

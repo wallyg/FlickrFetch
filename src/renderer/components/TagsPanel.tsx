@@ -260,7 +260,7 @@ export default function TagsPanel({ active, onViewPhotos, onOpenCleanup }: TagsP
 
   // ── Selection ──────────────────────────────────────────────────────────────
   // A finished edit that changed photos lets go of its tags in the tray at once, instead of after the list's update (3.30, UX review). Cancel, closing
-  // before a change and Undo all keep them ticked, and any other tags you gathered stay.
+  // before a change, and Undo, keep them ticked, and any other tags you gathered stay.
   const untickEdited = (edited: string[]): void => setSelected(prev => {
     const next = new Map([...prev].filter(([, display]) => !edited.some(e => sameTag(e, display))))
     return next.size === prev.size ? prev : next

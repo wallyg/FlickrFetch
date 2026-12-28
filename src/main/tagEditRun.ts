@@ -62,6 +62,19 @@ export const STUCK_MESSAGE = 'One photo may still have the added tag. Resume tak
 
 /** Thrown by the Flickr side when the whole run should stop (sign-in taken back, no permission, Flickr asking us to slow down), not just this photo. */
 export class StopEdit extends Error {}
+/** This photo is left alone for a reason of its own (it isn't yours), which says nothing about the connection. */
+export class LeaveAlone extends Error {}
+/** Flickr answered and said no, so nothing was changed. Any other failure of a save may still land a moment later (Vera, 3.44). */
+export class SaidNo extends Error {}
+/** Flickr answered that the photo isn't there: this photo's own reason, not a lost connection, so it isn't one of three in a row (Vera, 3.44). */
+const photoGone = (err: unknown): boolean => err instanceof Error && /^Flickr said: .*not found/i.test(err.message)
+const answered = (err: unknown): boolean => err instanceof SaidNo || err instanceof TagLimitError
+// Three photos in a row that Flickr didn't answer for pause the edit, as they pause a fix of titles (#774): a lost connection must not use up the whole line.
+// The photos nothing was sent for are done again after Resume, once: AGAIN_NOTE is on the ones that have had their second try coming.
+const FAILS = 3
+const LIMIT_LOOK_MS = 15_000
+export const AGAIN_NOTE = 'Tried again after a pause.'
+export const THREE_LOST = 'Flickr couldn’t be reached for three photos in a row. Check your internet connection, then press Resume.'
 class HalfwayStop extends StopEdit { constructor(readonly tag: string) { super(halfwayMessage(tag)) } }
 
 // kind 'photo' (#559): from is the tags taken off one photo's list, to the tags put on; applied to the photo's tags as they are when it's written
@@ -72,11 +85,13 @@ export interface EditStore {
   getRun(runId: number): EditRunInfo | null
   nextRow(runId: number): EditRow | null                      // the next photo still to do (pending, or left half-done in 'writing')
   saveRow(runId: number, row: EditRow): void                 // never touches what missing() keeps
+  statusOf(runId: number, photoId: string): RowStatus | null
   missing(runId: number, photoId: string): Lost[]
   setMissing(runId: number, photoId: string, list: Lost[]): void
   undoRows(runId: number): EditRow[]                         // every photo that carries the edit, or may: changed, undofailed, unsure, or left in 'writing'
   counts(runId: number): { total: number; changed: number; skipped: number; tooMany: number; failed: number; undone: number; undoFailed?: number; unsure?: number; cutOff?: number; notReached?: number; missing?: string[]; missingAs?: { unsure: number; undoFailed: number }; othersTags?: number; notCarried?: number; clearing?: ClearCounts }   // othersTags: how many of the skipped carry tags added by someone else
   setState(runId: number, state: TagEditState, message?: string): void
+  endHere(runId: number): void                                // done, keeping what's changed: the photos not reached are given up on
   nextClearRow(runId: number): ClearRow | null                // a photo cut off in the middle ('adding') first, then the ones still to do
   saveClearRow(runId: number, row: ClearRow): void
   theirsOn?(runId: number, photoId: string): { tag: string; author: string }[]   // the tags a run may take off this photo, and who added each: fixed when it was confirmed (kind 'others')
@@ -93,6 +108,8 @@ export interface EditorOptions {
   sleep?: (ms: number) => Promise<void>
   now?: () => number
   onProgress?: (p: TagEditProgress) => void
+  lost?: { n: number }                              // how many failed one after another, carried on from the edit before (#774)
+  shouldWait?: () => boolean                        // Flickr's hour is nearly used: an edit of several photos rests until it isn't (Vera, 3.44 rule 12)
 }
 
 const sameList = (a: readonly string[] | undefined, b: readonly string[]): boolean => !!a && a.length === b.length && a.every((t, i) => t === b[i])
@@ -101,6 +118,9 @@ const sameTags = (a: readonly string[], b: readonly string[]): boolean => sameLi
 export class TagEditor {
   private flag: 'pause' | 'stop' | null = null
   private message = ''
+  private resting = false
+  private wake: (() => void) | null = null
+  private outcome: 'ok' | 'bad' | 'aside' = 'aside'   // how the photo just done went, for the three in a row
   private writes = 0   // calls that change a photo, so the pace follows the calls made, not the photos (H1)
   constructor(private store: EditStore, private flickr: EditFlickr, private opts: EditorOptions) {}
 
@@ -110,12 +130,28 @@ export class TagEditor {
   progress(runId: number): TagEditProgress {
     const run = this.store.getRun(runId)
     const c = this.store.counts(runId)
-    return { runId, state: run?.state ?? 'done', message: this.message, ...c, done: c.changed + c.skipped + c.tooMany + c.failed + (c.unsure ?? 0), removing: run ? run.to.length === 0 : false, from: run?.from, to: run?.to, ...(run?.kind ? { kind: run.kind } : {}) }
+    return { runId, state: run?.state ?? 'done', message: this.message, ...c, done: c.changed + c.skipped + c.tooMany + c.failed + (c.unsure ?? 0), removing: run ? run.to.length === 0 : false, from: run?.from, to: run?.to, ...(run?.kind ? { kind: run.kind } : {}), ...(this.resting ? { resting: true } : {}) }
   }
   private emit(runId: number): void { this.opts.onProgress?.(this.progress(runId)) }
 
-  pause(): void { this.flag = 'pause' }
-  stop(): void { this.flag = 'stop' }
+  pause(): void { this.flag ??= 'pause'; this.wake?.() }
+  stop(): void { this.flag = 'stop'; this.wake?.() }
+  /** Which of the two was pressed, while the photo in hand is still being finished. */
+  get ending(): 'pause' | 'stop' | null { return this.flag }
+
+  /** Rests while Flickr's hour is nearly used. False once Pause or Stop is pressed meanwhile. */
+  private async rested(runId: number, photos: number): Promise<boolean> {
+    if (photos < 2 || !this.opts.shouldWait?.()) return true
+    this.resting = true; this.emit(runId)
+    while (!this.flag && this.opts.shouldWait()) await Promise.race([this.sleep(LIMIT_LOOK_MS), new Promise<void>(r => { this.wake = r })]).finally(() => { this.wake = null })
+    this.resting = false; this.emit(runId)
+    return !this.flag
+  }
+  /** The failures in a row. A photo's own page says how its save went, so those aren't counted with the queue's. */
+  private inRow(kind?: TagEditKind): { n: number } { return (kind === 'photo' || kind === 'others' ? undefined : this.opts.lost) ?? { n: 0 } }
+  private noAnswer = false   // the last add got no answer from Flickr at least once
+  private how(): 'ok' | 'bad' | 'aside' { return this.outcome }
+  private said(status: string): void { this.outcome = ['changed', 'undone', 'cleared'].includes(status) ? 'ok' : ['failed', 'unsure', 'undofailed'].includes(status) ? 'bad' : 'aside' }
 
   /** Goes through the photos still to do, then any leftovers queued for clearing. Returns when they are all done, or the run was paused or stopped, or Flickr said to stop. */
   async run(runId: number): Promise<void> {
@@ -124,16 +160,32 @@ export class TagEditor {
     this.emit(runId)
     // Someone else's tags take a read on each side of every removal, and an add takes three calls a photo, so a long one goes slower (Vera, 3.41)
     const info = this.store.getRun(runId)
-    const pace = info?.kind === 'others' ? 2 : info && addsOnly(info) ? addPace(this.store.counts(runId).total) : 1
+    const photos = this.store.counts(runId).total
+    const pace = info?.kind === 'others' ? 2 : info && addsOnly(info) ? addPace(photos) : 1
+    let lost: EditRow[] = []   // the photos that failed one after another
+    const bad = this.inRow(info?.kind)
     try {
       for (;;) {
         const row = this.store.nextRow(runId)
         const leftover = row ? null : this.store.nextClearRow(runId)
         if (!row && !leftover) { this.store.setState(runId, 'done'); break }   // nothing left: done, even if Pause was pressed during the last photo
-        if (this.flag) { this.store.setState(runId, this.flag === 'pause' ? 'paused' : 'stopped'); break }
+        if (this.flag === 'pause') { this.store.setState(runId, 'paused'); break }
+        // Stop ends it here and keeps what's done, but a photo left partway through its change is finished first
+        if (this.flag === 'stop' && row?.status !== 'writing' && leftover?.state !== 'adding') { this.store.endHere(runId); break }
+        if (!this.flag && !(await this.rested(runId, photos))) continue
         const started = this.now(), w0 = this.writes
+        this.outcome = 'aside'
         if (row) await this.one(runId, row)
         else if (leftover) await this.clearOne(runId, leftover)
+        const how = this.how()
+        if (how === 'ok') { bad.n = 0; lost = [] }
+        else if (how === 'bad') { bad.n++; if (row) lost.push(row) }
+        if (bad.n >= FAILS) {
+          bad.n = 0
+          // Only ones nothing was sent for or Flickr said no to (one that may still land is 'unsure', which Undo looks at), and only once each, so photos that can never be read don't hold up the rest for ever
+          for (const r of lost) if (r.status === 'pending' && r.note !== AGAIN_NOTE && this.store.statusOf(runId, r.photoId) === 'failed') this.store.saveRow(runId, { photoId: r.photoId, status: 'pending', note: AGAIN_NOTE })
+          throw new StopEdit(THREE_LOST)
+        }
         this.emit(runId)
         // At least one pace per photo, and one more for each extra change sent (clearing sends two; one tag at a time can send three)
         const wait = this.opts.paceMs * pace * Math.max(1, this.writes - w0) - (this.now() - started)
@@ -155,7 +207,7 @@ export class TagEditor {
   private async oneRow(runId: number, row: EditRow): Promise<void> {
     const run = this.store.getRun(runId)
     if (!run) return
-    const save = (r: Partial<EditRow> & { status: RowStatus }): void => this.store.saveRow(runId, { photoId: row.photoId, before: row.before, after: row.after, ...r })
+    const save = (r: Partial<EditRow> & { status: RowStatus }): void => { this.said(r.status); this.store.saveRow(runId, { photoId: row.photoId, before: row.before, after: row.after, ...r }) }
     let tags: EditableTag[]
     // A photo left half-done was logged and maybe saved: nothing found on picking it up may take it out of Undo's reach (#396)
     const halfDone = row.status === 'writing' && !!row.before && !!row.after
@@ -163,6 +215,7 @@ export class TagEditor {
       if (err instanceof StopEdit) throw err
       if (halfDone && this.here.lost.length > 0) { save({ status: 'writing', note: TRIED_NOTE }); throw new HalfwayStop(this.here.lost[0][0]) }   // without its tag: never "done"
       save({ status: halfDone ? 'unsure' : 'failed', note: err instanceof Error ? err.message : "Couldn't read this photo's tags." })
+      if (err instanceof LeaveAlone || photoGone(err)) this.outcome = 'aside'
       return
     }
     const owner = this.opts.ownerNsid
@@ -196,7 +249,7 @@ export class TagEditor {
       let now: string[] | null = null
       try { now = (await this.flickr.getTags(row.photoId)).map(t => t.raw) } catch (again) { if (again instanceof StopEdit) throw again }
       const plan = now ? undoPlan(now, before, edit.next) : null
-      if (plan?.kind === 'nothing') save({ status: 'failed', before: undefined, after: undefined, note })
+      if (plan?.kind === 'nothing' && answered(err)) save({ status: 'failed', before: undefined, after: undefined, note })
       else if (now && sameTags(now, edit.next)) save({ status: 'changed', before, after: edit.next })
       else save({ status: 'unsure', before, after: edit.next, note })
       return
@@ -254,7 +307,7 @@ export class TagEditor {
     const removes = perTagPlan(tags, target, owner).removes
     for (const t of removes) await this.removeOne(photoId, t)
     if (removes.length > 0) tags = await this.read(photoId)
-    return reached(tags, target, owner) ? { ok: true, tags } : { ok: false, note: "This photo's tags didn't come out as planned. Press Undo this edit to put them back." }
+    return reached(tags, target, owner) ? { ok: true, tags } : { ok: false, note: "This photo's tags didn't come out as planned. Press Undo to put them back." }
   }
 
   // ── The tags this photo is without right now (#730) ──
@@ -307,7 +360,7 @@ export class TagEditor {
    *  The log's "before" is the words this run took off, which is what Put back as my tags adds. */
   private async oneOthers(runId: number, row: EditRow, live: LiveTag[]): Promise<void> {
     const list = this.store.theirsOn?.(runId, row.photoId) ?? []
-    const save = (status: RowStatus, words: string[], note?: string): void => this.store.saveRow(runId, { photoId: row.photoId, status, ...(words.length ? { before: words, after: [] } : {}), note })
+    const save = (status: RowStatus, words: string[], note?: string): void => { this.said(status); this.store.saveRow(runId, { photoId: row.photoId, status, ...(words.length ? { before: words, after: [] } : {}), note }) }
     const on = (tags: LiveTag[], w: { tag: string; author: string }): LiveTag | undefined => tags.find(t => t.raw === w.tag && t.author === w.author && !t.machine)
     // Picked up after a stop: a word written down before its removal and now gone was taken off by this run
     const off = (row.status === 'writing' ? row.before ?? [] : []).filter(w => !live.some(t => t.raw === w))
@@ -362,10 +415,12 @@ export class TagEditor {
 
   /** Adds tags, trying once more after a plain failure. False when they didn't go on (a StopEdit from Flickr still stops the run). */
   private async addSafely(photoId: string, tags: string[]): Promise<boolean> {
+    this.noAnswer = false
     for (let tries = 0; tries < 2; tries++) {
       this.writes++
       try { await this.flickr.addTags(photoId, tags); return true } catch (err) {
         if (err instanceof StopEdit) throw err
+        if (!answered(err)) this.noAnswer = true
         try { if ((await this.read(photoId)).some(t => tags.includes(t.raw))) return true } catch (again) { if (again instanceof StopEdit) throw again }   // it may have gone through
       }
     }
@@ -375,7 +430,7 @@ export class TagEditor {
   /** Add tag (#412) and Add tags (#145): tags put on one photo with addTags, so nothing else on the photo is ever sent (Vera, 3.39 W2). Done only when
    *  a read shows them, and the log keeps only the tags that really went on, so Undo never takes off one the photo had before. */
   private async oneAdd(runId: number, row: EditRow, run: EditRunInfo, live: LiveTag[]): Promise<void> {
-    const save = (r: Partial<EditRow> & { status: RowStatus }): void => this.store.saveRow(runId, { photoId: row.photoId, before: row.before, after: row.after, ...r })
+    const save = (r: Partial<EditRow> & { status: RowStatus }): void => { this.said(r.status); this.store.saveRow(runId, { photoId: row.photoId, before: row.before, after: row.after, ...r }) }
     const owner = this.opts.ownerNsid
     const wanted = run.to.filter(t => t.trim())
     const current = live.map(t => t.raw)
@@ -405,24 +460,24 @@ export class TagEditor {
       let now: LiveTag[] | null = null
       try { now = await this.read(row.photoId) } catch (again) { if (again instanceof StopEdit) throw again }
       if (now && landed(now).length) { done(now, landed(now)); return }
-      save(now ? { status: 'failed', before: undefined, after: undefined, note: `Flickr wouldn't add ${missing.length === 1 ? 'the tag' : 'the tags'} to this photo.` } : { status: 'unsure', ...log, note: `Flickr gave no answer, so it isn't known whether ${missing.length === 1 ? 'the tag' : 'the tags'} went on.` })
+      save(now && !this.noAnswer ? { status: 'failed', before: undefined, after: undefined, note: `Flickr wouldn't add ${missing.length === 1 ? 'the tag' : 'the tags'} to this photo.` } : { status: 'unsure', ...log, note: `Flickr gave no answer, so it isn't known whether ${missing.length === 1 ? 'the tag' : 'the tags'} went on.` })
       return
     }
     // One failed look must not stop the whole run (code review, 3.41): this photo is marked as not known, and Undo checks it
     let now: LiveTag[]
     try { now = await this.read(row.photoId) } catch (err) {
       if (err instanceof StopEdit) throw err
-      save({ status: 'unsure', ...log, note: `Flickr gave no answer, so it isn't known whether ${missing.length === 1 ? 'the tag' : 'the tags'} went on. Press Undo this edit to take off any that did.` })
+      save({ status: 'unsure', ...log, note: `Flickr gave no answer, so it isn't known whether ${missing.length === 1 ? 'the tag' : 'the tags'} went on. Press Undo to take off any that did.` })
       return
     }
     const got = landed(now)
-    if (got.length === 0) { save({ status: 'unsure', ...log, note: `${missing.length === 1 ? "The tag didn't" : "The tags didn't"} show up on the photo after saving. Press Undo this edit to take off any that went on.` }); return }
+    if (got.length === 0) { save({ status: 'unsure', ...log, note: `${missing.length === 1 ? "The tag didn't" : "The tags didn't"} show up on the photo after saving. Press Undo to take off any that went on.` }); return }
     done(now, got)
   }
 
   /** One photo that carries someone else's tags: the same edit, sent one tag at a time. Their tags are never taken off (W1). */
   private async onePerTag(runId: number, row: EditRow, run: EditRunInfo, live: LiveTag[]): Promise<void> {
-    const save = (r: Partial<EditRow> & { status: RowStatus }): void => this.store.saveRow(runId, { photoId: row.photoId, before: row.before, after: row.after, ...r })
+    const save = (r: Partial<EditRow> & { status: RowStatus }): void => { this.said(r.status); this.store.saveRow(runId, { photoId: row.photoId, before: row.before, after: row.after, ...r }) }
     const owner = this.opts.ownerNsid
     const current = live.map(t => t.raw)
     let before: string[], target: string[]
@@ -483,14 +538,14 @@ export class TagEditor {
         if (resumed) save({ status: 'writing', before, after: target, note: TRIED_NOTE })
         throw new HalfwayStop(this.here.lost[0][0])
       }
-      if (now && !resumed && reached(now, before, owner)) save({ status: 'failed', before: undefined, after: undefined, note })
+      if (now && !resumed && reached(now, before, owner) && (this.writes === w0 || answered(err))) save({ status: 'failed', before: undefined, after: undefined, note })
       else save({ status: 'unsure', before, after: target, note })
     }
   }
 
   /** One leftover (#390): the tag goes on and comes off again, so the photo ends with the tags it had. The tag is never taken off a photo that had it before. */
   private async clearOne(runId: number, row: ClearRow): Promise<void> {
-    const save = (r: Partial<ClearRow>): void => this.store.saveClearRow(runId, { ...row, ...r })
+    const save = (r: Partial<ClearRow>): void => { if (r.state) this.said(r.state); this.store.saveClearRow(runId, { ...row, ...r }) }
     const midway = row.state === 'adding'
     const isOurs = (t: string): boolean => row.add.some(a => sameTag(t, a))
     const reason = (err: unknown): string => err instanceof Error ? err.message : "Couldn't reach this photo."
@@ -542,11 +597,19 @@ export class TagEditor {
     this.flag = null; this.message = ''
     this.store.setState(runId, 'undoing')
     this.emit(runId)
+    const rows = this.store.undoRows(runId)
+    const bad = this.inRow(this.store.getRun(runId)?.kind)
     try {
-      for (const row of this.store.undoRows(runId)) {
-        if (this.flag) { this.store.setState(runId, 'stopped'); this.emit(runId); return }
+      for (const row of rows) {
+        if (!this.flag) await this.rested(runId, rows.length)
+        const flag = this.flag as 'pause' | 'stop' | null
+        if (flag === 'pause') { this.store.setState(runId, 'stopped'); this.emit(runId); return }   // Resume goes on putting them back
+        if (flag === 'stop' && this.store.missing(runId, row.photoId).length === 0) { this.store.endHere(runId); this.emit(runId); return }
         const started = this.now(), w0 = this.writes
+        this.outcome = 'aside'
         await this.putBack(runId, row)
+        const how = this.how()
+        if (how === 'ok') bad.n = 0; else if (how === 'bad' && ++bad.n >= FAILS) { bad.n = 0; throw new StopEdit(THREE_LOST) }
         this.emit(runId)
         const wait = this.opts.paceMs * Math.max(1, this.writes - w0) - (this.now() - started)
         if (wait > 0) await this.sleep(wait)
@@ -554,7 +617,7 @@ export class TagEditor {
       this.store.setState(runId, 'undone')   // a photo that could not be put back stays marked, and Undo can be tried again for it
     } catch (err) {
       if (!(err instanceof StopEdit)) throw err
-      this.message = err instanceof HalfwayStop ? halfwayMessage(err.tag, 'Undo this edit') : err.message   // an Undo has no Resume
+      this.message = err instanceof HalfwayStop ? halfwayMessage(err.tag) : err.message
       this.store.setState(runId, 'stopped', this.message)
     }
     this.emit(runId)
@@ -566,15 +629,15 @@ export class TagEditor {
     await this.settle()   // what it is still without stays written down, whatever the photo is marked as
   }
   private async putBackRow(runId: number, row: EditRow): Promise<void> {
-    const save = (r: Partial<EditRow> & { status: RowStatus }): void => this.store.saveRow(runId, { ...row, note: undefined, ...r })
+    const save = (r: Partial<EditRow> & { status: RowStatus }): void => { this.said(r.status); this.store.saveRow(runId, { ...row, note: undefined, ...r }) }
     const mayNotHave = row.status === 'writing' || row.status === 'unsure'
     // One that cannot be put back keeps its log. If it was never certain the edit reached it, it stays that way.
-    const cannot = (note: string): void => save({ status: mayNotHave ? 'unsure' : 'undofailed', note })
+    const cannot = (note: string, aside = true): void => { save({ status: mayNotHave ? 'unsure' : 'undofailed', note }); if (aside) this.outcome = 'aside' }   // aside: a reason of this photo's own, so it isn't one of three in a row
     if (!row.before || !row.after) { save({ status: 'undone' }); return }
     let tags: EditableTag[]
     try { tags = await this.flickr.getTags(row.photoId) } catch (err) {
       if (err instanceof StopEdit) throw err
-      cannot(err instanceof Error ? err.message : "Couldn't read this photo's tags.")
+      cannot(err instanceof Error ? err.message : "Couldn't read this photo's tags.", err instanceof LeaveAlone || photoGone(err))
       return
     }
     const run = this.store.getRun(runId)
@@ -586,7 +649,7 @@ export class TagEditor {
     }
     const plan = undoPlan(tags.map(t => t.raw), row.before, row.after)
     if (plan.kind === 'nothing' && this.here.lost.length > 0) { await this.settle(); if (this.here.lost.length > 0) { cannot("Couldn't put this photo's tags back."); return } }
-    if (plan.kind === 'nothing') { save(mayNotHave ? { status: 'failed', before: undefined, after: undefined, note: 'Was not saved.' } : { status: 'undone' }); return }
+    if (plan.kind === 'nothing') { save(mayNotHave ? { status: 'failed', before: undefined, after: undefined, note: 'Was not saved.' } : { status: 'undone' }); this.outcome = 'ok'; return }   // it was read, and it's already right
     if (plan.kind === 'toomany') { cannot('Would pass 75 tags.'); return }
     const owner = this.opts.ownerNsid
     if (!owner) { cannot(NO_OWNER_NOTE); return }
@@ -602,14 +665,14 @@ export class TagEditor {
         if (r.ok) { this.clearSeen(plan.next); save({ status: 'undone' }) } else cannot(r.note)
       } catch (err) {
         if (err instanceof StopEdit) throw err
-        cannot(err instanceof Error ? err.message : "Couldn't put this photo's tags back.")
+        cannot(err instanceof Error ? err.message : "Couldn't put this photo's tags back.", false)
       }
       return
     }
     if (quotedTags(plan.next).length > 0) { cannot(`${QUOTE_NOTE}.`); return }   // #394
     try { await this.setAll(row.photoId, plan.next) } catch (err) {
       if (err instanceof StopEdit) throw err
-      cannot(err instanceof Error ? err.message : "Couldn't put this photo's tags back.")
+      cannot(err instanceof Error ? err.message : "Couldn't put this photo's tags back.", false)
       return
     }
     save({ status: 'undone' })

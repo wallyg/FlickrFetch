@@ -23,7 +23,10 @@ import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from 
 import { registerTagIpc, stopTagScan, flickrCall, onScanFinished, photosLeft, scanRunning, searchReadiness } from './tagIndex'
 import { canSearchLibrary, librarySearchPage } from './librarySearch'
 import { registerRenameIpc } from './renameOnFlickr'
-import { editInWay, registerTagEditIpc, pauseTagEditForSignOut, pauseTagEditForQuit, latestProgress, tagEditRunning } from './tagEdit'
+import { editInWay, registerTagEditIpc, pauseTagEditForSignOut, pauseTagEditForQuit } from './tagEdit'
+import { registerEditLineIpc, lineLeaving, lineNow, lineStays, send as sendLine } from './editLine'
+import { longEditGoing } from './longEdit'
+import { inQueue, quitWords } from '../shared/editLine'
 import { registerAuditIpc, holdCounting, stopCounting } from './tagAudit'
 import { registerHealthIpc } from './photoHealth'
 import { registerPlanIpc } from './healthPlan'
@@ -34,8 +37,7 @@ import { registerVideoSaverIpc, saveWindowBusy } from './videoSaver'
 import { watchStart } from './startWatch'
 import { registerVideoIpc } from './videoDetails'
 import { registerTextEditIpc, textSaves } from './textEdit'
-import { registerTitleBatchIpc, pauseTitleBatch, titleBatchGoing, titleBatchInHand, titleBatchRunning, titleBatchStatus, QUIT_PAUSED } from './titleBatch'
-import { batchAt, HELD } from '../shared/titleBatch'
+import { registerTitleBatchIpc, pauseTitleBatch, titleBatchInHand, QUIT_PAUSED } from './titleBatch'
 import { registerFineIpc } from './fineReasons'
 import { registerCorrectionIpc } from './correctionLog'
 import { registerAlbumsIpc } from './albumChecks'
@@ -213,6 +215,7 @@ async function endAccountSession(): Promise<void> {
   running?.abort()
   for (let i = 0; i < 100 && activeBatchController === running && running !== null; i++) await new Promise(r => setTimeout(r, 100))
   lastBatchProgress = null
+  lineLeaving()   // nothing in the queue of edits starts from here on (Vera, 3.44 rule 13)
   await pauseTitleBatch()   // the photo in hand is finished first (3.42)
   await pauseTagEditForSignOut()
   await stopTagScan()
@@ -293,9 +296,10 @@ ipcMain.handle('editing:finish', async (_e, code: string): Promise<KeyResult> =>
   if (granted === null) return { ok: false, message: 'Couldn\'t check with Flickr what it allowed, so editing stays off. Try again.' }
   if (granted !== 'write') return { ok: false, message: 'Flickr did not give permission to edit. Try again and choose to allow it.' }
   saveToken({ ...fresh, perms: 'write' }, 'edit')
+  sendLine()   // the button at the top stops saying that editing is off
   return { ok: true }
 })
-ipcMain.handle('editing:revoke', (): KeyResult => { clearEditToken(); return { ok: true } })
+ipcMain.handle('editing:revoke', (): KeyResult => { clearEditToken(); sendLine(); return { ok: true } })
 // Signed in to flickr.com, for originals of friends, family and private photos (#421)
 ipcMain.handle('flickrWeb:status', (): Promise<'yes' | 'no' | 'unknown'> => webSignInState())
 ipcMain.handle('flickrWeb:signIn', (): Promise<boolean> => openWebSignIn(mainWindow))
@@ -502,6 +506,7 @@ registerTagEditIpc(() => mainWindow)
 registerRenameIpc(() => mainWindow, editInWay)
 registerTextEditIpc(() => mainWindow)
 registerTitleBatchIpc(() => mainWindow)
+registerEditLineIpc(() => mainWindow)
 registerAuditIpc(() => mainWindow)
 registerHealthIpc(() => mainWindow)
 registerPlanIpc(() => mainWindow)
@@ -534,12 +539,13 @@ registerDataBackupIpc({
   busy: () => {
     if (activeBatchController !== null || batchQueue.length > 0) return 'A download is running. Restore when it has finished.'
     if (scanRunning()) return 'Your library list is being updated. Restore when it has finished.'
-    try { const s = latestProgress()?.state; if (s === 'running' || s === 'undoing') return 'A tag edit is running. Restore when it has finished.' } catch { /* no edits yet */ }
-    if (titleBatchGoing()) return 'Titles are being fixed. Wait for that to finish, then restore your backup.'
+    const line = lineNow()
+    if (line?.now?.going || line?.soon || longEditGoing('tags')) return 'Edits to your photos are running. Restore when they have finished, or pause them first with the button at the top of the window.'
     if (textSaves.pending > 0) return 'A title or description is being saved. Restore when it has finished.'
     if (keptReading()) return 'A list of someone\'s photos is being read. Restore when it has finished.'
     return null
   },
+  hold: on => { if (on) lineLeaving(); else lineStays() },
   reopen: nsid => { closeDatabase(); openAccountDatabase(nsid) },
 })
 
@@ -1747,11 +1753,9 @@ ipcMain.handle('shell:confirm', async (_event, message: string, detail?: string,
 // Sign out: clear the stored token
 // What Sign out would stop, so its box can say so (#538)
 ipcMain.handle('auth:running', (): SignOutRunning => {
-  let tagEdit: SignOutRunning['tagEdit'] = null
-  try { const s = latestProgress()?.state; tagEdit = s === 'running' || s === 'undoing' ? 'running' : s === 'paused' ? 'paused' : null } catch { /* no library yet */ }
-  let titles: SignOutRunning['titles'] = null
-  try { const s = titleBatchStatus()?.state; titles = titleBatchGoing() ? 'running' : s && HELD.includes(s) ? 'paused' : null } catch { /* no library yet */ }
-  return { download: activeBatchController !== null, waiting: batchQueue.length, tagEdit, titles, textSaving: textSaves.pending - titleBatchInHand() > 0, keptReading: keptReading() }
+  const line = lineNow(), queued = line ? inQueue(line).length : 0
+  const edits: SignOutRunning['edits'] = line && (line.now || queued) ? { halfway: !!line.now, going: !!line.now?.going || line.soon, queued } : null
+  return { download: activeBatchController !== null, waiting: batchQueue.length, edits, textSaving: textSaves.pending - titleBatchInHand() > 0, keptReading: keptReading() }
 })
 
 // Sign out. With removeData (#538), everything this account keeps on this Mac goes too, after its database is closed, and the editing
@@ -1974,6 +1978,7 @@ app.whenReady().then(async () => {
 let quitAnyway = false
 // Quits once a running tag edit has finished the photo in hand and paused (#680), so no photo is left halfway
 const quitAfterPause = async (): Promise<void> => {
+  lineLeaving()   // nothing else in the queue starts
   try { await Promise.all([pauseTitleBatch(QUIT_PAUSED), pauseTagEditForQuit()]) } catch { /* quit regardless */ }
   quitAnyway = true
   app.quit()
@@ -1981,40 +1986,13 @@ const quitAfterPause = async (): Promise<void> => {
 app.on('before-quit', (event) => {
   const n = textSaves.pending - titleBatchInHand()   // titles you saved by hand; a fix of many titles has its own question
   if (quitAnyway) return
-  // Many titles being fixed (3.42): quitting pauses them after the photo in hand
-  const titles = n === 0 ? titleBatchRunning() : null
-  if (titles) {
+  // Edits going, or about to start (3.44): one question that counts them all, between two edits as well. Quitting finishes the photo in hand, then pauses
+  const line = n === 0 ? lineNow() : null, words = line && quitWords(line, longEditGoing('tags'))
+  if (words) {
     event.preventDefault()
-    const { at, of } = batchAt(titles), back = titles.state === 'undoing'
-    const titleOptions: Electron.MessageBoxOptions = {
-      type: 'warning',
-      message: `${back ? 'Titles are being put back' : 'Titles are being fixed'} (${at.toLocaleString('en-US')} of ${of.toLocaleString('en-US')})`,
-      detail: `If you quit, FlickrFetch finishes the photo it's on, then pauses. Next time you open FlickrFetch, press Titles paused at the top of the window, then Resume.`,
-      buttons: ["Don't quit", 'Quit'], defaultId: 0, cancelId: 0
-    }
-    void (mainWindow ? dialog.showMessageBox(mainWindow, titleOptions) : dialog.showMessageBox(titleOptions)).then(r => {
+    const lineOptions: Electron.MessageBoxOptions = { type: 'warning', ...words, buttons: ['Don’t quit', 'Quit'], defaultId: 0, cancelId: 0 }
+    void (mainWindow ? dialog.showMessageBox(mainWindow, lineOptions) : dialog.showMessageBox(lineOptions)).then(r => {
       if (r.response === 1) void quitAfterPause()
-    }).catch(() => { void quitAfterPause() })
-    return
-  }
-  // A tag edit running: quitting pauses it, and the queue waits behind it until it's resumed (Clara, 3.38 queue review)
-  const edit = n === 0 ? tagEditRunning() : null
-  if (edit) {
-    event.preventDefault()
-    const more = edit.queued > 0 ? `, with ${edit.queued} more queued` : ''
-    const tagOptions: Electron.MessageBoxOptions = {
-      type: 'warning',
-      message: edit.undoing
-        ? `Tags are being put back (${edit.done.toLocaleString('en-US')} of ${edit.total.toLocaleString('en-US')} photos)${more}`
-        : `A tag edit is running (${edit.done.toLocaleString('en-US')} of ${edit.total.toLocaleString('en-US')} photos)${more}`,
-      detail: edit.undoing
-        ? `If you quit, FlickrFetch finishes the photo it's on, then stops. Next time you open FlickrFetch, press Undo this edit to finish putting tags back${edit.queued > 0 ? `. The queued edits wait for it` : ''}.`
-        : `If you quit, FlickrFetch finishes the photo it's on, then pauses the edit. Next time you open FlickrFetch, press Resume to continue${edit.queued > 0 ? `, and the ${edit.queued === 1 ? 'queued edit runs' : `${edit.queued} queued edits run`} after it` : ''}.`,
-      buttons: ["Don't quit", 'Quit'], defaultId: 0, cancelId: 0
-    }
-    void (mainWindow ? dialog.showMessageBox(mainWindow, tagOptions) : dialog.showMessageBox(tagOptions)).then(r => {
-      if (r.response !== 1) return
-      void quitAfterPause()
     }).catch(() => { void quitAfterPause() })
     return
   }

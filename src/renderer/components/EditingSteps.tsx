@@ -77,7 +77,7 @@ export function AllowChangesForm({ idPrefix, locked, opened, busy, code, onCode,
         <li>On Flickr, choose to allow changes. Flickr then shows you a code.</li>
         <li>
           <div style={styles.item}>
-            <span>Copy the code, come back here, and press <b>Finish</b>.</span>
+            <span>Copy the code, paste it below, and press <b>Finish</b>.</span>
             <div style={styles.row}>
               <label style={styles.label} htmlFor={`${idPrefix}-code`}>Code</label>
               <input id={`${idPrefix}-code`} ref={codeRef} style={styles.input} value={code} onChange={e => onCode(e.target.value)} autoComplete="off" spellCheck={false} disabled={busy || !opened} />

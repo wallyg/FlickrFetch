@@ -4,7 +4,7 @@ import { getOAuthHeader, getOAuthHeaderForPost, loadToken, loadEditToken, clearE
 import { USER_AGENT } from './userAgent'
 import { SignInRevokedError, isSignInRevoked, tokenOfRequest } from './signInCheck'
 import { parsePerms } from './editing'
-import { StopEdit, type EditableTag } from './tagEditRun'
+import { SaidNo, StopEdit, type EditableTag } from './tagEditRun'
 import { tagsParam } from '../shared/tagEdit'
 import { cleanTag, foldAccents } from '../shared/tags'
 import { parseDiscoverQuery } from '../shared/discoverQuery'
@@ -249,8 +249,8 @@ async function postForEdit(method: string, params: Record<string, string>, token
       if (data.stat === 'ok') return
       if (data.code === 99 || data.code === 98) throw await editRefused(tokenData)
       const known = data.code === undefined ? undefined : said[data.code]
-      if (known) throw new Error(known)
-      throw new Error(`Flickr said: ${data.message ?? 'no answer'}`)
+      if (known) throw new SaidNo(known)
+      throw data.code === undefined ? new Error(`Flickr said: ${data.message ?? 'no answer'}`) : new SaidNo(`Flickr said: ${data.message ?? 'no answer'}`)
     } catch (err) {
       if (err instanceof StopEdit) throw err
       if (err instanceof KeyMismatchError) throw new StopEdit(EDIT_KEY_CHANGED)

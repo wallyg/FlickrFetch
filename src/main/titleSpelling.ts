@@ -358,7 +358,10 @@ export function acceptTitleWord(db: Database.Database, key: string): void {
   const s = spellingNow(db)
   db.prepare('INSERT OR REPLACE INTO title_spelling_ok (word, at) VALUES (?, ?)').run(key, Date.now())
   syncAccepted(db, s)
+  spellingFine.forEach(cb => cb())
 }
+/** Told when a misspelling is marked as right, so a fix of it that waits in the queue leaves it (3.44). */
+export const spellingFine: (() => void)[] = []
 /** Takes back a spelling that a tag's fine mark accepted, for Undo: its titles come back on Misspelled title, without the reasons given on them. */
 export function unacceptTitleWord(db: Database.Database, key: string): void {
   const s = spellingNow(db)

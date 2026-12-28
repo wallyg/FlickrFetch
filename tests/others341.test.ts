@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { lineDb } from '../src/main/editLine'
 import { openDatabase, getDb } from '../src/main/database'
 import { libraryTables, addPhotos, addTag } from './helpers'
 import { dbStore, queuedEdit, othersWorked, shownInViewer, theirItem, straightKept, laterTouched, undoOffFor, finishRunHere, makeRun, photosFor, previewEdit, latestProgress, lastEdit, editInWay, ALL_HAVE } from '../src/main/tagEdit'
@@ -10,7 +11,6 @@ import { theirTags, plainName } from '../src/main/flickr'
 import { BACKUP_TABLES, restoreTables } from '../src/main/backup'
 import { keepsAndAdds, addPace, LONG_ADD, finishLines, editLabel, longRunNotice } from '../src/shared/tagEdit'
 import { byPerson, whoOf, removeNote, stoppedLine } from '../src/renderer/components/TheirTags'
-import { undoWords } from '../src/renderer/components/EditTagCard'
 import { PER_TAG_NOTE, TRIED_NOTE } from '../src/main/tagEditRun'
 import { writeSidecar } from '../src/main/downloader'
 import type { TagEditProgress, PhotoInfo, MetadataSettings } from '../src/shared/types'
@@ -45,7 +45,7 @@ test('which edits only add: every kept tag typed exactly the same, and no new on
   assert.equal(keepsAndAdds(['a'], ['a', 'A']), false)
   assert.equal(keepsAndAdds([], ['a']), false)
   assert.equal(addPace(LONG_ADD), 1); assert.equal(addPace(LONG_ADD + 1), 3)
-  assert.ok(longRunNotice(3000, false, true)!.length > 0)
+  assert.ok(longRunNotice(3000, true)!.length > 0)
 })
 
 test('one tag on one photo is all a removal takes, and anything odd is refused (Vera rules 2, 3 and 8)', () => {
@@ -108,7 +108,6 @@ test('the finished words of a removal, and Undo named for what it does', () => {
   assert.deepEqual(finishLines(p({ changed: 1 })), ['Removed from 1 photo.'])
   assert.deepEqual(finishLines(p({ failed: 1 })), ['No photos changed.', 'This photo still has the tag: Flickr didn’t remove it. You can try again.'])
   assert.deepEqual(finishLines(p({ state: 'undone', undone: 2 })), ['Put back as your own tags on 2 photos.'])
-  assert.equal(undoWords('others'), 'Put back as my tags'); assert.equal(undoWords(''), 'Undo this edit')
   assert.equal(editLabel({ from: [], to: [], kind: 'others', words: ['a'] }), 'Remove “a”, added by someone else')
 })
 
@@ -144,8 +143,8 @@ test('Finish here waits for the first Resume of a photo without its tag, then ma
   assert.equal(finishRunHere(id).ok, true)
   const p = latestProgress()!
   assert.deepEqual(p.missing, ['ff trial'])
-  assert.ok(finishLines(p).includes('One photo is missing the tag “ff trial”. Undo this edit tries to put it back.'))
-  assert.ok(finishLines({ ...p, changed: 4 }).includes('One photo is missing the tag “ff trial”. Undo this edit tries to put it back, and undoes the edit on your other photos too.'))
+  assert.ok(finishLines(p).includes('One photo is missing the tag “ff trial”. Undo tries to put it back.'))
+  assert.ok(finishLines({ ...p, changed: 4 }).includes('One photo is missing the tag “ff trial”. Undo tries to put it back, and undoes the edit on your other photos too.'))
   assert.ok(finishLines({ ...p, state: 'undone', missing: ['a', 'b', 'a'] }).includes('Some photos are missing the tag “a” or “b”. Try Undo again tries to put them back.'))
 })
 
@@ -157,21 +156,16 @@ test('details files never say who added a tag (Vera must-fix 1)', () => {
   assert.ok(text.includes('w 1360')); assert.ok(!text.includes(BY) && !text.includes('Sam') && !text.includes('theirTags'))
 })
 
-test('a queued removal forgets the account once it starts, is removed or can\'t start (Vera H2)', () => {
-  const main = src('main/tagEdit.ts')
-  assert.equal(main.split('if (a.theirs) forgetWho(').length - 1, 3)
-})
-
 test('a queued removal can be followed to its own result, whatever ran after it (Clara)', () => {
-  const add = (state: string, runId: number | null, message = ''): number => Number(getDb()!.prepare('INSERT INTO tag_edit_queue (created, ask_json, state, run_id, message) VALUES (1, ?, ?, ?, ?)').run('{"from":[],"to":[]}', state, runId, message).lastInsertRowid)
+  const add = (state: string, runId: number | null, message = ''): number => Number(lineDb().prepare('INSERT INTO edit_line (created, kind, ask_json, state, ref, message, place, photos) VALUES (1, \'tags\', ?, ?, ?, ?, 1, 1)').run('{"from":[],"to":[]}', state, runId, message).lastInsertRowid)
   const run = makeRun({ from: [], to: [], theirs: { by: BY, items: [['1', 'left']] } }, ['1'])
   dbStore.saveRow(run, { photoId: '1', status: 'changed', before: ['left'], after: [] }); dbStore.setState(run, 'done')
   dbStore.setState(dbStore.createRun(['x'], [], ['2']), 'done')
-  const q = queuedEdit(add('started', run))
+  const q = queuedEdit(add('done', run))
   assert.equal(q?.progress?.runId, run); assert.equal(q?.progress?.changed, 1)
   assert.deepEqual(queuedEdit(add('dropped', null, 'Why.')), { state: 'dropped', message: 'Why.', progress: null })
   assert.equal(queuedEdit(999999), null)
-  getDb()!.exec('DELETE FROM tag_edit_queue')
+  getDb()!.exec('DELETE FROM edit_line')
 })
 
 test('a removal that did nothing stays unseen, so the top bar says it after the photo is closed (Clara)', () => {
@@ -193,8 +187,8 @@ test('an Undo of one photo\'s saved tags is left for the top bar to say, whether
 })
 
 test('the words on the photo page can be followed from there, and a refused Put back keeps its button (Clara)', () => {
-  assert.equal(stoppedLine({ state: 'paused', message: '' }), 'This change stopped partway. To finish it, close this photo and press Tag edit paused at the top of the window.')
-  assert.match(stoppedLine({ state: 'stopped', message: 'Flickr is busy.' }), /^Flickr is busy\. To finish it, close this photo and press Tag edit stopped /)
+  assert.equal(stoppedLine({ message: '' }), 'This change stopped partway. To finish it, close this photo and press the button that shows your edits, at the top of the window.')
+  assert.match(stoppedLine({ message: 'Flickr is busy.' }), /^Flickr is busy\. To finish it, close this photo and press the button that shows your edits/)
   const ui = src('renderer/components/TheirTags.tsx')
   assert.ok(ui.includes("if (!r.ok) change(j.tag, { step: 'removed', message: r.message.replace("))
   assert.ok(ui.includes('searchMisses(t.tag)'))

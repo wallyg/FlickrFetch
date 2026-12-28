@@ -10,15 +10,22 @@ const SHOWN = 24
 /** The Add card shows this many before Show all, so a guessed tag is never added to photos nobody saw (Clara C1, 3.39). */
 export const ADD_SHOWN = 120
 
-export default function PhotoStrip({ photos, ticked, onToggle, first = SHOWN, all: allProp, onAll }: { photos: AlbumFitPhoto[]; ticked: Set<string>; onToggle: (id: string, on: boolean) => void; first?: number; all?: boolean; onAll?: () => void }): React.JSX.Element {
+export default function PhotoStrip({ photos, ticked, onToggle, first = SHOWN, all: allProp, onAll, hintFirst = false }: { photos: AlbumFitPhoto[]; ticked: Set<string>; onToggle: (id: string, on: boolean) => void; first?: number; all?: boolean; onAll?: () => void; hintFirst?: boolean }): React.JSX.Element {
   const [allOwn, setAllOwn] = useState(false)
   const all = allProp ?? allOwn
   const setAll = (_v: true): void => { if (onAll) onAll(); else setAllOwn(true) }
   const [peek, setPeek] = useState<number | null>(null)
   const shown = all ? photos : photos.slice(0, first)
+  const hint = (
+    <div style={{ ...styles.hint, ...(hintFirst ? { marginTop: 0 } : {}) }}>
+      {photos.length === 1 ? 'Press the photo to see it larger.' : 'Press a photo to see it larger. Uncheck the ones that don’t belong.'}
+      {photos.length > first && !all && <> <button style={styles.small} onClick={() => setAll(true)}>Show all {photos.length.toLocaleString()}</button></>}
+    </div>
+  )
   return (
     <>
-      <div style={styles.strip}>
+      {hintFirst && hint}   {/* above a long list, or nobody sees it (Tess, 3.44) */}
+      <div style={{ ...styles.strip, ...(hintFirst ? { marginTop: 0 } : {}) }}>
         {shown.map((p, i) => (
           <div key={p.photoId} style={{ ...styles.tile, ...(ticked.has(p.photoId) ? styles.tileOn : {}) }}>
             <button style={styles.tileImg} title={p.title || '(no title)'} aria-label={`Open ${p.title || 'this photo'}`} onClick={() => setPeek(i)}>
@@ -29,10 +36,7 @@ export default function PhotoStrip({ photos, ticked, onToggle, first = SHOWN, al
           </div>
         ))}
       </div>
-      <div style={styles.hint}>
-        Press a photo to see it larger. Uncheck the ones that don’t belong.
-        {photos.length > first && !all && <> <button style={styles.small} onClick={() => setAll(true)}>Show all {photos.length.toLocaleString()}</button></>}
-      </div>
+      {!hintFirst && hint}
       {peek !== null && <PhotoPeek photos={photos} start={peek} sourceName="Suggested photos" onClose={() => setPeek(null)} />}
     </>
   )

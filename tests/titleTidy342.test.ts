@@ -254,7 +254,7 @@ test('which is wrong, the title or the pin (#548): only when the photos taken ar
   assert.equal(farClue([at('a', 10.01, 10), at('b', 40, 40)], f, none), null, 'they disagree')
   assert.equal(farClue([at('a', 10.01, 10), at('b', 10, 10.01)], f, () => true), null, 'photos listed themselves have no say')
   const panel = src('src/renderer/components/HealthPanel.tsx')
-  assert.match(panel, /p\.clue === 'location' \|\| groupFix \? quietBtn : doThisBtn/)
+  assert.match(panel, /p\.clue === 'location' \|\| groupFix \|\| waits\.length \? quietBtn : doThisBtn/)
   assert.doesNotMatch(src('src/main/locationHints.ts'), /geotagged \$\{d\} km/)
 })
 
