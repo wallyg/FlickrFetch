@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { describeEdit } from '../src/main/editLine'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { lineDb } from '../src/main/editLine'
@@ -9,7 +10,7 @@ import { newNamesFor, offersFlickr } from '../src/shared/renameNames'
 import { AUDIT_CATEGORIES } from '../src/main/tagAudit'
 import { editLines, FLICKR_MAX_PHOTOS, tagMenuLines } from '../src/shared/tagMenu'
 import { overLimit, limitLine, flickrStart } from '../src/renderer/components/EditPair'
-import { ensureTagEditTables, editInWay, lastEdit, undoOffFor, withNoUndo } from '../src/main/tagEdit'
+import { ensureTagEditTables, registerTagEngine, editInWay, undoOffFor, withNoUndo } from '../src/main/tagEdit'
 import { BACKUP_TABLES } from '../src/main/backup'
 import { memoryDb, libraryTables, addTag } from './helpers'
 import type Database from 'better-sqlite3'
@@ -198,10 +199,11 @@ test('an edit begun before the page was opened can’t be undone, a later one ca
     db.prepare("INSERT INTO tag_edit_row (run_id, photo_id, seq, status, before_json, after_json) VALUES (?, ?, 1, 'changed', '[]', '[]')").run(id, `p${id}`)
     return id
   }
+  registerTagEngine(() => { throw new Error('nothing runs here') }, () => null)
   const first = run(1000, 'done', ['Roma'])
-  assert.equal(lastEdit()?.undoOff, undefined)
+  assert.equal(describeEdit('tags', first)?.undoOff, undefined)
   noteRename(db, { name: 'pairis', shown: 'Pairis', photos: 9 }, ['Paris'], 2000)
-  assert.match(lastEdit()!.undoOff!, /can’t be undone, because you opened Flickr’s page for Pairis after it/)
+  assert.match(describeEdit('tags', first)!.undoOff!, /Can’t be undone: you opened Flickr’s page for Pairis after this edit/)
   assert.notEqual(undoOffFor(first), '')
   const held = run(1500, 'paused', ['Tokio'])
   db.prepare("INSERT INTO tag_edit_row (run_id, photo_id, seq, status) VALUES (?, 'next', 2, 'pending')").run(held)
@@ -219,16 +221,16 @@ test('the window never gets or opens the address, it is never logged, and Undo i
   assert.doesNotMatch(main, /logError|console\.|BrowserWindow\(|loadURL|url[,:}] *(url)? *\}/)
   assert.equal((main.match(/shell\.openExternal\(url\)/g) ?? []).length, 1)
   assert.doesNotMatch(src('renderer/components/RenameCard.tsx') + src('renderer/ui/renames.ts'), /openExternal|flickr\.com\//)
-  assert.match(src('main/tagEdit.ts'), /laterTouched\(runId\) \? LATER_TOUCHED : undoOffFor\(runId\)/)
+  assert.match(src('main/tagEdit.ts'), /laterWhy\(n\) : undoOffFor\(runId\)/)
 })
 
 test('both ways to edit are on the Tags screen, on a photo and on Health Check rows and plan lines, with the same names (owner, 3.40 UAT)', () => {
   for (const f of ['TagsPanel', 'PhotoDetail']) assert.match(src(`renderer/components/${f}.tsx`), /<TagMenu where="(tags|viewer)"[^\n]*onFlickr=\{/, f)
   for (const f of ['AuditPanel', 'PlanBox']) assert.match(src(`renderer/components/${f}.tsx`), /<EditPair f=/, f)
   for (const where of ['tags', 'viewer'] as const) assert.deepEqual(tagMenuLines(where, 9, where === 'viewer', true).slice(3, 5), ['Edit in FlickrFetch…', 'Edit on Flickr…'])
-  assert.deepEqual(editLines(14806, false, true), { here: 'All 14,806 photos, about 8.2 hours. You can undo it.', flickr: 'All 14,806 photos. Flickr may need a while. You can’t undo it.' })
+  assert.deepEqual(editLines(14806, false, true), { here: 'All 14,806 photos, about 7.9 hours. You can undo it.', flickr: 'All 14,806 photos. Flickr may need a while. You can’t undo it.' })
   assert.equal(editLines(312, false, true).flickr, 'All 312 photos. Usually takes seconds. You can’t undo it.')
-  assert.equal(editLines(7148, true, true).here, 'All 7,148 photos, not just this one. About 4 hours. You can undo it.')
+  assert.equal(editLines(7148, true, true).here, 'All 7,148 photos, not just this one. About 3.7 hours. You can undo it.')
   assert.match(editLines(312, true, false).flickr, /not just this one/); assert.match(editLines(1, false, false).here, /^Its 1 photo, about 1 minute\. You can undo it\. Editing is off, so this turns it on first\.$/)
   assert.match(editLines(undefined, true, true).here, /^Every photo with this tag, not just this one\. You can undo it\.$/)
 })

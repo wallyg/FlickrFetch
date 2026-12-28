@@ -36,7 +36,7 @@ export function ensureTitleBatchTables(d: Database.Database): void {
       kind TEXT NOT NULL,             -- 'spacing', or 'word' or 'place': one misspelling in many titles (#594)
       state TEXT NOT NULL,
       message TEXT NOT NULL DEFAULT '',
-      seen INTEGER NOT NULL DEFAULT 0 -- 1 once its finish line was closed; Undo stays under Recent title fixes
+      seen INTEGER NOT NULL DEFAULT 0 -- 1 once its finish line was closed; Undo stays in History
     );
     CREATE TABLE IF NOT EXISTS title_batch_row (
       batch_id INTEGER NOT NULL,
@@ -65,7 +65,7 @@ const COLUMNS = 'seq, photo_id AS photoId, before, after, state, edit_id AS edit
 export function titleStore(d: Database.Database): TitleStore {
   return {
     next: id => (d.prepare(`SELECT ${COLUMNS} FROM title_batch_row WHERE batch_id = ? AND state IN ('sending', 'todo') ORDER BY state = 'todo', seq LIMIT 1`).get(id) as TitleRow | undefined) ?? null,
-    undoRows: id => d.prepare(`SELECT ${COLUMNS} FROM title_batch_row WHERE batch_id = ? AND state IN (${CAN_UNDO.map(s => `'${s}'`).join(',')}) ORDER BY state = 'undofail', seq`).all(id) as TitleRow[],
+    undoRows: id => d.prepare(`SELECT ${COLUMNS} FROM title_batch_row WHERE batch_id = ? AND state IN (${CAN_UNDO.map(s => `'${s}'`).join(',')}) ORDER BY state IN ('undofail', 'kept'), seq`).all(id) as TitleRow[],
     save: (id, r) => { d.prepare('UPDATE title_batch_row SET state = ?, edit_id = ?, tries = ? WHERE batch_id = ? AND seq = ?').run(r.state, r.editId, r.tries, id, r.seq) },
     setState: (id, state, message = '') => { d.prepare('UPDATE title_batch SET state = ?, message = ? WHERE id = ?').run(state, message, id) }
   }
@@ -327,7 +327,7 @@ function placeOfBatch(d: Database.Database, id: number): { word: string; to: str
 export function acceptedSince(d: Database.Database, id: number): string {
   const place = placeOfBatch(d, id), word = place ? null : batchProgress(d, id)?.word
   const from = place && isAccepted(d, place.word, true) ? saidAs({ ...place, place: true }).from : word && isAccepted(d, word.from) ? word.from : ''
-  return from ? `You marked “${from}” as a correct spelling, so nothing more was changed. To keep the titles already fixed, press Stop. To put them back, press Undo….` : ''
+  return from ? `You marked “${from}” as a correct spelling, so nothing more was changed. To keep the titles already fixed, press Stop. To undo them, press Undo.` : ''
 }
 const check = (ids: readonly string[]): TitlePreviewReply => { const d = db(), plan = planLines(d, ids, titlesAhead(d)); return plan.queued && !plan.lines.length && !plan.left.length ? { ok: false, message: ALREADY } : keep(plan, 'spacing') }
 function keep(plan: Omit<TitlePreview, 'id'>, kind: BatchKind, word?: KeptWord): TitlePreviewReply {
@@ -416,6 +416,8 @@ export function registerTitleEngine(getWindow: () => BrowserWindow | null): void
     go: (id, back) => {
       // Titles that couldn't be read or saved before the pause get one more try
       if (!back) db().prepare("UPDATE title_batch_row SET state = 'todo' WHERE batch_id = ? AND state = 'failed' AND tries < 2").run(id)
+      // Undo pressed again: the ones it left alone last time are looked at again, so they count as still to do
+      if (back && ['done', 'undone'].includes(stateOf(id) ?? '')) db().prepare("UPDATE title_batch_row SET state = 'saved' WHERE batch_id = ? AND state = 'kept'").run(id)
       goOn(id, back ? 'undo' : 'run', getWindow)
     },
     goesBack: id => ['undoing', 'undopaused'].includes(stateOf(id) ?? ''),
@@ -486,26 +488,17 @@ export function registerTitleBatchIpc(getWindow: () => BrowserWindow | null): vo
   })
   ipcMain.handle('titleBatch:status', (): TitleBatchProgress | null => { try { return titleBatchStatus() } catch { return null } })
   ipcMain.handle('titleBatch:inLine', (): TitlesInLine => { try { return titlesInLine() } catch { return {} } })
-  // From Recent title fixes…, by the batch's own number. Pause, Resume, Stop and Finish here belong to the queue (editLine.ts)
-  ipcMain.handle('titleBatch:undo', (_e, id: unknown): TitleBatchReply => { try { return isId(id) ? undoEdit('titles', id) : { ok: false, message: NOT_SURE } } catch (err) { return failed(err) } })
+  // Pause, Resume, Stop and Undo belong to the queue (editLine.ts) and History (history.ts)
   ipcMain.handle('titleBatch:left', (_e, id: unknown): TitleBatchLeft[] => { try { return isId(id) ? leftOf(db(), id) : [] } catch { return [] } })
-  ipcMain.handle('titleBatch:close', (_e, id: unknown) => { try { if (isId(id)) db().prepare("UPDATE title_batch SET seen = 1 WHERE id <= ? AND state IN ('done', 'undone')").run(id) } catch { /* no database open */ } })
-  // Every batch keeps its Undo, not only the newest (rule 20)
-  ipcMain.handle('titleBatch:earlier', (): TitleBatchProgress[] => { try { return earlierBatches(db()) } catch { return [] } })
 }
 
 const AHEAD_WHY = 'The edit ahead of it didn’t change this title the way your check showed, so it was left alone'
 const WHY: Partial<Record<TitleRowState, string>> = {
-  changed: 'The title changed after you checked it, so it was left alone', right: 'Flickr already had the new title', gone: 'It isn’t one of your photos', failed: 'Flickr didn’t let it be read or saved',
+  changed: 'The title changed after you checked it, so it was left alone', right: 'Flickr already had the new title', gone: 'It’s no longer on Flickr, or it isn’t one of your photos', failed: 'Flickr didn’t let it be read or saved',
   unsure: 'Sent, but Flickr didn’t show it. Look at it on Flickr', sending: 'Sent, but Flickr didn’t show it. Look at it on Flickr',
   kept: 'It changed after it was fixed, so it wasn’t put back', undofail: 'It couldn’t be put back. Undo tries it again'
 }
 export function leftOf(d: Database.Database, id: number): TitleBatchLeft[] {
   const rows = d.prepare('SELECT r.photo_id AS photoId, r.after, r.state, r.ahead, p.title AS now FROM title_batch_row r LEFT JOIN photo_meta p ON p.photo_id = r.photo_id WHERE r.batch_id = ? ORDER BY r.seq').all(id) as { photoId: string; after: string; state: TitleRowState; ahead: number; now: string | null }[]
   return rows.filter(r => WHY[r.state]).map(r => ({ photoId: r.photoId, title: r.now ?? r.after, why: r.ahead && r.state === 'changed' ? AHEAD_WHY : WHY[r.state] as string }))
-}
-/** Batches that have ended and can still be undone, newest first. */
-export function earlierBatches(d: Database.Database): TitleBatchProgress[] {
-  const ids = d.prepare("SELECT id FROM title_batch WHERE state IN ('done', 'undone') ORDER BY id DESC LIMIT 100").all() as { id: number }[]
-  return ids.map(r => batchProgress(d, r.id)).filter((p): p is TitleBatchProgress => !!p && p.canUndo > 0)
 }

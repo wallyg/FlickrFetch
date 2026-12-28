@@ -187,7 +187,9 @@ export function restoreTables(db: Database.Database, b: Backup, signedIn: string
     if (tableExists(db, 'tag_edit_theirs')) db.prepare('DELETE FROM tag_edit_theirs').run()
     // The same for fixes of many titles: they name saves by number, and those numbers are now the backup's (Vera, 3.42 rule 21). Each photo's own Undo comes back
     // And the queue of edits that waited: they were approved for what was here before (rule 15)
-    for (const t of ['title_batch_row', 'title_batch', 'edit_line', 'edit_line_title', 'tag_edit_queue']) if (tableExists(db, t)) db.prepare(`DELETE FROM "${t}"`).run()
+    for (const t of ['title_batch_row', 'title_batch', 'edit_line', 'edit_line_title', 'tag_edit_queue', 'tag_edit_pair']) if (tableExists(db, t)) db.prepare(`DELETE FROM "${t}"`).run()
+    // So History can say why older groups of titles aren't in its list (Vera, 3.45 rule 32)
+    if (tableExists(db, 'tag_index_meta')) db.prepare("INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES ('backup_restored_at', ?)").run(String(Date.now()))
   })()
   return { tables, skipped }
 }

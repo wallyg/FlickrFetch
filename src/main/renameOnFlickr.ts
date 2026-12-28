@@ -216,7 +216,7 @@ export function renamedSince(db: Database.Database, at: number): string | null {
   ensureRenameTable(db)
   return (db.prepare('SELECT shown FROM tag_flickr_rename WHERE opened > ? ORDER BY opened DESC LIMIT 1').get(at) as { shown: string } | undefined)?.shown ?? null
 }
-export const undoOff = (shown: string): string => `This edit can’t be undone, because you opened Flickr’s page for ${shown} after it.`
+export const undoOff = (shown: string): string => `Can’t be undone: you opened Flickr’s page for ${shown} after this edit, and may have changed tags there.`
 
 /** After a library update: settles each tag whose page was opened before the update began. Returns how many were put right by typing alone, whose rows leave
  *  Typed more than one way. The rest wait for the next update, up to WAIT_DAYS after the page was opened. A row that leaves doesn't come back by itself, so

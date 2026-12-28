@@ -30,7 +30,7 @@ import TextUndoLine from './TextUndoLine'
 import AddTagsCard from './AddTagsCard'
 import SuggestedChange from './SuggestedChange'
 import MarkedTitle from './MarkedTitle'
-import { FixAllButton, FixWordButton, sharedWord, TitleCheckCard, RecentFixes } from './TitleFixes'
+import { FixAllButton, FixWordButton, sharedWord, TitleCheckCard, RecentChanges } from './TitleFixes'
 import { EditQueueBox } from './EditQueue'
 import { ROW_STATE, useTitlesInLine } from '../ui/editLine'
 import { inQueue, wordInLine } from '../../shared/editLine'
@@ -474,7 +474,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' },
             { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)} count={condition === 'duplicates' || (loading && shown.length === 0) ? '' : `${listCount(total, 'photo', status)}${reason && total > 0 ? ` · Reason: ${reasonChosen(reasonMenuLines, reason)}` : ''}`}
             selectAll={condition === 'duplicates' ? undefined : { ticked: selected.size, shown: shown.length, onAll: () => setSelected(new Set(shown.map(r => r.photoId))), onNone: () => setSelected(new Set()) }}
-            action={condition === 'titleSpacing' || condition === 'titleSpelling' ? <>{canFixAll && total > 0 && <FixAllButton total={total} queued={search || year || reason ? shown.filter(p => inLine[p.photoId]?.includes('spacing')).length : queuedIn.get('spacing') ?? 0} onPress={fixAll} />}<RecentFixes /></> : undefined}>{INFO(condition).blurb}</ListHead>
+            action={condition === 'titleSpacing' || condition === 'titleSpelling' ? <>{canFixAll && total > 0 && <FixAllButton total={total} queued={search || year || reason ? shown.filter(p => inLine[p.photoId]?.includes('spacing')).length : queuedIn.get('spacing') ?? 0} onPress={fixAll} />}<RecentChanges /></> : undefined}>{INFO(condition).blurb}</ListHead>
 
           {condition === 'titleSpelling' && status === 'fine' && onTuneCheck && <div style={{ marginBottom: 8 }}><button style={styles.linkBtn} onClick={() => onTuneCheck('photos:titleSpelling', 'accepted')}>See every spelling you said is fine</button></div>}
           {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}

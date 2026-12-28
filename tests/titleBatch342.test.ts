@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { memoryDb } from './helpers'
 import { TitleBatchRunner, THREE_FAILED, type TitleRunOptions } from '../src/main/titleBatchRun'
-import { batchProgress, createBatch, earlierBatches, ensureTitleBatchTables, leftOf, linesToStart, titleStore } from '../src/main/titleBatch'
+import { batchProgress, createBatch, ensureTitleBatchTables, leftOf, linesToStart, titleStore } from '../src/main/titleBatch'
 import { saveText, undoText, NOT_SHOWN, type TextFlickr } from '../src/main/textEditRun'
 import { textLog, textShape } from '../src/main/textEdit'
 import { StopEdit } from '../src/main/tagEditRun'
@@ -99,7 +99,7 @@ test('Undo all leaves alone a title you changed after it was fixed, and never to
 test('an OK that did nothing is never called saved, stays in Undo\'s reach, and three in a row pause the run', async () => {
   const s = setup(); s.flickr.how = () => 'nothing'
   await s.runner().run(s.id)
-  assert.equal(s.now().state, 'paused'); assert.equal(s.now().message, THREE_FAILED)
+  assert.equal(s.now().state, 'paused'); assert.match(s.now().message, /^Flickr is having trouble/, 'it answered, so the connection isn’t blamed (#795)')
   assert.deepEqual(s.states(), ['unsure', 'unsure', 'unsure', 'todo', 'todo'])
   assert.equal(s.now().fixed, 0); assert.equal(s.now().canUndo, 3)
   s.flickr.how = () => 'ok'
@@ -282,9 +282,10 @@ test('what the window sends to save one photo is checked for its shape', () => {
 
 test('a restore from a backup clears the saved fixes, and a backup never holds them', async () => {
   const s = setup(); await s.runner().run(s.id)
-  assert.equal(earlierBatches(s.db).length, 1)
+  const kept = (): number => (s.db.prepare('SELECT COUNT(*) AS n FROM title_batch').get() as { n: number }).n
+  assert.equal(kept(), 1)
   restoreTables(s.db, { account: { nsid: ME }, tables: {} } as unknown as Parameters<typeof restoreTables>[1], ME)
-  assert.equal(earlierBatches(s.db).length, 0)
+  assert.equal(kept(), 0)
   assert.ok(!/'title_batch/.test(readFileSync(join(process.cwd(), 'src/main/backup.ts'), 'utf8').split('BACKUP_TABLES = [')[1].split(']')[0]))
 })
 

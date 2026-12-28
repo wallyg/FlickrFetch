@@ -24,13 +24,14 @@ export default function PutBothCard({ a, b, onClose }: { a: string; b: string; o
   const [noUndo, setNoUndo] = useState('')   // Flickr's page was opened for one of the two, and no update has settled it yet (Vera, 3.40 N1)
   const [running, setRunning] = useState(false)
   const behind = aheadLine(useEditLine())
+  const [recount, setRecount] = useState(0)
   useEffect(() => {
     let alive = true
     void Promise.all(bothEdits(a, b).map(([from, to]) => window.flickrAPI.previewTagEdit(from, to)))
       .then(([x, y]) => { if (alive) { setCounts([x.willChange, y.willChange]); setNoUndo(x.noUndo ?? y.noUndo ?? '') } })
       .catch(() => { if (alive) setMessage('Couldn’t count the photos. Close this and try again.') })
     return () => { alive = false }
-  }, [])   // eslint-disable-line react-hooks/exhaustive-deps
+  }, [recount])   // eslint-disable-line react-hooks/exhaustive-deps
   const total = counts ? counts[0] + counts[1] : 0
   const notice = counts ? longRunNotice(total, true) : null
   const start = async (): Promise<void> => {
@@ -40,8 +41,12 @@ export default function PutBothCard({ a, b, onClose }: { a: string; b: string; o
       let firstAdded = ''   // the tag the first edit adds, to name it if the second can't start (Paige)
       for (const [i, [from, to]] of bothEdits(a, b).entries()) {
         if (counts[i] === 0) continue   // every photo with this tag already has the other one
-        const r = await window.flickrAPI.startTagEdit(from, to, undefined, undefined, undefined)
-        if (!r.ok) { setMessage(firstAdded ? `Adding “${firstAdded}” started, but adding “${to[1]}” couldn’t: ${r.message} When the first edit finishes, press Put both on every photo… again.` : r.message); return }
+        const r = await window.flickrAPI.startTagEdit(from, to, undefined, undefined, undefined, counts[i])
+        if (!r.ok) {
+          if (r.grown) setRecount(n => n + 1)   // the library updated while this was open (#802)
+          setMessage(firstAdded ? `Adding “${firstAdded}” started, but adding “${to[1]}” couldn’t: ${r.message} When the first edit finishes, press Put both on every photo… again.` : r.message)
+          return
+        }
         firstAdded = to[1]
       }
       await readEditLine()

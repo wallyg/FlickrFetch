@@ -6,7 +6,8 @@ import { libraryTables, addPhotos, addTag, memoryDb } from './helpers'
 import * as line from '../src/main/editLine'
 import { registerEngine, type LineEngine, type LineRow } from '../src/main/editLine'
 import { createBatch, ensureTitleBatchTables, joinTitles, leftOf, planLines, registerTitleEngine, titlesAhead, titlesInLine } from '../src/main/titleBatch'
-import { dbStore, editInWay, markedFine, queuedEdit, registerTagEngine, startOrQueue, ensureTagEditTables, LATER_TOUCHED } from '../src/main/tagEdit'
+import { dbStore, editInWay, markedFine, queuedEdit, registerTagEngine, startOrQueue, ensureTagEditTables, laterWhy } from '../src/main/tagEdit'
+import { LookNo } from '../src/main/flickrSaid'
 import { TagEditor, SaidNo, THREE_LOST, AGAIN_NOTE, StopEdit, type EditFlickr, type EditableTag } from '../src/main/tagEditRun'
 import { acceptTitleWord, ensureTitleSpellingTables } from '../src/main/titleSpelling'
 import { ensureTidyTables, setTidyFine } from '../src/main/titleTidy'
@@ -75,6 +76,7 @@ test('titles and tags wait in one line, first pressed, first done, one at a time
 })
 
 test('the next edit waits for the library update after the one before, or a minute and a half without one (rule 16)', () => {
+  G.needsUpdate = () => true   // a whole-tag edit; the others start at once (#797)
   join('tags'); join('tags')
   G.end(true, true); tick(5000)
   assert.equal(G.log.length, 1)
@@ -274,9 +276,9 @@ test('an Undo that later edits got in the way of is refused with the reason, whe
   tagLib()
   const run = dbStore.createRun(['a'], ['b'], ['1', '2']); for (const photoId of ['1', '2']) dbStore.saveRow(run, { photoId, status: 'changed', before: ['a'], after: ['b'] }); dbStore.setState(run, 'done')
   join('titles'); assert.equal(line.undoEdit('tags', run).ok, true); assert.equal(S().waiting[0].name, 'Undo a → b')
-  const later = dbStore.createRun(['b'], ['c'], ['1']); dbStore.saveRow(later, { photoId: '1', status: 'changed', before: ['b'], after: ['c'] }); dbStore.setState(later, 'done')
-  assert.deepEqual(line.undoEdit('tags', run), { ok: false, message: LATER_TOUCHED })
-  T.end(); tick(); assert.deepEqual(S().dropped.map(d => d.message), [LATER_TOUCHED])
+  const later = dbStore.createRun(['b'], ['c'], ['1', '2']); for (const photoId of ['1', '2']) dbStore.saveRow(later, { photoId, status: 'changed', before: ['b'], after: ['c'] }); dbStore.setState(later, 'done')
+  assert.deepEqual(line.undoEdit('tags', run), { ok: false, message: laterWhy(2) })
+  T.end(); tick(); assert.deepEqual(S().dropped.map(d => d.message), [laterWhy(2)])
 })
 
 test('a removal of someone else’s tag forgets the account once it starts, is removed or can’t start (Vera, 3.41 H2)', () => {
@@ -417,7 +419,7 @@ test('quitting asks once, for the edit going and the ones that wait, and not whe
 
 test('a finished edit says what it did and what’s left over', () => {
   assert.deepEqual(doneLine(done()), { main: '31 photos changed', rest: '' })
-  assert.deepEqual(doneLine(done({ tags: tags({ state: 'done', changed: 0, skipped: 3, othersTags: 1, tooMany: 1, failed: 2, notReached: 4 }) })), { main: 'No photos changed', rest: ' · 2 already right · 1 left alone for someone else’s tag · 1 over 75 tags · 2 couldn’t be saved · ended with 4 to go' })
+  assert.deepEqual(doneLine(done({ tags: tags({ state: 'done', changed: 0, skipped: 3, othersTags: 1, tooMany: 1, failed: 2, notReached: 4 }) })), { main: 'No photos changed', rest: ' · 2 already right · 1 left alone: someone else’s tag · 1 left alone: 75-tag limit · 2 couldn’t be saved · ended with 4 to go' })
   assert.deepEqual(doneLine(done({ back: true, tags: tags({ state: 'undone', changed: 1, undoFailed: 1, undone: 9 }) })), { main: 'Tags put back on 9 photos', rest: ' · 1 photo couldn’t be put back' })
 })
 
@@ -525,7 +527,7 @@ test('an Undo of photos that were never saved, or are gone from Flickr, runs to 
   assert.equal(status(run), Array(7).fill('unsure').join(' '))
   await editor(side(photos, () => false)).undo(run); assert.equal(dbStore.getRun(run)?.state, 'undone', 'all seven were already right')
   const gone = side(lib(7), () => false), two = dbStore.createRun(['Harbro'], ['Harbor'], ids), read = gone.getTags
-  gone.getTags = async id => { if (Number(id) < 5) throw new Error('Flickr said: Photo "' + id + '" not found (invalid ID)'); return read(id) }
+  gone.getTags = async id => { if (Number(id) < 5) throw new LookNo('Flickr said: Photo "' + id + '" not found (invalid ID)', 1); return read(id) }
   await editor(gone).run(two); assert.equal(dbStore.getRun(two)?.state, 'done'); assert.equal(status(two), 'failed failed failed failed changed changed changed')
 })
 
@@ -565,7 +567,8 @@ test('buttons that fix several titles count only the ones that aren’t queued y
 
 test('closing a box whose button has gone puts focus on the list’s link, the edits button or your picture, never nowhere (Clara 9, smoke test 3.44)', () => {
   const src = (f: string): string => readFileSync(`src/renderer/${f}`, 'utf8')
-  assert.match(src('ui/Dialog.tsx'), /\['home', 'top', 'account'\]/)
+  assert.match(src('ui/Dialog.tsx'), /first\('\[data-focus-home\]'\) \?\? first\('\[data-focus-top\]'\) \?\? first\('\[data-focus-account\]'\)/)
+  const shell = src('ui/Dialog.tsx'); assert.match(shell, /getClientRects\(\)\.length > 0/); assert.match(shell, /const first = [^\n]*\.find\(seen\)/, 'a hidden button is never chosen: the keyboard would be on nothing (Tess, 3.45)')
   assert.match(src('components/TitleFixes.tsx'), /data-focus-home/); assert.match(src('components/EditQueue.tsx'), /data-focus-top/); assert.match(src('pages/MainPage.tsx'), /data-focus-account/)
 })
 

@@ -40,7 +40,7 @@ test('the name and the count share a line; a press on Pause or Stop shows at onc
 })
 
 test('titles and tags use the same progress box, with Close at the bottom of both', () => {
-  for (const f of ['TitleFixes', 'EditTagCard']) assert.match(src(`renderer/components/${f}.tsx`), /<EditQueueBox /)
+  for (const f of ['HealthPanel', 'EditTagCard']) assert.match(src(`renderer/components/${f}.tsx`), /<EditQueueBox /)
   assert.equal(src('renderer/components/EditQueue.tsx').match(/<EditProgress /g)?.length, 1)
   assert.match(src('renderer/components/EditQueue.tsx'), /<button key="close"[^\n]*onClick=\{close\}>Close<\/button>/)
 })
@@ -60,7 +60,7 @@ test('why selected titles can\'t be fixed together is said in the bar, in place 
 
 test('Misspelled title has one link for what was fixed, and titles fixed together have no Undo of their own', () => {
   const card = src('renderer/components/TitleFixes.tsx'), panel = src('renderer/components/HealthPanel.tsx')
-  assert.match(card, />Recent title fixes…</); assert.doesNotMatch(card + panel, /Undo earlier title fixes|TitleFixLine/)
+  assert.match(card, />Recent changes…</); assert.doesNotMatch(card + panel, /Undo earlier title fixes|TitleFixLine/)
   assert.match(src('renderer/components/TextUndoLine.tsx'), /\{!mark\.group && <button/); assert.match(src('renderer/ui/titleFixes.ts'), /group: true \}, changed: true, many: true/)
   assert.match(panel, /p\.kind === 'Less certain'\) && <span/)
 })

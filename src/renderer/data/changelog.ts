@@ -7,6 +7,19 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.45',
+    date: 'December 2026',
+    highlights: [
+      'Fix several accented tags at once — in Health Check › Tags, open Accented tags missing a plain spelling or Plain tags missing an accented spelling, check the boxes of the tags you want, and press the Fix button at the bottom. You see every tag with its new spelling first, and can change or uncheck any. Your tags stay as they are, and the new ones are added beside them',
+      'History shows what you changed on Flickr — it opens on a new tab, Changes on Flickr, with the titles, descriptions and tags you changed in FlickrFetch, newest first. Find a change by typing a tag or a title. Each has Undo, or says why it can\'t be undone. Your downloads are in the second tab',
+      'Recent changes… — this link opens History. It\'s above every tag list in Health Check, and above Misspelled title and Spacing and punctuation in title. It replaces Recent title fixes… and the Last edit line on the Tags screen',
+      'Undo does as much as it can — photos and titles you\'ve changed since are left alone, and the rest go back. Before, one later change could stop the Undo of a whole edit. If an edit only added tags, Undo takes those off and leaves your other tags as they are',
+      'See the photos an edit left alone — when an edit skips some photos, See details has a button that opens them in FlickrFetch, one after another, each with the reason above it. For titles, press See which',
+      'Better accent suggestions — Plain tags missing an accented spelling now finds more of the accents a name should have. It used to add one and miss the others, so you got Café Quebec instead of Café Québec',
+      'Fixed — if Flickr refuses three changes in a row, the edit now pauses and gives Flickr\'s reason. Before, it could go on through every photo'
+    ]
+  },
+  {
     version: '3.44',
     date: 'December 2026',
     highlights: [

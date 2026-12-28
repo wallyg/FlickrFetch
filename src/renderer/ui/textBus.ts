@@ -7,7 +7,7 @@ import type { PhotoText } from '../../shared/types'
 // place that offers Undo for a change agrees about it. Kept for as long as the app is open.
 
 /** What is known about the last change made to a photo. editId: what Undo would put back; null once there is nothing of it left to undo. */
-export interface TextMark { editId: number | null; sure: boolean; note: string; group?: boolean }   // group: fixed together with other titles, so its Undo is theirs, under Recent title fixes… (3.43)
+export interface TextMark { editId: number | null; sure: boolean; note: string; group?: boolean }   // group: fixed together with other titles, so its Undo is theirs, in History (3.45)
 export interface TextNews { photoId: string; text?: PhotoText; mark?: TextMark; changed?: boolean; many?: boolean }   // many: one of many titles being fixed, so a list waits for the end before it reads itself again. changed: a save or an Undo just happened, not only something remembered
 
 const marks = new Map<string, TextMark>()
@@ -39,15 +39,17 @@ export function retitled<T extends { id: string; title: string }>(photos: T[], n
   return photos.map(p => (p.id === news.photoId ? { ...p, title } : p))
 }
 
-/** Puts one change back, and tells everyone what came of it. */
-export async function undoTextEdit(photoId: string, editId: number): Promise<void> {
-  const kept = (note: string, text?: PhotoText): void => textNews({ photoId, text, mark: { editId, sure: marks.get(photoId)?.sure ?? true, note }, changed: true })
+/** Puts one change back, and tells everyone what came of it. Gives what there is to say, '' when it all went back. */
+export async function undoTextEdit(photoId: string, editId: number): Promise<string> {
+  const kept = (note: string, text?: PhotoText): string => { textNews({ photoId, text, mark: { editId, sure: marks.get(photoId)?.sure ?? true, note }, changed: true }); return note }
   try {
     const r = await window.flickrAPI.undoTextEdit(editId)
-    if (r.ok) textNews({ photoId, text: r.text, mark: { editId: null, sure: true, note: r.left.length ? undoPartly(r.left) : '' }, changed: true })
-    else kept(r.message, r.text)
+    if (!r.ok) return kept(r.message, r.text)
+    const note = r.left.length ? undoPartly(r.left) : ''
+    textNews({ photoId, text: r.text, mark: { editId: null, sure: true, note }, changed: true })
+    return note
   } catch {
-    kept('Something went wrong. Try Undo again.')
+    return kept('Something went wrong. Try Undo again.')
   }
 }
 

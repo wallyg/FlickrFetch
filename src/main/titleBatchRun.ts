@@ -1,4 +1,5 @@
-import { StopEdit } from './tagEditRun'
+import { another, FAILS, newRow, StopEdit, threeInRow, whyOf, type InRow } from './flickrSaid'
+export { THREE_FAILED, THREE_NOT_BACK } from './flickrSaid'
 import { saveText, undoText, NOT_YOURS, UNDOABLE, type TextFlickr, type TextLog, type Wait } from './textEditRun'
 import { TITLE_PACE_MS, type TitleBatchState, type TitleDone } from '../shared/titleBatch'
 import type { PhotoText } from '../shared/types'
@@ -11,7 +12,7 @@ import type { PhotoText } from '../shared/types'
 // todo: not reached yet. sending: written down before the save, so a stop in the middle is known. right: Flickr already had the new title, so it isn't ours
 // to undo. changed: another title since the check. undoing/undofail: an Undo that hasn't been seen to work; both can be tried again. kept: an Undo left it alone.
 export type TitleRowState = 'todo' | 'sending' | 'saved' | 'unsure' | 'right' | 'changed' | 'gone' | 'failed' | 'dropped' | 'undone' | 'undofail' | 'kept'
-export const CAN_UNDO: readonly TitleRowState[] = ['saved', 'unsure', 'sending', 'undofail']
+export const CAN_UNDO: readonly TitleRowState[] = ['saved', 'unsure', 'sending', 'undofail', 'kept']   // kept too: once whatever changed it is put back, this Undo can reach it (Vera, 3.45 rule 30)
 export interface TitleRow { seq: number; photoId: string; before: string; after: string; state: TitleRowState; editId: number | null; tries: number }
 
 export interface TitleStore {
@@ -25,16 +26,13 @@ export interface TitleRunOptions {
   line: <T>(job: () => Promise<T>) => Promise<T>    // runs one photo in the save queue, once nothing else is waiting there, so a title saved by hand goes first
   shouldWait?: () => boolean                        // Flickr's hour is nearly used
   noted?: (photoId: string, text: PhotoText) => void
-  lost?: { n: number }                              // how many failed one after another, carried on from the edit before (#774)
+  lost?: InRow                                      // how many failed one after another, carried on from the edit before (#774)
   onChange?: (now: { waiting: boolean; last?: TitleDone }) => void
   sleep?: Wait
   now?: () => number
 }
 
 const LIMIT_LOOK_MS = 15_000
-const FAILS = 3
-export const THREE_FAILED = 'Three titles in a row couldn’t be saved, so it paused. Check your internet connection, then press Resume.'
-export const THREE_NOT_BACK = 'Three titles in a row couldn’t be put back, so it paused. Check your internet connection, then press Resume. If those photos are no longer on Flickr, press Stop.'
 export const descriptionMoved = (title: string): string => `The description of “${title}” has changed too, and FlickrFetch only changes titles, so it paused. Check that photo on Flickr, then press Resume.`
 
 export class TitleBatchRunner {
@@ -61,14 +59,17 @@ export class TitleBatchRunner {
     read: async id => { try { return await this.flickr.read(id) } catch (err) { this.noteStop(err); throw err } },
     write: async (id, change) => { try { await this.flickr.write(id, change) } catch (err) { this.noteStop(err); throw err } }
   }
-  private noteStop(err: unknown): void { if (err instanceof StopEdit) this.stopped = err.message }
+  private noteStop(err: unknown): void { this.lastErr = err; if (err instanceof StopEdit) this.stopped = err.message }
+  private lastErr: unknown = null   // the last thing that went wrong with the photo in hand, or null when Flickr said OK each time
+  private failed: TitleRow[] = []   // the ones that couldn't be saved, one after another
+  private own = (): boolean => this.lastErr !== null && whyOf(this.lastErr) === 'own'   // the photo's own reason (it's deleted, say): not one of three in a row
 
   /** Both ways: one photo after another until the list ends, or a pause. work says whether the photo went well, badly, or doesn't count. */
   private async go(batchId: number, way: 'run' | 'undo', nextRow: () => TitleRow | null, work: (row: TitleRow) => Promise<'ok' | 'bad' | 'aside' | { pause: string }>): Promise<boolean> {
     const held = way === 'run' ? 'paused' : 'undopaused'
     this.store.setState(batchId, way === 'run' ? 'running' : 'undoing')
     this.opts.onChange?.({ waiting: false })
-    const bad = this.opts.lost ?? { n: 0 }
+    const bad = this.opts.lost ?? newRow()
     for (;;) {
       if (!nextRow()) return true   // the end of the list, even when Pause was pressed on the last photo
       if (this.flag) { this.store.setState(batchId, this.flag === 'stop' ? 'done' : held); return false }
@@ -79,16 +80,20 @@ export class TitleBatchRunner {
         continue
       }
       const started = this.now()
-      this.done = undefined
+      this.done = undefined; this.lastErr = null
       const outcome = await this.opts.line(async () => {
         const row = nextRow()   // read again when its turn comes
         if (!row) return 'aside' as const
         return work(row)
       })
       this.opts.onChange?.({ waiting: false, last: this.done })
-      if (outcome === 'ok') bad.n = 0
-      else if (outcome === 'bad') bad.n++
-      const why = typeof outcome === 'object' ? outcome.pause : this.stopped || (bad.n >= FAILS ? (way === 'run' ? THREE_FAILED : THREE_NOT_BACK) : '')
+      if (outcome === 'ok') { bad.n = 0; this.failed = [] }
+      let why = typeof outcome === 'object' ? outcome.pause : this.stopped
+      if (outcome === 'bad' && !why && another(bad, this.lastErr)) {
+        // The ones nothing was changed on are done again after Resume, once each, as for tags (titleBatch.ts, go)
+        why = threeInRow(bad, { kind: 'titles', back: way === 'undo', again: this.failed.some(r => r.tries < 2) })
+        this.failed = []
+      }
       if (why) { bad.n = 0; this.store.setState(batchId, held, why); return false }
       if (nextRow()) await this.rest(started + TITLE_PACE_MS - this.now())
     }
@@ -138,7 +143,8 @@ export class TitleBatchRunner {
     else if (r.why === 'unsure') save('unsure')
     else if (r.message === NOT_YOURS) { save('gone', null); out = 'aside' }
     else if (this.stopped) save('todo', null)       // nothing was sent, or Flickr turned it away: it's done first after Resume
-    else { row = { ...row, tries: row.tries + 1 }; save('failed', null) }
+    else if (this.own()) { save('gone', null); out = 'aside' }
+    else { row = { ...row, tries: row.tries + 1 }; save('failed', null); this.failed.push(row) }
     if (out === 'ok' && r.text) this.done = { photoId: row.photoId, text: r.text, editId: row.editId, state: 'saved' }
     return moved ? { pause: descriptionMoved(row.after) } : out
   }
@@ -146,7 +152,7 @@ export class TitleBatchRunner {
   private async putBack(batchId: number, row: TitleRow): Promise<'ok' | 'bad' | 'aside' | { pause: string }> {
     const save = (state: TitleRowState): void => this.store.save(batchId, { ...row, state })
     const logged = row.editId === null ? null : this.log.get(row.editId)
-    if (!logged || !UNDOABLE.includes(logged.status)) { save(logged?.status === 'undone' ? 'undone' : 'kept'); return 'aside' }   // put back by hand already
+    if (!logged || !UNDOABLE.includes(logged.status)) { save(logged?.status === 'undone' ? 'undone' : 'failed'); return 'aside' }   // put back by hand already, or never saved
     let first: PhotoText | undefined   // the photo just before, to see that only its title moves (check 6)
     const side: TextFlickr = { read: async id => { const t = await this.side.read(id); first ??= t; return t }, write: this.side.write }
     const r = await undoText(this.log, side, logged.id, this.wait)
@@ -155,6 +161,6 @@ export class TitleBatchRunner {
     if (r.ok) { save('undone'); this.done = { photoId: row.photoId, text: r.text, editId: null, state: 'undone' }; return moved ? { pause: descriptionMoved(row.before) } : 'ok' }
     if (r.why === 'changed') { save('kept'); return 'aside' }
     if (!this.stopped || r.why === 'unsure') save('undofail')
-    return moved ? { pause: descriptionMoved(row.before) } : 'bad'
+    return moved ? { pause: descriptionMoved(row.before) } : this.own() ? 'aside' : 'bad'
   }
 }

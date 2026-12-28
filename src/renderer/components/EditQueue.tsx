@@ -5,12 +5,15 @@ import Icon from '../ui/Icon'
 import EditingSetup from './EditingSetup'
 import EditProgress from './EditProgress'
 import BatchEditButton from './BatchEditButton'
+import LeftPhotosButton from './LeftPhotosButton'
+import { DRILL_EVENT } from './PhotoPeek'
+import { openHistory } from '../ui/historyBus'
 import { TitlesLeftCard } from './TitleFixes'
 import { headingDialog, linkBtn, pillBtn, primaryBtn, quietBtn } from '../ui/kit'
 import { samePress, useEditLine } from '../ui/editLine'
 import { useFixBox, useFixBoxOpen } from '../ui/titleFixes'
-import { doneLine, inQueue, lineAt, lineLook, linePart, linePill, lineVerb, pillLine, sizeLine, upToLine, type EditLine, type LineDone, type LineKind, type LineNow, type LineReply } from '../../shared/editLine'
-import { clearedLines, clearOffer, clearTime, editMinutes, finishLines, leftoverLine, photosWord, timeWord, toPutBack } from '../../shared/tagEdit'
+import { doneLine, inQueue, lineAt, lineLook, linePart, linePill, lineVerb, pillLine, sizeLine, undoable, upToLine, type EditLine, type LineDone, type LineKind, type LineNow, type LineReply } from '../../shared/editLine'
+import { clearedLines, clearOffer, clearTime, editMinutes, finishLines, leftoverLine, newTags, photosWord, timeWord } from '../../shared/tagEdit'
 import { QUICK, titlesWord, titleTime } from '../../shared/titleBatch'
 import type { EditingStatus, KeyStatus, Leftovers, TagEditProgress } from '../../shared/types'
 
@@ -19,7 +22,6 @@ import type { EditingStatus, KeyStatus, Leftovers, TagEditProgress } from '../..
 // Pressing Fix, Change or Add opens this box; closing it changes nothing.
 
 const N = (n: number): string => n.toLocaleString('en-US')
-const queuedOnes = (n: number): string => (n === 1 ? 'the queued one' : `the ${N(n)} queued ones`)
 const editsWait = (n: number): string => (n === 1 ? '1 edit is waiting.' : `${N(n)} edits are waiting.`)
 const FAILED = 'That didn’t work. Nothing was changed. Try again.'
 
@@ -44,14 +46,14 @@ function leftTime(n: LineNow): string {
   const { at, of } = lineAt(n), left = Math.max(0, of - at)
   if (n.kind === 'titles') return titleTime(left)
   if (n.tags?.clearing && !n.back) return clearTime(left)
-  return left <= 30 ? QUICK : `about ${timeWord(editMinutes(left, n.tags?.kind === 'add'))}`
+  return left <= 30 ? QUICK : `about ${timeWord(editMinutes(left, n.tags?.adds || n.tags?.kind === 'add', of))}`
 }
-/** How many photos or titles an Undo would look at, or 0 when there is none. */
-export const undoable = (d: Pick<LineDone, 'back' | 'tags' | 'titles'>): number => (d.titles ? d.titles.canUndo : d.tags ? toPutBack(d.tags) : 0)
-
-/** The question before anything is put back: the same for titles and tags, from the box, from Recent title fixes and from the last tag edit. */
+/** What the question needs to know about a finished or paused edit. */
+export const undoAsk = (d: Pick<LineDone, 'kind' | 'name' | 'back' | 'tags' | 'titles'>): UndoAsk => ({ kind: d.kind, name: d.name, count: undoable(d), others: d.tags?.kind === 'others', ...(d.tags?.adds ? { adds: newTags(d.tags) } : {}) })
+export interface UndoAsk { kind: LineKind; name: string; count: number; others?: boolean; adds?: number }   // others: tags someone else added, which go back as your own. adds: how many tags an edit that only added them put on
+/** The question before anything is put back: the same for titles and tags, from the box and from History. */
 export function UndoEditCard({ edit, now, onClose, go, onStarted }: {
-  edit: { kind: LineKind; name: string; count: number; others?: boolean }   // others: tags someone else added, which go back as your own
+  edit: UndoAsk
   now?: { rest: boolean }              // it's the one that is paused now. rest: some of it isn't done yet
   onClose: () => void
   go: () => Promise<{ ok: true } | { ok: false; message: string }>
@@ -59,8 +61,8 @@ export function UndoEditCard({ edit, now, onClose, go, onStarted }: {
 }): React.JSX.Element {
   const line = useEditLine(), n = inQueue(line).length
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false)
-  const titles = edit.kind === 'titles', one = edit.count === 1, many = titles ? titlesWord(edit.count) : photosWord(edit.count)
-  const title = titles ? `Put ${many} back?` : edit.others ? `Put these tags back on ${many}?` : `Put tags back on ${many}?`
+  const titles = edit.kind === 'titles', one = edit.count === 1, adds = titles || edit.others ? 0 : edit.adds ?? 0, many = titles ? titlesWord(edit.count) : photosWord(edit.count)
+  const title = titles ? `Put ${many} back?` : adds ? `Take the new ${adds === 1 ? 'tag' : 'tags'} off ${many}?` : edit.others ? `Put these tags back on ${many}?` : `Put tags back on ${many}?`
   const when = now ? '' : line.now && !line.now.going ? ' This goes next, once you resume or stop the paused edit.' : line.now ? ' This goes next.' : n ? (line.held ? ' This goes first when you press Resume.' : ' This goes next.') : ''
   const press = async (): Promise<void> => {
     setBusy(true); setMessage('')
@@ -71,21 +73,21 @@ export function UndoEditCard({ edit, now, onClose, go, onStarted }: {
       <div style={styles.head}><h2 style={headingDialog}>{title}</h2><CloseButton onClick={onClose} /></div>
       <div style={styles.body}>
         <b style={styles.name}>{edit.name}</b>
-        <span>{titles ? (one ? 'It goes back to what it was, unless it changed since.' : 'Each title goes back to what it was. Any that changed since is left alone.')
+        <span>{titles ? (one ? 'It goes back to the old title, unless it has changed since.' : 'They go back to the old titles. Titles changed since are left alone.')
           : edit.others ? 'They go back as your own tags, not under the name of the person who added them.'
-          : one ? 'It gets back the tags it had before.' : 'They get back the tags they had before.'}{now?.rest ? ` ${titles ? 'Titles not fixed yet' : 'Photos not changed yet'} stay as they are.` : ''}{when}</span>
+          : `${adds ? `Only the ${adds === 1 ? 'tag this edit added comes' : 'tags this edit added come'} off. The ones you had before stay.` : one ? 'It gets back the tags it had before.' : 'They get back the tags they had before.'} ${one ? 'If its tags have changed since, it’s left alone.' : 'Photos changed since are left alone.'}`}{now?.rest ? ` ${titles ? 'Titles not fixed yet' : 'Photos not changed yet'} stay as they are.` : ''}{when}</span>
         {message && <div style={styles.error} role="alert">{message}</div>}
       </div>
-      <div style={styles.foot}><button style={quietBtn} onClick={onClose}>Cancel</button><button style={{ ...primaryBtn, opacity: busy ? 0.5 : 1 }} disabled={busy} onClick={() => void press()}>{titles ? `Put ${many} back` : 'Put tags back'}</button></div>
+      <div style={styles.foot}><button style={quietBtn} onClick={onClose}>Cancel</button><button style={{ ...primaryBtn, opacity: busy ? 0.5 : 1 }} disabled={busy} onClick={() => void press()}>{titles ? `Put ${many} back` : adds ? (adds === 1 ? 'Take it off' : 'Take them off') : 'Put tags back'}</button></div>
     </Dialog>
   )
 }
 
 /** Whether a finished tag edit has more to say than its one line. */
-const hasMore = (p: TagEditProgress): boolean => (p.clearing ? clearedLines(p) : finishLines(p, true)).length > 1 || (!!p.removing && !p.clearing && (p.notCarried ?? 0) > 0)
+export const hasMore = (p: TagEditProgress): boolean => (p.clearing ? clearedLines(p) : finishLines(p, true)).length > 1 || (!!p.removing && !p.clearing && (p.notCarried ?? 0) > 0)
 /** What else there is to say about a finished tag edit: why photos were left alone, a way to them, and tags Flickr's search still lists (#390). */
-function TagDetails({ d, onMessage }: { d: LineDone & { tags: TagEditProgress }; onMessage: (m: string) => void }): React.JSX.Element {
-  const p = d.tags, without = p.removing && !p.clearing && !d.back ? p.notCarried ?? 0 : 0
+export function TagDetails({ d, past = false, onMessage }: { d: LineDone & { tags: TagEditProgress }; past?: boolean; onMessage: (m: string) => void }): React.JSX.Element {
+  const p = d.tags, without = !past && p.removing && !p.clearing && !d.back ? p.notCarried ?? 0 : 0
   const [leftovers, setLeftovers] = useState<Leftovers | null>(null)
   const [asked, setAsked] = useState(0), [busy, setBusy] = useState(false)
   // A delete that found photos without the tag asks Flickr's search whether it still lists them, before saying that it does
@@ -96,6 +98,8 @@ function TagDetails({ d, onMessage }: { d: LineDone & { tags: TagEditProgress };
     void window.flickrAPI.getTagEditLeftovers(d.ref).then(r => { if (alive) setLeftovers(r) }).catch(() => { if (alive) setLeftovers({ missing: without, listed: null }) })
     return () => { alive = false }
   }, [d.ref, without, asked])
+  // An edit since undone still says which photos it left alone, so they can be opened from it too (Tess, 3.45)
+  const undoLeft = lineLook(d), look = undoLeft || !d.back ? { back: d.back, n: undoLeft } : { back: false, n: lineLook({ ...d, back: false }) }
   const offer = without > 0 && leftovers?.listed ? leftovers.listed : 0
   const clear = async (): Promise<void> => {
     setBusy(true); onMessage('')
@@ -107,7 +111,7 @@ function TagDetails({ d, onMessage }: { d: LineDone & { tags: TagEditProgress };
       {without > 0 && <span role="status">{leftoverLine(p, leftovers)}</span>}
       {without > 0 && leftovers?.listed === null && !leftovers.cannotSearch && <div><button style={quietBtn} onClick={() => setAsked(n => n + 1)}>Check again</button></div>}
       {offer > 0 && <><span>{clearOffer(offer, (p.from?.length ?? 1) > 1)}</span><div><button style={{ ...quietBtn, opacity: busy ? 0.5 : 1 }} disabled={busy} onClick={() => void clear()}>Fix Flickr’s search for {photosWord(offer)}</button></div></>}
-      {!d.back && (p.othersTags ?? 0) > 0 && <div><BatchEditButton label={`Open ${p.othersTags === 1 ? 'the photo' : `the ${photosWord(p.othersTags ?? 0)}`} in Flickr's organizer`} style={quietBtn} getIds={async () => (await window.flickrAPI.getTagEditLeftAlone(d.ref)).ids} /></div>}
+      {!p.clearing && look.n > 0 && <LeftPhotosButton kind="tags" id={d.ref} back={look.back} count={look.n} />}
       {!!p.clearing?.stuckIds && <div><BatchEditButton label={`Open ${p.clearing.stuckIds.length === 1 ? 'it' : 'them'} in Flickr's organizer`} style={quietBtn} getIds={async () => p.clearing?.stuckIds ?? []} /></div>}
     </div>
   )
@@ -126,7 +130,7 @@ function DoneRow({ d, alone, onUndo, onLeft, act }: { d: LineDone; alone: boolea
       <div style={styles.rowText}>
         <b style={styles.name}>{d.back ? `Undo ${d.name}` : d.name}</b>
         <span><b>{main}</b>{!open && rest}{d.titles && lineLook(d) > 0 && <> <button style={styles.link} aria-label={`See which titles: ${d.name}`} onClick={() => onLeft(d)}>See which</button></>}
-          {more && <> <button style={styles.link} aria-expanded={open} onClick={() => setAsked(!open)}>{open ? 'Hide details' : 'See details'}</button></>}</span>
+          {more && <> <button style={styles.link} aria-expanded={open} aria-label={`${open ? 'Hide details' : 'See details'}: ${d.name}`} onClick={() => setAsked(!open)}>{open ? 'Hide details' : 'See details'}</button></>}</span>
         {open && p && <TagDetails d={{ ...d, tags: p }} onMessage={setMessage} />}
         {d.titles?.mayReturn && d.titles.word && <span>“{d.titles.word.to}” may be listed as a misspelling later, because it isn’t in your other titles, your tags or your Mac’s dictionary. <button style={styles.link} onClick={() => act(async () => { await window.flickrAPI.newSpellingIsFine(d.ref) })}>This spelling is fine</button></span>}
         {!d.undoing && n > 0 && d.undoOff && <span style={styles.hint}>{d.undoOff}</span>}
@@ -169,11 +173,14 @@ export function EditQueueBox({ onClose, again, next }: { onClose: () => void; ag
   // Closing it with nothing left to go is what says the results have been seen
   const seen = (): void => { if (!now && !n) void window.flickrAPI.editsSeen().catch(() => undefined) }
   const close = (): void => { seen(); onClose() }
-  if (over === 'now' && now) return <UndoEditCard edit={{ kind: now.kind, name: now.name, count: undoable(now), others: now.tags?.kind === 'others' }} now={{ rest: lineAt(now).at < lineAt(now).of }} onClose={() => setOver(null)} onStarted={() => setOver(null)} go={() => window.flickrAPI.undoEdit(now.id)} />
+  // A tag or date pressed in a photo opened from here shows the Photostream, so nothing may stay on top of it
+  const closeNow = useRef(close); closeNow.current = close
+  useEffect(() => { const shut = (): void => closeNow.current(); window.addEventListener(DRILL_EVENT, shut); return () => window.removeEventListener(DRILL_EVENT, shut) }, [])
+  if (over === 'now' && now) return <UndoEditCard edit={undoAsk(now)} now={{ rest: lineAt(now).at < lineAt(now).of }} onClose={() => setOver(null)} onStarted={() => setOver(null)} go={() => window.flickrAPI.undoEdit(now.id)} />
   if (over && over !== 'now') {
     const d = over.d
     if (over.how === 'left' && d.titles) return <TitlesLeftCard p={d.titles} onClose={() => setOver(null)} />
-    return <UndoEditCard edit={{ kind: d.kind, name: d.name, count: undoable(d), others: d.tags?.kind === 'others' }} onClose={() => setOver(null)} onStarted={() => setOver(null)} go={() => window.flickrAPI.undoEdit(d.id)} />
+    return <UndoEditCard edit={undoAsk(d)} onClose={() => setOver(null)} onStarted={() => setOver(null)} go={() => window.flickrAPI.undoEdit(d.id)} />
   }
   const title = off ? 'Editing is off' : now ? (now.going ? lineVerb(now) : 'Paused') : n ? (l.held ? 'Paused' : 'Next edit starts in a moment') : l.finished.length ? 'Finished' : l.dropped.length ? (l.dropped.length === 1 ? 'An edit couldn’t start' : 'Edits couldn’t start') : 'Edit queue'
   const going = now ? now.going : !l.held
@@ -193,7 +200,7 @@ export function EditQueueBox({ onClose, again, next }: { onClose: () => void; ag
   const oneBack = canPutBack === 1 && now?.tags?.kind !== 'others'
   const undoNow = (): void => { if (!now) return; if (oneBack) act(() => window.flickrAPI.undoEdit(now.id)); else setOver('now') }
   const ended = !now && !n
-  const undoLater = ended ? l.finished.find(d => d.titles && !d.back && d.titles.canUndo > 0 && !d.undoing)?.titles : undefined
+  const undoLater = ended ? l.finished.filter(d => !d.back && !d.undoing && !d.undoOff && undoable(d) > 0).length : 0
   return (
     <Dialog label={title} size="medium" onClose={close} cardStyle={styles.card}>
       <div style={styles.head}><h2 style={headingDialog}>{title}</h2><CloseButton onClick={close} /></div>
@@ -229,7 +236,7 @@ export function EditQueueBox({ onClose, again, next }: { onClose: () => void; ag
           {!ended && <h3 style={styles.group}>Finished · {N(l.finished.length)}</h3>}
           <div>{l.finished.map(d => <DoneRow key={d.id} d={d} alone={ended && l.finished.length === 1} act={act} onUndo={x => setOver({ how: 'undo', d: x })} onLeft={x => setOver({ how: 'left', d: x })} />)}</div>
         </section>}
-        {undoLater && <span style={styles.hint}>You can undo this later from Recent title fixes… in Health Check.</span>}
+        {undoLater && <span style={styles.hint}>You can undo {undoLater === 1 ? 'this' : 'these'} later in <button style={styles.link} onClick={() => { close(); openHistory() }}>History</button>.</span>}
         {ended && !l.waiting.length && !l.finished.length && !l.dropped.length && <span>Nothing is going on. Edits you start show here.</span>}
         {message && <div style={styles.error} role="alert">{message}</div>}
       </div>
@@ -250,7 +257,7 @@ export default function EditQueueButton({ onShown }: { onShown?: (shown: boolean
   const button = useRef<HTMLButtonElement | null>(null)
   useEffect(() => { onShown?.(!!text) }, [!!text])
   // Focus goes back to the button, or to History beside it when the button has gone (Clara, 3.38 fix pass)
-  const close = (): void => { setOpen(false); setTimeout(() => (button.current ?? document.querySelector<HTMLElement>('button[aria-label="History"], button[title="History"]'))?.focus(), 0) }
+  const close = (): void => { setOpen(false); setTimeout(() => { if (!document.querySelector('[data-dialog]')) (button.current ?? document.querySelector<HTMLElement>('button[aria-label="History"], button[title="History"]'))?.focus() }, 0) }   // not when its link opened History, which has it now
   return (
     <div style={styles.wrap}>
       <span aria-live="polite" style={styles.hidden}>{boxOpen ? '' : news}</span>

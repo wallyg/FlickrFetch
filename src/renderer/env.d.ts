@@ -1,4 +1,4 @@
-import type { RenameOffer, RenameReply, SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, LeftAlone, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, QueuedEdit, TagEditQueue, TagEditLast, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
+import type { RenameOffer, RenameReply, SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, QueuedEdit, TagEditQueue, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
 
 
 // Tells TypeScript about the window.flickrAPI object injected by the preload script
@@ -155,13 +155,12 @@ declare global {
       forgetOwnKey: () => Promise<KeyResult>
       previewTagEdit: (from: string[], to: string[], oddTag?: string, oddCategory?: AuditCategory) => Promise<TagEditPreview>
       getTagEditStatus: () => Promise<TagEditProgress | null>
-      startTagEdit: (from: string[], to: string[], onlyPhotoId?: string, oddTag?: string, oddCategory?: AuditCategory) => Promise<TagEditStartReply>
+      startTagEdit: (from: string[], to: string[], onlyPhotoId?: string, oddTag?: string, oddCategory?: AuditCategory, shown?: number) => Promise<TagEditStartReply>
       startRemoveTheirTags: (by: string, photoId: string, tag: string) => Promise<TagEditStartReply>
-      startTagEditOnPhotos: (from: string[], photoIds: string[]) => Promise<TagEditStartReply>
+      startTagEditOnPhotos: (from: string[], photoIds: string[], shown: number) => Promise<TagEditStartReply>
       previewTagEditOnPhotos: (from: string[], photoIds: string[]) => Promise<TagEditPreview>
       getTagsOnPhotos: (photoIds: string[]) => Promise<{ tag: string; photos: number }[]>
       getQueuedEdit: (id: number) => Promise<QueuedEdit | null>
-      getLastTagEdit: () => Promise<TagEditLast | null>
       getRenameOffer: (tag: string) => Promise<RenameOffer>   // Edit on Flickr (#660)
       openRenamePage: (tag: string, to: string[]) => Promise<RenameReply>
       getPhotoTagsForEdit: (photoId: string) => Promise<PhotoTagsForEdit>
@@ -171,7 +170,6 @@ declare global {
       undoTextEdit: (editId: number) => Promise<TextUndoResult>
       getLastTextEdit: (photoId: string) => Promise<TextLastEdit | null>
       getTagFlickrUrl: (tag: string) => Promise<string>
-      getTagEditLeftAlone: (runId: number) => Promise<LeftAlone>
       getTagEditLeftovers: (runId: number) => Promise<Leftovers>
       clearTagLeftovers: (runId: number) => Promise<{ ok: true; runId: number } | { ok: false; message: string }>
       markTagEditSeen: (runId: number) => Promise<void>
@@ -188,6 +186,13 @@ declare global {
       editsSeen: () => Promise<void>
       getTitlesInLine: () => Promise<import('../shared/editLine').TitlesInLine>
       undoTagEdit: (runId: number) => Promise<{ ok: true; runId: number; waits?: true } | { ok: false; message: string }>
+      getChanges: (count: number, find: string, from?: number) => Promise<import('../shared/history').ChangesPage | null>
+      anyChanges: () => Promise<boolean>
+      undoChange: (kind: import('../shared/editLine').LineKind, ref: number, count: number) => Promise<import('../shared/editLine').LineReply>
+      getLeftPhotos: (kind: import('../shared/editLine').LineKind, ref: number, back: boolean) => Promise<import('../shared/history').LeftPhotos>
+      checkTagGroup: (category: string, picks: import('../shared/tagGroup').GroupPick[]) => Promise<import('../shared/tagGroup').GroupCheckReply>
+      typeInTagGroup: (checkId: number, tag: string, typed: string) => Promise<import('../shared/tagGroup').GroupTypedReply>
+      startTagGroup: (checkId: number, leaveOut: string[], tags: number, photos: number, adds: string[]) => Promise<import('../shared/types').TagEditStartReply>
       checkAllTitles: (q: import('../shared/types').HealthExportQuery) => Promise<import('../shared/titleBatch').TitlePreviewReply>
       checkTitles: (photoIds: string[]) => Promise<import('../shared/titleBatch').TitlePreviewReply>
       checkWord: (word: string, to: string, place?: boolean) => Promise<import('../shared/titleBatch').TitlePreviewReply>
@@ -198,10 +203,7 @@ declare global {
       newSpellingIsFine: (batchId: number) => Promise<boolean>
       startTitleFixes: (checkId: number, leaveOut: string[], count: number, to?: string) => Promise<import('../shared/titleBatch').TitleBatchReply>
       getTitleFixes: () => Promise<import('../shared/titleBatch').TitleBatchProgress | null>
-      undoTitleFixes: (batchId: number) => Promise<import('../shared/titleBatch').TitleBatchReply>
       getTitlesLeft: (batchId: number) => Promise<import('../shared/titleBatch').TitleBatchLeft[]>
-      closeTitleFixes: (batchId: number) => Promise<void>
-      getEarlierTitleFixes: () => Promise<import('../shared/titleBatch').TitleBatchProgress[]>
       onTitleFixes: (cb: (p: import('../shared/titleBatch').TitleBatchProgress) => void) => () => void
       onTagEditProgress: (cb: (p: TagEditProgress) => void) => () => void
       getEditingStatus: () => Promise<EditingStatus>

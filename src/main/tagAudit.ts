@@ -178,6 +178,7 @@ export function* findingSteps(tags: TagRecord[], genericWords: string[] = DEFAUL
   const tokenFreq = new Map<string, number>()
   const wordFreq = new Map<string, number>()
   const runFreq = new Map<string, number>()
+  const accentedAs = accentedSpellings(tags)   // the plain copies of accented tags (#761)
   const bump = (m: Map<string, number>, k: string): void => { m.set(k, (m.get(k) ?? 0) + 1) }
   for (const t of tags) {
     if (++done % 500 === 0) yield
@@ -191,7 +192,7 @@ export function* findingSteps(tags: TagRecord[], genericWords: string[] = DEFAUL
         for (const m of w.matchAll(/\p{L}+/gu)) runs.add(m[0].toLowerCase())
       }
     }
-    tokens.forEach(k => bump(tokenFreq, k)); ws.forEach(k => bump(wordFreq, k)); runs.forEach(k => bump(runFreq, k))
+    tokens.forEach(k => bump(tokenFreq, k)); ws.forEach(k => bump(wordFreq, k)); if (!accentedAs.has(t.name)) runs.forEach(k => bump(runFreq, k))   // a plain copy kept for Flickr's search says nothing about how you type the word
   }
 
   // 1. Names stuck together
@@ -363,8 +364,8 @@ export function* findingSteps(tags: TagRecord[], genericWords: string[] = DEFAUL
   }
   for (const t of tags) {
     if (++done % 500 === 0) yield
-    if (isMachine(t) || foldLatinAccents(t.name) !== t.name) continue
-    let changed = false, strong = true
+    if (isMachine(t) || foldLatinAccents(t.name) !== t.name || accentedAs.has(t.name)) continue   // its accented tag is already there: there's nothing to add
+    let changed = false, strong = true, usual = false
     const accented = t.display.replace(/\p{L}+/gu, run => {
       const lower = run.toLowerCase()
       const m = variants.get(lower)
@@ -374,10 +375,11 @@ export function* findingSteps(tags: TagRecord[], genericWords: string[] = DEFAUL
       const plainF = m.get(lower) ?? 0
       if (!bestRun || bestF < 2 || bestF < Math.max(plainF, 1)) return run
       changed = true
-      if (!(bestF >= 5 && bestF >= 3 * Math.max(plainF, 1))) strong = false
+      if (bestF >= ACCENT_TIMES * Math.max(plainF, 1)) usual = true
+      if (!(bestF >= 5 && bestF >= ACCENT_TIMES * Math.max(plainF, 1))) strong = false
       return sameCase(run, bestRun)
     })
-    if (changed && !byName.has(cleanTag(accented))) {
+    if (changed && usual && !byName.has(cleanTag(accented))) {
       add(t, 'noaccent', `${t.display}, ${accented}`, 'your other tags usually spell these words with accents', strong && t.count >= 10 ? 'high' : 'medium')
     }
   }
@@ -526,6 +528,12 @@ interface Base { stamp: number; words: string; drafts: Draft[]; records: TagReco
 let baseCache: Base | null = null
 // Names broken into pieces (#690) takes most of a second on a big library, so it is worked out a little at a time after each update, never while a screen
 // waits, and kept with the library for the next start. Until the new answer is in, the list shows the one from before the update.
+/** The rule of Plain tags missing an accented spelling: raise it when the rule changes, so rows that leave the list then aren't taken for fixes (#761, #770). */
+const ACCENT_RULE = 2
+/** At least one word of the tag has to be typed with accents this many times as often as without. Below it, twice as many suggestions are wrong (Dana, 3.45). */
+const ACCENT_TIMES = 3
+/** Each plain spelling that also has an accented tag with the same letters, and how that one is typed. */
+export const accentedSpellings = (tags: readonly { name: string; display: string }[]): Map<string, string> => new Map(tags.map(t => [foldLatinAccents(t.name), t] as const).filter(([plain, t]) => plain !== t.name).map(([plain, t]) => [plain, t.display]))
 export const BROKEN_RULE = 4   // raise when the rule changes, so a saved answer is worked out again
 let broken: { stamp: number; result: BrokenResult } | null = null
 let brokenJob: { stamp: number; stop: boolean; failed?: boolean } | null = null
@@ -729,7 +737,7 @@ function movedLookalikes(db: Database.Database, states: Map<string, StateRow>, t
 function checkKeys(db: Database.Database, albumsStamp: string): { genericWords: string[]; sentenceMin: number; words: string; missing: string; place: string } {
   const set = loadSettings(), genericWords = set.auditGenericWords ?? DEFAULT_GENERIC_WORDS, sentenceMin = sentenceMinSetting()
   return { genericWords, sentenceMin,
-    words: `${genericWords.join('\n')}|${sentenceMin}|${JSON.stringify(set.possessiveVenueWords ?? null)}|${set.possessiveVenueShare ?? ''}`,   // the venue words change the possessive answer (#498)
+    words: `${genericWords.join('\n')}|${sentenceMin}|${JSON.stringify(set.possessiveVenueWords ?? null)}|${set.possessiveVenueShare ?? ''}|a${ACCENT_RULE}`,   // the venue words change the possessive answer (#498)
     // The missing-tag numbers, the album numbers they share (nearby photos, titles) and the album scan all change the missing-tag answer
     missing: `${missingSettings().key}|${albumsStamp}|${JSON.stringify(set.albumFit ?? {})}`,
     place: `${placePrivacy()}|${JSON.stringify(confirmedPlaceTags(db))}` }
@@ -799,18 +807,19 @@ function currentFindings(db: Database.Database): Finding[] | null {
   const live = new Set(findings.map(f => `${f.tag}|${f.category}`))
   const drop = db.prepare('DELETE FROM tag_audit_state WHERE tag_name = ? AND category = ?')
   // These checks depend on rules and on other tags, so they drop off only when the tag itself is gone; a rule that merely stops flagging a tag is not a fix
-  const names = new Set(records.map(r => r.name))
+  const names = new Set(records.map(r => r.name)), accented = accentedSpellings(records)
   const dropped: StateRow[] = []
   for (const s of states.values()) {
     if (s.status !== 'plan' || live.has(`${s.tag_name}|${s.category}`)) continue
     if (s.category === 'broken' && !pieces) continue   // not worked out yet, or switched off: its absence proves nothing
     if (RULE_DEPENDENT.has(s.category) && names.has(s.tag_name)) continue
+    if (s.category === 'noaccent' && names.has(s.tag_name) && !accented.has(s.tag_name)) continue   // it isn't done until you have the accented one
     if (PARKED.has(s.category) && plannedUnderOtherNumbers(db, s.tag_name, s.category)) continue   // the numbers (or the place check's privacy choice) changed since it was parked: its absence proves nothing
     drop.run(s.tag_name, s.category)
     dropped.push(s)
   }
   // What a plan item or a tag fixed elsewhere looked like, kept for good so the checks can be calibrated (#322). Never lets a failure here stop the checks.
-  try { noteCorrections(db, drafts.map(d => ({ tag: d.tag, category: d.category, display: d.display, suggested: d.replacement, count: d.count })), names, wordsKey, dropped) } catch (err) { logError('Failed to log corrections', err) }
+  try { noteCorrections(db, drafts.map(d => ({ tag: d.tag, category: d.category, display: d.display, suggested: d.replacement, count: d.count })), names, wordsKey, dropped, undefined, accented) } catch (err) { logError('Failed to log corrections', err) }
   cache = { builtFor: stamp, words: fullKey, computedAt: Date.now(), findings, raws: new Map(records.map(r => [r.name, rawsOf(r)])), missingIds: missing.photoIds, missingSuggestions: missing.suggestions, placeIds: places.photoIds, variantIds: baseCache.variantIds, brokenIds: new Map(pieces?.result.photoIds ?? []) }
   return findings
 }
@@ -1224,10 +1233,12 @@ function plannedUnderOtherNumbers(db: Database.Database, tag: string, category: 
 }
 
 /** A row just marked as fine: its tag, the tags its fix puts there, and whether its button adds a tag instead of changing one. */
-export interface FineRow { display: string; to: string[]; adds: boolean }
+export interface FineRow { name?: string; display: string; to: string[]; adds: boolean; mark?: { tag: string; category: AuditCategory } }   // mark: the one that was made, which can cover several rows
 /** Told which rows were just marked as fine, so a waiting edit of one can leave the queue (3.44). */
 export const tagsFine: ((rows: FineRow[]) => void)[] = []
-const fineRow = (f: { display: string; replacement: string }, c: AuditCategory): FineRow => ({ display: f.display, to: fixTags(f.replacement, c), adds: c === 'missing' || c === 'placetag' })
+const fineRow = (f: { tag?: string; display: string; replacement: string }, c: AuditCategory, tag: string): FineRow => ({ ...(f.tag ? { name: f.tag } : {}), display: f.display, to: fixTags(f.replacement, c), adds: c === 'missing' || c === 'placetag', mark: { tag, category: c } })
+/** Whether a mark that says a row is fine is still there. */
+export const stillFine = (tag: string, category: AuditCategory): boolean => !!auditDb().prepare("SELECT 1 FROM tag_audit_state WHERE tag_name = ? AND category = ? AND status = 'fine'").get(tag, category)
 /** Saves a mark on a finding. Returns the other findings the same mark covered (accent twins), so the screen can take them off the list too. */
 export function auditSet(req: AuditSetRequest): { tag: string; display: string }[] {
   const db = auditDb()
@@ -1247,7 +1258,7 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
     // Planned, and no longer found: it can still be taken off the plan, or marked fine
     if (req.status === 'open') db.prepare("DELETE FROM tag_audit_state WHERE tag_name = ? AND category = ? AND status = 'plan'").run(req.tag, req.category)
     else if (req.status === 'fine') db.prepare("UPDATE tag_audit_state SET status = 'fine', updated_at = ? WHERE tag_name = ? AND category = ?").run(Date.now(), req.tag, req.category)
-    if (req.status === 'fine') for (const tell of tagsFine) tell([fineRow({ display: req.tag, replacement: req.replacement ?? '' }, req.category)])
+    if (req.status === 'fine') for (const tell of tagsFine) tell([fineRow({ tag: req.tag, display: req.tag, replacement: req.replacement ?? '' }, req.category, req.tag)])
     return []
   }
   const twins = sharesFine(req.category) ? findings.filter(f => f !== finding && f.category === req.category && twinKey(f.category, f.tag) === twinKey(req.category, req.tag)) : []
@@ -1283,8 +1294,8 @@ export function auditSet(req: AuditSetRequest): { tag: string; display: string }
     try { acceptTitleWord(db, finding.fromTitles); db.prepare('INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES (?, ?)').run(titleOkKey(req.tag), finding.fromTitles) } catch (err) { logError('Failed to accept the title spelling', err) }
   }
   if (req.status === 'fine') {
-    const rows = [{ display: finding.display, replacement }, ...findings.filter(f => f !== finding && f.category === req.category && covered.some(c => c.tag === f.tag))]
-    for (const tell of tagsFine) tell(rows.map(f => fineRow(f, req.category)))
+    const rows = [{ tag: finding.tag, display: finding.display, replacement }, ...findings.filter(f => f !== finding && f.category === req.category && covered.some(c => c.tag === f.tag))]
+    for (const tell of tagsFine) tell(rows.map(f => fineRow(f, req.category, req.tag)))
   }
   return covered
 }
@@ -1300,6 +1311,9 @@ export function addTarget(tag: string, category: AuditCategory): { tag: string; 
   // While the lists catch up with an update, a photo that changed gets nothing from an old one (Vera, 3.43 W5). If it still needs the tag, the new list has it
   return { tag: f.display, ids: auditPhotoIds(tag, category).filter(id => !changedSince(id)) }
 }
+
+/** One list's rows as they are now, for fixing several of them together (#330). */
+export const listedRows = (category: AuditCategory): Finding[] => (shownFindings(auditDb()) ?? []).filter(f => f.category === category)
 
 export function auditPhotoIds(tag: string, category?: AuditCategory): string[] {
   const db = auditDb()

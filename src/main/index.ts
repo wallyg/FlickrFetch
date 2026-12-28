@@ -23,6 +23,8 @@ import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from 
 import { registerTagIpc, stopTagScan, flickrCall, onScanFinished, photosLeft, scanRunning, searchReadiness } from './tagIndex'
 import { canSearchLibrary, librarySearchPage } from './librarySearch'
 import { registerRenameIpc } from './renameOnFlickr'
+import { registerTagGroupIpc } from './tagGroup'
+import { registerChangesIpc } from './history'
 import { editInWay, registerTagEditIpc, pauseTagEditForSignOut, pauseTagEditForQuit } from './tagEdit'
 import { registerEditLineIpc, lineLeaving, lineNow, lineStays, send as sendLine } from './editLine'
 import { longEditGoing } from './longEdit'
@@ -503,6 +505,8 @@ ipcMain.handle('video:resolveUrl', (_event, sourceUrl: string) => resolveVideoUr
 // Tags tab: local tag index (scan, browse, count)
 registerTagIpc(() => mainWindow)
 registerTagEditIpc(() => mainWindow)
+registerTagGroupIpc()
+registerChangesIpc()
 registerRenameIpc(() => mainWindow, editInWay)
 registerTextEditIpc(() => mainWindow)
 registerTitleBatchIpc(() => mainWindow)

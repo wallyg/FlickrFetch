@@ -94,6 +94,7 @@ export const segGroup: CSSProperties = {
 }
 
 export const segBtn: CSSProperties = {
+  ['--ff-seg' as string]: 1,   // index.html lifts the one with the keyboard's ring over the button beside it, which cut the ring off (3.45 UAT)
   border: 'none', borderRadius: 6, padding: '4px 12px', fontSize: 13, color: 'var(--ff-text-secondary)', background: 'var(--ff-surface)', cursor: 'pointer'
 }
 

@@ -1,12 +1,13 @@
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
+import { describeEdit } from '../src/main/editLine'
 import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { lineDb } from '../src/main/editLine'
 import { openDatabase, getDb } from '../src/main/database'
 import { libraryTables, addPhotos, addTag } from './helpers'
-import { dbStore, queuedEdit, othersWorked, shownInViewer, theirItem, straightKept, laterTouched, undoOffFor, finishRunHere, makeRun, photosFor, previewEdit, latestProgress, lastEdit, editInWay, ALL_HAVE } from '../src/main/tagEdit'
+import { dbStore, registerTagEngine, queuedEdit, othersWorked, shownInViewer, theirItem, straightKept, laterTouched, undoOffFor, finishRunHere, makeRun, photosFor, previewEdit, latestProgress, editInWay, ALL_HAVE } from '../src/main/tagEdit'
 import { theirTags, plainName } from '../src/main/flickr'
 import { BACKUP_TABLES, restoreTables } from '../src/main/backup'
 import { keepsAndAdds, addPace, LONG_ADD, finishLines, editLabel, longRunNotice } from '../src/shared/tagEdit'
@@ -86,8 +87,9 @@ test('the list is fixed when the run is made, only for photos in the library, an
   assert.deepEqual(dbStore.theirsOn!(id, '1'), [])
   assert.equal((getDb()!.prepare("SELECT COUNT(*) AS n FROM tag_edit_theirs WHERE author != ''").get() as { n: number }).n, 0)
   assert.equal(latestProgress()?.kind, 'others')
-  const last = lastEdit()
-  assert.equal(last?.kind, 'others'); assert.equal(last?.changed, 1); assert.match(last?.label ?? '', /added by someone else$/)
+  registerTagEngine(() => { throw new Error('nothing runs here') }, () => null)
+  const last = describeEdit('tags', id)
+  assert.equal(last?.tags?.kind, 'others'); assert.equal(last?.tags?.changed, 1); assert.match(last?.name ?? '', /added by someone else$/)
   assert.ok(!JSON.stringify(last).includes(BY))
 })
 
@@ -131,7 +133,7 @@ test('someone else\'s tags are read only on your own photos, and removing goes t
 test('a second removal on the same photo doesn\'t stop the first from being put back (Vera must-fix 2)', () => {
   const run = (tag: string): number => { const id = makeRun({ from: [], to: [], theirs: { by: BY, items: [['2', tag]] } }, ['2']); dbStore.saveRow(id, { photoId: '2', status: 'changed', before: [tag], after: [] }); dbStore.setState(id, 'done'); return id }
   const a = run('one'); run('two')
-  assert.equal(laterTouched(a), false); assert.equal(undoOffFor(a), '')
+  assert.equal(laterTouched(a).size, 0); assert.equal(undoOffFor(a), '')
 })
 
 test('Finish here waits for the first Resume of a photo without its tag, then may give up on it, and the finished screen names the tag (Vera must-fix 3)', () => {

@@ -1,9 +1,10 @@
 import test, { before } from 'node:test'
 import assert from 'node:assert/strict'
+import { describeEdit } from '../src/main/editLine'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openDatabase, getDb } from '../src/main/database'
-import { dbStore, laterTouched, lastEdit, cleanPhotoIds, previewOnPhotos, previewEdit, tagsOnPhotos, MAX_SELECTED } from '../src/main/tagEdit'
+import { dbStore, registerTagEngine, laterTouched, cleanPhotoIds, previewOnPhotos, previewEdit, tagsOnPhotos, MAX_SELECTED } from '../src/main/tagEdit'
 import { TagEditor, type EditFlickr, type EditableTag } from '../src/main/tagEditRun'
 import { applyPhotoEdit, editLabel, finishLines } from '../src/shared/tagEdit'
 import { listNames } from '../src/shared/tags'
@@ -106,24 +107,23 @@ test('a run that finishes or is undone marks the photos it never reached, so non
 })
 
 // ── #500 ──
-test('Undo stays for the newest edit that changed photos, and an older edit a later one built on can\'t be undone (#500, Vera)', () => {
+test('an older edit a later one built on can\'t be undone, until the later one is (#500, Vera; rule 27, 3.45)', () => {
+  registerTagEngine(() => { throw new Error('nothing runs here') }, () => null)
   const a = dbStore.createRun(['A'], ['B'], ['50'])
   dbStore.saveRow(a, { photoId: '50', status: 'changed', before: ['A'], after: ['B'] }); dbStore.setState(a, 'done')
-  assert.equal(lastEdit()?.runId, a)
-  assert.equal(lastEdit()?.label, 'A → B')
+  assert.equal(describeEdit('tags', a)?.name, 'A → B'); assert.equal(describeEdit('tags', a)?.undoOff, undefined)
   const b = dbStore.createRun(['B'], ['C'], ['50', '51'])
   dbStore.saveRow(b, { photoId: '50', status: 'changed', before: ['B'], after: ['C'] }); dbStore.setState(b, 'done')
-  assert.equal(laterTouched(a), true, 'undoing A now would leave a mix of both')
-  assert.equal(laterTouched(b), false)
-  assert.equal(lastEdit()?.runId, b)
-  assert.equal(lastEdit()?.changed, 1)
+  assert.deepEqual([...laterTouched(a)], ['50'], 'undoing A now would leave a mix of both')
+  assert.equal(laterTouched(b).size, 0)
+  assert.match(describeEdit('tags', a)?.undoOff ?? '', /A later edit changed this photo’s tag too/); assert.equal(describeEdit('tags', b)?.undoOff, undefined)
   getDb()!.prepare("UPDATE tag_edit_row SET status = 'undone' WHERE run_id = ?").run(b); dbStore.setState(b, 'undone')
-  assert.equal(lastEdit(), null, 'once the newest is undone, nothing older is offered')
-  assert.match(src('main/tagEdit.ts'), /laterTouched\(runId\) \? LATER_TOUCHED : undoOffFor\(runId\)/)
+  assert.equal(describeEdit('tags', a)?.undoOff, undefined, 'once the newer one is undone, the older one can go back')
+  assert.match(src('main/tagEdit.ts'), /laterWhy\(n\) : undoOffFor\(runId\)/)
 })
 
 // ── #489 ──
-test('labels for the waiting list and Last edit line', () => {
+test('labels for the queue and History', () => {
   assert.equal(editLabel({ from: ['Pairis'], to: ['Paris'] }), 'Pairis → Paris')
   assert.equal(editLabel({ from: ['brooklyn'], to: [] }), 'Delete the tag \u201cbrooklyn\u201d')   // a whole-library delete says Delete, as its tab and result do (Clara)
   assert.equal(editLabel({ from: ['brooklyn'], to: [], kind: 'selected' }), 'Remove the tag \u201cbrooklyn\u201d')
@@ -170,12 +170,11 @@ test('a viewer save straightens only the tags you typed, never one already on th
   assert.match(src('main/tagEdit.ts'), /shown\.includes\(t\) \? \[t\] : straightTags\(\[t\]\)/)
 })
 
-test('Clara\'s 3.38 screenshot pass, as the owner chose: Queue words, a quiet Last edit Undo with a check, a gray spellings chip, Remove opens on its preview, viewer Edit', () => {
+test('Clara\'s 3.38 screenshot pass, as the owner chose: Queue words, a gray spellings chip, Remove opens on its preview, viewer Edit', () => {
   const card = src('renderer/components/EditTagCard.tsx')
   assert.match(src('renderer/components/EditQueue.tsx'), /<h3 style=\{styles\.group\}>Queue\{n > 0 && ` · \$\{N\(n\)\}`\}<\/h3>/)
   assert.doesNotMatch(card, /waiting list|Waiting to start/, 'the owner chose Queue over waiting list (20 Dec)')
-  assert.match(card, /const lastLine = last && line\.now\?\.kind !== 'tags' && !selection && !initialFrom\?\.length/, 'never under another tag\'s name')
-  assert.match(card, /if \(lastOne\) undoLast\(\); else setUndoing\(true\) \}\}>\{lastOne \? 'Undo' : 'Undo…'\}<\/button>/, 'Undo asks first')
+  assert.doesNotMatch(card, /Last edit/, 'the last edit and its Undo are in History now, with all the others (#783)')
   assert.match(card, /\|\| !!selection\?\.tag\)/, 'Remove X from N photos opens on its preview')
   assert.match(src('renderer/components/TagsPanel.tsx'), /variantChip: \{ \.\.\.chipLabel, background: 'var\(--ff-grey-100\)'/)
   assert.match(src('renderer/components/PhotoDetail.tsx'), /aria-label="Edit this photo's tags"[^\n]{0,300}?setEditAllTags\(true\)\}>Edit<\/button>/)

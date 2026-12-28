@@ -1,4 +1,4 @@
-import { StopEdit } from './tagEditRun'
+import { answered, StopEdit } from './flickrSaid'
 import { straightDescription, straightTitle } from '../shared/straighten'
 import { CHANGED_SINCE_OPEN, UNDO_LEFT_ALONE, clearsDescription, hasChange } from '../shared/textEdit'
 import { descriptionToPlainText } from '../shared/description'
@@ -77,6 +77,8 @@ export async function saveText(log: TextLog, flickr: TextFlickr, ownerNsid: stri
     const message = reason(err, "Couldn't save this photo.")
     // Flickr turning the request away means nothing changed. Anything else may have gone through all the same, so the photo is read to find out.
     const now = err instanceof StopEdit ? live : await look(flickr, req.photoId)
+    // One of many titles that Flickr turned away: nothing was changed, even when the photo can't be read after it (#795)
+    if (req.exact && answered(err) && (!now || now.title === live.title)) { log.save({ ...row, status: 'failed' }); return { ok: false, why: 'failed', message: `${message.replace(/\.$/, '')}. Nothing was changed.`, ...(now ? { text: now } : {}) } }
     if (!now) { log.save({ ...row, status: 'unsure' }); return { ok: false, why: 'unsure', message: MAYBE_SAVED, editId: id } }
     // One of many titles: a save with no answer can still land late, so it stays in Undo's reach, and Undo reads the photo first
     if (req.exact && !(err instanceof StopEdit) && now.title === live.title) { log.save({ ...row, status: 'unsure' }); return { ok: false, why: 'unsure', message: MAYBE_SAVED, editId: id, text: now } }

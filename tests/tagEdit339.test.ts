@@ -8,7 +8,7 @@ const src = (p: string): string => readFileSync(join(process.cwd(), 'src', p), '
 
 test('the edit that is running or paused is never queued behind itself, and limited edits only match limited ones (#663, #681)', async () => {
   const main = src('main/tagEdit.ts')
-  assert.match(main, /kindOf\(a\) === '' && !a\.onlyPhotoId && !a\.oddTag && now\.some\(r => r && !r\.kind && !r\.limited [^\n]*sameList\(r\.from, a\.from\) && sameList\(r\.to, a\.to\)\)\) return \{ ok: false, message: RUNNING_SAME \}/)
+  assert.match(main, /now\.some\(r => r && \(r\.kind \?\? ''\) === kindOf\(a\) && !!r\.limited === !!a\.oddTag && sameList\(r\.from, a\.from\) && sameList\(r\.to, a\.to\) && samePhotos\(r\.id, a\)\)\) return \{ ok: false, message: RUNNING_SAME \}/)
   assert.match(main, /\.\.\.\(a\.oddTag \? \{ limited: true \} : \{\}\)/, 'queue rows say whether they are limited to counted photos')
   const card = src('renderer/components/EditTagCard.tsx')
   assert.match(card, /w\.tagKind === '' && !!w\.limited === !!limit && sameEdit\(/)
@@ -343,7 +343,7 @@ test('Put both on every photo: two edits that each keep their tag and add the ot
   const p = previewReplace([['kevinrochejohndinkelooassociates'], ['kevinrochejohndinkelooassociates', 'kevinrochejohndinkelooandassociates']], [a], [a, b], false)
   assert.equal(p.photos, 2); assert.equal(p.willChange, 1)
   const card = src('renderer/components/PutBothCard.tsx')
-  assert.match(card, /window\.flickrAPI\.startTagEdit\(from, to, undefined, undefined, undefined\)/, 'tags go as lists, queued')
+  assert.match(card, /window\.flickrAPI\.startTagEdit\(from, to, undefined, undefined, undefined, counts\[i\]\)/, 'tags go as lists, queued')
   assert.match(card, /'You can undo each tag later\.'[\s\S]*?two && 'This makes two edits\.'/)
   assert.match(card, /that only \$\{counts\[0\] === 1 \? 'has' : 'have'\} “\$\{a\}”/)
   assert.match(card, /n >= BIG_SIDE && <span key=\{i\} style=\{styles\.warn\}>\{`This adds “\$\{i === 0 \? b : a\}” to \$\{photosWord\(n\)\}\. That’s a lot of photos, so check that it’s what you want\.`\}/)

@@ -1048,5 +1048,5 @@ test('a new spelling and a new tag at once: both are said, and over the limit th
   assert.equal(alsoAdds(['Cemetery'], ['cemetery']), '')
   assert.equal(alsoAdds(['a'], ['A', 'b', 'c', 'd']), '“b”, “c” and “d”')
   assert.match(respellTooBig(true, 5000, '“graveyard”')!, /You can still add “graveyard”: keep the tag as it's spelled now/)
-  assert.equal(longRunNotice(3000), 'This is a long edit: about 1.7 hours. You can pause it, and it picks up where it left off.')
+  assert.equal(longRunNotice(3000), 'This is a long edit: about 82 minutes. You can pause it, and it picks up where it left off.')
 })

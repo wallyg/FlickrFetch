@@ -1,6 +1,6 @@
 import type { TagEditKind, TagEditProgress } from './types'
 import { batchAt, titlesWord, type TitleBatchProgress } from './titleBatch'
-import { photosWord, runFraction, toPutBack } from './tagEdit'
+import { newTags, photosWord, runFraction, toPutBack } from './tagEdit'
 
 // One line for every fix of titles and tags (#765, 3.44): what the screens and the main process both know. The words are the approved mock-up's
 // (docs/mockups/one-edit-queue-3.44.html).
@@ -36,17 +36,18 @@ export function lineAt(n: Pick<LineNow, 'kind' | 'back' | 'tags' | 'titles'>): {
   const p = n.tags
   if (!p) return { at: 0, of: 0 }
   if (p.clearing && !n.back) { const c = p.clearing; return { at: c.cleared + c.left + c.failed + (c.stuck ?? 0), of: c.total } }
-  return n.back ? { at: p.undone, of: p.undone + toPutBack(p) } : { at: p.done, of: p.total }
+  return n.back ? { at: p.undone + (p.leftSince ?? 0), of: p.undone + toPutBack(p) } : { at: p.done, of: p.total }
 }
 /** For the bar: an Undo's photos that couldn't be put back count as looked at. */
 export const linePart = (n: LineNow): number => { const { at, of } = lineAt(n); return n.tags && !n.tags.clearing ? runFraction({ ...n.tags, state: n.back ? 'undoing' : 'running' }) : of ? Math.min(1, at / of) : 0 }
 
 /** What it's doing: the box's heading, and the first words of the button at the top. */
-export const lineVerb = (n: Pick<LineNow, 'kind' | 'back' | 'tags'>): string => (n.back ? (n.kind === 'titles' ? 'Putting titles back' : 'Putting tags back') : n.kind === 'titles' ? 'Fixing titles' : n.tags?.kind === 'others' ? 'Removing tags' : 'Editing tags')
+export const lineVerb = (n: Pick<LineNow, 'kind' | 'back' | 'tags'>): string => (n.back ? (n.kind === 'titles' ? 'Putting titles back' : n.tags?.adds ? 'Taking tags off' : 'Putting tags back') : n.kind === 'titles' ? 'Fixing titles' : n.tags?.kind === 'others' ? 'Removing tags' : n.tags?.adds ? 'Adding tags' : 'Editing tags')
 /** One that finished, on its own at the top of the window. */
 function endWords(d: LineDone): string {
   const n = d.titles ? (d.back ? d.titles.undone : d.titles.fixed) : d.back ? d.tags?.undone ?? 0 : d.tags?.changed ?? 0
   if (d.kind === 'titles') return d.back ? (n === 1 ? 'Title put back' : n ? 'Titles put back' : 'No titles put back') : n === 1 ? 'Title fixed' : n ? 'Titles fixed' : 'No titles fixed'
+  if (d.tags?.adds) return d.back ? (n ? 'Tags taken off' : 'No tags taken off') : n ? 'Tags added' : 'No tags added'
   return d.back ? (n ? 'Tags put back' : 'No tags put back') : n ? 'Tags changed' : 'No tags changed'
 }
 /** Whether any of a finished one couldn't be saved, or has to be checked on Flickr, or was left without its tag. */
@@ -60,8 +61,11 @@ export function lineLook(d: LineDone): number {
   if (d.titles) return d.back ? d.titles.kept + d.titles.undoFail : d.titles.left + d.titles.unsure
   const p = d.tags
   if (!p) return 0
-  return d.back ? (p.undoFailed ?? 0) + (p.unsure ?? 0) : (p.failed ?? 0) + (p.tooMany ?? 0) + (p.unsure ?? 0) + (p.cutOff ?? 0) + (p.othersTags ?? 0)
+  return d.back ? (p.undoFailed ?? 0) + (p.unsure ?? 0) + (p.leftSince ?? 0) : (p.failed ?? 0) + (p.tooMany ?? 0) + (p.unsure ?? 0) + (p.cutOff ?? 0) + (p.othersTags ?? 0)
 }
+
+/** How many photos or titles an Undo would look at, or 0 when there is none. Ones an Undo has just left alone aren't offered again: they changed since. */
+export const undoable = (d: Pick<LineDone, 'back' | 'tags' | 'titles'>): number => (d.titles ? d.titles.canUndo - (d.back ? d.titles.kept : 0) : d.tags ? toPutBack(d.tags) - (d.back ? d.tags.leftSince ?? 0 : 0) : 0)
 
 export interface Pill { short: string; rest: string; icon: 'on' | 'paused' | 'soon' | 'check' | 'warning' }
 /** The button at the top of the window: null when there is nothing to show. short is what the box calls it. */
@@ -100,7 +104,7 @@ export function undoGone(l: EditLine, ref: number | undefined | null): string {
 /** How many photos or titles one in the queue is about. */
 export function sizeLine(w: LineItem): string {
   if (w.kind === 'titles') return titlesWord(w.photos)
-  return w.back || w.photos === 1 || w.tagKind === 'add' || w.tagKind === 'photo' ? photosWord(w.photos) : `${photosWord(w.photos)} with the tag`
+  return w.back || w.photos === 1 || w.tagKind === 'add' || w.tagKind === 'group' || w.tagKind === 'photo' ? photosWord(w.photos) : `${photosWord(w.photos)} with the tag`
 }
 /** When the edits ahead bring in more photos: how many it may come to (rule 7). On its own line, so a name is never cut short for it. */
 export const upToLine = (w: LineItem): string => (w.upTo && w.upTo > w.photos ? `May be up to ${N(w.upTo)} when it starts` : '')
@@ -112,7 +116,7 @@ export function doneLine(d: LineDone): { main: string; rest: string } {
     if (d.back) {
       if (t.kept) bits.push(`${N(t.kept)} left alone`)
       if (t.undoFail) bits.push(`${N(t.undoFail)} couldn’t be put back`)
-      if (t.canUndo - t.undoFail > 0) bits.push(`ended with ${N(t.canUndo - t.undoFail)} to go`)
+      if (t.canUndo - t.undoFail - t.kept > 0) bits.push(`ended with ${N(t.canUndo - t.undoFail - t.kept)} to go`)
       return { main: t.undone ? `${titlesWord(t.undone)} put back` : 'No titles put back', rest: bits.map(b => ` · ${b}`).join('') }
     }
     if (t.unsure) bits.push(`${N(t.unsure)} to check on Flickr`)
@@ -125,16 +129,18 @@ export function doneLine(d: LineDone): { main: string; rest: string } {
   const n = (x?: number): number => x ?? 0
   if (p.missing?.length) bits.push(`missing ${[...new Set(p.missing)].slice(0, 3).map(t => `“${t}”`).join(', ')} on ${photosWord(p.missing.length)}`)
   if (d.back) {
-    if (n(p.undoFailed)) bits.push(`${photosWord(n(p.undoFailed))} couldn’t be put back`)
+    if (n(p.undoFailed)) bits.push(`${photosWord(n(p.undoFailed))} couldn’t be ${p.adds ? 'undone' : 'put back'}`)
     if (n(p.unsure)) bits.push(`${photosWord(n(p.unsure))} to check on Flickr`)
-    const left = p.changed - n(p.undoFailed)
+    if (n(p.leftSince)) bits.push(`${N(n(p.leftSince))} left alone`)
+    const left = p.changed - n(p.undoFailed) - n(p.leftSince)
     if (left > 0 && p.state === 'done') bits.push(`ended with ${N(left)} to go`)
+    if (p.adds) return { main: p.undone ? `New ${newTags(p) === 1 ? 'tag' : 'tags'} taken off ${photosWord(p.undone)}` : 'No tags taken off', rest: bits.map(b => ` · ${b}`).join('') }
     return { main: p.undone ? `Tags put back on ${photosWord(p.undone)}` : 'No tags put back', rest: bits.map(b => ` · ${b}`).join('') }
   }
   const right = Math.max(0, n(p.skipped) - n(p.othersTags) - n(p.notCarried))
   if (right) bits.push(`${N(right)} already right`)
-  if (n(p.othersTags)) bits.push(`${N(n(p.othersTags))} left alone for someone else’s tag`)
-  if (n(p.tooMany)) bits.push(`${N(n(p.tooMany))} over 75 tags`)
+  if (n(p.othersTags)) bits.push(`${N(n(p.othersTags))} left alone: ${p.othersAny ? 'someone else added tags' : 'someone else’s tag'}`)
+  if (n(p.tooMany)) bits.push(`${N(n(p.tooMany))} left alone: 75-tag limit`)
   if (n(p.failed)) bits.push(`${N(n(p.failed))} couldn’t be saved`)
   if (n(p.unsure) + n(p.cutOff)) bits.push(`${N(n(p.unsure) + n(p.cutOff))} to check on Flickr`)
   if (n(p.notReached)) bits.push(`ended with ${N(n(p.notReached))} to go`)
@@ -148,7 +154,7 @@ export function quitWords(l: EditLine, saving = false): { message: string; detai
   if (l.held || (!l.now && !n)) return null
   const rest = 'The rest waits until you open FlickrFetch again and press Resume.'
   if (!l.now) return { message: `${plural(n, 'edit')} ${n === 1 ? 'is' : 'are'} queued`, detail: rest }
-  const { at, of } = lineAt(l.now), titles = l.now.kind === 'titles', did = l.now.back ? 'put back' : titles ? 'fixed' : 'changed'
-  return { message: l.now.back ? `${titles ? 'Titles' : 'Tags'} are being put back` : titles ? 'Titles are being fixed' : 'Tags are being changed',
-    detail: `${N(at)} of ${titles ? titlesWord(of) : photosWord(of)} ${at === 1 ? 'is' : 'are'} ${titles || l.now.back ? did : 'done'}${n ? `, and ${plural(n, 'more edit')} ${n === 1 ? 'is' : 'are'} queued` : ''}. ${rest}` }
+  const { at, of } = lineAt(l.now), titles = l.now.kind === 'titles', off = !titles && l.now.back && !!l.now.tags?.adds, did = l.now.back ? 'put back' : titles ? 'fixed' : 'changed'
+  return { message: off ? 'New tags are being taken off' : l.now.back ? `${titles ? 'Titles' : 'Tags'} are being put back` : titles ? 'Titles are being fixed' : 'Tags are being changed',
+    detail: `${N(at)} of ${titles ? titlesWord(of) : photosWord(of)} ${at === 1 ? 'is' : 'are'} ${!off && (titles || l.now.back) ? did : 'done'}${n ? `, and ${plural(n, 'more edit')} ${n === 1 ? 'is' : 'are'} queued` : ''}. ${rest}` }
 }

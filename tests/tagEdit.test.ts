@@ -149,7 +149,12 @@ test('photo counts read naturally, and a run says how long it takes only by the 
   assert.equal(photosWord(2), '2 photos')
   assert.equal(photosWord(1234), '1,234 photos')
   assert.equal(editMinutes(30), 1)
-  assert.equal(editMinutes(600), 20)
+  assert.equal(editMinutes(600), 11)
+  // About 1.1 seconds a photo, then 2 once an edit is long enough to meet Flickr's hourly limit (28 Dec, timed on real edits)
+  assert.deepEqual([editMinutes(100), editMinutes(1200), editMinutes(3000)], [2, 22, 82])
+  assert.deepEqual([editMinutes(1200, true), editMinutes(1201, true)], [22, 60], 'a long add goes at a third of the pace')
+  // The ones left of a long edit go at that edit's pace, not at a short one's
+  assert.deepEqual([editMinutes(600, false, 3000), editMinutes(600, true, 3000), editMinutes(2400, false, 3000)], [20, 30, 71])
 })
 
 test('a tag that is in both lists stays on the photos, whatever its spelling', () => {
@@ -160,7 +165,7 @@ test('a tag that is in both lists stays on the photos, whatever its spelling', (
 test('the finished screen says what was changed and what was left alone and why', () => {
   assert.deepEqual(finishLines(prog({ changed: 1 })), ['1 photo changed.'])
   assert.deepEqual(finishLines(prog({ changed: 8, skipped: 1, tooMany: 1 })), [
-    '8 photos changed.', '1 photo left alone: already right, or carrying tags added by someone else.', "1 photo left alone: the change would pass Flickr's limit of 75 tags on a photo."
+    '8 photos changed.', '1 photo left alone: already right, or carrying tags added by someone else.', "1 photo left alone: the change would go over Flickr's limit of 75 tags on a photo."
   ])
   assert.deepEqual(finishLines(prog({ changed: 9, failed: 1 })).at(-1), "1 photo couldn't be saved. It hasn’t changed.")
   assert.deepEqual(finishLines(prog({ state: 'undone', changed: 0, undone: 3 })), ['Undone. 3 photos have the earlier tags back.', ])
@@ -213,7 +218,7 @@ test('the card offers Delete, never lets a replace run with an empty box, and pa
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditTagCard.tsx'), 'utf8')
   assert.match(card, /disabled=\{!fromAll\.length \|\| \(!deleting && !toAll\.length\) \|\| busy\}/)
   assert.match(card, /const toAll = deleting \? \[\] : withDraft\(to, toDraft\)/)
-  assert.match(card, /startTagEdit\(fromAll, toAll, scope\?\.id, limit, limit \? typed\?\.category : undefined\)/)
+  assert.match(card, /startTagEdit\(fromAll, toAll, scope\?\.id, limit, limit \? typed\?\.category : undefined, preview\?\.willChange \?\? 0\)/)
   const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
   assert.match(main, /if \(a\.photo \|\| a\.onlyPhotoId\) return a\.onlyPhotoId \? \{ ids: \[a\.onlyPhotoId\] \}/)
 })
@@ -264,11 +269,11 @@ test('a retyping that found no photo with the old spelling says so plainly, inst
   assert.deepEqual(finishLines(prog({ changed: 0, skipped: 3, othersTags: 0, total: 3, from: ['nyc'], to: ['New York'] })).slice(1), ['3 photos already have the right spelling.'], 'a rename to another tag says what it always did')
 })
 
-test('the finished screen offers those photos in the organizer, and main can list them', () => {
+test('the finished screen offers those photos in FlickrFetch and in the organizer, and main can list them (#732)', () => {
   const card = readFileSync(join(process.cwd(), 'src/renderer/components/EditQueue.tsx'), 'utf8')
-  assert.match(card, /getTagEditLeftAlone\(d\.ref\)\)\.ids/)
+  assert.match(card, /<LeftPhotosButton kind="tags" id=\{d\.ref\}/)
   const main = readFileSync(join(process.cwd(), 'src/main/tagEdit.ts'), 'utf8')
-  assert.match(main, /ipcMain\.handle\('tagEdit:leftAlone'/)
+  assert.match(main, /export function leftPhotosOf\(/)
   assert.match(main, /note LIKE \?/)
 })
 
@@ -331,10 +336,10 @@ test('the card says a fix of spelling reads every photo and changes only some', 
 import { respellTooBig, RESPELL_MAX_PHOTOS } from '../src/shared/tagEdit'
 test('a spelling-only run over 200 photos is refused with a plain reason; smaller runs and ordinary replaces are not', () => {
   assert.equal(respellTooBig(true, RESPELL_MAX_PHOTOS), null)
-  assert.match(respellTooBig(true, 7148) ?? '', /read all 7,148 photos to find the ones that differ, about 4 hours\. Its limit for that is 200\./)
+  assert.match(respellTooBig(true, 7148) ?? '', /read all 7,148 photos to find the ones that differ, about 3.7 hours\. Its limit for that is 200\./)
   assert.equal(respellTooBig(false, 7148), null)       // a normal replace or delete knows exactly which photos, and shows its time
   assert.equal(respellTooBig(undefined, 7148), null)
-  assert.match(respellTooBig(true, 201) ?? '', /about 7 minutes/)
+  assert.match(respellTooBig(true, 201) ?? '', /about 4 minutes/)
 })
 
 import { flickrForm } from '../src/shared/tags'
@@ -350,11 +355,11 @@ test("a tag's Flickr form keeps marks and symbols that are not on the keyboard, 
 
 import { longRunNotice, isVeryLongRun, timeWord } from '../src/shared/tagEdit'
 test('a run over 10 minutes gets a plain notice with its time; from an hour up the button says anyway', () => {
-  assert.equal(longRunNotice(314), null)                                  // 10 minutes: not long
-  assert.match(longRunNotice(315) ?? '', /about 11 minutes/)
-  assert.match(longRunNotice(7148) ?? '', /long edit: about 4 hours\. You can pause it, and it picks up where it left off\.$/)
-  assert.equal(isVeryLongRun(1784), false)
-  assert.equal(isVeryLongRun(1785), true)                                 // 60 minutes, as the card rounds it
+  assert.equal(longRunNotice(572), null)                                  // 10 minutes: not long
+  assert.match(longRunNotice(573) ?? '', /about 11 minutes/)
+  assert.match(longRunNotice(7148) ?? '', /long edit: about 3.7 hours\. You can pause it, and it picks up where it left off\.$/)
+  assert.equal(isVeryLongRun(2324), false)
+  assert.equal(isVeryLongRun(2325), true)                                 // 60 minutes, as the card rounds it
   assert.equal(timeWord(75), '75 minutes')
   assert.equal(timeWord(90), '1.5 hours')
 })

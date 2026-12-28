@@ -34,8 +34,7 @@ test('Undo of several photos asks first, from a finished or a paused edit; one p
   assert.match(box, /const onePress = n === 1 && !others/, 'tags that go back as your own ask, however few')
   assert.match(box, /onePress \|\| d\.back \? act\(\(\) => window\.flickrAPI\.undoEdit\(d\.id\)\) : onUndo\(d\)/)
   assert.match(box, /const oneBack = canPutBack === 1 && now\?\.tags\?\.kind !== 'others'[\s\S]+?if \(oneBack\) act\(\(\) => window\.flickrAPI\.undoEdit\(now\.id\)\); else setOver\('now'\)/)
-  const card = src('renderer/components/EditTagCard.tsx')
-  assert.match(card, /<UndoEditCard /, 'the Last edit line asks with the same question')
+  assert.match(src('renderer/components/ChangesList.tsx'), /<UndoEditCard edit=\{undoAsk\(asking\.done\)\}/, 'History asks with the same question')
 })
 
 test('the box says how the edit stands', () => {

@@ -246,7 +246,7 @@ test('a viewer answers nothing while a dialog opened over it is still open (#399
   assert.ok(viewer.isTop())
   viewer.leave(); popDialog(behindAll)
   // Escape is marked as taken by the dialog, so a viewer that hears it after the dialog has gone leaves it alone
-  assert.match(src('src/renderer/ui/Dialog.tsx'), /isTopDialog\(id\)\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); ref\.current\(\) \}/)
+  assert.match(src('src/renderer/ui/Dialog.tsx'), /isTopDialog\(id\) && !viewerOver\(id\)\) \{ e\.preventDefault\(\); e\.stopPropagation\(\); ref\.current\(\) \}/)
 })
 
 test('a viewer out of sight on another tab answers nothing, and does not block the one on screen', () => {

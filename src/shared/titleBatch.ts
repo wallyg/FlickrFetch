@@ -65,7 +65,7 @@ export function titleTime(n: number): string {
 
 /** How far it is, and out of how many: the photos of the fix, or the ones being put back. */
 export function batchAt(p: TitleBatchProgress): { at: number; of: number } {
-  if (p.state === 'undoing' || p.state === 'undopaused') { const at = p.undone + p.kept + p.undoFail; return { at, of: at + p.canUndo - p.undoFail } }
+  if (p.state === 'undoing' || p.state === 'undopaused') { const at = p.undone + p.kept + p.undoFail; return { at, of: at + p.canUndo - p.undoFail - p.kept } }
   return { at: p.total - p.toDo - p.notReached, of: p.total }
 }
 
@@ -86,7 +86,7 @@ export const batchList = (p: TitleBatchProgress): string => (p.word ? 'Misspelle
 /** The line that stays in the list once a batch has ended: what was fixed, and the rest in a few words. */
 export function batchLine(p: TitleBatchProgress): { main: string; rest: string } {
   if (p.state === 'undone' || (p.undone > 0 && p.state === 'done')) {
-    const rest = [p.kept ? `${N(p.kept)} left alone` : '', p.undoFail ? `${N(p.undoFail)} couldn't be put back` : '', p.canUndo - p.undoFail > 0 ? `${N(p.canUndo - p.undoFail)} still fixed` : ''].filter(Boolean)
+    const rest = [p.kept ? `${N(p.kept)} left alone` : '', p.undoFail ? `${N(p.undoFail)} couldn't be put back` : '', p.canUndo - p.undoFail - p.kept > 0 ? `${N(p.canUndo - p.undoFail - p.kept)} still fixed` : ''].filter(Boolean)
     return { main: p.undone ? `${titlesWord(p.undone)} put back` : 'No titles put back', rest: rest.length ? ` · ${rest.join(' · ')}` : '' }
   }
   const rest = [p.unsure ? `${N(p.unsure)} to check on Flickr` : '', p.left ? `${N(p.left)} left alone` : '', p.notReached ? `ended with ${N(p.notReached)} to go` : ''].filter(Boolean)

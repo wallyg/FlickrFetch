@@ -2,18 +2,19 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Dialog from '../ui/Dialog'
 import CloseButton from '../ui/CloseButton'
 import EditingSetup from './EditingSetup'
-import { EditQueueBox, UndoEditCard } from './EditQueue'
+import LeftPhotosButton from './LeftPhotosButton'
+import { openHistory } from '../ui/historyBus'
 import MarkedTitle, { FixedTitle, RespelledTitle } from './MarkedTitle'
 import { doThisBtn, fieldBox, headingDialog, linkBtn, primaryBtn, quietBtn, selectedOn } from '../ui/kit'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
-import { readTitleFixes, useTitleFixes } from '../ui/titleFixes'
+import { readTitleFixes } from '../ui/titleFixes'
 import { readEditLine, useEditLine } from '../ui/editLine'
 import { aheadLine } from '../../shared/editLine'
 import EditFacts, { editDetails } from './EditFacts'
 import { TIDY_KINDS, TIDY_LABEL, type TidyKind } from '../../shared/titleTidy'
 import { placesAfter, plainWord, saidAs, wordPlaces } from '../../shared/titleSpelling'
 import { changedWords } from '../../shared/titleDiff'
-import { batchEnded, batchLine, batchLook, batchName, titlesWord, titleTime, QUICK, TITLE_BATCH_MAX, type TitleBatchLeft, type TitleBatchProgress, type TitleLine, type TitlePreview, type TitlePreviewReply } from '../../shared/titleBatch'
+import { titlesWord, titleTime, QUICK, TITLE_BATCH_MAX, type TitleBatchLeft, type TitleBatchProgress, type TitleLine, type TitlePreview, type TitlePreviewReply } from '../../shared/titleBatch'
 import type { EditingStatus, KeyStatus, WordOffer } from '../../shared/types'
 
 // Fix many titles at once (#372, 3.42): the check before it, how far it is, and what it did, from the approved mock-up
@@ -32,10 +33,26 @@ export function groupLines(lines: readonly TitleLine[]): { kind: TidyKind; lines
   return TIDY_KINDS.filter(k => by.has(k)).map(kind => ({ kind, lines: by.get(kind) as TitleLine[] }))
 }
 
-function Mixed({ on, some, label, onChange }: { on: boolean; some: boolean; label: string; onChange: (on: boolean) => void }): React.JSX.Element {
+export function Mixed({ on, some, label, onChange }: { on: boolean; some: boolean; label: string; onChange: (on: boolean) => void }): React.JSX.Element {
   const ref = useRef<HTMLInputElement>(null)
   useEffect(() => { if (ref.current) ref.current.indeterminate = some && !on }, [on, some])
   return <input ref={ref} type="checkbox" style={styles.box} checked={on} aria-label={label} onChange={e => onChange(e.currentTarget.checked)} />
+}
+
+/** The box for every line, on its own line above the headings: beside "On Flickr now" it looked like part of the heading (3.45 UAT). Not for one line. */
+export function SelectAll({ on, some, words, onChange }: { on: boolean; some: boolean; words: string; onChange: (on: boolean) => void }): React.JSX.Element {
+  return <label style={styles.all}><Mixed on={on} some={some} label={`Select all ${words}`} onChange={onChange} />Select all {words}</label>
+}
+/** A key held down presses a button again and again. Go back returns the keyboard to Fix while Enter may still be down, and that must not start the edit (Vera, 3.45). */
+export const onceOnly = (e: React.KeyboardEvent): void => { if (e.repeat && e.key === 'Enter') e.preventDefault() }
+/** The question before closing a check that would lose something. Go back puts the keyboard back where it was, not at the top (Tess, 3.45). */
+export function useAskClose(): [boolean, (ask: boolean) => void] {
+  const [ask, setAsk] = useState(false), from = useRef<HTMLElement | null>(null)
+  return [ask, next => {
+    if (next) from.current = document.activeElement as HTMLElement | null
+    else requestAnimationFrame(() => { if (from.current?.isConnected) from.current.focus({ preventScroll: true }) })
+    setAsk(next)
+  }]
 }
 
 /** Under a title that an edit ahead in the queue changes first: it's shown as that edit will leave it. */
@@ -85,7 +102,7 @@ export function TitleCheckCard({ load, onClose, onStarted, onFine }: { load: () 
   const [off, setOff] = useState<Set<string>>(new Set())
   const [open, setOpen] = useState<Set<TidyKind>>(new Set())
   const [showLeft, setShowLeft] = useState(false)
-  const [askClose, setAskClose] = useState(false)
+  const [askClose, setAskClose] = useAskClose()
   const listRef = useRef<HTMLDivElement>(null), boxRef = useRef<HTMLInputElement>(null)
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<EditingStatus | null>(null)
@@ -137,7 +154,7 @@ export function TitleCheckCard({ load, onClose, onStarted, onFine }: { load: () 
       if (key) onFine?.(key, word.offered.from, lines[0]?.photoId ?? ''); else setMessage('That didn’t work. Nothing was changed. Close this and try again.')
     } catch { setMessage('That didn’t work. Nothing was changed. Close this and try again.') } finally { setBusy(false) }
   }
-  const title = setup ? 'Turn on editing' : word ? `Fix “${word.offered.from}”${lines.length ? ` in ${titlesWord(lines.length)}` : ''}` : preview ? `Check the changes: ${titlesWord(lines.length)}` : 'Check the changes'
+  const title = setup ? 'Turn on editing' : word ? `Fix “${word.offered.from}”${on ? ` in ${titlesWord(on)}` : ''}` : on ? `Check the changes: ${titlesWord(on)}` : 'Check the changes'
   const left = preview?.left ?? []
   const quick = titleTime(on) === QUICK
   // One note at most about the spelling: why it can't be used, or a reason to look twice
@@ -164,8 +181,9 @@ export function TitleCheckCard({ load, onClose, onStarted, onFine }: { load: () 
           {left.length > 0 && <span>{titlesWord(left.length)} {left.length === 1 ? 'is' : 'are'} left out. <button style={styles.link} aria-expanded={showLeft} onClick={() => setShowLeft(s => !s)}>{showLeft ? 'Hide them' : 'See why'}</button></span>}
           {showLeft && left.length > 0 && <ul style={styles.leftList}>{left.map(l => <li key={l.photoId}><b>{l.title}</b> · {l.why}</li>)}</ul>}
         </div>
+        {lines.length > 1 && <SelectAll on={on === lines.length} some={on > 0} words={titlesWord(lines.length)} onChange={fix => put(lines.map(l => l.photoId), fix)} />}
         {lines.length > 0 && <div ref={listRef} style={styles.lines} tabIndex={0} role="group" aria-label="The changes">
-          <div style={{ ...styles.line, ...styles.lineHead }}><Mixed on={on === lines.length} some={on > 0} label="Fix every title" onChange={fix => put(lines.map(l => l.photoId), fix)} /><span>On Flickr now</span><span>After</span></div>
+          <div style={{ ...styles.line, ...styles.lineHead }}><span /><span>On Flickr now</span><span>After</span></div>
           {word && lines.map(l => <WordLine key={l.photoId} l={l} skip={off.has(l.photoId)} word={word.word} to={to} place={!!word.place} dim={spelling.waiting} put={put} />)}
           {groups.map(g => {
             const out = g.lines.filter(l => off.has(l.photoId)).length, all = single || open.has(g.kind)
@@ -193,7 +211,7 @@ export function TitleCheckCard({ load, onClose, onStarted, onFine }: { load: () 
           <div style={styles.facts}>{lines.length > 0 && on > 0 && <EditFacts behind={behind} time={quick ? '' : titleTime(on)} details={[editDetails(on === 1), word?.every && 'Titles in your plan or hidden by your filter are included.']}
             lead={showing < lines.length && `${on === lines.length ? `All ${N(on)}` : N(on)} checked titles will be fixed, not only the ones showing.`} />}</div>
           <button style={quietBtn} onClick={close}>{lines.length > 0 ? 'Cancel' : 'Close'}</button>
-          {lines.length > 0 && <button style={{ ...primaryBtn, whiteSpace: 'nowrap', opacity: canStart ? 1 : 0.5 }} disabled={!canStart} title={canStart || busy ? undefined : on ? 'Pick or type the right spelling first' : 'Check at least one title first.'} onClick={() => void start()}>Fix {titlesWord(on)}</button>}
+          {lines.length > 0 && <button style={{ ...primaryBtn, whiteSpace: 'nowrap', opacity: canStart ? 1 : 0.5 }} disabled={!canStart} title={canStart || busy ? undefined : on ? 'Pick or type the right spelling first' : 'Check at least one title first.'} onKeyDown={onceOnly} onClick={() => void start()}>{on ? `Fix ${titlesWord(on)}` : 'Fix titles'}</button>}
         </div>
       </>}
     </Dialog>
@@ -214,53 +232,16 @@ export function TitlesLeftCard({ p, onClose }: { p: TitleBatchProgress; onClose:
         {!rows && <span style={styles.hint}>Reading the list…</span>}
         {reasons.map(([why, list]) => <div key={why}><b>{why}</b><ul style={styles.leftList}>{list.map(r => <li key={r.photoId}>{r.title || '(no title)'}</li>)}</ul></div>)}
       </div>
-      <div style={{ ...styles.foot, justifyContent: 'flex-end' }}><button style={primaryBtn} onClick={onClose}>Close</button></div>
+      <div style={{ ...styles.foot, justifyContent: 'space-between' }}>{rows && rows.length > 0 ? <LeftPhotosButton kind="titles" id={p.batchId} count={rows.length} /> : <span />}<button style={primaryBtn} onClick={onClose}>Close</button></div>
     </Dialog>
   )
 }
 
-function RecentFixesCard({ rows, onClose, onUndo, onLook }: { rows: TitleBatchProgress[]; onClose: () => void; onUndo: (p: TitleBatchProgress) => void; onLook: (p: TitleBatchProgress) => void }): React.JSX.Element {
-  const when = (p: TitleBatchProgress): string => new Date(p.created).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
-  return (
-    <Dialog label="Recent title fixes" size="wide" onClose={onClose} cardStyle={{ ...styles.card, maxHeight: '80vh' }}>
-      <div style={styles.head}><h2 style={headingDialog}>Recent title fixes</h2><CloseButton onClick={onClose} /></div>
-      <div style={{ ...styles.body, overflowY: 'auto' }}>
-        <span style={styles.hint}>Each line is a group of titles you fixed together. Undo… puts those titles back as they were, except any that have changed since.</span>
-        {rows.map(p => { const l = batchLine(p); return (
-          <div key={p.batchId} style={styles.earlier}>
-            <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}><b>{batchName(p)}</b> · {l.main}{l.rest}<br /><span style={styles.hint}>{when(p)}</span></span>
-            {batchLook(p) > 0 && <button style={styles.link} aria-label={`See which titles need a look: ${batchName(p).replace(' → ', ' to ')}`} onClick={() => onLook(p)}>See which</button>}
-            {p.canUndo > 0 && <button style={quietBtn} aria-label={`Undo ${titlesWord(p.canUndo)}: ${batchName(p).replace(' → ', ' to ')}, ${when(p)}`} onClick={() => onUndo(p)}>{p.canUndo === 1 ? 'Undo' : 'Undo…'}</button>}
-          </div>) })}
-      </div>
-      <div style={{ ...styles.foot, justifyContent: 'flex-end' }}><button style={primaryBtn} onClick={onClose}>Close</button></div>
-    </Dialog>
-  )
-}
-
-/** "Recent title fixes…" above the list: every group fixed together, newest first, each with what wasn't fixed and Undo. One line in place of the green line
- *  and the link that sat under it (3.43). While one is going or paused, the button at the top of the window says so. */
-export function RecentFixes(): React.JSX.Element | null {
-  const p = useTitleFixes()
-  const [card, setCard] = useState<'undo' | 'left' | 'list' | 'progress' | null>(null)
-  const [one, setOne] = useState<TitleBatchProgress | null>(null)
-  const [earlier, setEarlier] = useState<TitleBatchProgress[]>([])
-  const key = p ? `${p.batchId}|${p.state}|${p.seen}` : ''
-  useEffect(() => { void window.flickrAPI.getEarlierTitleFixes().then(setEarlier).catch(() => undefined) }, [key])
-  // The last one is listed even when it has nothing to undo, until this list has been looked at, so what it couldn't fix is never lost
-  const rows = batchEnded(p) && !p.seen && !earlier.some(e => e.batchId === p.batchId) ? [p, ...earlier] : earlier
-  // One title goes back with one press, as everywhere; the box shows how it went, or why it couldn't
-  const undoOne = (e: TitleBatchProgress): void => { void window.flickrAPI.undoTitleFixes(e.batchId).then(r => { if (!r.ok) { setOne(e); setCard('undo'); return } void readEditLine(); setCard('progress') }).catch(() => { setOne(e); setCard('undo') }) }
-  const closeList = (): void => { setCard(null); if (batchEnded(p) && !p.seen) void window.flickrAPI.closeTitleFixes(p.batchId).then(readTitleFixes).catch(() => undefined) }
-  return (
-    <>
-      {rows.length > 0 && <button style={{ ...styles.link, whiteSpace: 'nowrap' }} aria-haspopup="dialog" data-focus-home="" onClick={() => setCard('list')}>Recent title fixes…</button>}
-      {card === 'list' && <RecentFixesCard rows={rows} onClose={closeList} onUndo={e => { if (e.canUndo === 1) undoOne(e); else { setOne(e); setCard('undo') } }} onLook={e => { setOne(e); setCard('left') }} />}
-      {card === 'undo' && one && <UndoEditCard edit={{ kind: 'titles', name: batchName(one), count: one.canUndo }} onClose={() => setCard('list')} onStarted={() => { void readEditLine(); setCard('progress') }} go={() => window.flickrAPI.undoTitleFixes(one.batchId)} />}
-      {card === 'left' && one && <TitlesLeftCard p={one} onClose={() => setCard('list')} />}
-      {card === 'progress' && <EditQueueBox onClose={() => setCard(null)} />}
-    </>
-  )
+/** "Recent changes…" above the lists of titles and tags: opens History, where every change is, with Undo (#783). Shown once there is something in it. */
+export function RecentChanges(): React.JSX.Element | null {
+  const line = useEditLine(), [any, setAny] = useState(false)
+  useEffect(() => { void window.flickrAPI.anyChanges().then(setAny).catch(() => undefined) }, [line.now?.id, line.finished.length])
+  return any ? <button style={{ ...styles.link, whiteSpace: 'nowrap' }} aria-haspopup="dialog" data-focus-home="" onClick={openHistory}>Recent changes…</button> : null
 }
 
 /** "Fix all 860…" beside the count. */
@@ -283,7 +264,8 @@ export function sharedWord(rows: readonly { words?: WordOffer[]; otherSlip?: boo
   return { why: each.every(ws => ws.length) ? 'These titles have different misspellings, so they can’t be fixed together. Select only ones with the same misspelling.' : 'These titles can’t be fixed together. Press Edit title… on each one instead.' }
 }
 
-const styles: Record<string, React.CSSProperties> = {
+/** The check box's looks, shared with the check of several tags (#330). */
+export const styles: Record<string, React.CSSProperties> = {
   card: { padding: 0, display: 'flex', flexDirection: 'column' },
   head: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 24px 8px' },
   lead: { display: 'flex', flexDirection: 'column', gap: 4, padding: '0 24px 12px', fontSize: 13, color: 'var(--ff-text-secondary)', lineHeight: 1.5 },
@@ -294,6 +276,7 @@ const styles: Record<string, React.CSSProperties> = {
   line: { display: 'grid', gridTemplateColumns: '14px 1fr 1fr', gap: 12, alignItems: 'start', padding: '6px 24px', fontSize: 13, color: 'var(--ff-text)', borderBottom: '1px solid var(--ff-border)', cursor: 'pointer' },
   lineHead: { position: 'sticky', top: 0, zIndex: 'var(--ff-z-sticky)', background: 'var(--ff-surface)', fontSize: 12, fontWeight: 700, color: 'var(--ff-text-secondary)', cursor: 'default' },
   group: { position: 'sticky', top: HEAD, zIndex: 'var(--ff-z-sticky)', display: 'flex', alignItems: 'center', gap: 12, padding: '8px 24px', background: 'var(--ff-warm)', fontSize: 13, color: 'var(--ff-text)' },
+  all: { display: 'flex', alignItems: 'center', gap: 12, alignSelf: 'flex-start', padding: '0 24px 8px', fontSize: 13, color: 'var(--ff-text)', cursor: 'pointer' },
   box: { width: 14, height: 14, margin: '2px 0 0', flex: 'none' },
   text: { overflowWrap: 'anywhere', minWidth: 0 },
   more: { padding: '6px 24px 12px 52px' },

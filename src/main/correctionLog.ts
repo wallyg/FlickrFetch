@@ -18,7 +18,7 @@ export const SOURCE_OUTSIDE = 'outside the app, or the tag was removed'
 
 // Checks that stop flagging a tag for reasons other than a fix (a rule or number changed, the tag got more photos), so for these a tag counts as
 // corrected only when it is gone altogether. 'missing' is not logged at all: its answer moves with the album scan, not with a correction.
-const NEEDS_TAG_GONE: ReadonlySet<string> = new Set(['glued', 'several', 'runon', 'sentence', 'plural', 'variant', 'possessive', 'generic', 'usedonce', 'typo', 'noaccent'])   // typo and noaccent compare photo counts, so they also stop flagging a tag that merely gained photos
+const NEEDS_TAG_GONE: ReadonlySet<string> = new Set(['glued', 'several', 'runon', 'sentence', 'plural', 'variant', 'possessive', 'generic', 'usedonce', 'typo', 'noaccent'])   // typo and noaccent compare photo counts, so they also stop flagging a tag that merely gained photos. A fix of noaccent keeps the plain tag, so having the accented one counts too (#770)
 const NOT_LOGGED: ReadonlySet<string> = new Set(['missing', 'broken'])   // broken: its rows are about several tags, and its answer moves with your other tags (#690), so only a row you planned is noted, for the plan's Done group
 
 export interface Flagged { tag: string; category: string; display: string; suggested: string; count: number }
@@ -65,6 +65,12 @@ function usedByEditRun(db: Database.Database, tagName: string, since: number): s
       if ((JSON.parse(r.from_json) as string[]).some(t => cleanTag(t) === tagName)) return (JSON.parse(r.to_json) as string[]).join(', ')
     } catch { /* an unreadable run is skipped */ }
   }
+  // A group of tags keeps its list in its own table (#330). It counts once a photo was seen with both tags; one that put nothing on fixed nothing (Vera, rule 33)
+  try {
+    const p = db.prepare(`SELECT p.keep AS keep, p.added AS added, p.tag AS tag FROM tag_edit_pair p JOIN tag_edit_run r ON r.id = p.run_id JOIN tag_edit_row w ON w.run_id = p.run_id AND w.photo_id = p.photo_id
+      WHERE p.tag = ? AND w.status = 'changed' AND r.state IN ('done', 'paused', 'stopped') AND COALESCE(r.touched, r.created) >= ? ORDER BY r.id DESC LIMIT 1`).get(tagName, since) as { keep: string; added: string } | undefined
+    if (p) return `${p.keep}, ${p.added}`
+  } catch { /* no group has ever run */ }
   return null
 }
 
@@ -74,7 +80,7 @@ function usedByEditRun(db: Database.Database, tagName: string, since: number): s
  * photos, `settingsKey` identifies the rules and numbers the checks ran with, and `planDropped` the plan items that just dropped off the plan.
  * When the rules or numbers changed since the last time, nothing is logged: a changed answer is not a correction.
  */
-export function noteCorrections(db: Database.Database, flagged: Flagged[], tagNames: ReadonlySet<string>, settingsKey: string, planDropped: PlanDropped[], now: number = Date.now()): number {
+export function noteCorrections(db: Database.Database, flagged: Flagged[], tagNames: ReadonlySet<string>, settingsKey: string, planDropped: PlanDropped[], now: number = Date.now(), accented: ReadonlyMap<string, string> = new Map()): number {   // accented: plain spelling → the accented tag you have now
   ensureCorrectionTables(db)
   const before = db.prepare('SELECT tag_name, category, display, suggested, photo_count, settings_key FROM tag_finding_seen').all() as { tag_name: string; category: string; display: string | null; suggested: string | null; photo_count: number | null; settings_key: string }[]
   const seen = new Map(before.map(b => [`${b.tag_name}|${b.category}`, b]))
@@ -99,12 +105,12 @@ export function noteCorrections(db: Database.Database, flagged: Flagged[], tagNa
       for (const b of before) {
         const key = `${b.tag_name}|${b.category}`
         if (done.has(key) || stillFlagged.has(key) || NOT_LOGGED.has(b.category)) continue
-        const gone = !tagNames.has(b.tag_name)
-        if (NEEDS_TAG_GONE.has(b.category) && !gone) continue
+        const gone = !tagNames.has(b.tag_name), nowAccented = b.category === 'noaccent' ? accented.get(b.tag_name) : undefined
+        if (NEEDS_TAG_GONE.has(b.category) && !gone && !nowAccented) continue
         // An odd spelling already logged as a finished plan item is not logged again when Flickr later drops it from your list (#338)
         if (b.category === 'junk' && db.prepare("SELECT 1 FROM tag_correction WHERE check_id = 'junk' AND tag_name = ? AND display = ? AND source = ?").get(b.tag_name, b.display ?? b.tag_name, SOURCE_PLAN)) continue
         const run = usedByEditRun(db, b.tag_name, since)
-        write(b.category, b.tag_name, b.display, b.suggested, run ?? '', run !== null ? SOURCE_EDIT : SOURCE_OUTSIDE, b.photo_count)
+        write(b.category, b.tag_name, b.display, b.suggested, run ?? nowAccented ?? '', run !== null ? SOURCE_EDIT : SOURCE_OUTSIDE, b.photo_count)
       }
     }
     db.prepare("INSERT OR REPLACE INTO tag_correction_state (key, value) VALUES ('noted_at', ?)").run(now)

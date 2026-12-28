@@ -14,9 +14,9 @@ export function trayCount(count: number, unit: TrayUnit, photos?: number | null)
   if (unit === 'tag' || unit === 'name') return `${plural(count, unit)} selected${photos === undefined || photos === null ? '' : ` · ${plural(photos, 'photo')}`}`
   return `${plural(count, unit)} selected`
 }
-/** The organizer button: how many photos it opens, when that is known. */
-export const organizerLabel = (photos: number | null | undefined): string =>
-  photos === null || photos === undefined ? "Open in Flickr's organizer" : `Open ${plural(photos, 'photo')} in Flickr's organizer`
+/** The organizer button: how many photos it opens, when that is known. short: beside a Fix button, so both fit on one line in a window of the usual width. */
+export const organizerLabel = (photos: number | null | undefined, short = false): string =>
+  photos === null || photos === undefined ? "Open in Flickr's organizer" : `Open ${short ? photos.toLocaleString() : plural(photos, 'photo')} in Flickr's organizer`
 
 /** Ticks a row, or with Shift every row from the last one ticked to this one (#487). */
 export function tickRows(prev: ReadonlySet<string>, order: readonly string[], key: string, on: boolean, shift: boolean, last: string | null): Set<string> {
@@ -73,13 +73,13 @@ export default function SelectBar({ count, shown, onSelectAll, onClear, ids, pla
       <button style={styles.link} onClick={onClear} title="Esc also clears the selection">Clear selection</button>
       {count < shown && <button style={styles.link} onClick={onSelectAll}>Select all {shown.toLocaleString()} shown</button>}
       {plan && <button style={quietBtn} onClick={plan.run}>{plan.label}</button>}
-      {ids && <BatchEditButton inline key={count} style={fix ? quietBtn : doThisBtn} label={organizerLabel(photoCount)} getIds={async () => ids()} />}
+      {ids && <BatchEditButton inline key={count} style={fix ? quietBtn : doThisBtn} label={organizerLabel(photoCount, !!fix)} getIds={async () => ids()} />}
       {fix && !fix.wait && <button style={primaryBtn} title="Shows every change first" onClick={fix.run}>{fix.label}</button>}
     </div>
   )
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  tray: { position: 'sticky', bottom: 0, zIndex: 'var(--ff-z-sticky)', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '8px 12px', marginTop: 8, background: 'var(--ff-tint)', border: '1px solid var(--ff-border)', borderRadius: 8, boxShadow: '0 -4px 12px var(--ff-shadow-mid)', fontSize: 13, color: 'var(--ff-text)' },
+  tray: { position: 'sticky', bottom: 0, zIndex: 'var(--ff-z-sticky)', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap', padding: '8px 12px', marginTop: 8, background: 'var(--ff-tint)', border: '1px solid var(--ff-border)', borderRadius: 8, boxShadow: '0 -4px 12px var(--ff-shadow-mid)', fontSize: 13, color: 'var(--ff-text)' },
   link: { background: 'none', border: 'none', padding: 0, color: 'var(--ff-blue)', fontSize: 12, cursor: 'pointer' }
 }

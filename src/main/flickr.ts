@@ -4,7 +4,8 @@ import { getOAuthHeader, getOAuthHeaderForPost, loadToken, loadEditToken, clearE
 import { USER_AGENT } from './userAgent'
 import { SignInRevokedError, isSignInRevoked, tokenOfRequest } from './signInCheck'
 import { parsePerms } from './editing'
-import { SaidNo, StopEdit, type EditableTag } from './tagEditRun'
+import { BAD_KEY, LookNo, SaidNo, StopEdit } from './flickrSaid'
+import type { EditableTag } from './tagEditRun'
 import { tagsParam } from '../shared/tagEdit'
 import { cleanTag, foldAccents } from '../shared/tags'
 import { parseDiscoverQuery } from '../shared/discoverQuery'
@@ -141,6 +142,13 @@ export async function checkTokenPerms(tokenData: FlickrTokenData, identity: Iden
 
 const EDIT_KEY_CHANGED = 'Your key and your editing sign-in no longer match, so editing is off. Turn on editing again in Settings, then pick up where it left off.'
 
+const EDIT_KEY_REFUSED = 'Flickr didn’t accept the key FlickrFetch uses, so nothing more was changed. Check the key in Settings, then pick up where it left off.'
+/** An answer that would be the same for every photo, so the whole edit stops at once: no permission, or a key Flickr doesn't accept (#795). */
+async function stopFor(code: number | undefined, tokenData: FlickrTokenData): Promise<StopEdit | null> {
+  if (code === 98 || code === 99) return editRefused(tokenData)
+  return code !== undefined && BAD_KEY.has(code) ? new StopEdit(EDIT_KEY_REFUSED) : null
+}
+
 /** Flickr refused a call made with the editing sign-in. If Flickr confirms that this sign-in can no longer edit, it is forgotten, so Settings shows editing
  *  as off and offers to turn it on again (signing out would not help: the editing sign-in is kept through it). One odd answer is not enough to drop it. */
 async function editRefused(tokenData: FlickrTokenData): Promise<StopEdit> {
@@ -171,7 +179,10 @@ async function getInfoForEdit(photoId: string, tokenData: FlickrTokenData): Prom
   try {
     const response = await http.get(url, { headers: { ...getOAuthHeader(url, 'GET', tokenData, 'edit'), 'User-Agent': USER_AGENT }, __identity: 'edit' } as Retryable)
     if (isSignInRevoked(response.status, response.data)) throw await editRefused(tokenData)
-    if (response.data.stat !== 'ok') throw new Error(`Flickr said: ${response.data.message ?? 'no answer'}`)
+    if (response.data.stat !== 'ok') {
+      const { code, message } = response.data as { code?: number; message?: string }, stop = await stopFor(code, tokenData)
+      throw stop ?? (code === undefined ? new Error(`Flickr said: ${message ?? 'no answer'}`) : new LookNo(`Flickr said: ${message ?? 'no answer'}`, code))
+    }
     return (response.data.photo ?? {}) as EditInfo
   } catch (err) {
     if (err instanceof StopEdit) throw err
@@ -247,10 +258,11 @@ async function postForEdit(method: string, params: Record<string, string>, token
       if (isSignInRevoked(response.status, response.data)) throw await editRefused(tokenData)
       const data = response.data as { stat?: string; code?: number; message?: string }
       if (data.stat === 'ok') return
-      if (data.code === 99 || data.code === 98) throw await editRefused(tokenData)
+      const stop = await stopFor(data.code, tokenData)
+      if (stop) throw stop
       const known = data.code === undefined ? undefined : said[data.code]
-      if (known) throw new SaidNo(known)
-      throw data.code === undefined ? new Error(`Flickr said: ${data.message ?? 'no answer'}`) : new SaidNo(`Flickr said: ${data.message ?? 'no answer'}`)
+      if (known) throw new SaidNo(known, data.code)
+      throw data.code === undefined ? new Error(`Flickr said: ${data.message ?? 'no answer'}`) : new SaidNo(`Flickr said: ${data.message ?? 'no answer'}`, data.code)
     } catch (err) {
       if (err instanceof StopEdit) throw err
       if (err instanceof KeyMismatchError) throw new StopEdit(EDIT_KEY_CHANGED)

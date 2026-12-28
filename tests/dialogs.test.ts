@@ -28,7 +28,7 @@ test('Tab goes round inside a dialog, and Shift+Tab goes round the other way', (
   assert.equal(nextFocusIndex(-1, 0, false), -1)  // nothing to focus
 })
 
-test('no screen builds its own dimmed backdrop: they use the Dialog shell (the History side panel is the one exception)', () => {
+test('no screen builds its own dimmed backdrop: they use the Dialog shell', () => {
   const found: string[] = []
   for (const f of files(SRC)) {
     if (/ui\/Dialog\.tsx$/.test(f)) continue
@@ -37,7 +37,7 @@ test('no screen builds its own dimmed backdrop: they use the Dialog shell (the H
       if (/inset: 0/.test(m[2]) && /var\(--ff-scrim(?:-strong)?\)/.test(m[2]) && /position: '?fixed/.test(m[2])) found.push(`${relative(root, f)}: ${m[1]}`)
     }
   }
-  assert.deepEqual(found, ['src/renderer/components/HistoryPanel.tsx: overlay'], 'Use <Dialog> from ui/Dialog.tsx.')
+  assert.deepEqual(found, [], 'Use <Dialog> from ui/Dialog.tsx.')
 })
 
 test('a screen that uses Dialog leaves Esc to it, and uses the shared close button', () => {
@@ -71,5 +71,5 @@ test('a dialog opened over another sits above it, whichever one is written first
 test('the dialog shell puts each dialog on its own layer from its place in the stack', () => {
   const shell = readFileSync(join(SRC, 'ui/Dialog.tsx'), 'utf8')
   assert.match(shell, /zIndex: `calc\(var\(--ff-z-dialog\) \+ \$\{depth\}\)`/)
-  assert.match(shell, /useEscapeToClose\(onClose, true, setDepth\)/)
+  assert.match(shell, /useEscapeToClose\(onClose, true, \(d, id\) => \{ setDepth\(d\); me\.current = id \}\)/)
 })

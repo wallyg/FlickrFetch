@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { textNews } from './textBus'
 import type { TitleBatchProgress } from '../../shared/titleBatch'
 
-// The newest fix of many titles (#372, 3.42), for the list it started from and Recent title fixes. How it's going is in the queue's box (ui/editLine.ts). One listener for the whole window; each photo done is told on like a title saved by hand, so lists and the viewer have it at once.
+// The newest fix of many titles (#372, 3.42), for the list it started from. How it's going is in the queue's box (ui/editLine.ts). One listener for the whole window; each photo done is told on like a title saved by hand, so lists and the viewer have it at once.
 
 let now: TitleBatchProgress | null = null
 let listening = false

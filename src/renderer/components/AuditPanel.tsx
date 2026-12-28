@@ -1,6 +1,7 @@
 import EditPair, { flickrStart, limitLine, overLimit } from './EditPair'
 import RenameCard, { type FlickrEditStart } from './RenameCard'
 import { useToTop } from '../hooks/useToTop'
+import { RecentChanges } from './TitleFixes'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import AuditOverview from './AuditOverview'
@@ -30,6 +31,9 @@ import { useTagPeek } from './useTagPeek'
 import PhotoStrip from './PhotoStrip'
 import AddTagCard from './AddTagCard'
 import PutBothCard from './PutBothCard'
+import TagGroupCard from './TagGroupCard'
+import { EditQueueBox } from './EditQueue'
+import { GROUP_MAX_TAGS, isGroupCategory, tagsWord, type GroupCategory, type GroupPick } from '../../shared/tagGroup'
 import Icon from '../ui/Icon'
 import BrokenRow from './BrokenRow'
 import { KIND_WORDS } from '../../shared/brokenNames'
@@ -242,6 +246,8 @@ function MissingRow({ f, onChange, onShow, onConfirm, addState }: { f: AuditFind
   )
 }
 
+const TOO_MANY = { wait: `One edit can fix ${GROUP_MAX_TAGS} tags at most. Uncheck some to fix the rest together.` }
+
 export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stateOf, openRequest }: AuditPanelProps): React.JSX.Element {
   const [summary, setSummary] = useState<AuditSummary | null>(null)
   const [section, setSection] = useState<'overview' | 'lists'>('overview')
@@ -435,6 +441,11 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ticked])
+  // Fix 8 tags… (#330): the accent lists can add the other spelling to several tags' photos in one edit
+  const [group, setGroup] = useState<{ category: GroupCategory; picks: GroupPick[] } | null>(null), [queueBox, setQueueBox] = useState(false)
+  const checkGroup = (): void => {
+    if (isGroupCategory(category)) setGroup({ category, picks: rows.filter(r => ticked.has(keyOf(r))).map(f => { const box = drafts[keyOf(f)]; return box === undefined || box === f.replacement ? { tag: f.tag } : { tag: f.tag, box } }) })
+  }
   const planTicked = async (next: 'plan' | 'open'): Promise<void> => {
     const picked = rows.filter(r => ticked.has(keyOf(r)))
     for (const f of picked) await window.flickrAPI.setAuditStatus({ tag: f.tag, category: f.category, status: next, replacement: drafts[keyOf(f)] ?? f.replacement })
@@ -482,6 +493,8 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
         next={nextFinding ? { label: category === 'typo' ? 'Fix the next typo' : 'Fix the next one', go: (walking, sent) => { if (walking) setWalk(w => ({ on: true, sent: new Set([...w.sent, ...(sent ?? [])]) })); openEdit(nextFinding.row, nextFinding.at) } } : undefined}
         walking={walk.on}
         onClose={() => { setEditCard(null); setEditAt(null); setWalk({ on: false, sent: new Set() }) }} />}
+      {group && <TagGroupCard category={group.category} picks={group.picks} onClose={() => setGroup(null)} onStarted={() => { setGroup(null); setTicked(new Set()); setQueueBox(true) }} />}
+      {queueBox && <EditQueueBox onClose={() => setQueueBox(false)} />}
       {flickrCard && <RenameCard {...flickrCard} onClose={() => setFlickrCard(null)} />}
       {tagPeek.peekNode}
       {typedView && <PhotoPeek photos={typedView.photos} start={0} sourceName={typedView.name} onClose={() => setTypedView(null)} />}
@@ -518,7 +531,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
         <div style={styles.main}>
           <ListHead filter={<span style={{ position: 'relative', display: 'inline-flex' }}><input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160, paddingRight: 32 }} placeholder="Filter this list…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter this list" />{search && <button style={styles.clearX} onClick={() => { setSearch(''); filterRef.current?.focus() }} aria-label="Clear the filter"><Icon name="close" /></button>}</span>} selectAll={category === 'missing' || category === 'placetag' ? undefined : { ticked: ticked.size, shown: rows.length, onAll: () => setTicked(new Set(rows.map(keyOf))), onNone: () => setTicked(new Set()) }} sort={<span style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' }}>{menu && <ReasonMenu label={menu.label} value={reason} onChange={setReason} lines={menu.lines} />}<SortBox<AuditSort> value={sortNow} onChange={setSort} options={[
             ...(sureSort ? [{ value: 'suggested' as const, label: 'Most sure first' }, { value: 'unsure' as const, label: 'Least sure first' }] : [{ value: 'suggested' as const, label: category === 'broken' ? 'Uploaded together' : 'Suggested order' }]), ...(category === 'sentence' ? [{ value: 'longest' as const, label: 'Longest first' }] : []), { value: 'most', label: 'Most photos' }, { value: 'fewest', label: 'Fewest photos' },
-            { value: 'alpha', label: 'A to Z' }, { value: 'alphaDesc', label: 'Z to A' }]} /></span>} tip={logicOf(`tags:${category}`)} count={loading && rows.length === 0 ? '' : `${listCount(total, category === 'placetag' ? 'place' : category === 'broken' ? 'name' : 'tag', status)}${chosen && total > 0 ? ` · ${menu?.label}: ${chosen}` : ''}${updating ? ' · Updating…' : ''}`}>
+            { value: 'alpha', label: 'A to Z' }, { value: 'alphaDesc', label: 'Z to A' }]} /></span>} tip={logicOf(`tags:${category}`)} count={loading && rows.length === 0 ? '' : `${listCount(total, category === 'placetag' ? 'place' : category === 'broken' ? 'name' : 'tag', status)}${chosen && total > 0 ? ` · ${menu?.label}: ${chosen}` : ''}${updating ? ' · Updating…' : ''}`} action={<RecentChanges />}>
             {category === 'sentence' ? sentenceBlurb(info.blurb, sentenceMin) : info.blurb}
           </ListHead>
           {countBar}
@@ -592,6 +605,7 @@ export default function AuditPanel({ refreshKey, onViewPhotos, toolbarLeft, stat
             {rows.length < total && <button style={styles.moreBtn} onClick={() => void loadRows(rows.length)}>Show more ({(total - rows.length).toLocaleString()} left)</button>}
             {category !== 'missing' && category !== 'placetag' && <SelectBar unit={category === 'broken' ? 'name' : 'tag'} count={ticked.size} photos={tickIds?.length ?? null} shown={rows.length} ids={() => tickIds ?? Promise.all(rows.filter(r => ticked.has(keyOf(r))).map(f => window.flickrAPI.getAuditPhotoIds(f.tag, f.category))).then(lists => [...new Set(lists.flat())])}
               plan={status === 'open' ? { label: 'Add to plan', run: () => void planTicked('plan') } : status === 'plan' ? { label: 'Remove from plan', run: () => void planTicked('open') } : undefined}
+              fix={isGroupCategory(category) && status !== 'fine' ? { label: `Fix ${tagsWord(ticked.size)}…`, run: checkGroup, ...(ticked.size > GROUP_MAX_TAGS ? TOO_MANY : {}) } : undefined}
               onClear={() => setTicked(new Set())} onSelectAll={() => setTicked(new Set(rows.map(keyOf)))} />}
             <BackToTop />
           </div>

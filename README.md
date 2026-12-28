@@ -42,7 +42,7 @@ Metadata that lives only on a website disappears when the website does, or when 
 - A queue you can pause, resume and retry; failed photos are listed by name
 - Export as individual files or a ZIP with a `manifest.json`
 - **Smart Download** skips photos you already have, or fetches only what changed since your last download
-- Download history for every batch, with per-photo results
+- History of what you changed on Flickr, with Undo, and of every download, with per-photo results
 - Flexible file naming, conflict handling, Dock progress and notifications
 
 **Metadata, written into the file**

@@ -6,9 +6,9 @@ import RenameCard from './RenameCard'
 import PickTag from './PickTag'
 import { useRenameOffer } from '../ui/renames'
 import Icon from '../ui/Icon'
-import { headingDialog, primaryBtn, quietBtn, dangerBtn, linkBtn, putAsideBtn, chipRemovable, tabMark } from '../ui/kit'
+import { headingDialog, primaryBtn, quietBtn, dangerBtn, linkBtn, chipRemovable, tabMark } from '../ui/kit'
 import EditingSetup from './EditingSetup'
-import { EditQueueBox, UndoEditCard } from './EditQueue'
+import { EditQueueBox } from './EditQueue'
 import EditFacts, { editDetails } from './EditFacts'
 import { addTypedTags, parseTypedEntry, photosWord, staysOnPhotos, replaceOnPhoto, respellTooBig, alsoAdds, longRunNotice, isVeryLongRun, keepsAndAdds, NOT_COUNTED } from '../../shared/tagEdit'
 import { aheadLine, inQueue, type LineDone } from '../../shared/editLine'
@@ -16,7 +16,7 @@ import { cleanTag } from '../../shared/tags'
 import { useEditLine, readEditLine } from '../ui/editLine'
 import { sameTag } from '../../shared/tags'
 import { straightNote, straightTag } from '../../shared/straighten'
-import type { AuditCategory, EditingStatus, KeyStatus, TagEditPreview, TagEditLast, TagEditStartReply } from '../../shared/types'
+import type { AuditCategory, EditingStatus, KeyStatus, TagEditPreview, TagEditStartReply } from '../../shared/types'
 
 // The Edit tag card (#311): replace a tag with other tags (or delete it, #309), on every photo that has it, or on one photo (the viewer's menu). One card, three steps: choose, preview ("N photos will
 // change", Before and After), then the box of the one edit queue (EditQueue.tsx, 3.44), with Pause, Stop and Undo. The first time it also holds the
@@ -25,11 +25,6 @@ import type { AuditCategory, EditingStatus, KeyStatus, TagEditPreview, TagEditLa
 // in the list once it's done, so working down a list is Change, then Fix the next typo (#408).
 
 type Step = 'loading' | 'unavailable' | 'setup' | 'choose' | 'preview' | 'run'
-export const timeOf = (at: number): string => {
-  const d = new Date(at), today = new Date().toDateString() === d.toDateString()
-  return today ? d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-}
-
 const withDraft = (tags: string[], draft: string): string[] => addTypedTags(tags, parseTypedEntry(draft)).list
 
 /** What the card can be opened with: tags to replace, tags to put in their place (a Health Check suggestion), whether it opens on Delete, and one photo to limit it to (id and its tags as the viewer shows them). */
@@ -60,13 +55,9 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   const [editedFix, setEditedFix] = useState(false)   // Before and After was reached from the choice, so Back goes back to it
   // Go to Before and After the first time the choice would show: a finding with its fix, or Remove X from N photos with its tag already named (Clara, 3.38)
   const straightOnce = useRef((!!straight && !!initialFrom?.length && (!!startDeleting || !!initialTo?.length)) || !!selection?.tag)
-  const [last, setLast] = useState<TagEditLast | null>(null)       // the last finished edit, still undoable (#500)
   const [started, setStarted] = useState<{ runId?: number; id?: number } | null>(null)   // the edit made from this card: its run, or its place in the queue
-  const [undoing, setUndoing] = useState(false)   // the question before the last edit is undone
   const [shared, setShared] = useState<{ tag: string; photos: number }[] | null>(null)   // Remove a tag from N photos: the tags on the selection (#560)
   const picking = !!selection && !selection.tag && (initialFrom?.length ?? 0) === 0
-  // Read again when an edit ends or starts, so the line about the last edit is never about the one before
-  useEffect(() => { void window.flickrAPI.getLastTagEdit().then(setLast).catch(() => undefined) }, [line.now?.id, line.now?.going, line.finished.length])
   useEffect(() => { if (picking && selection) void window.flickrAPI.getTagsOnPhotos(selection.ids).then(setShared).catch(() => setShared([])) }, [])
   const fromAll = withDraft(from, fromDraft)
   const toAll = deleting ? [] : withDraft(to, toDraft)
@@ -106,14 +97,14 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     return () => { alive = false; clearTimeout(timer) }
   }, [step, scope, limit, fromAll.join('\u0000'), toAll.join('\u0000')])
 
-  const toPreview = (): void => {
+  const toPreview = (note = ''): void => {
     if (scope) {   // one photo: its own tags tell exactly what would change
       const carries = scope.tags.some(t => fromAll.some(f => sameTag(t, f)))   // the same rule the run uses
       const changes = carries && replaceOnPhoto(scope.tags, fromAll, toAll).changed
       setPreview({ photos: carries ? 1 : 0, willChange: changes ? 1 : 0, alreadyHave: carries && !changes ? 1 : 0 }); setStep('preview')
       return
     }
-    setBusy(true); setMessage('')
+    setBusy(true); setMessage(note)
     const ask = selection ? window.flickrAPI.previewTagEditOnPhotos(fromAll, selection.ids) : window.flickrAPI.previewTagEdit(fromAll, toAll, limit, limit ? typed?.category : undefined)
     void ask.then(p => { if (p.needsCount) { setMessage(NOT_COUNTED); return } setPreview(p); setStep('preview') }).catch(() => setMessage("Couldn't check what would change. Nothing was changed. Check your internet connection, then press Preview again.")).finally(() => setBusy(false))
   }
@@ -126,9 +117,9 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   // Change puts the edit in the queue, where it starts now or when its turn comes (#765). andNext: Change and next opens the next finding at once (#410).
   const begin = (andNext = false): void => {
     setBusy(true); setMessage('')
-    const ask: Promise<TagEditStartReply> = selection ? window.flickrAPI.startTagEditOnPhotos(fromAll, selection.ids) : window.flickrAPI.startTagEdit(fromAll, toAll, scope?.id, limit, limit ? typed?.category : undefined)
+    const ask: Promise<TagEditStartReply> = selection ? window.flickrAPI.startTagEditOnPhotos(fromAll, selection.ids, preview?.willChange ?? 0) : window.flickrAPI.startTagEdit(fromAll, toAll, scope?.id, limit, limit ? typed?.category : undefined, preview?.willChange ?? 0)
     void ask.then(async r => {
-      if (!r.ok) { setMessage(r.message); return }
+      if (!r.ok) { if (r.grown) toPreview(r.message); else setMessage(r.message); return }   // the library updated while this was open: the check is shown again, with the new count (#802)
       if (andNext && next) { next.go(true, fromAll); return }
       await readEditLine()   // so the box opens on this edit
       setStarted(r.queued !== undefined ? { id: r.queued } : { runId: r.runId })
@@ -158,16 +149,6 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   // A tag on just one photo goes as soon as no other tag edit is in the way, unless an edit ahead brings it to more photos (Clara, 3.44)
   const grows = [line.now?.tags, ...line.waiting].some(e => !!e?.to?.some(t => !e.from?.includes(t) && fromAll.some(f => cleanTag(f) === cleanTag(t))))
   const behind = aheadLine(line, !!scope || selection?.ids.length === 1 || (preview?.photos === 1 && !grows)), wayNote = behind ? <span style={styles.behind} role="status">{behind}</span> : null
-  // The last finished edit, with Undo, at the top of the choice (#500): it stays until another edit finishes, and is kept when FlickrFetch quits.
-  // Only on a card opened from the Tags toolbar, never under another tag's name (Clara, 3.38)
-  const lastOne = last?.changed === 1 && last.kind !== 'others'   // one photo's tags go back with one press, as everywhere
-  const undoLast = (): void => { void window.flickrAPI.undoTagEdit(last!.runId).then(r => { if (!r.ok) { setMessage(r.message); return } setStarted(null); void readEditLine().then(() => setStep('run')) }).catch(() => setMessage('Couldn’t undo. Nothing was changed. Try again.')) }
-  const lastLine = last && line.now?.kind !== 'tags' && !selection && !initialFrom?.length ? (
-    <div style={styles.lastLine}>
-      <span style={styles.lastText}>Last edit: {last.label}, {photosWord(last.changed)}, {timeOf(last.at)}</span>
-      <button style={putAsideBtn} title={last.undoOff ? last.undoOff : last.kind === 'others' ? 'Adds the removed tags again as your own' : `Puts back the tags ${last.changed === 1 ? 'this photo' : `these ${photosWord(last.changed)}`} had before`} disabled={!!last.undoOff} onClick={() => { if (lastOne) undoLast(); else setUndoing(true) }}>{lastOne ? 'Undo' : 'Undo…'}</button>
-    </div>
-  ) : null
   let body: React.ReactNode = null
   let foot: React.ReactNode = null
 
@@ -182,7 +163,6 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   } else if (step === 'choose') {
     body = (
       <>
-        {lastLine}
         {!selection && <div style={styles.tabBar} role="tablist" aria-label="What to do with the tag">
           {([[false, 'Replace'], [true, 'Delete']] as [boolean, string][]).map(([isDelete, name]) => (
             <button key={name} role="tab" style={{ ...styles.tab, ...(deleting === isDelete ? styles.tabActive : {}) }} aria-selected={deleting === isDelete} onClick={() => setDeleting(isDelete)}>{name}</button>
@@ -296,7 +276,6 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   const escape = (): void => { if (fromDraft || toDraft) { setFromDraft(''); setToDraft(''); return } if (!typedHere) close() }
   // The next finding, only after a change made from this card (#408); otherwise the way back to an empty choice
   if (step === 'run') return <EditQueueBox onClose={close} {...(next ? { next: { label: next.label, go: () => next.go() } } : selection ? {} : { again: { label: 'Edit another tag', go: newEdit } })} />
-  if (undoing && last) return <UndoEditCard edit={{ kind: 'tags', name: last.label, count: last.changed, others: last.kind === 'others' }} onClose={() => setUndoing(false)} go={() => window.flickrAPI.undoTagEdit(last.runId)} onStarted={() => { setUndoing(false); setStarted(null); void readEditLine().then(() => setStep('run')) }} />
   if (renaming) return <RenameCard tag={fromAll[0]} to={toAll} onClose={opened => { if (opened) close(); else setRenaming(false) }} />
   return (
     <Dialog label={title} size="medium" onClose={escape} onBackdrop={typedHere ? () => undefined : close} cardStyle={{ padding: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}>
@@ -330,7 +309,5 @@ const styles: Record<string, React.CSSProperties> = {
   ok: { fontSize: 16, fontWeight: 700, color: 'var(--ff-navy)' },
   renameOffer: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 },
   behind: { fontSize: 13, fontWeight: 700, color: 'var(--ff-text)' },
-  lastText: { flex: 1, minWidth: 0, overflowWrap: 'anywhere' },
-  lastLine: { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderRadius: 6, padding: '8px 12px' },
   pickBox: { display: 'flex', flexDirection: 'column', gap: 8 }
 }

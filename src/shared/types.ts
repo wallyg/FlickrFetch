@@ -956,6 +956,7 @@ export interface TagEditProgress {
   failed: number
   undone: number
   undoFailed?: number         // photos an Undo could not put back (counted in changed: they still carry the edit)
+  leftSince?: number          // photos an Undo left alone because they changed since (counted in changed: Undo can still reach them, 3.45)
   unsure?: number             // saves Flickr never confirmed, and could not be checked
   missing?: string[]          // tags that photos are without right now, because an edit or its Undo couldn't finish them (#730)
   missingAs?: { unsure: number; undoFailed: number }   // how those photos are also counted, so each is said once
@@ -963,6 +964,7 @@ export interface TagEditProgress {
   cutOff?: number             // a photo the run was cut off in the middle of saving
   unseen?: boolean            // finished, and the finished screen has not been closed yet, so it is shown when the card opens
   othersTags?: number         // how many of the skipped photos carry tags added by someone else (the rest were already right)
+  othersAny?: boolean        // an edit from before 3.38, which left a photo alone for any tag someone else added, not only the one it would take off
   removing?: boolean          // true when the run takes the tag off and puts nothing in its place (a delete)
   from?: string[]             // the tags the run takes off
   notCarried?: number         // how many of the skipped photos turned out not to have the tag on Flickr (#390)
@@ -971,6 +973,8 @@ export interface TagEditProgress {
   kind?: TagEditKind          // a selection or one photo's whole list (3.38); absent for an edit of a tag
   label?: string              // what the edit does, in a few words, as on the queue rows
   resting?: boolean           // waiting for Flickr's hourly limit (3.44)
+  adds?: boolean              // it only put tags on, so its Undo takes them off again (3.45)
+  savedTags?: string[]        // of a group (#330): the tags whose photos all have the new one now, once it has ended
   back?: boolean              // its tags are being put back, or that is what paused (3.44): Resume goes on putting them back
 }
 /** Clearing leftover tags (#390): photos Flickr's search lists under a tag they do not have, each given the tag and then relieved of it again. */
@@ -985,24 +989,21 @@ export interface ClearCounts {
 /** What Flickr's search says about the photos a delete found without the tag. listed is null when the search could not answer. */
 export interface Leftovers { missing: number; listed: number | null; cannotSearch?: boolean }   // cannotSearch: a tag the search cannot be asked about
 /** The photos a run left alone because they carry someone else's tags, and the names of those tags (a few, for the finished screen). */
-export interface LeftAlone { ids: string[]; tags: string[] }
 /** What an edit would do, worked out from the local tag list before anything is sent to Flickr. */
 export interface TagEditPreview { photos: number; willChange: number; alreadyHave: number; bothForms?: number; respell?: boolean; typedOnly?: boolean; needsCount?: boolean; noUndo?: string; selected?: number; others?: number; oldForms?: string[] }   // selected: photos picked in Select photos (#560); others: photos with the tag outside the selection, which keep it; oldForms: other tags on these photos that Flickr still keeps under an old name, which a change can split (#616)   // needsCount: limited to the oddly typed photos, and one needs counting again, so nothing is offered. respell: the edit only changes how a tag is spelled, so every photo that has it is read and only those with another spelling change. typedOnly: limited to the photos counted with an odd spelling (#338)
 
 /** What kind of tag edit a run is (3.38): a tag on every photo that has it (or one photo, from the viewer's tag menu), a tag on the photos picked in Select photos (#560), or one photo's whole tag list (#559). */
-export type TagEditKind = '' | 'selected' | 'photo' | 'add' | 'others'   // add: one tag put on picked photos from a Health Check finding (#412); others: tags someone else added, taken off (#657)
+export type TagEditKind = '' | 'selected' | 'photo' | 'add' | 'others' | 'group'   // group: several tags of one list, each kept and given its plain spelling (#330); add: one tag put on picked photos from a Health Check finding (#412); others: tags someone else added, taken off (#657)
 /** A tag another Flickr member added to one of your photos: the word as typed, their account and their name ('' when Flickr gives none). */
 export interface TheirTag { tag: string; by: string; name: string }
 /** One queued edit, by its number: still waiting, started (with how it stands), couldn't start, or taken off the list. */
 export interface QueuedEdit { state: 'waiting' | 'started' | 'dropped' | 'removed'; message: string; progress: TagEditProgress | null }
-/** The last finished edit that changed photos, so Undo stays reachable after the card is closed (#500). */
-export interface TagEditLast { runId: number; label: string; changed: number; at: number; kind: TagEditKind; undoOff?: string }   // undoOff: why Undo is off (a tag was renamed on Flickr since, #660)
 /** Whether a tag can be changed on Flickr's own page (#660). 'no': not this tag, and why; 'wait': an edit of it comes first. opened: its page was opened and
  *  no update has settled it yet, so an edit of it in FlickrFetch can't be undone. */
 export type RenameOffer = { ok: true; tag: string; shown: string; photos: number; account: string; opened?: boolean } | { ok: false; kind: 'no' | 'wait'; message: string; opened?: boolean }
 export type RenameReply = { ok: true } | { ok: false; message: string }
 /** Starting an edit: it started (runId), or it was added to the waiting list behind `ahead` edits. */
-export type TagEditStartReply = { ok: true; runId: number; queued?: undefined } | { ok: true; queued: number; ahead: number; runId?: undefined; already?: boolean } | { ok: false; message: string }
+export type TagEditStartReply = { ok: true; runId: number; queued?: undefined } | { ok: true; queued: number; ahead: number; runId?: undefined; already?: boolean } | { ok: false; message: string; grown?: true }   // grown: more photos than the check showed, so the check is shown again (#802)
 /** A photo's tags as Flickr has them now, for the viewer's Edit this photo's tags… (#559): your own tags (machine tags are kept but not shown), and any added by someone else. */
 /** Tags on the photos taken just before and after one photo, offered as a start in Add tags (#145). */
 export interface NeighborTags { before: { photoId: string; title: string; taken: string; tags: string[] } | null; after: { photoId: string; title: string; taken: string; tags: string[] } | null }

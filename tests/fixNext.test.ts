@@ -79,7 +79,7 @@ test('the one queue button sits in the top bar on every screen, left of History,
   for (const f of ['CleanupPanel.tsx', 'TagScanParts.tsx']) assert.doesNotMatch(readFileSync(`src/renderer/components/${f}`, 'utf8'), /EditQueueButton/, `${f}: it's in the top bar`)
   const box = readFileSync('src/renderer/components/EditQueue.tsx', 'utf8')
   assert.match(box, /aria-label=\{`\$\{text\}\. \$\{pill\.icon === 'check' \? 'Shows what was done' : 'Shows progress'\}`\}/)
-  assert.match(box, /setTimeout\(\(\) => \(button\.current \?\? document\.querySelector<HTMLElement>\('button\[aria-label="History"\]/, 'focus goes back to the button, or History when it has gone')
+  assert.match(box, /setTimeout\(\(\) => \{ if \(!document\.querySelector\('\[data-dialog\]'\)\) \(button\.current \?\? document\.querySelector<HTMLElement>\('button\[aria-label="History"\]/, 'focus goes back to the button, or History when it has gone')
 })
 
 test('VoiceOver hears a start, a pause, a finish or one that couldn\'t start, not every photo (Clara; one queue, 3.44)', async () => {

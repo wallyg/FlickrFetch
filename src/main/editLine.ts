@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3'
 import { getDb, dbGeneration } from './database'
 import { requireEditing } from './editing'
 import { lastScanStartedAt, onScanFinished } from './tagIndex'
+import { newRow } from './flickrSaid'
 import { logError } from './logSafe'
 import { REMOVED_MS, type EditLine, type LineDone, type LineItem, type LineKind, type LineNow, type LineReply } from '../shared/editLine'
 import type { TagEditProgress } from '../shared/types'
@@ -34,6 +35,7 @@ export interface LineEngine {
   progress(ref: number): { tags?: TagEditProgress; titles?: TitleBatchProgress }
   item(row: LineRow): Pick<LineItem, 'name'> & Partial<LineItem>
   unwanted?(row: LineRow): string                   // why one that waits shouldn't start any more, or ''
+  needsUpdate?(row: LineRow): boolean               // it works out its photos from the library list when it starts, so it waits for the update after the edit before it
   updates?(ref: number): boolean                    // ending it here asked for a library update, which the next one waits for
   seen(ref: number): void
   elsewhere?(ref: number): boolean                  // the screen it was asked on has already said how it ended
@@ -84,12 +86,13 @@ export function moveOver(d: Database.Database): void {
   d.transaction(() => {
     if (d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tag_edit_queue'").get()) {
       for (const r of d.prepare("SELECT created, ask_json, state, photos, message FROM tag_edit_queue WHERE state IN ('waiting', 'dropped') ORDER BY id").all() as { created: number; ask_json: string; state: string; photos: number | null; message: string }[]) {
-        d.prepare("INSERT INTO edit_line (created, kind, state, place, ask_json, photos, message) VALUES (?, 'tags', ?, (SELECT COALESCE(MAX(place), 0) + 1 FROM edit_line), ?, ?, ?)").run(r.created, r.state, r.ask_json, r.photos, r.message)
+        d.prepare("INSERT INTO edit_line (created, kind, state, place, ask_json, photos, message) VALUES (?, 'tags', ?, (SELECT MAX(COALESCE(MAX(place), 0), 0) + 1 FROM edit_line), ?, ?, ?)").run(r.created, r.state, r.ask_json, r.photos, r.message)
       }
       d.prepare("DELETE FROM tag_edit_queue WHERE state IN ('waiting', 'dropped')").run()
     }
     d.prepare("UPDATE edit_line SET ask_json = '' WHERE state = 'removed' AND ask_json != ''").run()   // nothing of a removed one is kept (Vera, 3.41 H2)
     d.prepare("DELETE FROM edit_line_title WHERE line_id NOT IN (SELECT id FROM edit_line WHERE state = 'waiting')").run()
+    if (d.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tag_edit_pair'").get()) d.prepare("DELETE FROM tag_edit_pair WHERE run_id IS NULL AND line_id NOT IN (SELECT id FROM edit_line WHERE state = 'waiting')").run()   // nor of a group of tags
   })()
 }
 
@@ -99,7 +102,7 @@ let moving = -1
 let heldWhy: { opened: number; why: EditLine['why'] } | null = null
 let leaving = -1
 /** How many photos failed one after another, whichever edits they were in: small edits must not each use up a lost connection (#774). */
-export const lostInRow = { n: 0 }
+export const lostInRow = newRow()
 let ready: { opened: number; go: () => void } | null = null   // what Resume or Undo asked for, once a one-photo save in hand is done
 let update: { opened: number; since: number; timer: ReturnType<typeof setTimeout> } | null = null
 const fresh = new Set<string>()   // one-photo changes asked for since the app opened: they never wait behind the line (rule 17)
@@ -122,7 +125,7 @@ const isOne = (r: Pick<LineRow, 'kind' | 'photos' | 'may'>): boolean => r.kind =
 function lineId(kind: LineKind, ref: number): number {
   const d = db()
   const r = d.prepare("SELECT id FROM edit_line WHERE kind = ? AND ref = ? AND state = 'started' ORDER BY id DESC LIMIT 1").get(kind, ref) as { id: number } | undefined
-  return r?.id ?? Number(d.prepare("INSERT INTO edit_line (created, kind, back, state, place, ref) VALUES (?, ?, ?, 'started', (SELECT COALESCE(MAX(place), 0) + 1 FROM edit_line), ?)").run(Date.now(), kind, engine(kind).goesBack(ref) ? 1 : 0, ref).lastInsertRowid)
+  return r?.id ?? Number(d.prepare("INSERT INTO edit_line (created, kind, back, state, place, ref) VALUES (?, ?, ?, 'started', (SELECT MAX(COALESCE(MAX(place), 0), 0) + 1 FROM edit_line), ?)").run(Date.now(), kind, engine(kind).goesBack(ref) ? 1 : 0, ref).lastInsertRowid)
 }
 interface Current { id: number; kind: LineKind; ref: number; going: boolean }
 /** The one that is going, or paused and holding the rest. A one-photo save beside a title fix isn't it. */
@@ -141,8 +144,10 @@ export interface Joined { id: number; ahead: number; ref?: number; held: boolean
 export function joinLine(r: { kind: LineKind; ask?: string; wordKey?: string; photos: number; may?: number; back?: boolean; ref?: number }, saved?: (id: number) => void): Joined {
   const d = db(), now = current(), list = waiting(), ahead = list.length + (now ? 1 : 0)
   const one = isOne({ kind: r.kind, photos: r.photos, may: r.may ?? 0 }), first = !!r.back || one   // an Undo and a one-photo save go next (rules 17 and 18)
-  const place = first ? Math.min(0, ...list.map(w => w.place)) - 1 : (d.prepare('SELECT COALESCE(MAX(place), 0) + 1 AS n FROM edit_line').get() as { n: number }).n
+  // The ones that go next keep the order they were pressed in, at 0 and below, ahead of all the others (Vera, 3.45 rule 31)
+  const place = first ? 0 : (d.prepare('SELECT MAX(COALESCE(MAX(place), 0), 0) + 1 AS n FROM edit_line').get() as { n: number }).n
   const id = d.transaction(() => {
+    if (first) d.prepare("UPDATE edit_line SET place = place - 1 WHERE place <= 0 AND state IN ('waiting', 'removed')").run()
     const n = Number(d.prepare("INSERT INTO edit_line (created, kind, back, state, place, ask_json, word_key, photos, may, ref) VALUES (?, ?, ?, 'waiting', ?, ?, ?, ?, ?, ?)")
       .run(Date.now(), r.kind, r.back ? 1 : 0, place, r.ask ?? '', r.wordKey ?? '', r.photos, r.may ?? 0, r.ref ?? null).lastInsertRowid)
     saved?.(n)
@@ -172,8 +177,8 @@ export function next(): void {
     if ([...engines.values()].some(e => e.unfinished().length > 0)) { hold(); return }   // any of them, not only the newest (rule 9)
     if (!waiting().length) return
     if (!editingOn()) { hold('off'); return }
-    if (update && update.opened === dbGeneration()) return
-    for (const row of waiting()) if (start(row)) return
+    const reading = update?.opened === dbGeneration()
+    for (const row of waiting()) { if (reading && engine(row.kind).needsUpdate?.(row)) return; if (start(row)) return }   // only an edit of a whole tag needs that update (#797)
   } catch (err) {
     logError('Could not start the next edit', err instanceof Error ? err.name : 'error')
     hold()
@@ -239,7 +244,14 @@ export function updateFinished(startedAt = lastScanStartedAt()): void {
 export function sweepLine(unwanted?: (row: LineRow) => string): void {
   try {
     let any = false
-    for (const row of waiting()) { const why = unwanted ? unwanted(row) : engine(row.kind).unwanted?.(row); if (why) { setAside(row, 'dropped', why); engine(row.kind).forget?.(row); any = true } }
+    // One taken off a moment ago can still be put back, so it's looked at too. It was taken off anyway, so it goes without a word (Vera, 3.45)
+    const off = (db().prepare("SELECT * FROM edit_line WHERE state = 'removed'").all() as LineRow[]).filter(r => removedAt.has(here(r.id)))
+    for (const row of [...waiting(), ...off]) {
+      const why = unwanted ? unwanted(row) : engine(row.kind).unwanted?.(row)
+      if (!why) continue
+      const gone = removedAt.delete(here(row.id))
+      setAside(row, gone ? 'removed' : 'dropped', gone ? '' : why); engine(row.kind).forget?.(row); any = true
+    }
     if (any) { next(); send() }
   } catch { /* no library yet */ }
 }
@@ -308,7 +320,7 @@ export function undoEdit(kind: LineKind, ref: number): LineReply & { started?: b
   known.clear()
   const c = current()
   if (c && !c.going && c.kind === kind && c.ref === ref) {
-    const id = Number(db().prepare("INSERT INTO edit_line (created, kind, back, state, place, photos, ref) VALUES (?, ?, 1, 'started', (SELECT COALESCE(MAX(place), 0) + 1 FROM edit_line), ?, ?)").run(Date.now(), kind, e.undoCount(ref), ref).lastInsertRowid)
+    const id = Number(db().prepare("INSERT INTO edit_line (created, kind, back, state, place, photos, ref) VALUES (?, ?, 1, 'started', (SELECT MAX(COALESCE(MAX(place), 0), 0) + 1 FROM edit_line), ?, ?)").run(Date.now(), kind, e.undoCount(ref), ref).lastInsertRowid)
     e.turnBack(ref)
     ready = { opened: dbGeneration(), go: () => e.go(ref, true) }
     release()
@@ -383,6 +395,8 @@ function finished(now: Current | null): LineDone[] {
   }
   return out
 }
+/** One edit that has ended, looked up by its own number: History lists ones the queue no longer shows (#783). id is 0, as it isn't a row of the queue. */
+export const describeEdit = (kind: LineKind, ref: number): LineDone | null => describe({ id: 0, created: 0, kind, back: 0, state: 'started', place: 0, ask_json: '', word_key: '', photos: null, may: 0, ref, message: '' })
 function describe(r: LineRow): LineDone | null {
   const e = engine(r.kind), ref = r.ref as number, p = e.progress(ref)
   if (!p.tags && !p.titles) return null

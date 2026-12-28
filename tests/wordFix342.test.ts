@@ -203,7 +203,7 @@ test('a spacing fix still names its own list, and what it works out is unchanged
 })
 
 test('the buttons: all titles from a row, only the ticked ones from the bar, and a mix says why it can\'t', () => {
-  Object.assign(globalThis, { window: { flickrAPI: { getTitleFixes: async () => null, onTitleFixes: () => () => undefined, getEarlierTitleFixes: async () => [] } } })
+  Object.assign(globalThis, { window: { flickrAPI: { getTitleFixes: async () => null, onTitleFixes: () => () => undefined, anyChanges: async () => false } } })
   const o = { word: 'Harbro', to: 'Harbor', photos: 5 }, g = { word: 'Gardne', to: 'Garden', photos: 2 }
   const text = (named: boolean, photos: number): string => renderToStaticMarkup(React.createElement(FixWordButton, { offer: { ...o, photos }, named, onPress: () => undefined }))
   assert.match(text(false, 5), />Fix it in all 5 titles…</); assert.match(text(false, 2), />Fix it in both titles…</); assert.match(text(true, 5), />Fix “Harbro” in all 5 titles…</)
@@ -309,16 +309,15 @@ test('a slip both checks find has one offer, not two', async () => {
   assert.equal(words.length, 1); assert.equal(words[0].place, undefined); assert.equal(words[0].word, 'Lakport')
 })
 
-test('a finish line that is closed takes the older ones with it; what is still going stays', async () => {
+test('a finished fix that has been looked at isn\'t the newest one any more, and a kind the list doesn\'t have is refused', async () => {
   const { ipcMain } = await import('electron') as unknown as { ipcMain: { handle: (name: string, f: (...a: unknown[]) => unknown) => void } }
   const { registerTitleBatchIpc, titleBatchStatus } = await import('../src/main/titleBatch')
   const calls = new Map<string, (...a: unknown[]) => unknown>(), was = ipcMain.handle
   ipcMain.handle = (name, f) => { calls.set(name, f) }
   try { registerTitleBatchIpc(() => null) } finally { ipcMain.handle = was }
   db().prepare("UPDATE title_batch SET state = 'done', seen = 0").run()
-  const newest = (db().prepare('SELECT MAX(id) AS id FROM title_batch').get() as { id: number }).id
-  assert.equal(titleBatchStatus()!.batchId, newest)
-  calls.get('titleBatch:close')!(null, newest)
+  assert.equal(titleBatchStatus()!.batchId, (db().prepare('SELECT MAX(id) AS id FROM title_batch').get() as { id: number }).id)
+  db().prepare('UPDATE title_batch SET seen = 1').run()
   assert.equal(titleBatchStatus(), null)
   // A kind of slip the list doesn't have is refused, not read as every title
   const all = (reason?: string): { ok: boolean } => calls.get('titleBatch:checkAll')!(null, { condition: 'titleSpacing', status: 'open', reason }) as { ok: boolean }

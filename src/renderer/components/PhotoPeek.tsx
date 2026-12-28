@@ -22,10 +22,11 @@ const asFlickrPhoto = (p: AlbumFitPhoto): FlickrPhoto => {
   return { ...base, ispublic: p.privacy === 0 ? 1 : 0, isfriend: p.privacy === 1 || p.privacy === 3 ? 1 : 0, isfamily: p.privacy === 2 || p.privacy === 3 ? 1 : 0 }
 }
 
-export default function PhotoPeek({ photos, start, sourceName, hasMore = false, loadMore, onClose, notMine = false, inPane = false, onTheirDrill }: {
+export default function PhotoPeek({ photos, start, sourceName, nameOf, hasMore = false, loadMore, onClose, notMine = false, inPane = false, onTheirDrill }: {
   photos: AlbumFitPhoto[]
   start: number                       // which photo was clicked
   sourceName: string
+  nameOf?: (p: AlbumFitPhoto) => string | undefined   // what this one photo is here for, shown in place of the list's name (#732)
   hasMore?: boolean                   // more photos could be loaded at the end of the list (the Map loads a page at a time)
   loadMore?: () => Promise<number>   // how many photos it added; 0 when none could be loaded
   onClose: () => void
@@ -46,7 +47,7 @@ export default function PhotoPeek({ photos, start, sourceName, hasMore = false, 
       <PhotoDetail
         photo={asFlickrPhoto(photo)} nextPhoto={photos[at + 1] && asFlickrPhoto(photos[at + 1])} index={at} total={photos.length} hasMore={hasMore}
         canGoPrev={at > 0} canGoNext={at < photos.length - 1 || hasMore}
-        onPrev={() => setIndex(Math.max(0, at - 1))} onNext={() => void next()} onClose={onClose} sourceName={sourceName}
+        onPrev={() => setIndex(Math.max(0, at - 1))} onNext={() => void next()} onClose={onClose} sourceName={sourceName} reason={nameOf?.(photo)}
         discoverMode={notMine}
         onTagClick={notMine ? (onTheirDrill ? tag => onTheirDrill({ kind: 'tag', tag }) : undefined) : tag => { if (!inPane) onClose(); drill({ kind: 'tag', tag, photo, stays: inPane, list: photos, at }) }}
         onDateClick={notMine ? (onTheirDrill ? (field, day) => onTheirDrill({ kind: 'date', field, day }) : undefined) : (field, day) => { if (!inPane) onClose(); drill({ kind: 'date', field, day, photo, stays: inPane, list: photos, at }) }}

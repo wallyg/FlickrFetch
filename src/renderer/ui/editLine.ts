@@ -50,10 +50,12 @@ export type RowState = 'queued' | 'going' | 'saved'
 /** The tag edits that finished, still 'Saved to Flickr' on their rows after the box is closed, until the library has updated. Undo takes one off again. */
 let saved = new Map<string, Pick<LineItem, 'from' | 'to' | 'tagKind'>>()
 /** listed: the library has updated since, so a row that's still there needs its button, even while the box's results haven't been closed (code review, 3.44). */
-const isSaved = (d: LineDone): boolean => !!d.tags && !d.listed && !d.back && !d.undoing && d.tags.changed > 0 && !lineLook(d) && !d.tags.notReached && !d.tags.missing?.length
+const isSaved = (d: LineDone): boolean => !!d.tags && !d.listed && !d.back && !d.undoing && d.tags.changed > 0 && (d.tags.kind === 'group' ? !!d.tags.savedTags?.length : !lineLook(d) && !d.tags.notReached && !d.tags.missing?.length)
+/** Which tags a finished edit saved: of a group, only the ones whose photos all have the new tag, so one photo left alone doesn't hide the rest (Clara, 3.45). */
+const doneTags = (d: LineDone): Pick<LineItem, 'from' | 'to' | 'tagKind'> => ({ from: d.tags?.kind === 'group' ? d.tags.savedTags : d.tags?.from, to: d.tags?.to, tagKind: d.tags?.kind })
 export function keepSaved(l: EditLine): Map<string, Pick<LineItem, 'from' | 'to' | 'tagKind'>> {
   const next = new Map(saved)
-  for (const d of l.finished) if (isSaved(d)) next.set(`${d.ref}`, { from: d.tags?.from, to: d.tags?.to, tagKind: d.tags?.kind }); else if (d.kind === 'tags') next.delete(`${d.ref}`)
+  for (const d of l.finished) if (isSaved(d)) next.set(`${d.ref}`, doneTags(d)); else if (d.kind === 'tags') next.delete(`${d.ref}`)
   for (const w of inQueue(l)) if (w.kind === 'tags' && w.back) next.delete(`${w.ref}`)
   if (l.now?.kind === 'tags' && l.now.back) next.delete(`${l.now.ref}`)
   saved = next
@@ -72,13 +74,14 @@ export function tagsInLine(l: EditLine, done = saved): TagsInLine {
   const put = (e: Pick<LineItem, 'from' | 'to' | 'tagKind'>, how: RowState): void => {
     const from = e.from ?? [], to = e.to ?? []
     if (e.tagKind === 'add') { for (const t of to) if (!adds.has(cleanTag(t))) adds.set(cleanTag(t), how); return }
+    if (e.tagKind === 'group') { for (const t of from) if (!edits.has(cleanTag(t))) edits.set(cleanTag(t), how); return }   // each row of a group speaks for its own tag (#330)
     if (e.tagKind) return   // one photo's tags, or picked photos: the row's own fix is still to do
     for (const t of to.some(x => from.includes(x)) ? [...from, ...to] : from) if (!edits.has(cleanTag(t))) edits.set(cleanTag(t), how)
   }
   const p = l.now?.tags
   if (p && !l.now?.back) put({ from: p.from, to: p.to, tagKind: p.kind }, 'going')
   for (const w of inQueue(l)) if (w.kind === 'tags' && !w.back) put(w, 'queued')
-  for (const d of l.finished) if (isSaved(d)) put({ from: d.tags?.from, to: d.tags?.to, tagKind: d.tags?.kind }, 'saved')
+  for (const d of l.finished) if (isSaved(d)) put(doneTags(d), 'saved')
   for (const e of done.values()) put(e, 'saved')
   return { edits, adds }
 }

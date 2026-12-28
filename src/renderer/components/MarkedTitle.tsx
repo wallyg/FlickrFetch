@@ -14,6 +14,9 @@ export function FixedTitle({ before, after, kinds }: { before: string; after: st
   return <span style={{ whiteSpace: 'pre-wrap' }}>{markFixed(before, after, kinds).map((s, i) => (s.kind ? <mark key={i} style={now} aria-label={s.said}>{s.text}</mark> : <React.Fragment key={i}>{s.text}</React.Fragment>))}</span>
 }
 
+/** A tag that an edit puts on, in the same green. */
+export const NewTag = ({ tag }: { tag: string }): React.JSX.Element => <mark style={{ ...now, whiteSpace: 'pre-wrap' }} aria-label={`${tag}, new`}>{tag}</mark>
+
 /** The title as it will be once one misspelling is put right, with the new word marked wherever it is (#594). */
 export function RespelledTitle({ title, words }: { title: string; words: readonly { at: number; end: number }[] }): React.JSX.Element {
   const out: React.ReactNode[] = []

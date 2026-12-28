@@ -54,5 +54,5 @@ test('code review: a Two capitals row uses its own spellings and photos, even wh
   assert.match(edit, /const typed = typedPhotos\(a\.oddTag, a\.oddCategory\)/)
   assert.match(edit, /const oddCheck = countedCheck/)
   assert.match(readFileSync('src/renderer/ui/tagFinding.ts', 'utf8'), /counted: f\.odd\.unread === 0, category: f\.category/)
-  assert.match(readFileSync('src/renderer/components/EditTagCard.tsx', 'utf8'), /startTagEdit\(fromAll, toAll, scope\?\.id, limit, limit \? typed\?\.category : undefined\)/)
+  assert.match(readFileSync('src/renderer/components/EditTagCard.tsx', 'utf8'), /startTagEdit\(fromAll, toAll, scope\?\.id, limit, limit \? typed\?\.category : undefined, preview\?\.willChange \?\? 0\)/)
 })

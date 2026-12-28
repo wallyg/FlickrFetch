@@ -205,6 +205,7 @@ interface PhotoDetailProps {
   onNext: () => void
   onClose: () => void
   sourceName: string
+  reason?: string   // why this one photo is in the list, shown on the Back button and read out with each move (#732)
   discoverMode?: boolean
   // When given, each tag is a button that calls this (My Flickr only; Discover shows plain tags)
   onTagClick?: (tag: string) => void
@@ -241,7 +242,7 @@ function ViewerTag({ tag, photo, onTagClick, onEdit, onFlickr }: { tag: string; 
 }
 
 export default function PhotoDetail({
-  photo, nextPhoto, index, total, hasMore, canGoPrev, canGoNext, onPrev, onNext, onClose, sourceName, discoverMode = false, onTagClick, onDateClick
+  photo, nextPhoto, index, total, hasMore, canGoPrev, canGoNext, onPrev, onNext, onClose, sourceName, reason, discoverMode = false, onTagClick, onDateClick
 }: PhotoDetailProps): React.JSX.Element {
   useSeparateTags(true)   // which of your tags get the Separate tag mark, read again as a photo opens (#617)
   const [sizes, setSizes] = useState<PhotoSize[]>([])
@@ -605,14 +606,14 @@ export default function PhotoDetail({
     <div ref={rootRef} style={styles.container}>
       <style>{`@keyframes ff-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } } @keyframes ff-pop { 0% { transform: scale(0.5); opacity: 0 } 65% { transform: scale(1.2) } 100% { transform: scale(1); opacity: 1 } }`}</style>
       {/* Each move is read out: "Photo 3 of 120, title" */}
-      <span aria-live="polite" style={styles.srOnly}>{`Photo ${(index + 1).toLocaleString()} of ${total.toLocaleString()}${hasMore ? ' or more' : ''}, ${title || 'Untitled'}`}</span>
+      <span aria-live="polite" style={styles.srOnly}>{`Photo ${(index + 1).toLocaleString()} of ${total.toLocaleString()}${hasMore ? ' or more' : ''}, ${title || 'Untitled'}${reason ? `, ${reason}` : ''}`}</span>
       {/* Left: dark image panel */}
       <div style={styles.imagePanel}>
         {/* Find on this page sits at the top middle of the photo, clear of Back, the title and Edit (3.37 UAT) */}
         {finding && <FindBar root={rootRef} onClose={() => setFinding(false)} />}
         <button ref={backRef} style={styles.backBtnOverlay} onClick={onClose} aria-label={`Back to ${sourceName}`}>
           <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ marginRight: '4px', flexShrink: 0 }}><path d="M7.5 1.5L3 6l4.5 4.5"/></svg>
-          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }} title={sourceName}>{sourceName}</span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }} title={reason ?? sourceName}>{reason ?? sourceName}</span>
         </button>
 
         {videoPlaying && videoStreamUrl ? (

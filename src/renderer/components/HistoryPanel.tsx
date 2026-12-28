@@ -1,9 +1,11 @@
 import React, { useEffect, useState, useMemo, useRef } from 'react'
 import { videoParts } from '../../shared/batchSummary'
-import { useEscapeToClose } from '../ui/Dialog'
+import Dialog from '../ui/Dialog'
+import CloseButton from '../ui/CloseButton'
+import ChangesList from './ChangesList'
 import Icon from '../ui/Icon'
 import { useFindShortcut } from '../hooks/useFindShortcut'
-import { quietBtn, dangerBtn, putAsideBtn, smallBtn, headingDialog, linkBtn } from '../ui/kit'
+import { quietBtn, dangerBtn, putAsideBtn, smallBtn, headingDialog, linkBtn, segBtn, segGroup, selectedOn } from '../ui/kit'
 import PhotoPeek from './PhotoPeek'
 import { isGoneFromFlickr } from '../../shared/goneFromFlickr'
 import type { BatchLogEntry, PhotoDownloadRecord, DiscoverDownloadRecord, FlickrAlbum, FailedPhoto, AlbumFitPhoto } from '../../shared/types'
@@ -16,6 +18,7 @@ interface HistoryPanelProps {
 }
 
 type Tab = 'batches' | 'photos' | 'discover'
+const DOWNLOADS: readonly [Tab, string][] = [['batches', 'Batches'], ['photos', 'Photos'], ['discover', 'Discover']]
 
 type DatePreset = 'all' | 'last24h' | 'last7d' | 'last30d' | 'last60d' | 'custom'
 type ClearMode = 'idle' | 'choose' | 'confirm-preset' | 'confirm-before' | 'confirm-after' | 'confirm-all'
@@ -266,7 +269,7 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
           <button style={styles.cancelConfirm} onClick={() => setConfirming(false)}>Cancel</button>
         )}
       </div>
-      {peek && <PhotoPeek photos={[peek]} start={0} sourceName="Download history" onClose={() => setPeek(null)} />}
+      {peek && <PhotoPeek photos={[peek]} start={0} sourceName="History" onClose={() => setPeek(null)} />}
     </>
   )
 }
@@ -530,6 +533,7 @@ function PhotosTab() {
             onChange={e => searchMode === 'title'
               ? setTitleFilter(e.target.value)
               : setPhotoIdQuery(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Escape' && (titleFilter || photoIdQuery)) { e.preventDefault(); e.stopPropagation(); setTitleFilter(''); setPhotoIdQuery('') } }}   // Esc clears it first, as on Changes on Flickr (Tess, 3.45)
           />
           {(titleFilter || photoIdQuery) && (
             <button
@@ -808,65 +812,36 @@ function DiscoverTab() {
 
 // ── Main panel ───────────────────────────────────────────────────────────────
 
+/** History (#783, 3.45): what FlickrFetch changed on Flickr, and beside it the downloads, whose three lists are as they were. */
 export default function HistoryPanel({ onClose }: HistoryPanelProps) {
+  const [on, setOn] = useState<'changes' | 'downloads'>('changes')
   const [tab, setTab] = useState<Tab>('batches')
-  useEscapeToClose(onClose)   // Esc closes the panel, like a dialog
-
   return (
-    <div style={styles.overlay} onClick={onClose}>
-      <div style={styles.panel} onClick={e => e.stopPropagation()}>
-
-        <div style={styles.header}>
-          <h2 style={styles.title}>Download history</h2>
-          <button style={styles.closeBtn} onClick={onClose} aria-label="Close">×</button>
-        </div>
-
-        <div style={styles.tabs}>
-          <button
-            style={tab === 'batches' ? styles.tabActive : styles.tab}
-            onClick={() => setTab('batches')}
-          >Batches</button>
-          <button
-            style={tab === 'photos' ? styles.tabActive : styles.tab}
-            onClick={() => setTab('photos')}
-          >Photos</button>
-          <button
-            style={tab === 'discover' ? styles.tabActive : styles.tab}
-            onClick={() => setTab('discover')}
-          >Discover</button>
-        </div>
-
-        {tab === 'batches' && <BatchesTab onClear={() => {}} />}
-        {tab === 'photos' && <PhotosTab />}
-        {tab === 'discover' && <DiscoverTab />}
+    <Dialog label="History" side width={440} onClose={onClose}>
+      <div style={styles.header}><h2 style={styles.title}>History</h2><CloseButton onClick={onClose} /></div>
+      <div style={styles.tabs}>
+        {([['changes', 'Changes on Flickr'], ['downloads', 'Downloads']] as const).map(([k, name]) => <button key={k} style={on === k ? styles.tabActive : styles.tab} aria-pressed={on === k} onClick={() => setOn(k)}>{name}</button>)}
       </div>
-    </div>
+      {on === 'downloads' && <div style={styles.inner}><div style={segGroup} role="group" aria-label="Downloads">
+        {DOWNLOADS.map(([k, name]) => <button key={k} style={{ ...segBtn, ...(tab === k ? selectedOn : {}) }} aria-pressed={tab === k} onClick={() => setTab(k)}>{name}</button>)}
+      </div></div>}
+      {on === 'changes' && <ChangesList />}
+      {on === 'downloads' && tab === 'batches' && <BatchesTab onClear={() => {}} />}
+      {on === 'downloads' && tab === 'photos' && <PhotosTab />}
+      {on === 'downloads' && tab === 'discover' && <DiscoverTab />}
+    </Dialog>
   )
 }
 
 // ── Styles ───────────────────────────────────────────────────────────────────
 
 const styles: Record<string, React.CSSProperties> = {
-  overlay: {
-    position: 'fixed', inset: 0, zIndex: 'var(--ff-z-dialog)',
-    background: 'var(--ff-scrim)',
-    display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-end',
-  },
-  panel: {
-    width: 440, height: '100vh',
-    background: 'var(--ff-surface)',
-    display: 'flex', flexDirection: 'column',
-    boxShadow: '-4px 0 24px var(--ff-shadow-soft)',
-  },
   header: {
     display: 'flex', alignItems: 'center', justifyContent: 'space-between',
     padding: '16px 16px 0',
   },
   title: { ...headingDialog },
-  closeBtn: {
-    background: 'none', border: 'none', cursor: 'pointer',
-    fontSize: 22, color: 'var(--ff-text-secondary)', lineHeight: 1, padding: '0 4px',
-  },
+  inner: { padding: '12px 16px 0' },
   tabs: {
     display: 'flex', gap: 0,
     padding: '12px 16px 0',

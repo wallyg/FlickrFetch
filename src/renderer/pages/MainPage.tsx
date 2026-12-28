@@ -37,6 +37,7 @@ import AppHealthModal from '../components/AppHealthModal'
 import FreeAccountBanner from '../components/FreeAccountBanner'
 import DownloadConfirmModal, { type PendingDownload, type DownloadChoices } from '../components/DownloadConfirmModal'
 import HistoryPanel from '../components/HistoryPanel'
+import { onHistoryAsked } from '../ui/historyBus'
 import EditQueueButton from '../components/EditQueue'
 import SmartDownloadButton from '../components/SmartDownloadButton'
 import DiscoverPage from './DiscoverPage'
@@ -328,8 +329,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   }, [])
 
   useEffect(() => {
-    const unsubscribe = window.flickrAPI.onOpenHistory(() => setShowHistory(true))
-    return unsubscribe
+    const unsubscribe = window.flickrAPI.onOpenHistory(() => setShowHistory(true)), here = onHistoryAsked(() => setShowHistory(true))
+    return () => { unsubscribe(); here() }
   }, [])
 
   // Edit › Find… and ⌘F (3.37, #91): the screen that's showing answers with its own search box (useFindShortcut). A screen with none does nothing:
