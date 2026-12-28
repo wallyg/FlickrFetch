@@ -16,7 +16,7 @@ const changelog: Release[] = [
       'Undo does as much as it can — photos and titles you\'ve changed since are left alone, and the rest go back. Before, one later change could stop the Undo of a whole edit. If an edit only added tags, Undo takes those off and leaves your other tags as they are',
       'See the photos an edit left alone — when an edit skips some photos, See details has a button that opens them in FlickrFetch, one after another, each with the reason above it. For titles, press See which',
       'Better accent suggestions — Plain tags missing an accented spelling now finds more of the accents a name should have. It used to add one and miss the others, so you got Café Quebec instead of Café Québec',
-      'Fixed — if Flickr refuses three changes in a row, the edit now pauses and gives Flickr\'s reason. Before, it could go on through every photo'
+      'Fixed — if Flickr refuses three changes in a row, the edit now pauses and gives Flickr\'s reason. Before, it said your internet connection was the problem'
     ]
   },
   {
