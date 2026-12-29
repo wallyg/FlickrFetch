@@ -38,17 +38,14 @@ test('entries from before 3.28 read back with nothing new filled in', () => {
 
 // Guard (class of bug): every canceled entry records how many weren't tried, in every kind of download
 test('every canceled history entry records notTried', () => {
-  const main = src('src/main/index.ts')
-  const canceled = main.split('\n').filter(l => l.includes('writeBatchLog(') && l.includes("status: 'cancelled'"))
-  assert.ok(canceled.length >= 10)
-  for (const l of canceled) assert.match(l, /status: 'cancelled', notTried: total - i/, l.trim().slice(0, 120))
+  assert.match(src('src/main/downloadRun.ts'), /\(end\.how === 'done' \? \{\} : \{ notTried: end\.total - end\.at \}\)/)
+  assert.match(src('src/main/index.ts'), /status: 'cancelled', notTried: queuedTotal\(job\) \}\)/, 'one still waiting too')
 })
 
 test('album, photostream and selected downloads note the videos left out; the screen sends the Videos choice', () => {
   const main = src('src/main/index.ts')
-  const entries = main.split('\n').filter(l => /writeBatchLog\(\{ .*sourceType: '(album|selected|photostream)'/.test(l))
-  assert.equal(entries.length, 9)
-  for (const l of entries) assert.match(l, /writeBatchLog\(\{ \.\.\.vidNote\(\), /)   // read when the download ends (3.28 fix pass)
+  assert.equal((main.match(/videoNote: videoNote\(job\.videos, /g) ?? []).length, 3)
+  assert.match(src('src/main/downloadRun.ts'), /return \{\n    \.\.\.\(plan\.videoNote\?\.\(\) \?\? \{\}\), createdAt: now/)   // read when the download ends (3.28 fix pass)
   assert.match(main, /if \(how !== 'skipped' && how !== 'separately'\) return undefined/, 'what the window sends is checked')
   const page = src('src/renderer/pages/MainPage.tsx')
   assert.match(page, /smartMode, zipMode, videosNote\)/)

@@ -12,6 +12,10 @@ import { fetchOriginal, isFlickrWebUrl } from './flickrWeb'
 import type { PhotoSize, PhotoInfo, DownloadSize, DownloadedSize, ConflictBehavior, MetadataSettings } from '../shared/types'
 import { logError } from './logSafe'
 import { notePicked } from './pickedPaths'
+import { freeName, keepOlder, newBook, noteSaved, placeFor, stampOf, type FileBook, type Place, type WhoseFile } from './savePlace'
+import { whoseFile } from './whoseFile'
+import { savedOriginals } from './database'
+import { readVideoDims } from './videoFile'
 
 
 export function pickSize(sizes: PhotoSize[], downloadSize: DownloadSize): PhotoSize | undefined {
@@ -75,35 +79,18 @@ export function writeSidecar(filePath: string, info: PhotoInfo, settings: Metada
 // A download that was cut off (the app was quit or crashed) leaves name.ext.part behind. Once per folder per session, old ones of ours
 // (a photo or video extension, untouched for a day) are removed; anything else in the folder is left alone.
 const sweptFolders = new Set<string>()
-export function sweepStaleParts(folder: string): void {
-  if (sweptFolders.has(folder)) return
-  sweptFolders.add(folder)
+// zipOnly: the folder is one you picked for a ZIP (Downloads, say), where another app's own unfinished files may be, so only ours are looked at.
+export function sweepStaleParts(folder: string, zipOnly = false): void {
+  const once = `${zipOnly ? 'zip' : 'all'}:${folder}`
+  if (sweptFolders.has(once)) return
+  sweptFolders.add(once)
   try {
     for (const name of readdirSync(folder)) {
-      if (!/\.(jpe?g|png|gif|webp|tiff?|mp4|mov|m4v|avi)\.part$/i.test(name)) continue
+      if (!/\.flickrfetch-part$/i.test(name) && (zipOnly || !/\.(jpe?g|png|gif|webp|tiff?|mp4|mov|m4v|avi)\.part$/i.test(name))) continue   // (the first: a ZIP's)
       const file = join(folder, name)
       if (Date.now() - statSync(file).mtimeMs > 24 * 3600 * 1000) unlinkSync(file)
     }
   } catch { /* the folder may not exist yet or may not be readable: nothing to clean */ }
-}
-
-// `written` = the names already saved earlier in this same batch (compared without regard to capitals, as the Mac does). Two photos in one batch
-// that come out with the same name must never replace each other, even when "overwrite" is chosen: that setting is for files from earlier runs.
-export function resolveConflict(basePath: string, behavior: ConflictBehavior, written?: Set<string>): string | null {
-  const taken = (p: string): boolean => existsSync(p) || !!written?.has(p.toLowerCase())
-  if (!taken(basePath)) return basePath
-  if (behavior === 'overwrite' && !written?.has(basePath.toLowerCase())) return basePath
-  if (behavior === 'skip') return null
-
-  // rename: append _2, _3, …
-  const lastDot = basePath.lastIndexOf('.')
-  const stem = lastDot >= 0 ? basePath.slice(0, lastDot) : basePath
-  const ext = lastDot >= 0 ? basePath.slice(lastDot) : ''
-  for (let n = 2; n <= 999; n++) {
-    const candidate = `${stem}_${n}${ext}`
-    if (!taken(candidate)) return candidate
-  }
-  return null  // 999 copies already: skip rather than overwrite one
 }
 
 const CONTENT_TYPE_EXT: Record<string, string> = {
@@ -136,6 +123,7 @@ interface OpenedDownload { stream: NodeJS.ReadableStream; totalBytes: number; en
 export interface DownloadHooks {
   pause?: AbortSignal   // Pause pressed: a wait for a busy Flickr stops, and the photo is tried again after Resume
   original?: (chosen: PhotoSize, signal?: AbortSignal, pause?: AbortSignal) => Promise<Response | null>
+  whose?: WhoseFile     // how to tell whose file something in the folder is
 }
 function fromDownloadLink(chosen: PhotoSize, signal?: AbortSignal, pause?: AbortSignal): Promise<Response | null> {
   const link = originalDownloadUrl(chosen)
@@ -291,8 +279,7 @@ export async function downloadPhoto(
     const planned = extname(filePath).slice(1)
     const kind = chosen.media === 'video' ? videoKind(readHead(partPath), opened.contentType) : sentExtension(opened.contentType, planned)
     if (kind && kind !== planned.toLowerCase()) {
-      const renamed = resolveConflict(`${filePath.slice(0, filePath.length - extname(filePath).length)}.${kind}`, 'rename')
-      if (renamed) filePath = renamed
+      filePath = freeName(`${filePath.slice(0, filePath.length - extname(filePath).length)}.${kind}`)
     }
     renameSync(partPath, filePath)
   } catch (err) {
@@ -318,6 +305,7 @@ export async function downloadPhoto(
 export type DownloadOutcome =
   | { status: 'downloaded'; filePath: string; size: DownloadedSize }   // size: what really came down (#421)
   | { status: 'skipped'; reason: 'collision' }
+  | { status: 'skipped'; reason: 'larger-kept' }   // the copy already in the folder is larger, so it stayed (#350)
   | { status: 'skipped'; reason: 'size-unavailable' }
 
 export async function downloadToFolder(
@@ -329,34 +317,36 @@ export async function downloadToFolder(
   conflictBehavior: ConflictBehavior = 'rename',
   downloadSize: DownloadSize = 'original',
   metadataSettings?: MetadataSettings,
-  written?: Set<string>,   // the paths saved so far in this batch
+  book: FileBook = newBook(),   // the files saved so far in this download, and whose they are
   hooks: DownloadHooks = {},
 ): Promise<DownloadOutcome> {
   const chosen = pickSize(sizes, downloadSize)
   if (!chosen) return { status: 'skipped', reason: 'size-unavailable' }
 
-  const ext = resolveExtension(chosen.source)
+  const photoId = photoInfo?.id ?? '', whose = hooks.whose ?? whoseFile
+  const placeAs = (ext: string): Promise<Place> => placeFor({ folder: destFolder, name: filename, ext, photoId, behavior: conflictBehavior, book, whose })
+  let ext = resolveExtension(chosen.source)
   sweepStaleParts(destFolder)
-  const rawPath = join(destFolder, `${filename}.${ext}`)
-  const filePath = resolveConflict(rawPath, conflictBehavior, written)
-  if (filePath === null) return { status: 'skipped', reason: 'collision' }
+  let place = await placeAs(ext)
+  if (!place) return { status: 'skipped', reason: 'collision' }
 
   const opened = await openWithFallback(sizes, chosen, signal, hooks)
   const { stream, contentType } = opened
   // Named for what Flickr really sent, if that is a different kind of picture than planned
-  let target = filePath
   const sent = chosen.media === 'photo' ? sentExtension(contentType, ext) : null
   if (sent) {
-    const again = resolveConflict(join(destFolder, `${filename}.${sent}`), conflictBehavior, written)
-    if (again === null) { (stream as unknown as { destroy?: () => void }).destroy?.(); return { status: 'skipped', reason: 'collision' } }
-    target = again
+    ext = sent
+    place = await placeAs(ext)
+    if (!place) { (stream as unknown as { destroy?: () => void }).destroy?.(); return { status: 'skipped', reason: 'collision' } }
   }
 
   // Written under a temporary name and moved into place only when it is complete, so a failed or cancelled download never
   // damages a file that was already there (overwrite mode) and never leaves half a photo under the real name
-  const partPath = `${target}.part`
+  const partPath = `${place.path}.part`
   const asked = describeSize(sizes, downloadSize)
   let actual: { width: number; height: number } | null
+  let size: DownloadedSize
+  let target: string
   try {
     await pipeline(stream, stallGuard(), createWriteStream(partPath))
     actual = checkSavedFile(partPath, opened, chosen.media)
@@ -364,13 +354,13 @@ export async function downloadToFolder(
     if (!opened.heldBack && isStandIn(asked, actual)) throw new Error('Flickr sent a stand-in picture, not this photo. Try again later.')
     // A video is named for the kind of file it really is (an iPhone original is a .mov, Flickr's copy an .mp4), whatever the address said (#424)
     const kind = chosen.media === 'video' ? videoKind(readHead(partPath), contentType) : null
-    if (kind && kind !== ext) {
-      const renamed = resolveConflict(join(destFolder, `${filename}.${kind}`), conflictBehavior, written)
-      if (renamed === null) { unlinkSync(partPath); return { status: 'skipped', reason: 'collision' } }
-      target = renamed
-    }
-    renameSync(partPath, target)
-    written?.add(target.toLowerCase())
+    if (kind && kind !== ext) { ext = kind; place = await placeAs(ext) }
+    // What really came down, checked against the saved file itself (measured before the metadata was written into it). A video by where
+    // Flickr's link landed: the original, or Flickr's copy (#424).
+    size = chosen.media === 'video' ? videoSizeFrom(sizes, opened.landedAt) : sizeFromFile(sizes, asked, opened.heldBack, actual, opened.fromDownloadLink)
+    const moved = await moveIntoPlace({ part: partPath, place, again: () => placeAs(ext), media: chosen.media, label: size.label, photoId, book })
+    if (moved.path === null) { unlinkSync(partPath); return { status: 'skipped', reason: moved.why } }
+    target = moved.path
   } catch (err) {
     if (existsSync(partPath)) unlinkSync(partPath)
     throw err
@@ -385,12 +375,27 @@ export async function downloadToFolder(
     writeSidecar(target, photoInfo, metadataSettings)
   }
 
-  // What really came down, checked against the saved file itself (measured before the metadata was written into it). A video by where
-  // Flickr's link landed: the original, or Flickr's copy (#424).
-  const size = chosen.media === 'video' ? videoSizeFrom(sizes, opened.landedAt) : sizeFromFile(sizes, asked, opened.heldBack, actual, opened.fromDownloadLink)
   savedFiles++
   try { savedBytes += statSync(target).size } catch { /* counted without its size */ }
   return { status: 'downloaded', filePath: target, size }
+}
+
+/** Gives a finished file its real name (#350). The folder is looked at once more just before the move, because the name was chosen before the
+ *  download: a file that appeared meanwhile is never replaced, and a smaller copy never takes the place of a larger one. */
+export async function moveIntoPlace(o: { part: string; place: Place; again: () => Promise<Place>; media: 'photo' | 'video'; label: string; photoId: string; book: FileBook }): Promise<{ path: string } | { path: null; why: 'collision' | 'larger-kept' }> {
+  let place = o.place
+  const measure = (path: string): { size: { width: number; height: number } | null; bytes: number } => ({ size: o.media === 'video' ? readVideoDims(path) : readPictureSize(path), bytes: statSync(path).size })
+  for (let tries = 0; ; tries++) {
+    if (!place) return { path: null, why: 'collision' }
+    if (stampOf(place.path) === place.replaces) break
+    if (tries >= 20) throw new Error('Files in the folder kept changing. Try again.')
+    o.book.seen.clear()
+    place = await o.again()
+  }
+  if (place.replaces !== null && keepOlder({ media: o.media, label: o.label, originalSaved: o.media === 'video' && savedOriginals([o.photoId]).has(o.photoId), older: measure(place.path), newer: measure(o.part) })) return { path: null, why: 'larger-kept' }
+  renameSync(o.part, place.path)
+  noteSaved(o.book, place.path, o.photoId)
+  return { path: place.path }
 }
 
 // Files and bytes a download has saved so far, for timing downloads (3.26): read and reset when each download starts and ends

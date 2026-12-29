@@ -74,16 +74,16 @@ const src = (p: string): string => readFileSync(join(process.cwd(), p), 'utf8')
 
 test('#425: every download counts a deleted photo apart, not as failed, and never tries it again', () => {
   const i = src('src/main/index.ts')
-  assert.equal((i.match(/const why = await whyFailed\(err, photo, tokenData\); if \(why\.gone\) gonePhotos\.push\(why\.photo\); else \{ failedCount\+\+; failedPhotos\.push\(why\.photo\) \}/g) ?? []).length, 5)
-  const logs = i.split('\n').filter(l => l.includes('writeBatchLog({'))
-  assert.equal(logs.length, 15)
-  assert.deepEqual(logs.filter(l => !l.includes('failedPhotos, gonePhotos }')), [], 'every Download history entry keeps them')
-  assert.deepEqual(i.split('\n').filter(l => l.includes("status: 'done'") && l.includes('failedPhotos') && !l.includes('gonePhotos')), [], 'and so does the bar when a download ends')
+  const run = src('src/main/downloadRun.ts')
+  assert.match(i, /return whyFailed\(err, photo, tokenData\)/)
+  assert.match(run, /if \(why\?\.gone\) end\.gone\.push\(why\.photo\); else end\.failed\.push/)
+  assert.equal((run.match(/gonePhotos: end\.gone/g) ?? []).length, 2, 'the bar and the history')
+  const left = run.slice(run.indexOf('export const leftToTry'))
+  assert.ok(left.includes('end.failed') && !left.includes('gone'), 'Try again is for failed photos only')
   // 3.28 (#479): the bar's summary of an ended download is written once, in batchSummary, and the bar uses it everywhere
   assert.equal((src('src/shared/batchSummary.ts').match(/no longer on Flickr`\)/g) ?? []).length, 1, 'the bar says so wherever it counts')
   const bar = src('src/renderer/components/DownloadQueueBar.tsx')
   assert.equal((bar.match(/endedSummary\(/g) ?? []).length, 4)
-  assert.doesNotMatch(bar, /retryFailed\([^)]*gone/i, 'Try again is for failed photos only')
   assert.match(src('src/renderer/components/HistoryPanel.tsx'), /no longer on Flickr — show details/)
 })
 

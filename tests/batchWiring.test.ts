@@ -9,7 +9,7 @@ const src = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
 test('a photostream download keeps the sort order that was chosen (the file numbers follow it)', () => {
   assert.ok(/batch:startPhotostream[^\n]*sort\?: string/.test(src))
   assert.ok(/enqueueBatch\(\{ type: 'album', albumId: '__photostream__'[^}]*\bsort\b/.test(src), 'the sort is stored on the job')
-  assert.ok(/runPhotostreamBatch\(job\.albumTitle, job\.track \?\? true, job\.smartMode, job\.privacyFilter, job\.sort,/.test(src), 'and given to the download')
+  assert.ok(/const sort = job\.sort\?\.startsWith\('interestingness'\) \? 'date-posted-desc' : job\.sort[\s\S]{0,700}getPhotos\(tokenData, page, sort\)/.test(src), 'and given to the download')
 })
 
 test('downloading one photo from Discover can be cancelled and is named by the File naming settings', () => {

@@ -42,7 +42,7 @@ test('every download goes through the download-link step, and records the size t
   assert.match(d, /HELD_BACK_HEADER/)
   const i = src('src/main/index.ts')
   assert.doesNotMatch(i, /describeSize\(/, 'the record uses the size the download reports, not the one asked for')
-  assert.equal((i.match(/noteSize\(outcome\.size\)/g) ?? []).length, 5, 'own batches and Discover batches count smaller copies')
+  assert.equal((i.match(/noteSize\(out\.size\)/g) ?? []).length, 1, 'own batches and Discover batches count smaller copies')
 })
 
 test('Copy photo (original) uses the download link too, and says so when Flickr held the original back', () => {

@@ -147,15 +147,10 @@ test('Confirm download offers Save originals, Regular download or Skip for video
 
 test('#432: files are numbered by their place in the whole album or photostream, and Try again keeps the number', () => {
   const i = src('src/main/index.ts')
-  const album = i.slice(i.indexOf('async function runAlbumBatch'), i.indexOf('async function runSelectedBatch'))
-  assert.match(album, /getAlbumPhotos\(albumId, tokenData, page\)\n/, 'the whole album is read, not just one kind')
-  assert.match(album, /allPhotos\.forEach\(\(p, i\) => \{ p\.seq = i \+ 1 \}\)/)
-  assert.match(album, /photoInfo, photo\.seq, downloadSize\)/)
-  const stream = i.slice(i.indexOf('async function runPhotostreamBatch'))
-  assert.match(stream, /allPhotos\.forEach\(\(p, i\) => \{ p\.seq = i \+ 1 \}\)/)
-  assert.match(i, /reason: failureReason\(err\), \.\.\.\(photo\.seq \? \{ seq: photo\.seq \} : \{\}\)/)
-  // Try again sends the failed photos as they are, numbers included
-  assert.match(src('src/renderer/components/DownloadQueueBar.tsx'), /const photos = b\.failedPhotos \?\? \[\]/)
+  assert.match(i, /everyPage\(page => getAlbumPhotos\(job\.albumId!, tokenData, page\)\)\)\.map\(\(p, i\) => \(\{[^\n]*seq: i \+ 1 \}\)\)\n  const inPrivacy/, 'the whole album is read and numbered, then narrowed')
+  assert.match(i, /if \(!changed\) all\.forEach\(\(p, i\) => \{ p\.seq = i \+ 1 \}\)\n[^\n]*\n    const listed = job\.mediaType/)
+  assert.match(i, /reason: downloadProblem\(err\), \.\.\.\(photo\.seq \? \{ seq: photo\.seq \} : \{\}\)/)
+  // Try again keeps the failed photos as they are, numbers included: saferDownloads346.test.ts
   assert.match(src('src/renderer/pages/MainPage.tsx'), /const numbered = items\.map\(\(p, i\) => \(\{ id: p\.id, title: p\.title, seq: i \+ 1, video: p\.media === 'video' \}\)\)/)
 })
 

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, existsSync, utimesSync, readdirSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, existsSync, utimesSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { changedSinceSaved } from '../src/main/smartFilter'
@@ -33,6 +33,15 @@ test('old half-finished photo downloads are removed; recent ones and other files
   sweepStaleParts(dir)
   assert.deepEqual(readdirSync(dir).sort(), ['fresh.jpg.part', 'keep-me.jpg', 'notes.txt.part'])
   assert.ok(!existsSync(join(dir, 'stale.jpg.part')))
+})
+test('in a folder picked for a ZIP, only FlickrFetch\'s own half-made ZIPs are removed: another app may keep its unfinished downloads there', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ff-part-'))
+  const old = (name: string): void => { writeFileSync(join(dir, name), 'x'); const t = (Date.now() - 3 * 86400000) / 1000; utimesSync(join(dir, name), t, t) }
+  old('movie.mp4.part'); old('picture.jpg.part'); old('Old Mill.zip.flickrfetch-part')
+  writeFileSync(join(dir, 'New.zip.flickrfetch-part'), 'x')
+  sweepStaleParts(dir, true)
+  assert.deepEqual(readdirSync(dir).sort(), ['New.zip.flickrfetch-part', 'movie.mp4.part', 'picture.jpg.part'])
+  assert.match(readFileSync('src/main/index.ts', 'utf8'), /sweepStaleParts\(dirname\(to\), true\)/)
 })
 test('a folder that does not exist is simply skipped', () => {
   assert.doesNotThrow(() => sweepStaleParts(join(tmpdir(), 'ff-no-such-folder-9f3a')))

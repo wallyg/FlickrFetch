@@ -35,11 +35,9 @@ test('nothing is named from the label any more: every caller names its folder, a
   const lists = page.split("\n").filter(l => /^\s+void startListDownload\(/.test(l))
   assert.equal(lists.length, 3)
   for (const l of lists) assert.ok(/, exportFormat === 'zip'\)/.test(l), l.trim())
+  // Try again sends only the download's number (#350): the folder is the one the app remembers (saferDownloads346.test.ts)
   const bar = readFileSync(join(process.cwd(), 'src/renderer/components/DownloadQueueBar.tsx'), 'utf8')
-  assert.ok(/retrySelectedBatch\(photos, title, b\.saveFolder\)/.test(bar))
+  assert.ok(/flickrAPI\.tryAgain\(id\)/.test(bar) && !/startSelectedBatch|albumTitle\.replace/.test(bar))
   const main = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
-  for (const fn of ['runAlbumBatch', 'runSelectedBatch', 'runPhotostreamBatch']) {
-    const body = main.slice(main.indexOf(`async function ${fn}`))
-    assert.ok(/saveFolder: tempDir \? undefined :/.test(body.slice(0, 2500)), `${fn} reports where it saved`)
-  }
+  assert.ok(/saveFolder: plan && plan\.zipName === undefined \? plan\.folder : undefined/.test(main), 'every download reports where it saved')
 })

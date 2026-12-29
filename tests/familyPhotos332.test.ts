@@ -11,7 +11,7 @@ test('#549: a person\'s whole photostream is read with people.getPhotos, which h
   assert.match(f, /const plainStream = !search\?\.query && !search\?\.tagQuery && !search\?\.dateMin && !search\?\.dateMax && sort === 'date-posted-desc'/)
   assert.match(f, /method=\$\{plainStream \? 'flickr\.people\.getPhotos' : 'flickr\.photos\.search'\}/)
   // Download all for a person reads the plain stream (no search, newest first), so it gets every photo too
-  assert.match(read('src/main/index.ts'), /page => getPublicPhotos\(nsid, tokenData, page\)\.then/)
+  assert.match(read('src/main/index.ts'), /everyPage\(page => \(job\.type === 'discover-user' \? getPublicPhotos\(job\.discoverNsid!, tokenData, page\)/)
 })
 
 test('#414: a kept list replaces a person\'s rows in one step, clears a missing location, and stop keeping removes everything', async () => {
@@ -49,7 +49,7 @@ test('#414: kept lists stay out of the logs and out of your library, and every p
   assert.match(k, /if \(gen !== dbGeneration\(\) \|\| flag\.stop \|\| mySession !== session\)/)   // the account is checked before writing
   const idx = read('src/main/index.ts')
   // Sign out stops kept-list reads first, before any of its waits, so no request goes out with the account you're leaving (Vera, release pass)
-  assert.match(idx, /async function endAccountSession\(\): Promise<void> \{\n  stopAllKept\(\)/)
+  assert.match(idx, /async function endAccountSession\(\): Promise<void> \{\n  try \{ await leaveAccount\(\) \}[^\n]*\n\}\nasync function leaveAccount\(\): Promise<void> \{\n  stopAllKept\(\)/)
 })
 
 test('#415: On This Day and the Timeline read a kept person\'s photos when asked, and your own otherwise', async () => {

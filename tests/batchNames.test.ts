@@ -1,40 +1,39 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { resolveConflict } from '../src/main/downloader'
+import { newBook, noteSaved, placeFor, type FileBook, type WhoseFile } from '../src/main/savePlace'
+import type { ConflictBehavior } from '../src/shared/types'
 
-// Two photos in one batch that come out with the same name never replace each other, even with "overwrite" chosen.
+// Two photos in one batch that come out with the same name never replace each other, even with "overwrite" chosen. (Files from earlier downloads:
+// saferDownloads346.test.ts.)
 const dir = (): string => mkdtempSync(join(tmpdir(), 'ff-batch-'))
+const nobody: WhoseFile = { inside: async () => null, recorded: () => null, namesOf: () => [] }
+const nameFor = async (folder: string, name: string, photoId: string, behavior: ConflictBehavior, book: FileBook): Promise<string | null> =>
+  (await placeFor({ folder, name, ext: 'jpg', photoId, behavior, book, whose: nobody }))?.path.slice(folder.length + 1) ?? null
 
-test('overwrite still replaces a file from an earlier run', () => {
-  const d = dir(); writeFileSync(join(d, 'Sunset.jpg'), 'old')
-  assert.equal(resolveConflict(join(d, 'Sunset.jpg'), 'overwrite', new Set()), join(d, 'Sunset.jpg'))
-})
-test('overwrite does not replace a file saved earlier in the same batch: it gets _2, _3…', () => {
-  const d = dir(), written = new Set<string>()
-  const names: string[] = []
-  for (let i = 0; i < 3; i++) {
-    const p = resolveConflict(join(d, 'Sunset.jpg'), 'overwrite', written)!
-    names.push(p.slice(d.length + 1)); written.add(p.toLowerCase())
+test('no setting replaces or leaves out a different photo saved earlier in the same batch: it gets _2, _3…', async () => {
+  for (const behavior of ['overwrite', 'skip', 'rename'] as const) {
+    const d = dir(), book = newBook(), names: string[] = []
+    for (const id of ['1', '2', '3']) {
+      const n = (await nameFor(d, 'Sunset', id, behavior, book))!
+      names.push(n); noteSaved(book, join(d, n), id)
+    }
+    assert.deepEqual(names, ['Sunset.jpg', 'Sunset_2.jpg', 'Sunset_3.jpg'], behavior)
   }
-  assert.deepEqual(names, ['Sunset.jpg', 'Sunset_2.jpg', 'Sunset_3.jpg'])
 })
-test('names that differ only in capitals count as the same name (the Mac does not tell them apart)', () => {
-  const d = dir(), written = new Set([join(d, 'sunset.jpg').toLowerCase()])
-  assert.equal(resolveConflict(join(d, 'Sunset.jpg'), 'overwrite', written), join(d, 'Sunset_2.jpg'))
+test('names that differ only in capitals, or in how an accent is stored, count as the same name (the Mac does not tell them apart)', async () => {
+  const d = dir(), book = newBook()
+  noteSaved(book, join(d, 'sunset.jpg'), '1')
+  noteSaved(book, join(d, 'Cafe\u0301.jpg'), '1')
+  assert.equal(await nameFor(d, 'Sunset', '2', 'overwrite', book), 'Sunset_2.jpg')
+  assert.equal(await nameFor(d, 'Caf\u00e9', '2', 'overwrite', book), 'Caf\u00e9_2.jpg')
 })
-test('skip and rename behave as before', () => {
-  const d = dir(), written = new Set([join(d, 'A.jpg').toLowerCase()])
-  assert.equal(resolveConflict(join(d, 'A.jpg'), 'skip', written), null)
-  assert.equal(resolveConflict(join(d, 'A.jpg'), 'rename', written), join(d, 'A_2.jpg'))
-  assert.equal(resolveConflict(join(d, 'B.jpg'), 'skip', written), join(d, 'B.jpg'))
-})
-test('every batch passes the names it has saved so far to the download', () => {
+test('every download passes on the files it has saved so far', () => {
   const src = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
   const calls = src.match(/downloadToFolder\([^\n]*\)/g) ?? []
-  assert.equal(calls.length, 5)
-  for (const c of calls) assert.ok(/, written, \{ pause: pauseController\.signal \}\)$/.test(c), c)
-  assert.equal((src.match(/const written = new Set<string>\(\)/g) ?? []).length, 5)
+  assert.equal(calls.length, 1, 'one loop for every kind of download')
+  assert.match(calls[0], /, book, \{ pause: pauseController\.signal \}\)/)
+  assert.match(readFileSync(join(process.cwd(), 'src/main/downloadRun.ts'), 'utf8'), /book = newBook\(\)/)
 })

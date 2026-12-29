@@ -50,8 +50,11 @@ const src = (p: string): string => readFileSync(join(process.cwd(), p), 'utf8')
 
 test('every download of your own photos records where it went (a ZIP does not: its files are packed away)', () => {
   const i = src('src/main/index.ts')
-  assert.equal((i.match(/writePhotoRecord\(/g) ?? []).length, 4)
-  assert.equal((i.match(/, zipMode \? undefined : outcome\.filePath\)/g) ?? []).length, 3)
+  assert.equal((i.match(/writePhotoRecord\(/g) ?? []).length, 2)
+  assert.match(i, /recordMine: \(photo, kept, path\) => sameLibrary\(\) && writePhotoRecord\(photo\.id, photo\.lastUpdate \?\? 0, photo\.title, photo\.thumbnailUrl, kept, path\)/)
+  const run = src('src/main/downloadRun.ts')
+  assert.match(run, /record\(photo, isTheirs\(info\), out\.size, out\.filePath\)/)
+  assert.match(run, /for \(const p of packed\) record\(p\.photo, p\.theirs, p\.size\) /, 'a ZIP: no place')
   assert.match(i, /writePhotoRecord\(photoId, lastUpdate, photoTitle, thumbnailUrl, saved\.size, saved\.filePath\)/)
 })
 

@@ -78,6 +78,7 @@ export function openDatabase(nsid: string): void {
       PRIMARY KEY (photo_id, folder, file_name)
     );
     CREATE INDEX IF NOT EXISTS idx_download_place_photo ON download_place (photo_id);
+    CREATE INDEX IF NOT EXISTS idx_download_place_name ON download_place (folder, file_name COLLATE NOCASE);
   `)
 
   // Migration: add columns to existing installs
@@ -96,6 +97,10 @@ export function openDatabase(nsid: string): void {
   if (!logCols.includes('videos_left')) db.exec('ALTER TABLE batch_log ADD COLUMN videos_left INTEGER NOT NULL DEFAULT 0')
   if (!logCols.includes('videos_how')) db.exec("ALTER TABLE batch_log ADD COLUMN videos_how TEXT NOT NULL DEFAULT ''")
   if (!logCols.includes('videos_not_saved')) db.exec('ALTER TABLE batch_log ADD COLUMN videos_not_saved INTEGER NOT NULL DEFAULT 0')   // of those sent to the save window
+  // 3.46: photos left out because the copy in the folder is larger, and why a download couldn't start or kept nothing (#350, #809)
+  if (!logCols.includes('kept_larger')) db.exec('ALTER TABLE batch_log ADD COLUMN kept_larger INTEGER NOT NULL DEFAULT 0')
+  if (!logCols.includes('unavailable')) db.exec('ALTER TABLE batch_log ADD COLUMN unavailable INTEGER NOT NULL DEFAULT 0')
+  if (!logCols.includes('problem')) db.exec("ALTER TABLE batch_log ADD COLUMN problem TEXT NOT NULL DEFAULT ''")
   const failureCols = (db.prepare('PRAGMA table_info(batch_log_failures)').all() as Array<{ name: string }>).map(r => r.name)
   if (!failureCols.includes('reason')) db.exec("ALTER TABLE batch_log_failures ADD COLUMN reason TEXT NOT NULL DEFAULT ''")
   if (!failureCols.includes('gone')) db.exec('ALTER TABLE batch_log_failures ADD COLUMN gone INTEGER NOT NULL DEFAULT 0')   // 1 = no longer on Flickr (#425)
@@ -119,9 +124,9 @@ export function writeBatchLog(entry: Omit<BatchLogEntry, 'id'>): number {
   if (!db) return -1
   const insertLog = db.prepare(`
     INSERT INTO batch_log
-      (created_at, source, source_type, total, downloaded, skipped_collision, failed, status, not_tried, videos_left, videos_how, videos_not_saved)
+      (created_at, source, source_type, total, downloaded, skipped_collision, failed, status, not_tried, videos_left, videos_how, videos_not_saved, kept_larger, unavailable, problem)
     VALUES
-      (@createdAt, @source, @sourceType, @total, @downloaded, @skippedCollision, @failed, @status, @notTried, @videosLeft, @videosHow, @videosNotSaved)
+      (@createdAt, @source, @sourceType, @total, @downloaded, @skippedCollision, @failed, @status, @notTried, @videosLeft, @videosHow, @videosNotSaved, @keptLarger, @unavailable, @problem)
   `)
   const insertFailure = db.prepare(
     'INSERT INTO batch_log_failures (batch_log_id, photo_id, title, reason, gone) VALUES (?, ?, ?, ?, ?)'
@@ -137,6 +142,9 @@ export function writeBatchLog(entry: Omit<BatchLogEntry, 'id'>): number {
       failed: entry.failed,
       status: entry.status,
       notTried: entry.notTried ?? -1,
+      keptLarger: entry.keptLarger ?? 0,
+      unavailable: entry.unavailable ?? 0,
+      problem: entry.problem ?? '',
       videosLeft: entry.videosLeft ?? 0,
       videosHow: entry.videosLeft ? (entry.videosHow ?? '') : '',
       videosNotSaved: entry.videosLeft && entry.videosHow === 'separately' ? Math.min(entry.videosNotSaved ?? 0, entry.videosLeft) : 0,
@@ -174,6 +182,16 @@ export function writePhotoRecord(photoId: string, flickrLastUpdate: number, titl
       size_limited = CASE WHEN excluded.size_label IN ('Original', 'Video Original') THEN excluded.size_limited ELSE MAX(photo_download_record.size_limited, excluded.size_limited) END
   `).run({ photoId, now: Date.now(), flickrLastUpdate, title, thumbnailUrl, sizeLabel: size?.label ?? '', sizeWidth: size?.width ?? 0, sizeHeight: size?.height ?? 0, sizeLimited: size?.limited ? 1 : 0 })
   recordsChanged()
+}
+
+/** The photo the newest download record for this folder and file name is about, or null (#350). Several photos can be recorded at one name. */
+export function newestRecordAt(folder: string, fileName: string): string | null {
+  const row = db?.prepare('SELECT photo_id FROM download_place WHERE folder = ? AND file_name = ? COLLATE NOCASE ORDER BY saved_at DESC LIMIT 1').get(folder, fileName) as { photo_id: string } | undefined
+  return row?.photo_id ?? null
+}
+/** The file names a photo was saved under in a folder, newest first (#350). */
+export function namesSavedAs(photoId: string, folder: string): string[] {
+  return (db?.prepare('SELECT file_name FROM download_place WHERE photo_id = ? AND folder = ? ORDER BY saved_at DESC').all(photoId, folder) as { file_name: string }[] | undefined ?? []).map(r => r.file_name)
 }
 
 // Told when the download records change (a download, a clear or a reset), so the grids redraw their downloaded marks (#474)
@@ -351,6 +369,9 @@ export function getBatchLog(limit = 200): BatchLogEntry[] {
     videosLeft: (row['videos_left'] as number) || undefined,
     videosHow: row['videos_how'] === 'skipped' || row['videos_how'] === 'separately' ? row['videos_how'] : undefined,
     videosNotSaved: (row['videos_not_saved'] as number) || undefined,
+    unavailable: (row['unavailable'] as number) || undefined,
+    keptLarger: (row['kept_larger'] as number) || undefined,
+    problem: (row['problem'] as string) || undefined,
   }))
 }
 

@@ -89,7 +89,7 @@ test('the guessed-dates note says what it is and what it does, with no example d
 
 test('review fixes: the corner card keeps off the Map and the download bar, the PDF is printed before the dialog, Before 2000 starts at a real year', () => {
   const main = read('src/renderer/pages/MainPage.tsx')
-  assert.match(main, /view !== 'map' && !\(batchProgress && batchProgress\.status !== 'error' \|\| completedBatches\.length > 0\) && <OnThisDayCard/)
+  assert.match(main, /view !== 'map' && !\(batchProgress \|\| completedBatches\.length > 0\) && <OnThisDayCard/)
   const pdf = read('src/main/dashboardPdf.ts')
   assert.ok(pdf.indexOf('printToPDF') < pdf.indexOf('showSaveDialog'), 'print first, then ask where to save')
   assert.ok(!/toISOString/.test(pdf), 'the file name uses the local date')

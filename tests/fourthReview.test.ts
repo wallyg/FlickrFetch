@@ -99,7 +99,7 @@ test('2: the bar keeps showing a pause when the queue changes', () => {
   }
   for (const where of ['function enqueueBatch', "ipcMain.handle('batch:removeFromQueue'"]) {
     const at = i.indexOf(where)
-    assert.match(i.slice(at, i.indexOf('\n}', at)), /paused: isPaused, pausedReason:/, `${where} sends the pause as it is`)
+    assert.match(i.slice(at, i.indexOf('\n}', at)), /paused: isPaused, pausedReason:|\.\.\.pauseNow\(\)/, `${where} sends the pause as it is`)
   }
 })
 
@@ -107,9 +107,8 @@ test('3: file numbers follow the photo\'s place in the list, so a photo tried ag
   const i = src('src/main/index.ts')
   assert.doesNotMatch(i, /[sS]eqNum\+\+/)
   // 3.28 (#432): an album photo takes its number in the whole album, a listed or photostream photo the number it came with; Discover keeps the list's
-  assert.equal((i.match(/buildFilename\(fileNaming, photo\.id, photo\.title, photoInfo, i \+ 1, downloadSize\)/g) ?? []).length, 2)
-  assert.equal((i.match(/buildFilename\(fileNaming, photo\.id, photo\.title, photoInfo, photo\.seq \?\? i \+ 1, downloadSize\)/g) ?? []).length, 2)
-  assert.equal((i.match(/buildFilename\(fileNaming, photo\.id, photo\.title, photoInfo, photo\.seq, downloadSize\)/g) ?? []).length, 1)
+  assert.match(src('src/main/downloadRun.ts'), /env\.name\(photo, info, photo\.seq \?\? end\.at \+ 1\)/)
+  assert.match(i, /buildFilename\(fileNaming, photo\.id, photo\.title, info, seq, size\)/)
 })
 
 test('UAT: the big photo in the viewer has the same right-click menu as a tile, for your own photos only', () => {

@@ -7,6 +7,18 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.46',
+    date: 'December 2026',
+    highlights: [
+      'Overwrite replaces only the same photo — if two photos have the same title, downloading one no longer replaces the other. The new one gets a number in its name. A smaller copy never replaces a larger one you already have. To choose what happens, go to Settings › Downloads › If file already exists',
+      'Skip no longer misses photos — a different photo that happens to have the same name is now saved with a number instead of being skipped',
+      'Closing the save box no longer loses your ZIP — FlickrFetch asks whether to choose a place for it or discard the photos. Photos in a ZIP count as downloaded only once the ZIP is saved',
+      'See when a download fails — if a download can\'t start, or stops partway, the bar at the bottom of the window says why and has a Try again button. For your own photos, History keeps the reason too. Before, some downloads failed without a word',
+      'Try again gets the photos that failed — they go to the same folder, at the same size, with the same choices as the first time. For a ZIP, they go in a second ZIP, and the first stays as it is',
+      'Quit asks first — if photos are still downloading when you quit, FlickrFetch tells you how many are done and what stops. Pressing Return keeps the app open'
+    ]
+  },
+  {
     version: '3.45',
     date: 'December 2026',
     highlights: [

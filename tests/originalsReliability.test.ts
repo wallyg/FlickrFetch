@@ -82,9 +82,9 @@ const src = (p: string): string => readFileSync(join(process.cwd(), p), 'utf8')
 
 test('the review fixes are wired in', () => {
   const i = src('src/main/index.ts')
-  assert.equal((i.match(/= batchSettings\(\)/g) ?? []).length, 5, 'every batch runs at the size it was queued at')
+  assert.match(i, /const \{ downloadFolder, downloadSize \} = batchSettings\(\)\n  const base = \{ label: job\.albumTitle, track: job\.track \?\? true, size: downloadSize \}/, 'every batch runs at the size it was queued at')
   assert.match(i, /downloadSize: job\.downloadSize \?\? loadSettings\(\)\.downloadSize/)
-  for (const handler of ['discover:downloadPhoto', 'batch:startDiscoverUser', 'batch:startDiscoverSelected', 'batch:retryDiscoverSelected']) {
+  for (const handler of ['discover:downloadPhoto', 'batch:startDiscoverUser', 'batch:startDiscoverSelected', 'batch:tryAgain']) {
     const at = i.indexOf(`ipcMain.handle('${handler}'`)
     assert.match(i.slice(at, i.indexOf('\n})', at)), /await okToDownloadOriginals\(/, `${handler} warns before downloading originals while signed out`)
   }

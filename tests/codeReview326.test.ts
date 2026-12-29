@@ -58,8 +58,8 @@ test('4. a short or empty video listing keeps the videos already read', async ()
 
 test('5. the disk pause watches the disk each download really saves to', () => {
   const i = src('src/main/index.ts')
-  assert.equal((i.match(/pauseFolder = downloadDir/g) ?? []).length, 3, 'album, selected, photostream (ZIP: the temp folder)')
-  assert.equal((i.match(/pauseFolder = (notePicked\()?targetFolder/g) ?? []).length, 2, 'both Discover runs')
+  assert.match(i, /pauseFolder = plan\.folder/)
+  assert.match(i, /tempFolder: \(\) => \{ const f = tempZipFolder\(\); pauseFolder = f; return f \}/, 'a ZIP: the temp folder')
   assert.match(i, /diskNearlyFull\(pauseFolder \?\? batchSettings\(\)\.downloadFolder\)/)
 })
 

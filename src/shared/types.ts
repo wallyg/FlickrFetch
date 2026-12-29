@@ -109,12 +109,16 @@ export interface BatchProgress {
   error?: string
   skippedCount?: number                   // collision skips (file already exists, behavior = skip)
   skippedSizeUnavailableCount?: number    // photos where the requested size doesn't exist on Flickr
+  keptLargerCount?: number                // photos left out because the copy in the folder is larger (#350)
+  savedCount?: number                     // files saved so far
+  unrecordedCount?: number                // saved, but FlickrFetch couldn't note them as downloaded
   smallerCount?: number                   // photos saved smaller than the Original that was asked for (free accounts, #126)
   failedCount?: number                    // photos that errored and were skipped
   failedPhotos?: FailedPhoto[]
   gonePhotos?: FailedPhoto[]   // no longer on Flickr: deleted, or no longer visible to you; not failed and not tried again (#425)
-  discoverFolder?: string    // set on done events from Discover batch runners, used for retry routing
-  saveFolder?: string        // the folder this batch saved into (not set for a ZIP), so Try again goes to the same place
+  tryAgainId?: string        // set when Try again can be pressed: the number of the download that ended. The app itself remembers what it was (#350)
+  zipLost?: boolean          // the photos came down but the ZIP was never saved (#809)
+  saveFolder?: string        // the folder this batch saved into (not set for a ZIP), for Show in Finder
   zipMode?: boolean          // the batch was saved as a ZIP archive
   smartFilteredCount?: number // photos excluded by smart filter (Never Downloaded / Download Updated)
   paused?: boolean
@@ -125,6 +129,9 @@ export interface BatchProgress {
   videosHow?: VideosApart['how']
   videosNotSaved?: number     // of those sent to the save window, how many still have no saved original (#473)
 }
+
+/** What pressing Try again did. No message and not ok: the person said no to the question about originals. */
+export interface TryAgainReply { ok: boolean; message?: string }
 
 /** A photo a download couldn't save, and why (the reason is recorded from 3.26 on) */
 export interface FailedPhoto { id: string; title: string; reason?: string; seq?: number }   // seq: its number in the album or photostream, for Try again (#432)
@@ -142,6 +149,9 @@ export interface BatchLogEntry {
   failedPhotos?: FailedPhoto[]
   gonePhotos?: FailedPhoto[]   // no longer on Flickr: deleted, or no longer visible to you; not failed and not tried again (#425)
   notTried?: number            // canceled: how many weren't tried yet (#473); undefined = recorded before 3.28
+  unavailable?: number         // photos Flickr doesn't have in the size asked for (recorded from 3.46)
+  keptLarger?: number          // left out because the copy in the folder is larger (#350)
+  problem?: string             // why it couldn't start, stopped partway, or kept nothing (3.46)
   videosLeft?: number          // videos this download left out because of the Videos choice (#473)
   videosHow?: VideosApart['how']
   videosNotSaved?: number      // of the videos sent to the save window, how many had no saved original when this download ended (#473)

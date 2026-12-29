@@ -155,8 +155,9 @@ const src = (p: string): string => readFileSync(join(process.cwd(), p), 'utf8')
 
 test('every batch pauses when Flickr keeps saying it is busy, and passes Pause to its downloads', () => {
   const i = src('src/main/index.ts')
-  assert.equal((i.match(/if \(tryAgainAfterPause\(err\)\) \{ i--; continue \}/g) ?? []).length, 5)
-  assert.equal((i.match(/written, \{ pause: pauseController\.signal \}\)/g) ?? []).length, 5)
+  assert.match(i, /again: tryAgainAfterPause,/)
+  assert.match(src('src/main/downloadRun.ts'), /if \(env\.again\(err\)\) continue/)   // the same photo again: the place in the list hasn't moved
+  assert.match(i, /book, \{ pause: pauseController\.signal \}\)/)
   assert.match(src('src/renderer/components/DownloadQueueBar.tsx'), /Flickr keeps saying it&apos;s busy/)
   assert.match(src('src/main/flickrWeb.ts'), /cache: 'no-store'/, 'originals are not kept in the sign-in\'s cache')
 })

@@ -11,7 +11,8 @@ test('the download bar shows a download that could not start, with the reason an
   assert.ok(/const isError = status === 'error'/.test(bar))
   assert.ok(/batchErrorText\(progress\?\.error\)/.test(bar))
   assert.ok(/\(isDone \|\| isCancelled \|\| isError\) && !cancelling/.test(bar), 'the close button shows for it')
-  assert.ok(/isError && \(\s*<button[^>]*onClick=\{handleDismiss\}>Dismiss/.test(bar), 'and so does a Dismiss button in the bar')
+  assert.ok(/failedOne && !tryingAgain && \(\s*<button[^\n]*isError \? handleDismiss\(\) : onStackedDismiss\?\.\(0\)\)\}>Dismiss/.test(bar), 'and so does a Dismiss button in the bar')
+  assert.ok(/batchErrorText\(failedOne\.error\)/.test(bar), 'also for an earlier one, once the newest is dismissed')
 })
 
 test('an album opened in Discover ignores answers meant for an album you have left', () => {

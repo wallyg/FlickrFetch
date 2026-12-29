@@ -50,7 +50,7 @@ test('the box says what happens and offers Sign in…, Download anyway and Cance
 
 test('every download of your own photos asks first', () => {
   const s = readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8')
-  for (const handler of ['photos:download', 'batch:startCollection', 'batch:startAlbum', 'batch:startSelected', 'batch:retrySelected', 'batch:startPhotostream']) {
+  for (const handler of ['photos:download', 'batch:startCollection', 'batch:startAlbum', 'batch:startSelected', 'batch:tryAgain', 'batch:startPhotostream']) {
     const at = s.indexOf(`ipcMain.handle('${handler}'`)
     assert.ok(at > 0, handler)
     const body = s.slice(at, s.indexOf('\n})', at))

@@ -13,15 +13,12 @@ test('"Clear the download list" clears only the batch list, not the record of do
 })
 
 test('every batch log entry carries the photos that failed', () => {
-  const src = read('src/main/index.ts')
-  const calls = src.split('\n').filter(l => l.includes('writeBatchLog({'))
-  assert.ok(calls.length >= 12)
-  for (const l of calls) assert.ok(/failedPhotos/.test(l), l.slice(0, 120))
+  const log = read('src/main/downloadRun.ts'), at = log.indexOf('export function endLog(')
+  assert.match(log.slice(at, log.indexOf('\n}', at)), /failedPhotos: end\.failed\.map\(failedNote\), gonePhotos: end\.gone,/)
+  // the other lines are for downloads that never got to a photo
+  for (const l of read('src/main/index.ts').split('\n').filter(l => l.includes('writeBatchLog('))) assert.ok(/endLog\(plan, end\)|queuedLog\(job\)|writeBatchLog\(entry\)/.test(l), l.trim().slice(0, 120))
 })
 
-test('the photostream download counts "size not available" apart from name clashes, as the others do', () => {
-  const src = read('src/main/index.ts')
-  const body = src.slice(src.indexOf('async function runPhotostreamBatch'), src.indexOf('// Discover IPC handlers'))
-  assert.ok(/outcome\.reason === 'size-unavailable'/.test(body))
-  assert.ok(/skippedSizeUnavailableCount\+\+/.test(body))
+test('every download counts "size not available" apart from name clashes and from larger copies that stayed', () => {
+  assert.match(read('src/main/downloadRun.ts'), /if \(out\.reason === 'size-unavailable'\) end\.unavailable\+\+; else if \(out\.reason === 'larger-kept'\) end\.kept\+\+; else end\.skipped\+\+/)
 })

@@ -278,9 +278,11 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
 
   const handleBatchDismiss = useCallback(() => { dismissedRef.current = true; setBatchProgress(null) }, [])
   const handleStackedDismiss = useCallback((idx: number) => setCompletedBatches(prev => prev.filter((_, i) => i !== idx)), [])
+  const triedRef = useRef<Set<string>>(new Set())   // the downloads Try again was pressed for, by number: two albums can have the same name
+  const handleTriedAgain = useCallback((id: string) => { triedRef.current.add(id); setCompletedBatches(prev => prev.filter(b => !(b.tryAgainId === id && b.status === 'error' && !b.total))) }, [])
   const handleDismissAll = useCallback(() => {
     setCompletedBatches([])
-    setBatchProgress(prev => { if (prev?.status === 'done' || prev?.status === 'cancelled') { dismissedRef.current = true; return null } return prev })
+    setBatchProgress(prev => { if (prev && prev.status !== 'running') { dismissedRef.current = true; return null } return prev })
   }, [])
   const [photostreamRefreshKey, setPhotostreamRefreshKey] = useState(0)
   const [showAlbumOverflow, setShowAlbumOverflow] = useState(false)
@@ -296,17 +298,19 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     const unsubscribe = window.flickrAPI.onBatchProgress((p) => {
       const prev = prevProgressRef.current
       // A download that ended (finished or canceled) is stamped when it ends, not when the next one starts, and stays in the list (#479)
-      const ended = p.status === 'done' || p.status === 'cancelled'
-      if (ended) p = { ...p, completedAt: prev?.status === p.status && prev.completedAt ? prev.completedAt : Date.now() }
-      if (prev && (prev.status === 'done' || prev.status === 'cancelled') && p.status === 'running' && !dismissedRef.current) {
-        setCompletedBatches(old => [prev, ...old])
-      }
-      if (p.status === 'running') dismissedRef.current = false
+      // One that couldn't start ends too, and stays there with its Try again (#350). Nothing is sent about a download after its last word, so
+      // whatever comes next is another one
+      if (p.status !== 'running') p = { ...p, completedAt: Date.now() }
+      const sameAgain = prev?.status === 'error' && !prev.total && !!prev.tryAgainId && triedRef.current.has(prev.tryAgainId)   // tried again: the new one takes its place
+      if (prev && prev.status !== 'running' && !dismissedRef.current && !sameAgain) setCompletedBatches(old => [prev, ...old])
+      dismissedRef.current = false
       prevProgressRef.current = p
       setBatchProgress(p)
     })
     return unsubscribe
   }, [])
+  // The queue changed while the next download was still reading its list: only the queue is redrawn
+  useEffect(() => window.flickrAPI.onBatchQueue(q => setBatchProgress(prev => (prev ? { ...prev, ...q } : prev))), [])
 
   // Auto-advance when new photos arrive after fetch-more was triggered at end of list
   useEffect(() => {
@@ -890,7 +894,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           </button>
         </div>
       </div>}
-      {appMode === 'you' && view !== 'onthisday' && view !== 'photo-detail' && view !== 'map' && !(batchProgress && batchProgress.status !== 'error' || completedBatches.length > 0) && <OnThisDayCard refreshKey={dataKey} onOpen={() => { setOnThisDayVisited(true); setView('onthisday') }} />}
+      {appMode === 'you' && view !== 'onthisday' && view !== 'photo-detail' && view !== 'map' && !(batchProgress || completedBatches.length > 0) && <OnThisDayCard refreshKey={dataKey} onOpen={() => { setOnThisDayVisited(true); setView('onthisday') }} />}
       {appMode === 'you' && view === 'photostream' && !photostreamSelectMode && (
         <div style={{ padding: '8px 16px 0' }}>
           <ScreenTop
@@ -1348,13 +1352,14 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         />
       )}
 
-      {(batchProgress && batchProgress.status !== 'error' || completedBatches.length > 0) && (
+      {(batchProgress || completedBatches.length > 0) && (
         <DownloadQueueBar
-          progress={batchProgress && batchProgress.status !== 'error' ? batchProgress : null}
+          progress={batchProgress}
           completedBatches={completedBatches}
           onDismiss={handleBatchDismiss}
           onStackedDismiss={handleStackedDismiss}
           onDismissAll={handleDismissAll}
+          onTriedAgain={handleTriedAgain}
           onShowSmaller={showSmaller}
         />
       )}

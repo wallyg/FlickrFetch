@@ -21,6 +21,13 @@ export async function endExifTool(): Promise<void> {
   await exiftool.end()
 }
 
+/** The Flickr photo number FlickrFetch wrote inside a file, or null when there is none, or something else is there (#350). */
+export async function photoNumberIn(filePath: string): Promise<string | null> {
+  const found = (await exiftool.readRaw(filePath, { readArgs: ['-XMP:Identifier'] }) as unknown as { Identifier?: unknown }).Identifier
+  const text = String(found ?? '').trim()
+  return /^\d{1,20}$/.test(text) ? text : null
+}
+
 export async function embedMetadata(filePath: string, info: PhotoInfo, settings: MetadataSettings): Promise<void> {
   const isVideo = VIDEO_EXTS.has(extname(filePath).toLowerCase())
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

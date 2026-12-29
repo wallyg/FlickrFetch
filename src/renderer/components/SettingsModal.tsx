@@ -478,8 +478,8 @@ export default function SettingsModal({ onClose, updateVersion, initialTab }: { 
                 <div style={s.optionList}>
                   {([
                     ['rename',    'Add a number',  'Add _2, _3 and so on to the new file\'s name'],
-                    ['skip',      'Skip',          'Don\'t download if a file with that name already exists'],
-                    ['overwrite', 'Overwrite',     'Replace the existing file'],
+                    ['skip',      'Skip',          'Don\'t download a photo that\'s already there. A different photo with the same name gets a number'],
+                    ['overwrite', 'Overwrite',     'Replace your copy of the same photo, unless your copy is larger. A different photo with the same name gets a number'],
                   ] as [ConflictBehavior, string, string][]).map(([val, label, desc]) => (
                     <div
                       key={val}

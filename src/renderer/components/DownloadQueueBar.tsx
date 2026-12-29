@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { doThisSmallBtn, linkBtn, smallBtn } from '../ui/kit'
 import Icon from '../ui/Icon'
-import type { BatchProgress } from '../../shared/types'
+import type { BatchProgress, FailedPhoto } from '../../shared/types'
 import { smallerPart } from '../../shared/downloadLimits'
-import { endedSummary } from '../../shared/batchSummary'
+import { endedSummary, savedCount } from '../../shared/batchSummary'
 import { batchErrorText } from '../../shared/batchError'
 
 interface DownloadQueueBarProps {
@@ -12,29 +12,59 @@ interface DownloadQueueBarProps {
   onDismiss: () => void
   onStackedDismiss?: (idx: number) => void
   onDismissAll?: () => void
+  onTriedAgain?: (id: string) => void   // Try again was pressed: a row for a download that never started goes
   onShowSmaller?: () => void    // opens the list of photos saved smaller than the original (free accounts, #126)
 }
 
 const TOAST_MS = 2500
 
-// Try the photos that failed again, into the folder the first try used (a ZIP goes back into a ZIP; the name on the bar is only a label)
-function retryFailed(b: BatchProgress): void {
-  const photos = b.failedPhotos ?? []
-  const title = `Try again: ${b.albumTitle}`
-  if (b.discoverFolder) void window.flickrAPI.retryDiscoverSelectedBatch(photos, title, b.discoverFolder)
-  else if (b.saveFolder) void window.flickrAPI.retrySelectedBatch(photos, title, b.saveFolder)
-  else {
-    const name = b.albumTitle.replace(/ \(\d+ (?:selected|shown)\)$/, '')
-    void window.flickrAPI.startSelectedBatch(photos, title, true, b.zipMode, name === 'Photostream' ? '' : name)
-  }
+/** The folder Show in Finder opens: only when files from this download are really in it. A ZIP's photos wait in a temporary folder until it's saved. */
+function folderOf(b: BatchProgress | null): string | null {
+  if (!b) return null
+  if (b.zipMode) return b.status === 'done' && b.latestFilePath ? b.latestFilePath.substring(0, b.latestFilePath.lastIndexOf('/')) : null
+  return b.saveFolder && savedCount(b) > 0 ? b.saveFolder : null
 }
 
-export default function DownloadQueueBar({ progress, completedBatches = [], onDismiss, onStackedDismiss, onDismissAll, onShowSmaller }: DownloadQueueBarProps): React.JSX.Element {
+// The photos that weren't saved, with why
+function FailureList({ photos }: { photos: FailedPhoto[] }): React.JSX.Element {
+  return (
+    <div style={styles.failureList}>
+      {photos.map((p, i) => (
+        <div key={i} style={styles.failureItem}><Icon name="close" /> {p.title || `Photo ${p.id}`}{p.reason ? `: ${p.reason}` : ''}</div>
+      ))}
+    </div>
+  )
+}
+
+export default function DownloadQueueBar({ progress, completedBatches = [], onDismiss, onStackedDismiss, onDismissAll, onTriedAgain, onShowSmaller }: DownloadQueueBarProps): React.JSX.Element {
   const [expanded, setExpanded] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [toastMsg, setToastMsg] = useState<string | null>(null)
-  const [folderPath, setFolderPath] = useState<string | null>(null)
   const [expandedFailures, setExpandedFailures] = useState<Set<string>>(new Set())
+
+  // Try again (#350): only the download's number goes; the app itself remembers its photos, folder and choices. Once pressed, the button goes
+  const [tried, setTried] = useState<Set<string>>(new Set())
+  // The one being tried now, until the next download starts or ends. The count tells a press whose download already moved on before the answer came
+  const [trying, setTrying] = useState<string | null>(null)
+  const moves = useRef(0)
+  useEffect(() => { moves.current++; setTrying(null) }, [progress?.status, progress?.completedAt])
+  const [tryNote, setTryNote] = useState<{ id: string; text: string } | null>(null)
+  const canTry = (b: BatchProgress | null | undefined): b is BatchProgress & { tryAgainId: string } => !!b?.tryAgainId && !tried.has(b.tryAgainId)
+  const tryAgain = async (id: string): Promise<void> => {
+    setTryNote(null)
+    const before = moves.current
+    try {
+      const r = await window.flickrAPI.tryAgain(id)
+      if (r.ok) { setTried(old => new Set(old).add(id)); if (moves.current === before) setTrying(id); onTriedAgain?.(id) }
+      else if (r.message) setTryNote({ id, text: r.message })
+    } catch { setTryNote({ id, text: 'Couldn\u2019t try again. Try once more in a minute.' }) }
+  }
+  const retryButton = (b: BatchProgress): React.JSX.Element | null => (canTry(b) ? (
+    <button style={styles.retryBtn} aria-label={b.status === 'error' ? `Try again: ${b.albumTitle}` : `Try the failed photos again: ${b.albumTitle}`} onClick={() => void tryAgain(b.tryAgainId)}>
+      {b.status === 'error' ? 'Try again' : `Try ${(b.failedPhotos ?? []).length.toLocaleString()} failed again`}
+    </button>
+  ) : null)
+  const noteFor = (b: BatchProgress): React.JSX.Element | null => (tryNote && tryNote.id === b.tryAgainId ? <span role="status" style={styles.batchMeta}>{tryNote.text}</span> : null)
 
   const toggleFailures = (key: string): void =>
     setExpandedFailures(prev => {
@@ -49,16 +79,8 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
     if (progress?.allTitles && progress.allTitles.length > 0) {
       setExpanded(true)
       setCancelling(false)
-      setFolderPath(null)
     }
   }, [progress?.allTitles])
-
-  // Persist folder path — only update when non-null; never clear it
-  useEffect(() => {
-    if (progress?.latestFilePath) {
-      setFolderPath(progress.latestFilePath.substring(0, progress.latestFilePath.lastIndexOf('/')))
-    }
-  }, [progress?.latestFilePath])
 
   // Toast (not expand) when another batch is queued
   const prevQueuedCount = useRef(0)
@@ -74,9 +96,9 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
     prevQueuedCount.current = count
   }, [progress?.queuedCount, progress?.queuedAlbums])
 
-  // Clear cancelling once cancelled status lands
+  // Clear cancelling once the download has ended, also when its last photo finished just as Cancel was pressed
   useEffect(() => {
-    if (progress?.status === 'cancelled') setCancelling(false)
+    if (progress?.status !== 'running') setCancelling(false)
   }, [progress?.status])
 
   // A canceled download stays on the bar like a finished one, and moves into the list when the next starts (#479); it used to vanish after
@@ -97,14 +119,18 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
   const sizeUnavailable = progress?.skippedSizeUnavailableCount ?? 0
   const failed = progress?.failedCount ?? 0
   const gone = progress?.gonePhotos?.length ?? 0   // no longer on Flickr (#425)
-  const downloaded = total - skipped - sizeUnavailable - failed - gone
+  const kept = progress?.keptLargerCount ?? 0   // the copy in the folder is larger, so it stayed
+  const downloaded = progress ? savedCount(progress) : 0
   const percent = total > 0 ? Math.round((current / total) * 100) : 0
   const isRunning = status === 'running'
   const isDone = status === 'done'
   const isCancelled = status === 'cancelled'
   const isError = status === 'error'   // the download could not start (for example Flickr did not answer while the album was being read)
   const isPaused = progress?.paused ?? false
-  const doneWithIssues = isDone && (skipped > 0 || sizeUnavailable > 0 || failed > 0 || gone > 0)
+  const folderPath = folderOf(progress)
+  const failedOne = isError ? progress : !progress && completedBatches[0]?.status === 'error' ? completedBatches[0] : null   // the failed download the bar is about
+  const tryingAgain = !!failedOne?.tryAgainId && trying === failedOne.tryAgainId
+  const doneWithIssues = isDone && (skipped > 0 || kept > 0 || sizeUnavailable > 0 || failed > 0 || gone > 0)
 
   // Color-coded left border by status
   const borderColor = isPaused ? 'var(--ff-warning)'
@@ -113,7 +139,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
     : isDone ? 'var(--ff-success)'
     : isCancelled ? 'var(--ff-warning)'
     : isError ? 'var(--ff-error)'
-    : completedBatches.length > 0 ? completedBatches[0].status === 'cancelled' ? 'var(--ff-warning)' : (((completedBatches[0].skippedCount ?? 0) + (completedBatches[0].skippedSizeUnavailableCount ?? 0) + (completedBatches[0].failedCount ?? 0) + (completedBatches[0].gonePhotos?.length ?? 0)) > 0 ? 'var(--ff-warning)' : 'var(--ff-success)')
+    : completedBatches.length > 0 ? completedBatches[0].status === 'error' ? 'var(--ff-error)' : completedBatches[0].status === 'cancelled' ? 'var(--ff-warning)' : (((completedBatches[0].skippedCount ?? 0) + (completedBatches[0].keptLargerCount ?? 0) + (completedBatches[0].skippedSizeUnavailableCount ?? 0) + (completedBatches[0].failedCount ?? 0) + (completedBatches[0].gonePhotos?.length ?? 0)) > 0 ? 'var(--ff-warning)' : 'var(--ff-success)')
     : 'transparent'
 
   const handleCancel = (): void => {
@@ -147,14 +173,15 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                 const bSizeUnavailable = b.skippedSizeUnavailableCount ?? 0
                 const bFailed = b.failedCount ?? 0
                 const bGone = b.gonePhotos?.length ?? 0
-                const bDownloaded = (b.total ?? 0) - bSkipped - bSizeUnavailable - bFailed - bGone
-                const bHasIssues = bSkipped > 0 || bSizeUnavailable > 0 || bFailed > 0 || bGone > 0
-                const bFolder = b.latestFilePath ? b.latestFilePath.substring(0, b.latestFilePath.lastIndexOf('/')) : b.saveFolder ?? null   // a download that isn't a ZIP keeps its folder here (code review, 12 Dec)
+                const bDownloaded = savedCount(b)
+                const bHasIssues = bSkipped > 0 || (b.keptLargerCount ?? 0) > 0 || bSizeUnavailable > 0 || bFailed > 0 || bGone > 0
+                const bError = b.status === 'error'
+                const bFolder = folderOf(b)
                 const bSmaller = smallerPart(b.smallerCount)
                 const bCanceled = b.status === 'cancelled'
                 return (
                   <div key={i} style={styles.batchRow}>
-                    <span style={bCanceled ? styles.dotCancelled : bHasIssues && bDownloaded === 0 ? styles.dotFailed : bHasIssues ? styles.dotSkipped : styles.dotDone}>{bCanceled ? <Icon name="close" /> : bHasIssues ? <Icon name="warning" /> : <Icon name="check" />}</span>
+                    <span style={bError ? styles.dotFailed : bCanceled ? styles.dotCancelled : bHasIssues && bDownloaded === 0 ? styles.dotFailed : bHasIssues ? styles.dotSkipped : styles.dotDone}>{bCanceled ? <Icon name="minus" /> : bError ? <Icon name="close" /> : bHasIssues ? <Icon name="warning" /> : <Icon name="check" />}</span>
                     <div style={styles.batchInfo}>
                       <div style={styles.batchTitleRow}>
                         <span style={styles.batchTitle}>{b.albumTitle}</span>
@@ -166,26 +193,19 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                         {bSmaller && onShowSmaller && <button style={styles.finderLink} onClick={onShowSmaller} title="Opens Health Check > Backup > Saved smaller than the original">See the list</button>}
                       </div>
                       <span style={styles.batchMeta}>{endedSummary(b, true)}</span>
+                      {bError && <span style={styles.batchMeta}>{batchErrorText(b.error)}</span>}
                       {(b.failedPhotos ?? []).length > 0 && (
                         <>
-                          <button style={styles.failureToggle} onClick={() => toggleFailures(`stacked-${i}`)}>
+                          <button style={styles.failureToggle} aria-expanded={expandedFailures.has(`stacked-${i}`)} onClick={() => toggleFailures(`stacked-${i}`)}>
                             <Icon name={expandedFailures.has(`stacked-${i}`) ? 'chevronDown' : 'chevronRight'} /> See {b.failedPhotos!.length} failed
                           </button>
                           {expandedFailures.has(`stacked-${i}`) && (
-                            <div style={styles.failureList}>
-                              {b.failedPhotos!.map((p, pi) => (
-                                <div key={pi} style={styles.failureItem}><Icon name="close" /> {p.title}</div>
-                              ))}
-                            </div>
+                            <FailureList photos={b.failedPhotos!} />
                           )}
-                          <button
-                            style={styles.retryBtn}
-                            onClick={() => retryFailed(b)}
-                          >
-                            Try {b.failedPhotos!.length} failed again
-                          </button>
                         </>
                       )}
+                      {retryButton(b)}
+                      {noteFor(b)}
                     </div>
                     <button style={styles.removeQueueBtn} title="Dismiss" onClick={() => onStackedDismiss?.(i)}><Icon name="close" /></button>
                   </div>
@@ -225,7 +245,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
           {progress !== null && (
             <div style={styles.batchRow}>
               <span style={isRunning ? styles.dotActive : (isDone && doneWithIssues && downloaded === 0) ? styles.dotFailed : (isDone && doneWithIssues) ? styles.dotSkipped : isDone ? styles.dotDone : isError ? styles.dotFailed : styles.dotCancelled}>
-                {(isDone && doneWithIssues) ? <Icon name="warning" /> : isDone ? <Icon name="check" /> : isCancelled ? <Icon name="close" /> : isError ? <Icon name="warning" /> : <Icon name="arrowRight" />}
+                {(isDone && doneWithIssues) ? <Icon name="warning" /> : isDone ? <Icon name="check" /> : isCancelled ? <Icon name="minus" /> : isError ? <Icon name="close" /> : <Icon name="arrowRight" />}
               </span>
               <div style={styles.batchInfo}>
 
@@ -242,34 +262,26 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                 </div>
                 <span style={styles.batchMeta}>
                   {isRunning && `${current.toLocaleString()} of ${total.toLocaleString()} done${failed > 0 ? ` · ${failed.toLocaleString()} failed so far` : ''}`}
-                  {(isDone || isCancelled) && progress && endedSummary(progress, true)}
-                  {isError && batchErrorText(progress?.error)}
+                  {(isDone || isCancelled || isError) && progress && endedSummary(progress, true)}
                 </span>
+                {isError && <span style={styles.batchMeta}>{batchErrorText(progress?.error)}</span>}
                 {/* Live filename ticker */}
                 {isRunning && activeTitle && (
                   <span style={styles.activeTicker}><Icon name="arrowDown" /> {activeTitle}</span>
                 )}
                 {/* Failure list for current batch (shown after done) */}
-                {isDone && (progress?.failedPhotos ?? []).length > 0 && (
+                {(isDone || isError) && (progress?.failedPhotos ?? []).length > 0 && (
                   <>
-                    <button style={styles.failureToggle} onClick={() => toggleFailures('current')}>
+                    <button style={styles.failureToggle} aria-expanded={expandedFailures.has('current')} onClick={() => toggleFailures('current')}>
                       <Icon name={expandedFailures.has('current') ? 'chevronDown' : 'chevronRight'} /> See {progress!.failedPhotos!.length} failed
                     </button>
                     {expandedFailures.has('current') && (
-                      <div style={styles.failureList}>
-                        {progress!.failedPhotos!.map((p, i) => (
-                          <div key={i} style={styles.failureItem}><Icon name="close" /> {p.title}</div>
-                        ))}
-                      </div>
+                      <FailureList photos={progress!.failedPhotos!} />
                     )}
-                    <button
-                      style={styles.retryBtn}
-                      onClick={() => retryFailed(progress!)}
-                    >
-                      Try {progress!.failedPhotos!.length} failed again
-                    </button>
                   </>
                 )}
+                {!isRunning && retryButton(progress)}
+                {noteFor(progress)}
               </div>
               {(isDone || isCancelled || isError) && !cancelling && (
                 <button style={styles.removeQueueBtn} title="Dismiss" onClick={handleDismiss}><Icon name="close" /></button>
@@ -282,7 +294,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
       {/* Bottom bar */}
       <div style={{ ...styles.bar, borderLeft: `4px solid ${borderColor}` }}>
         <div style={styles.left}>
-          <button style={styles.expandBtn} onClick={() => setExpanded((v) => !v)} title={expanded ? 'Collapse' : 'Expand'}>
+          <button style={styles.expandBtn} onClick={() => setExpanded((v) => !v)} title={expanded ? 'Collapse' : 'Expand'} aria-expanded={expanded}>
             <Icon name={expanded ? 'chevronDown' : 'chevronRight'} />
           </button>
           {isRunning && (
@@ -294,9 +306,9 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
             <span style={styles.labelPrimary}>
               {cancelling && 'Canceling…'}
               {!cancelling && isRunning && `${isPaused ? '⏸ ' : ''}${current.toLocaleString()} of ${total.toLocaleString()} done${failed > 0 ? ` · ${failed.toLocaleString()} failed so far` : ''}${progress?.queuedCount ? ` · +${progress.queuedCount} queued` : ''}`}
-              {!cancelling && (isDone || isCancelled) && progress && endedSummary(progress)}
-              {!cancelling && isError && 'Couldn\'t start this download'}
-              {!progress && completedBatches.length > 0 && endedSummary(completedBatches[0])}
+              {!cancelling && tryingAgain && 'Trying again\u2026'}
+              {!cancelling && !tryingAgain && (isDone || isCancelled || isError) && progress && endedSummary(progress)}
+              {!progress && !tryingAgain && completedBatches.length > 0 && endedSummary(completedBatches[0])}
             </span>
             {!cancelling && (() => {
               const name = (isRunning || isDone || isCancelled || isError) ? albumTitle
@@ -304,6 +316,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                 : null
               return name ? <span style={styles.labelSecondary}>{name}</span> : null
             })()}
+            {failedOne && !tryingAgain && <span role="status" style={{ ...styles.labelSecondary, color: 'var(--ff-error-ink)', whiteSpace: 'normal' }}>{tryNote && tryNote.id === failedOne.tryAgainId ? tryNote.text : batchErrorText(failedOne.error)}</span>}
             {!cancelling && isRunning && isPaused && progress?.pausedReason === 'busy' && (
               <span role="status" style={{ ...styles.labelSecondary, color: 'var(--ff-warning-text)' }}>Paused: Flickr keeps saying it&apos;s busy. Wait a few minutes, then click Resume to try the photo it stopped on again</span>
             )}
@@ -336,10 +349,13 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
               {cancelling ? 'Canceling…' : (progress?.queuedCount ?? 0) > 0 ? 'Cancel all' : 'Cancel'}
             </button>
           )}
-          {isError && (
-            <button style={styles.finderLinkBar} onClick={handleDismiss}>Dismiss</button>
+          {canTry(failedOne) && (
+            <button style={styles.finderLinkBar} aria-label={`Try again: ${failedOne.albumTitle}`} onClick={() => void tryAgain(failedOne.tryAgainId)}>Try again</button>
           )}
-          {(isDone || isCancelled) && !cancelling && folderPath && (
+          {failedOne && !tryingAgain && (
+            <button style={styles.dismissAllBtn} aria-label={`Dismiss: ${failedOne.albumTitle}`} onClick={() => (isError ? handleDismiss() : onStackedDismiss?.(0))}>Dismiss</button>
+          )}
+          {(isDone || isCancelled || isError) && !cancelling && folderPath && (
             <button style={styles.finderLinkBar} onClick={() => window.flickrAPI.showInFinder(folderPath)}>
               Show in Finder
             </button>
@@ -595,15 +611,5 @@ const styles: Record<string, React.CSSProperties> = {
     color: 'var(--ff-warning-text)',
     padding: '0px 0'
   },
-  retryBtn: {
-    background: 'none',
-    border: '1px solid var(--ff-warning)',
-    borderRadius: '6px',
-    fontSize: '11px',
-    color: 'var(--ff-warning-text)',
-    cursor: 'pointer',
-    padding: '2px 8px',
-    marginTop: '4px',
-    display: 'inline-block' as const
-  }
+  retryBtn: { ...doThisSmallBtn, marginTop: '4px', alignSelf: 'flex-start' as const }
 }

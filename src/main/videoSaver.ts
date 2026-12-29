@@ -1,15 +1,17 @@
 import { app, BrowserWindow, WebContentsView, ipcMain, shell } from 'electron'
 import type { DownloadItem, Event as ElectronEvent, IpcMainInvokeEvent, WebContents } from 'electron'
-import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, statSync, unlinkSync } from 'fs'
+import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync, unlinkSync } from 'fs'
 import { join } from 'path'
 import { loadToken } from './auth'
 import { getAlbumPhotos, getPhotoInfo, getPhotos } from './flickr'
 import { loadSettings } from './settings'
 import { buildFilename } from './fileNaming'
-import { resolveConflict, writeSidecar, sweepStaleParts } from './downloader'
+import { moveIntoPlace, writeSidecar, sweepStaleParts } from './downloader'
+import { newBook, placeFor, type Place } from './savePlace'
+import { whoseFile } from './whoseFile'
 import { embedMetadata } from './exiftool'
 import { looksLikeText } from './originals'
-import { getDb, savedOriginals, writePhotoRecord } from './database'
+import { dbGeneration, getDb, savedOriginals, writePhotoRecord } from './database'
 import { safeFolderName } from './safeName'
 import { selectedPlace } from './batchFolder'
 import { privacyLevelOf } from '../shared/privacy'
@@ -37,7 +39,7 @@ let queue: VideoToSave[] = []
 let state: SaveWindowState = blankState('', 'list')
 let current: { item: DownloadItem; part: string } | null = null
 const smallerIds = new Set<string>()     // videos whose last try came down smaller than the original
-const written = new Set<string>()        // file names used in this window, so two videos never take one name
+let book = newBook()                     // the files saved in this window, so two videos never take one name
 let lastSaved: string | null = null
 let infoFor: { id: string; info: Promise<PhotoInfo | null> } | null = null
 let embeds: Promise<void> = Promise.resolve()
@@ -124,7 +126,7 @@ export function openSaveWindow(job: Job): number {
   }
   queue = [...job.videos]
   smallerIds.clear()
-  written.clear()
+  book = newBook()
   lastSaved = null
   state = { ...blankState(job.source, job.sourceKind), total: queue.length, currentTitle: queue[0].title }
   if (!open) createWindow()
@@ -289,20 +291,23 @@ async function caught(v: VideoToSave, part: string, ext: string, url: string, mi
   }
   // Named as the normal download of this video would be: the File naming settings (its date from Flickr), its number in the album or
   // selection, and the original's size token
+  const library = dbGeneration()
   const info = infoFor?.id === v.id ? await infoFor.info : null
   const { fileNaming, conflictBehavior } = loadSettings()
   const name = buildFilename(fileNaming, v.id, v.title, info ?? { id: v.id, title: v.title, description: '', tags: [], dateTaken: null, latitude: null, longitude: null, ownerName: '', ownerPathAlias: '', license: '', isPrivate: false }, v.seq, 'original')
-  const target = resolveConflict(join(v.folder, `${name}.${ext}`), conflictBehavior, written)
-  if (!target) {
+  // The same rule as every download (#350): only an older copy of this video is ever replaced
+  const place = (): Promise<Place> => placeFor({ folder: v.folder, name, ext, photoId: v.id, behavior: conflictBehavior, book, whose: whoseFile })
+  let moved: string | null
+  try { moved = (await moveIntoPlace({ part, place: await place(), again: place, media: 'video', label: 'Video Original', photoId: v.id, book })).path } catch (err) { fail(`The file couldn’t be saved (${(err as Error).message}).`); return }
+  if (!moved) {
     try { unlinkSync(part) } catch { /* already gone */ }
     if (live()) { set({ skipped: state.skipped + 1, note: nameTakenNote }); next() }
     return
   }
-  written.add(target.toLowerCase())
-  try { renameSync(part, target) } catch (err) { written.delete(target.toLowerCase()); fail(`The file couldn’t be saved (${(err as Error).message}).`); return }
+  const target = moved
   smallerIds.delete(v.id)
   lastSaved = target
-  writePhotoRecord(v.id, 0, v.title, v.thumb, { label: 'Video Original', width: dims?.width ?? 0, height: dims?.height ?? 0, limited: false }, target)
+  if (dbGeneration() === library) writePhotoRecord(v.id, 0, v.title, v.thumb, { label: 'Video Original', width: dims?.width ?? 0, height: dims?.height ?? 0, limited: false }, target)
   const where = folderText(v.folder, app.getPath('home'))
   const folders = state.folders.includes(where) ? state.folders : [...state.folders, where]
   const more = state.index + 1 < queue.length
@@ -324,6 +329,9 @@ async function caught(v: VideoToSave, part: string, ext: string, url: string, mi
 export function saveWindowBusy(): boolean {
   return !!win && !win.isDestroyed() && state.phase !== 'finished' && state.phase !== 'stopped'
 }
+
+/** True while a video's file is coming down (for the quit question, #769). */
+export const videoSavingNow = (): boolean => current !== null
 
 // ---- Talking to the window's page ----
 

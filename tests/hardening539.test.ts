@@ -75,7 +75,7 @@ test('the download folder changes only to a folder chosen in the folder dialog',
   assert.match(index, /if \(!folderChosen\(next\.downloadFolder, now\.downloadFolder\)\) next\.downloadFolder = now\.downloadFolder/)
   assert.match(index, /return canceled \? null : notePicked\(filePaths\[0\]\)/)
   assert.match(index, /'shell:showInFinder'[\s\S]{0,120}if \(!pathAllowed\(filePath, loadSettings\(\)\.downloadFolder\)\) return/)
-  assert.equal((index.match(/if \(!pathAllowed\(targetFolder, loadSettings\(\)\.downloadFolder\)\) return/g) ?? []).length, 2, 'both Try again routes')
+  assert.match(index, /if \(folder && !pathAllowed\(folder, downloadFolder\)\) return \{ ok: false/, 'Try again')
   for (const f of ['src/main/csv.ts', 'src/main/share.ts', 'src/main/dashboardPdf.ts', 'src/main/downloader.ts', 'src/main/libraryExport.ts']) assert.match(read(f), /notePicked\(/, `${f} notes its dialog's choice`)
 })
 
@@ -100,7 +100,5 @@ test('code review: a link inside an allowed folder that points elsewhere is refu
     assert.ok(pathAllowed(join(dl, 'Albums', 'Not made yet'), dl), 'a real folder Try again will make')
   } finally { rmSync(root, { recursive: true, force: true }); forgetPicked() }
   const index = read('src/main/index.ts')
-  assert.match(index, /const albumFolder = notePicked\(join\(zipParentDir, safeAlbumTitle\)\)/)
-  assert.match(index, /notePicked\(targetFolder\)   \/\/ the app's own folder/)
-  assert.equal((index.match(/pauseFolder = notePicked\(targetFolder\)/g) ?? []).length, 2)
+  assert.match(index, /ensureDownloadFolder\(notePicked\(plan\.folder\)\)   \/\/ the app's own folder/)
 })

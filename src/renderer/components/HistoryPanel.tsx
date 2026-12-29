@@ -180,11 +180,11 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
           // smartFiltered is only meaningful on batches that ran to the end (complete or partial);
           // on cancelled/error the residual just means "not yet processed".
           const smartFiltered = entry.status === 'complete' || entry.status === 'partial'
-            ? entry.total - entry.downloaded - entry.skippedCollision - entry.failed - (entry.gonePhotos?.length ?? 0)   // (no longer on Flickr is not "already downloaded", #425)
+            ? entry.total - entry.downloaded - entry.skippedCollision - (entry.keptLarger ?? 0) - (entry.unavailable ?? 0) - entry.failed - (entry.gonePhotos?.length ?? 0)   // (no longer on Flickr is not "already downloaded", #425)
             : 0
           const isPartial = entry.downloaded > 0 && entry.failed > 0
           const canceled = entry.status === 'cancelled'
-          const hasNoPills = !canceled && entry.downloaded === 0 && entry.failed === 0 && entry.skippedCollision === 0 && smartFiltered === 0 && !(entry.gonePhotos?.length) && !entry.videosLeft
+          const hasNoPills = !canceled && entry.downloaded === 0 && entry.failed === 0 && entry.skippedCollision === 0 && smartFiltered === 0 && !entry.keptLarger && !entry.unavailable && !(entry.status === 'error' && entry.notTried) && !(entry.gonePhotos?.length) && !entry.videosLeft
           return (
             <div key={entry.id} style={styles.row}>
               <div style={styles.rowTop}>
@@ -201,6 +201,15 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
                 )}
                 {entry.skippedCollision > 0 && (
                   <CountPill label={`— ${entry.skippedCollision} already in the folder`} color={C.skipped} />
+                )}
+                {!!entry.unavailable && (
+                  <CountPill label={`— ${entry.unavailable} not available from Flickr`} color={C.skipped} />
+                )}
+                {entry.status === 'error' && !!entry.notTried && (
+                  <CountPill label={`— Stopped · ${entry.notTried} not tried`} color={C.skipped} />
+                )}
+                {!!entry.keptLarger && (
+                  <CountPill label={`— ${entry.keptLarger} left out: your copy is larger`} color={C.skipped} />
                 )}
                 {smartFiltered > 0 && (
                   <CountPill label={`— ${smartFiltered} already downloaded`} color={C.skipped} />
@@ -225,6 +234,8 @@ function BatchesTab({ onClear }: { onClear: () => void }) {
                   <CountPill label="— nothing downloaded" color={C.skipped} />
                 )}
               </div>
+              {/* Why it couldn't start, stopped, or kept nothing (#350, #809) */}
+              {entry.problem && <p style={styles.problem}>{entry.problem}</p>}
               {entry.gonePhotos && entry.gonePhotos.length > 0 && (
                 <ExpandableSection label={`${entry.gonePhotos.length} no longer on Flickr — show details`} color={C.skipped} defaultExpanded={false}>
                   <ul style={styles.expandableList}>
@@ -903,6 +914,7 @@ const styles: Record<string, React.CSSProperties> = {
   failedReason: { fontSize: 11, color: C.subtle, lineHeight: 1.4 },
   failedLinks: { display: 'flex', gap: 12, flexWrap: 'wrap' },
   failedLink: { ...linkBtn, fontSize: 11, padding: 0, display: 'inline-flex', alignItems: 'center', gap: 4 },
+  problem: { fontSize: 12, color: C.subtle, margin: '4px 0 0' },
   expandableItem: { fontSize: 12, color: C.subtle, padding: '0px 0' },
   // Photos tab search bar
   photoSearchBar: {

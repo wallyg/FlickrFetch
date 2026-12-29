@@ -4,7 +4,7 @@ import type { GroupCheckReply, GroupPick, GroupTypedReply } from '../shared/tagG
 import type { TitleBatchLeft, TitleBatchProgress, TitleBatchReply, TitlePreviewReply, TypedReply } from '../shared/titleBatch'
 import type { IpcRendererEvent } from 'electron'
 import type { EditLine, LineKind, LineReply, TitlesInLine } from '../shared/editLine'
-import type { AcceptedWord, RenameOffer, RenameReply, SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, QueuedEdit, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, SignOutRunning, SignOutResult, DataBackupInspect, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
+import type { TryAgainReply, AcceptedWord, RenameOffer, RenameReply, SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, QueuedEdit, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, SignOutRunning, SignOutResult, DataBackupInspect, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
 import type { PixelSize } from '../shared/duplicateSizes'
 
 // Expose a safe, limited API surface to the renderer process.
@@ -338,8 +338,7 @@ contextBridge.exposeInMainWorld('flickrAPI', {
     ipcRenderer.invoke('shell:confirm', message, detail, confirmLabel),
   startSelectedBatch: (photos: { id: string; title: string; seq?: number }[], displayTitle: string, track?: boolean, zipMode?: boolean, folderName?: string, videos?: VideosApart): Promise<void> =>
     ipcRenderer.invoke('batch:startSelected', photos, displayTitle, track, zipMode, folderName, videos),
-  retrySelectedBatch: (photos: { id: string; title: string; seq?: number }[], displayTitle: string, targetFolder: string): Promise<void> =>
-    ipcRenderer.invoke('batch:retrySelected', photos, displayTitle, targetFolder),
+  tryAgain: (id: string): Promise<TryAgainReply> => ipcRenderer.invoke('batch:tryAgain', id),   // only the number: the app remembers what the download was
   startPhotostreamBatch: (albumTitle: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded', privacyFilter?: string, sort?: string, zipMode?: boolean, mediaType?: 'photo' | 'video', videos?: VideosApart): Promise<void> =>
     ipcRenderer.invoke('batch:startPhotostream', albumTitle, track, smartMode, privacyFilter, sort, zipMode, mediaType, videos),
 
@@ -388,6 +387,11 @@ contextBridge.exposeInMainWorld('flickrAPI', {
     const handler = (_evt: IpcRendererEvent, data: BatchProgress) => cb(data)
     ipcRenderer.on('batch:progress', handler)
     return () => ipcRenderer.removeListener('batch:progress', handler)
+  },
+  onBatchQueue: (cb: (queue: Pick<BatchProgress, 'queuedCount' | 'queuedAlbums'>) => void): (() => void) => {
+    const handler = (_evt: IpcRendererEvent, data: Pick<BatchProgress, 'queuedCount' | 'queuedAlbums'>) => cb(data)
+    ipcRenderer.on('batch:queue', handler)
+    return () => ipcRenderer.removeListener('batch:queue', handler)
   },
 
   // Opens the About box from inside the window (the avatar menu); the same box the Mac menu bar opens
@@ -459,8 +463,6 @@ contextBridge.exposeInMainWorld('flickrAPI', {
     ipcRenderer.invoke('batch:startDiscoverGroup', groupId, groupName, displayTitle, track, smartMode),
   startDiscoverSelectedBatch: (photos: { id: string; title: string }[], displayTitle: string, folderParts: string[], track?: boolean): Promise<void> =>
     ipcRenderer.invoke('batch:startDiscoverSelected', photos, displayTitle, folderParts, track),
-  retryDiscoverSelectedBatch: (photos: { id: string; title: string }[], albumTitle: string, targetFolder: string): Promise<void> =>
-    ipcRenderer.invoke('batch:retryDiscoverSelected', photos, albumTitle, targetFolder),
   getDiscoverRecordsBatch: (photoIds: string[]): Promise<Record<string, DiscoverDownloadRecord>> => ipcRenderer.invoke('db:getDiscoverRecordsBatch', photoIds),
   searchDiscoverRecords: (query: PhotoRecordQuery): Promise<DiscoverDownloadRecord[]> => ipcRenderer.invoke('db:searchDiscoverRecords', query),
   deleteDiscoverRecord: (photoId: string): Promise<void> => ipcRenderer.invoke('db:deleteDiscoverRecord', photoId),

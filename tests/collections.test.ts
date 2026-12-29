@@ -38,7 +38,7 @@ test('Download all albums asks first, and the main process does not queue an alb
   const handler = main.slice(main.indexOf("ipcMain.handle('batch:startCollection'"), main.indexOf("ipcMain.handle('batch:startAlbum'"))
   assert.ok(/activeBatchAlbumId === id/.test(handler) && /batchQueue\.some\(j => j\.type === 'album' && j\.albumId === id\)/.test(handler))
   assert.ok(/collectionPath: path/.test(handler), 'sub-collections keep their own folders')
-  assert.ok(/join\(downloadFolder, \.\.\.safeCollectionParts\)/.test(main))
+  assert.ok(/join\(downloadFolder, \.\.\.\(job\.collectionPath \?\? \[\]\)\.map\(safeFolderName\)\.filter\(Boolean\)\)/.test(main))
 })
 
 test('the album grid stops asking for a page that failed, until Load more is pressed', () => {

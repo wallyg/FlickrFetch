@@ -36,23 +36,25 @@ test('#479: a canceled download keeps its own line, with the videos it left out,
 
 test('#479: a download is stamped when it ends, not when the next one starts; canceled ones stay in the list; one closed with × stays closed', () => {
   const page = src('src/renderer/pages/MainPage.tsx')
-  assert.match(page, /if \(ended\) p = \{ \.\.\.p, completedAt: prev\?\.status === p\.status && prev\.completedAt \? prev\.completedAt : Date\.now\(\) \}/)
-  assert.match(page, /if \(prev && \(prev\.status === 'done' \|\| prev\.status === 'cancelled'\) && p\.status === 'running' && !dismissedRef\.current\) \{\n\s*setCompletedBatches\(old => \[prev, \.\.\.old\]\)/)
+  // One that couldn't start counts as ended too (#350)
+  assert.match(page, /if \(p\.status !== 'running'\) p = \{ \.\.\.p, completedAt: Date\.now\(\) \}/)
+  assert.match(page, /if \(prev && prev\.status !== 'running' && !dismissedRef\.current && !sameAgain\) setCompletedBatches\(old => \[prev, \.\.\.old\]\)/)
+  assert.match(src('src/main/index.ts'), /lastBatchProgress = null    \/\/ it has ended/, 'nothing more is sent about it')
   assert.ok(!page.includes('completedAt: Date.now() }, ...old'), 'no stamp at the next start')
   assert.match(page, /const handleBatchDismiss = useCallback\(\(\) => \{ dismissedRef\.current = true; setBatchProgress\(null\) \}, \[\]\)/)
   const bar = src('src/renderer/components/DownloadQueueBar.tsx')
   assert.ok(!bar.includes('CANCEL_DISMISS_MS') && !bar.includes('dismissTimer'), 'a canceled download no longer vanishes after 10 seconds')
   assert.match(bar, /<span style=\{styles\.batchMeta\}>\{endedSummary\(b, true\)\}<\/span>/, 'each row in the list shows its time')
-  assert.match(bar, /\{\(isDone \|\| isCancelled\) && progress && endedSummary\(progress, true\)\}/, 'and so does the newest')
+  assert.match(bar, /\{\(isDone \|\| isCancelled \|\| isError\) && progress && endedSummary\(progress, true\)\}/, 'and so does the newest')
 })
 
 test('#473: the videos note is read when the download ends, from which originals are really saved, and goes to the bar too', () => {
   const main = src('src/main/index.ts')
-  const fn = main.slice(main.indexOf('function videoNote('), main.indexOf('interface BatchJob {'))
+  const fn = main.slice(main.indexOf('function videoNote('), main.indexOf('type BatchJob = '))
   assert.match(fn, /return \(\) => \{/, 'worked out at the end, not when the download starts')
   assert.match(fn, /const saved = savedOriginals\(ids\)/)
-  const ends = main.split('\n').filter(l => l.includes('sendProgress({ ...vidNote(), ') && (l.includes("status: 'done'") || l.includes("status: 'cancelled'")))
-  assert.equal(ends.length, 9, 'album, selected and photostream downloads: finished and canceled')
+  assert.equal((main.match(/videoNote: videoNote\(job\.videos, /g) ?? []).length, 3, 'album, selected and photostream downloads')
+  assert.equal((src('src/main/downloadRun.ts').match(/\.\.\.\(plan\.videoNote\?\.\(\) \?\? \{\}\)/g) ?? []).length, 2, 'the bar and the history, however it ended')
   assert.match(src('src/renderer/pages/MainPage.tsx'), /count: leftOut\.length, ids: leftOut \}/, 'a list of photos sends which videos it left out')
 })
 
@@ -87,8 +89,11 @@ test('Video originals follows a clear of download records (it kept showing origi
 
 test('code review, 12 Dec: the videos note counts only the videos a privacy level let in; list rows keep Show in Finder; Collections can retry a failed load', () => {
   const main = src('src/main/index.ts')
-  assert.match(main, /const vidNote = videoNote\(videos, mediaType, !privacyFilter \|\| privacyFilter === 'all' \? allPhotos : allPhotos\.filter\(p => privacyLevelOf\(p\) === privacyFilter\)\)/)
-  assert.match(src('src/renderer/components/DownloadQueueBar.tsx'), /: b\.saveFolder \?\? null/)
+  assert.match(main, /const inPrivacy = !privacyFilter \|\| privacyFilter === 'all' \? all : all\.filter\(p => privacyLevelOf\(p\) === privacyFilter\)/)
+  assert.match(main, /videoNote: videoNote\(job\.videos, mediaType, inPrivacy\)/)
+  // Show in Finder only when files are really there (3.46): never for a ZIP that wasn't saved
+  assert.match(src('src/renderer/components/DownloadQueueBar.tsx'), /const bFolder = folderOf\(b\)/)
+  assert.match(src('src/renderer/components/DownloadQueueBar.tsx'), /return b\.saveFolder && savedCount\(b\) > 0 \? b\.saveFolder : null/)
   assert.match(src('src/renderer/components/CollectionList.tsx'), /<p style=\{styles\.message\}>\{error\}<\/p>\{refreshBtn\}/)
   assert.ok(!src('src/renderer/components/HistoryPanel.tsx').includes('The save window was stopped before'), 'the tip holds even if the window was still going')
 })

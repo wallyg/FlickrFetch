@@ -220,7 +220,7 @@ declare global {
       pickFolder: () => Promise<string | null>
       startBatch: (albumId: string, albumTitle: string, photoCount?: number, videoCount?: number, force?: boolean, mediaType?: 'photo' | 'video', privacyFilter?: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded', zipMode?: boolean, videos?: VideosApart) => Promise<{ alreadyQueued: boolean }>
       startSelectedBatch: (photos: { id: string; title: string; seq?: number }[], displayTitle: string, track?: boolean, zipMode?: boolean, folderName?: string, videos?: VideosApart) => Promise<void>
-      retrySelectedBatch: (photos: { id: string; title: string; seq?: number }[], displayTitle: string, targetFolder: string) => Promise<void>
+      tryAgain: (id: string) => Promise<import('../shared/types').TryAgainReply>
       startPhotostreamBatch: (albumTitle: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded', privacyFilter?: string, sort?: string, zipMode?: boolean, mediaType?: 'photo' | 'video', videos?: VideosApart) => Promise<void>
       cancelBatch: () => void
       skipBatch: () => void
@@ -229,6 +229,7 @@ declare global {
       removeFromQueue: (id: string) => Promise<void>
       confirm: (message: string, detail?: string, confirmLabel?: string) => Promise<boolean>
       onBatchProgress: (cb: (progress: BatchProgress) => void) => () => void
+      onBatchQueue: (cb: (queue: Pick<BatchProgress, 'queuedCount' | 'queuedAlbums'>) => void) => () => void
       openAbout: () => void
       onShowAbout: (cb: (data: { version: string }) => void) => () => void
       onOpenSettings: (cb: () => void) => () => void
@@ -281,7 +282,6 @@ declare global {
       startDiscoverUserBatch: (nsid: string, username: string, displayTitle: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded') => Promise<void>
       startDiscoverGroupBatch: (groupId: string, groupName: string, displayTitle: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded') => Promise<void>
       startDiscoverSelectedBatch: (photos: { id: string; title: string }[], displayTitle: string, folderParts: string[], track?: boolean) => Promise<void>
-      retryDiscoverSelectedBatch: (photos: { id: string; title: string }[], albumTitle: string, targetFolder: string) => Promise<void>
       getDiscoverRecordsBatch: (photoIds: string[]) => Promise<Record<string, DiscoverDownloadRecord>>
       searchDiscoverRecords: (query: PhotoRecordQuery) => Promise<DiscoverDownloadRecord[]>
       deleteDiscoverRecord: (photoId: string) => Promise<void>
