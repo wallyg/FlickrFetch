@@ -9,10 +9,10 @@ export interface MoreItem { key: string; label: string; note?: string; onClick: 
 
 // The same menu can also hang off a tag (#310): `trigger` 'dots' or 'arrow' is a small icon button instead of the word, `faded` keeps it out of sight until the row is
 // pointed at (it still shows when it has keyboard focus or the menu is open), and `openSignal` opens it from outside (a right-click on the tag). Pressing it never
-// reaches the row or tag it sits on, so it does not tick the row or open the photos.
-interface MenuProps { items?: MoreItem[]; children?: React.ReactNode; label?: string; small?: boolean; trigger?: 'button' | 'dots' | 'arrow'; faded?: boolean; openSignal?: number; ariaLabel?: string; offNote?: string; onOpen?: () => void }
+// reaches the row or tag it sits on, so it does not tick the row or open the photos. `outlined`: a border like the buttons beside it, for a bar (3.47).
+interface MenuProps { items?: MoreItem[]; children?: React.ReactNode; label?: string; small?: boolean; trigger?: 'button' | 'dots' | 'arrow'; faded?: boolean; outlined?: boolean; openSignal?: number; ariaLabel?: string; offNote?: string; onOpen?: () => void }
 
-export default function MoreMenu({ items = [], children, label = 'More', small = false, trigger = 'button', faded = false, openSignal = 0, ariaLabel, offNote, onOpen }: MenuProps): React.JSX.Element {
+export default function MoreMenu({ items = [], children, label = 'More', small = false, trigger = 'button', faded = false, outlined = false, openSignal = 0, ariaLabel, offNote, onOpen }: MenuProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
   useEffect(() => { if (open) onOpen?.() }, [open])
   const [focused, setFocused] = useState(false)
@@ -76,16 +76,16 @@ export default function MoreMenu({ items = [], children, label = 'More', small =
     return () => { document.removeEventListener('keydown', onKey, true); document.removeEventListener('mousedown', onDown) }
   }, [open])
   return (
-    <div ref={wrap} style={{ position: 'relative', display: 'inline-block' }} onClick={trigger === 'button' ? undefined : e => e.stopPropagation()}>
+    <div ref={wrap} style={{ position: 'relative', display: outlined ? 'inline-flex' : 'inline-block' }} onClick={trigger === 'button' ? undefined : e => e.stopPropagation()}>
       {trigger === 'button'
         ? (
           <button ref={opener} style={{ ...(small ? smallBtn : quietBtn), display: 'inline-flex', alignItems: 'center', gap: 4 }} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(o => !o)}>
             {label} <Icon name="chevronDown" />
           </button>
         ) : (
-          <button ref={opener} style={{ ...styles.iconBtn, ...(trigger === 'arrow' ? { width: 18, height: 18 } : { fontSize: 18 }), ...(!offNote && (btnHot || open) ? { background: 'var(--ff-wash-hover)', color: 'var(--ff-text)' } : {}), ...(offNote ? { opacity: 0.4, cursor: 'default' } : { opacity: faded && !open && !focused && !btnHot ? 0 : 1 }) }} onMouseEnter={() => setBtnHot(true)} onMouseLeave={() => setBtnHot(false)} aria-haspopup="menu" aria-expanded={open} aria-label={ariaLabel ?? label} aria-disabled={offNote ? true : undefined} title={offNote}
+          <button ref={opener} style={{ ...styles.iconBtn, ...(trigger === 'arrow' ? { width: 18, height: 18 } : { fontSize: 18 }), ...(outlined ? styles.outlined : {}), ...(!offNote && (btnHot || open) ? { background: 'var(--ff-wash-hover)', color: 'var(--ff-text)' } : {}), ...(offNote ? { opacity: 0.4, cursor: 'default' } : { opacity: faded && !open && !focused && !btnHot ? 0 : 1 }) }} onMouseEnter={() => setBtnHot(true)} onMouseLeave={() => setBtnHot(false)} aria-haspopup="menu" aria-expanded={open} aria-label={ariaLabel ?? label} aria-disabled={offNote ? true : undefined} title={offNote ?? (outlined ? ariaLabel : undefined)}
             onFocus={e => setFocused(e.currentTarget.matches(':focus-visible'))} onBlur={() => setFocused(false)} onClick={() => { if (!offNote) setOpen(o => !o) }}>
-            <Icon name={trigger === 'dots' ? 'more' : 'chevronDown'} />
+            <Icon name={trigger === 'dots' ? (outlined ? 'moreBold' : 'more') : 'chevronDown'} />
           </button>
         )}
       {open && (
@@ -125,6 +125,7 @@ const styles: Record<string, React.CSSProperties> = {
     background: 'var(--ff-surface)', border: '1px solid var(--ff-line-strong)', borderRadius: 8, boxShadow: '0 4px 16px var(--ff-shadow-soft)', padding: 4,
     display: 'flex', flexDirection: 'column', gap: 2
   },
+  outlined: { width: 32, height: 28, border: '1px solid var(--ff-line-strong)', borderRadius: 6, color: 'var(--ff-text)' },
   iconBtn: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, padding: 0, border: 'none', borderRadius: 6, background: 'none', color: 'var(--ff-text-secondary)', cursor: 'pointer' },
   hint: { marginLeft: 8, fontSize: 12, color: 'var(--ff-text-secondary)' },
   note: { display: 'block', width: 0, minWidth: '100%', whiteSpace: 'normal', fontSize: 12, lineHeight: 1.4, color: 'var(--ff-text-secondary)' },   // wraps to the menu's width instead of setting it

@@ -7,6 +7,24 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.47',
+    date: 'December 2026',
+    highlights: [
+      'Select everything your search finds — on the Photostream, search or use Filters, press Select photos, then Select all. It takes every match, including the ones further down that haven\'t loaded yet. Before, it took only the photos on screen. You can add a tag to, or remove one from, up to 5,000 photos at once. Downloads have no limit',
+      'Pick photos from several searches — the search, Tags and Filters stay on screen while you select, in albums too. Photos you picked yourself stay selected when you search for something else, and the bar says how many aren\'t shown. After Select all, changing the search clears the selection',
+      'A shorter bar while you select — it\'s one line, with the number of selected photos at the start. In a narrow window, the buttons that don\'t fit are under ⋯',
+      'Refresh updates your library list too — on the Photostream, Albums and Collections, Refresh now also updates FlickrFetch\'s own list of your Flickr photos, so Health Check and Tags are up to date. The Photostream keeps your search, filters and place',
+      'Press ⌘R to refresh from any screen — it\'s also in the menu bar, under View › Refresh. A small sign at the top of the window shows the update. You can keep working while it runs',
+      'Add a tag shows how long it takes — before you add a tag to many photos, you see about how long it will take, and how many of the photos aren\'t shown on screen',
+      'Fixed — the Last 7 days and Last 30 days filters could be a day off in the evening. Inside an album, photos uploaded in the evening could show under the next day',
+      'Fixed — when you opened a photo from a search and kept pressing Next, FlickrFetch went on to photos that weren\'t in your search',
+      'Fixed — closing a photo you found with Photo ID… no longer leaves the Photostream empty, and pressing Return in Photo ID… no longer closes the photo as it opens',
+      'Fixed — the On This Day card no longer covers the last photos or buttons in a list. On the Photostream and in albums, it stays away while you select photos',
+      'Fixed — a new search or sort order starts at its first photos, not partway down',
+      'Fixed — the daily library update no longer gets put off on days when you edit tags or titles'
+    ]
+  },
+  {
     version: '3.46',
     date: 'December 2026',
     highlights: [

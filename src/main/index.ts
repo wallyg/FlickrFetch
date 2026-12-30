@@ -18,11 +18,14 @@ import { noteSize, resetSizeTally, smallerSoFar } from './sizeTally'
 import { changedSinceSaved } from './smartFilter'
 import { endExifTool } from './exiftool'
 import { loadSettings, saveSettings, resetSettings, ensureDownloadFolder } from './settings'
-import { registerTagIpc, stopTagScan, flickrCall, onScanFinished, photosLeft, scanRunning, searchReadiness } from './tagIndex'
+import { registerTagIpc, stopTagScan, flickrCall, onScanFinished, photosLeft, scanAhead, searchReadiness } from './tagIndex'
 import { canSearchLibrary, librarySearchPage } from './librarySearch'
+import { localDay } from '../shared/localDay'
+import { isLeaving } from './leaving'
 import { registerRenameIpc } from './renameOnFlickr'
 import { registerTagGroupIpc } from './tagGroup'
 import { registerChangesIpc } from './history'
+import { registerPickIpc } from './pickList'
 import { editInWay, registerTagEditIpc, pauseTagEditForSignOut, pauseTagEditForQuit } from './tagEdit'
 import { registerEditLineIpc, lineLeaving, lineNow, lineStays, send as sendLine } from './editLine'
 import { longEditGoing } from './longEdit'
@@ -210,15 +213,15 @@ function openAccountDatabase(nsid: string): void {
 
 // Signing out (or a sign-in Flickr took back): stop what is running for this account, then close its database, so nothing carries over to the next account
 async function endAccountSession(): Promise<void> {
-  try { await leaveAccount() } finally { downloadsClosed = false }   // the next account can download
+  try { await leaveAccount() } catch (err) { lineStays(); throw err } finally { downloadsClosed = false }   // the next account can download
 }
 async function leaveAccount(): Promise<void> {
+  lineLeaving()   // before anything is waited for: nothing in the queue of edits, and no library update, starts from here on (Vera, 3.44 rule 13, 3.47 rule 17)
   stopAllKept()   // first: a kept-list read never makes another Flickr request with the account you're leaving (#414, Vera's release pass)
   clearEarlyMorning()
   stopCounting()   // and no photo is counted with it either (#704)
   stopSavingVideos()   // the save window too: its video belongs to this account
   await stopDownloads()
-  lineLeaving()   // nothing in the queue of edits starts from here on (Vera, 3.44 rule 13)
   await pauseTitleBatch()   // the photo in hand is finished first (3.42)
   await pauseTagEditForSignOut()
   await stopTagScan()
@@ -505,6 +508,7 @@ ipcMain.handle('video:resolveUrl', (_event, sourceUrl: string) => resolveVideoUr
 
 // Tags tab: local tag index (scan, browse, count)
 registerTagIpc(() => mainWindow)
+registerPickIpc()
 registerTagEditIpc(() => mainWindow)
 registerTagGroupIpc()
 registerChangesIpc()
@@ -543,7 +547,7 @@ registerDataBackupIpc({
   signedIn: () => { const t = loadToken(); return t ? { nsid: t.nsid, username: t.username } : null },
   busy: () => {
     if (activeBatchController !== null || batchQueue.length > 0) return 'A download is running. Restore when it has finished.'
-    if (scanRunning()) return 'Your library list is being updated. Restore when it has finished.'
+    if (scanAhead()) return 'Your library list is being updated. Restore when it has finished.'
     const line = lineNow()
     if (line?.now?.going || line?.soon || longEditGoing('tags')) return 'Edits to your photos are running. Restore when they have finished, or pause them first with the button at the top of the window.'
     if (textSaves.pending > 0) return 'A title or description is being saved. Restore when it has finished.'
@@ -740,7 +744,7 @@ async function planOf(job: BatchJob, tokenData: FlickrTokenData): Promise<Plan> 
     const { baseTitle, folder, zipName, photostream } = selectedPlace({ downloadFolder, albumTitle: job.albumTitle, folderName: job.folderName, targetFolder: job.targetFolder })
     const photos = job.photos ?? []
     return { ...base, source: baseTitle, sourceType: 'selected', folder: job.zipMode ? (job.targetFolder ?? downloadFolder) : folder, photos, listed: photos.length, others: false,
-      ...(job.zipMode ? { zipName: job.zipName ?? (photostream ? `Photostream — ${new Date().toISOString().slice(0, 10)}` : zipName) } : {}), videoNote: videoNote(job.videos, 'photo', []) }
+      ...(job.zipMode ? { zipName: job.zipName ?? (photostream ? `Photostream — ${localDay()}` : zipName) } : {}), videoNote: videoNote(job.videos, 'photo', []) }
   }
   if (job.type === 'discover-selected') return { ...base, source: job.albumTitle, sourceType: 'discover', folder: job.discoverFolder!, photos: job.photos ?? [], listed: job.photos?.length ?? 0, others: true, peopleSource: job.peopleSource ?? job.albumTitle }
   if (job.type === 'discover-user' || job.type === 'discover-group') {
@@ -759,7 +763,7 @@ async function planOf(job: BatchJob, tokenData: FlickrTokenData): Promise<Plan> 
     // Photos only when the videos' originals are being saved in the save window (#453)
     const listed = job.mediaType ? all.filter(p => (p.media ?? 'photo') === job.mediaType) : all
     return { ...base, source: 'Photostream', sourceType: 'photostream', folder: downloadFolder, photos: smartOnly(listed, job.smartMode, getPhotoRecordsBatch), listed: listed.length, others: false,
-      ...(job.zipMode ? { zipName: `Photostream — ${new Date().toISOString().slice(0, 10)}` } : {}), videoNote: videoNote(job.videos, job.mediaType, all) }
+      ...(job.zipMode ? { zipName: `Photostream — ${localDay()}` } : {}), videoNote: videoNote(job.videos, job.mediaType, all) }
   }
   // An album. The whole album is read, so each photo keeps its number in the album however the download is narrowed (photos only, a privacy level,
   // never downloaded): a file's sequence number then always matches a full download's (#432), and saved video originals fit in (#453)
@@ -1358,7 +1362,21 @@ app.whenReady().then(async () => {
         { label: 'Find…', accelerator: 'CmdOrCtrl+F', click: () => mainWindow?.webContents.send('app:find') }
       ]
     },
-    { role: 'viewMenu' },
+    {
+      // Our own View menu (#748, Vera 3.47 rule 19): ⌘R is Refresh. It works in the main window only, so in the flickr.com sign-in, the save window or
+      // My audits it starts nothing. Reload Window is the way out when a page is stuck, so the menu does it without asking the page. No developer
+      // tools in the released app.
+      label: 'View',
+      submenu: [
+        { label: 'Refresh', accelerator: 'CmdOrCtrl+R', click: (_item, win) => { if (mainWindow && win === mainWindow && !isLeaving()) mainWindow.webContents.send('app:refresh') } },
+        { label: 'Reload Window', click: (_item, win) => { (win instanceof BrowserWindow ? win : mainWindow)?.webContents.reload() } },
+        { type: 'separator' },
+        { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+        ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' as const }])
+      ]
+    },
     { role: 'windowMenu' },
     {
       role: 'help',

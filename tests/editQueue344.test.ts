@@ -628,7 +628,7 @@ test('an update covers an edit only when it began after the edit ended, and that
 
 test('the Add tag card says what to do above the photos and what will happen beside its buttons, however many photos there are; Esc closes the account menu (Tess, 3.44)', () => {
   const add = readFileSync('src/renderer/components/AddTagCard.tsx', 'utf8'), foot = add.slice(add.indexOf('<div style={styles.foot}>'))
-  assert.match(add, /<PhotoStrip [^\n]*hintFirst/); assert.match(foot, /^<div style=\{styles\.foot\}>\s*<div style=\{styles\.facts\}>\{n > 0 && <EditFacts/)
+  assert.match(add, /<PhotoStrip [^\n]*hintFirst/); assert.match(foot, /^<div style=\{styles\.foot\}>\s*<div style=\{styles\.facts\}>\s*\{message && <div style=\{styles\.error\} role=\"alert\">\{message\}<\/div>\}\s*\{n > 0 && <EditFacts/)
   assert.match(readFileSync('src/renderer/components/TitleFixes.tsx', 'utf8'), /<div style=\{styles\.foot\}>\s*<div style=\{styles\.facts\}>/)
   const page = readFileSync('src/renderer/pages/MainPage.tsx', 'utf8')
   assert.match(page, /if \(!showAvatarPopover\) return[\s\S]{0,120}e\.key !== 'Escape'[\s\S]{0,260}data-focus-account[\s\S]{0,120}addEventListener\('keydown', onKey, true\)/)

@@ -62,7 +62,7 @@ function libraryAge(answer: SearchAnswer, long = false, now: number = Date.now()
   return `${days.toLocaleString('en-US')} ${days === 1 ? 'day' : 'days'} ago`
 }
 // Paige's 3.37 cold read: what the search missed, then how to update
-const OLD_LIST = (age: string): string => ` This search used your library list from ${age}, so it misses photos added or retitled on Flickr since then. To update your library list, go to Health Check, press the Library button at the top, then choose Update now.`
+const OLD_LIST = (age: string): string => ` This search used your library list from ${age}, so it misses photos added or retitled on Flickr since then. To update your library list, press Refresh at the top (or ⌘R).`
 // Said only where it matters: a search that stopped early because the library list was built before 3.37 (Paige 3.37 cold read: the button's label
 // changes, so it's named by what it is)
 const REBUILD_HINT = ' To search every description instead, rebuild your library list once: press the Library button at the top of Health Check, then choose Rebuild from scratch. Nothing on Flickr changes.'

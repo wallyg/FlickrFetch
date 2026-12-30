@@ -74,7 +74,7 @@ test('the tag lists hold still while they are read again, so Edit tag can\'t lan
 
 test('the one queue button sits in the top bar on every screen, left of History, and opens the queue\'s box (Clara, 3.38 queue review; one button since 3.44)', () => {
   const main = readFileSync('src/renderer/pages/MainPage.tsx', 'utf8')
-  assert.match(main, /<EditQueueButton onShown=\{setPillShown\} \/>\s*<IconBtn label="History"/, 'top bar, left of History')
+  assert.match(main, /<EditQueueButton onShown=\{setPillShown\} \/>\s*<LibrarySign [^\n]*\/>\s*<IconBtn label="History"/, 'top bar, left of History')
   assert.equal(main.match(/<EditQueueButton/g)?.length, 1)
   for (const f of ['CleanupPanel.tsx', 'TagScanParts.tsx']) assert.doesNotMatch(readFileSync(`src/renderer/components/${f}`, 'utf8'), /EditQueueButton/, `${f}: it's in the top bar`)
   const box = readFileSync('src/renderer/components/EditQueue.tsx', 'utf8')

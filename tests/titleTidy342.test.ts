@@ -228,7 +228,7 @@ test('questions and boxes from the 3.42 smoke test', () => {
   const pinned = card.slice(card.indexOf('pinned = ('), card.indexOf('const off ='))
   for (const said of ['This removes the description from the photo', 'Your changes here aren’t saved.', '{message}']) assert.ok(pinned.includes(said), said)
   const page = src('src/renderer/pages/MainPage.tsx')
-  assert.match(page.slice(page.indexOf('selectAllPhotostream = '), page.indexOf('// The first Esc drops what is selected')), /querySelector\('\[data-dialog\]'\)\) return/, 'Esc and Command-A belong to an open box, not the photos behind it')
+  assert.match(page.slice(page.indexOf('const albumAll'), page.indexOf('// The first Esc drops what is selected')), /querySelector\('\[data-dialog\]'\) \|\| viewerOnScreen\(\)\) return/, 'Esc and Command-A belong to an open box, not the photos behind it')
   assert.match(src('src/renderer/components/EditTagCard.tsx'), /const typedHere = !selection &&/, 'a tag picked from a list is not typing: Esc closes')
   assert.match(src('src/renderer/components/HealthPanel.tsx'), /onTuneCheck\('photos:titleSpelling', 'accepted'\)/)
   assert.match(src('src/renderer/components/TuneChecks.tsx'), /data-part="accepted"/)
@@ -295,7 +295,7 @@ test('far from the place: short, and the likelier mistake comes first (#548, 3.4
 
 test('select mode: Cancel until something is selected, and Esc clears before it leaves (#749)', () => {
   const page = src('src/renderer/pages/MainPage.tsx')
-  for (const w of ['album', 'photostream']) assert.ok(page.includes(`{${w}SelectedIds.size > 0 ? 'Done' : 'Cancel'}</button>`), w)
-  assert.match(page, /if \(albumSelectedIds\.size > 0\) \{ setAlbumSelectedIds\(new Set\(\)\); setAlbumLastClickedId\(null\) \} else exitAlbumSelect\(\)/)
-  assert.match(page, /if \(photostreamSelectedIds\.size > 0\) \{[^}]*\} else exitPhotostreamSelect\(\)/)
+  assert.match(src('src/renderer/components/PhotoSelectBar.tsx'), /onClick=\{onDone\}>\{n > 0 \? 'Done' : 'Cancel'\}<\/button>/)
+  assert.match(page, /if \(albumSel\.ids\.size > 0\) albumSel\.clear\(\); else exitAlbumSelect\(\)/)
+  assert.match(page, /if \(photostreamSel\.ids\.size > 0\) \{ photostreamSel\.clear\(\); setRemoveHint\(null\) \} else exitPhotostreamSelect\(\)/)
 })

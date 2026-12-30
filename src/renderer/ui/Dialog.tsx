@@ -37,6 +37,9 @@ export default function Dialog({ label, onClose, onBackdrop, size = 'medium', wi
   cardStyle?: React.CSSProperties  // what this dialog needs beyond the shell (padding, a fixed height, its own scrolling)
   children: React.ReactNode
 }): React.JSX.Element {
+  // Noted before the box is drawn: a box whose first field takes the keyboard by itself would otherwise remember that field, and closing it lost your place (Tess, 3.47)
+  const opener = useRef(typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null)
+  const field = useRef<HTMLElement | null>(null)
   const card = useRef<HTMLDivElement | null>(null)
   const downOnBackdrop = useRef(false)
   const labelId = useId()
@@ -45,9 +48,10 @@ export default function Dialog({ label, onClose, onBackdrop, size = 'medium', wi
   useEscapeToClose(onClose, true, (d, id) => { setDepth(d); me.current = id })
 
   useEffect(() => {
-    const before = document.activeElement as HTMLElement | null
+    const before = opener.current
     const el = card.current
-    if (el && !el.contains(document.activeElement)) el.focus()
+    if (el?.contains(document.activeElement)) field.current = document.activeElement as HTMLElement   // a field that took the keyboard by itself keeps it, also when React opens the box twice (dev)
+    else (field.current && el?.contains(field.current) ? field.current : el)?.focus()
     // What opened it may be gone or off by now, such as Fix 12 titles… once they are fixed (#754): then the list's own link that says what was done,
     // or the button for edits at the top of the window, or your picture there (a box opened from its menu, smoke test 3.44). A screen still open under this
     // one, such as History, comes first: those are all behind it (Clara, 3.45)

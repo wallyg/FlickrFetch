@@ -12,11 +12,15 @@ import MapPanel from '../components/MapPanel'
 import type { RangeOpts } from '../components/DateFilterBar'
 import type { PrivacyFilter } from '../components/PhotoGridShared'
 import BatchEditButton from '../components/BatchEditButton'
+import PhotoSelectBar, { type AllChoice } from '../components/PhotoSelectBar'
+import { usePhotoSelection, type PhotoPicker, type PickedPhotos } from '../hooks/usePhotoSelection'
+import { useMatches } from '../hooks/useMatches'
+import { searchWords } from '../components/PhotoGridShared'
 import AddTagCard from '../components/AddTagCard'
 import EditTagCard, { type PhotoSelection } from '../components/EditTagCard'
 import { OPEN_TAG_CHECK, type TagCheckAsk } from '../ui/openTagCheck'
 import { collectionAlbums } from '../../shared/collections'
-import type { FlickrUser, FlickrPhoto, FlickrAlbum, FlickrCollection, FlickrSet, BatchProgress, TagMode, MapArrival, AlbumFitPhoto, AuditCategory } from '../../shared/types'
+import type { FlickrUser, FlickrPhoto, FlickrAlbum, FlickrCollection, FlickrSet, BatchProgress, TagMode, MapArrival, AlbumFitPhoto, AuditCategory, PhotoSearchParams, PickFilters } from '../../shared/types'
 import PhotoGrid from '../components/PhotoGrid'
 import PhotoDetail from '../components/PhotoDetail'
 import { retitled, useTextNews } from '../ui/textBus'
@@ -39,6 +43,10 @@ import DownloadConfirmModal, { type PendingDownload, type DownloadChoices } from
 import HistoryPanel from '../components/HistoryPanel'
 import { onHistoryAsked } from '../ui/historyBus'
 import EditQueueButton from '../components/EditQueue'
+import LibrarySign from '../components/LibrarySign'
+import { updateLibrary } from '../ui/libraryUpdate'
+import { viewerOnScreen } from '../ui/viewerStack'
+import { oncePerPhoto } from '../components/PhotoGridShared'
 import SmartDownloadButton from '../components/SmartDownloadButton'
 import DiscoverPage from './DiscoverPage'
 import { electronSupport } from '../../shared/electronSupport'
@@ -81,6 +89,10 @@ interface MainPageProps {
   user: FlickrUser
   onSignOut: (removeData?: boolean) => Promise<void>
 }
+
+const NO_FILTERS: PickFilters = { media: 'all', privacy: 'all', downloaded: 'all', license: 'all' }
+const NO_MATCHES = 'Couldn’t find all the matches. Press Select all again.'
+const NEEDS_REBUILD = 'Your library list doesn’t have all the details this search needs. To select everything it finds, rebuild the list once: open Health Check, press the Library button at the top, then choose Rebuild from scratch.'
 
 export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.Element {
   const displayName = user.realname || user.username
@@ -151,10 +163,11 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   // With the tag-edit button there too it needs about 300 px more, so they go to icons sooner (Clara, 3.40)
   const [room, setRoom] = useState<Room>(typeof window !== 'undefined' ? roomFor(window.innerWidth) : 'wide')
   const [pillShown, setPillShown] = useState(false)
+  const [signWords, setSignWords] = useState(typeof window !== 'undefined' && window.innerWidth >= 820)   // room for the library sign's words (#748)
   const compactHeader = room === 'small' || (room === 'middle' && pillShown)
   const snug = room === 'small' && pillShown ? { padding: '0 8px' } : {}   // the narrowest window: less space around the name and the two tabs, so the button keeps a few words
   useEffect(() => {
-    const watch = (): void => { setTight(window.innerWidth < 860); setRoom(roomFor(window.innerWidth)) }
+    const watch = (): void => { setTight(window.innerWidth < 860); setRoom(roomFor(window.innerWidth)); setSignWords(window.innerWidth >= 820) }
     window.addEventListener('resize', watch)
     return () => window.removeEventListener('resize', watch)
   }, [])
@@ -187,7 +200,6 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   }, [isAppOwner])
   // Album select state — independent from photostream so tab-switching preserves each
   const [albumSelectMode, setAlbumSelectMode] = useState(false)
-  const [albumSelectedIds, setAlbumSelectedIds] = useState<Set<string>>(new Set())
   // Opening an album from Health Check starts it fresh, even when it is the album already open: no ticks or filters left from before (#351)
   // How many of the open album's photos have a location, from the library list: Show on the Map is off when none do (Clara, 3.31 UAT).
   // null while unknown (the album isn't in the library list yet), and then the button stays on
@@ -217,12 +229,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     }).catch(() => undefined)
     return () => { live = false }
   }, [shownAlbumId])
-  const [albumLastClickedId, setAlbumLastClickedId] = useState<string | null>(null)
   // Photostream select state
   const [photostreamSelectMode, setPhotostreamSelectMode] = useState(false)
   const [removeHint, setRemoveHint] = useState<string | null>(null)   // opened by Remove this tag from some photos…: the select bar says what to do next (Clara C4)
-  const [photostreamSelectedIds, setPhotostreamSelectedIds] = useState<Set<string>>(new Set())
-  const [photostreamLastClickedId, setPhotostreamLastClickedId] = useState<string | null>(null)
   const [loadedAlbumPhotos, setLoadedAlbumPhotos] = useState<FlickrPhoto[]>([])
   const [loadedPhotostreamPhotos, setLoadedPhotostreamPhotos] = useState<FlickrPhoto[]>([])
   const [pendingDownload, setPendingDownload] = useState<PendingDownload | null>(null)
@@ -233,10 +242,17 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const [photostreamTagFilter, setPhotostreamTagFilter] = useState<string[]>([])
   const [albumTagFilter, setAlbumTagFilter] = useState<string[]>([])
   const [removeFrom, setRemoveFrom] = useState<(PhotoSelection & { clear: () => void }) | null>(null)
-  const [addTo, setAddTo] = useState<{ ids: string[]; clear: () => void } | null>(null)   // Add a tag to N photos… (#684)
-  const addTagButton = (ids: Set<string>, clear: () => void): React.JSX.Element => (
-    <button style={styles.selectButton} title="Type a tag and see the photos first. Every other tag stays, and Undo can take it off again." onClick={() => setAddTo({ ids: [...ids], clear })}>{`Add a tag to ${countOf(ids.size, 'photo')}…`}</button>
-  )
+  const [addTo, setAddTo] = useState<(PickedPhotos & { clear: () => void }) | null>(null)   // Add a tag to N photos… (#684)
+  // The photos picked on each screen (#621, #622): what they were asked for with, so a Select all goes when that changes
+  const [photostreamSearch, setPhotostreamSearch] = useState<PhotoSearchParams>({})
+  const [photostreamFilters, setPhotostreamFilters] = useState<PickFilters>(NO_FILTERS)
+  const [photostreamLoading, setPhotostreamLoading] = useState(false)
+  const [albumAsked, setAlbumAsked] = useState('')
+  const photostreamAsked = JSON.stringify([{ ...photostreamSearch, needLicense: undefined }, photostreamFilters])   // needLicense only says the License filter is on
+  const albumSel = usePhotoSelection(albumFilteredPhotos, albumAsked, albumTagFilter)
+  const photostreamSel = usePhotoSelection(photostreamFilteredPhotos, photostreamAsked, photostreamTagFilter, photostreamLoading)
+  const addTag = (sel: PhotoPicker): void => setAddTo({ ...sel.picked(), clear: sel.clear })
+  const removeTag = (sel: PhotoPicker): void => setRemoveFrom({ ...sel.picked(), ...(sel.tag ? { tag: sel.tag } : {}), clear: sel.clear })
   // Fix in Health Check, from a tag's menu (#617): goes to Health Check and opens that tag list
   const [tagCheckRequest, setTagCheckRequest] = useState<(TagCheckAsk & { nonce: number }) | null>(null)
   useEffect(() => {
@@ -244,12 +260,6 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     window.addEventListener(OPEN_TAG_CHECK, open)
     return () => window.removeEventListener(OPEN_TAG_CHECK, open)
   }, [])
-  const removeTagButton = (ids: Set<string>, tags: string[], clear: () => void): React.JSX.Element => {
-    const tag = tags.length === 1 ? tags[0] : undefined
-    const label = tag ? `Remove ${tag} from ${countOf(ids.size, 'photo')}…` : `Remove a tag from ${countOf(ids.size, 'photo')}…`
-    return <button style={styles.removeTagButton} title={tag ? `Takes ${tag} off only the selected photos. You see what changes first, and can undo it.` : 'Choose a tag to take off only the selected photos. You see what changes first, and can undo it.'}
-      onClick={() => setRemoveFrom({ ids: [...ids], ...(tag ? { tag } : {}), clear })}><span style={styles.removeTagLabel}>{label}</span></button>
-  }
   const [albumMediaFilter, setAlbumMediaFilter] = useState<'all' | 'photo' | 'video'>('all')
   const [albumExtraFilters, setAlbumExtraFilters] = useState(false)
   const [photostreamFiltersActive, setPhotostreamFiltersActive] = useState(false)
@@ -284,7 +294,30 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     setCompletedBatches([])
     setBatchProgress(prev => { if (prev && prev.status !== 'running') { dismissedRef.current = true; return null } return prev })
   }, [])
-  const [photostreamRefreshKey, setPhotostreamRefreshKey] = useState(0)
+  // Refresh and ⌘R are one action (#748): your photos load again where they are, and your library updates. On Albums and Collections it's their own list.
+  // Everywhere else only the library updates, and the Photostream loads again when it's next opened. With a box open the screen is left alone.
+  const [photostreamRefresh, setPhotostreamRefresh] = useState(0)
+  const [photostreamRefreshing, setPhotostreamRefreshing] = useState(false)
+  const [albumsRefresh, setAlbumsRefresh] = useState(0)
+  const [collectionsRefresh, setCollectionsRefresh] = useState(0)
+  const refreshHere = (): void => {
+    void updateLibrary()
+    if (document.querySelector('[data-dialog]')) return
+    setPhotostreamRefresh(n => n + 1)
+    if (appMode === 'you' && view === 'albums') setAlbumsRefresh(n => n + 1)
+    if (appMode === 'you' && view === 'collections') setCollectionsRefresh(n => n + 1)
+  }
+  const refreshRef = useRef(refreshHere); refreshRef.current = refreshHere
+  useEffect(() => window.flickrAPI.onMenuRefresh(() => refreshRef.current()), [])
+  // The photos were loaded again: a photo open in the viewer is followed by its number, not its place. One that's gone from the list keeps the list it was in.
+  const takePhotostream = (list: FlickrPhoto[]): void => {
+    const open = photoDetailIndex !== null && photoDetailSource === 'photostream' && !detailSnapshot ? loadedPhotostreamPhotos[photoDetailIndex] : undefined
+    if (open) {
+      const at = list.findIndex(p => p.id === open.id)
+      if (at >= 0) setPhotoDetailIndex(at); else setDetailSnapshot({ photos: loadedPhotostreamPhotos, name: 'Photostream' })
+    }
+    setLoadedPhotostreamPhotos(list)
+  }
   const [showAlbumOverflow, setShowAlbumOverflow] = useState(false)
   const [showResetConfirm, setShowResetConfirm] = useState(false)
   const [showSignOutConfirm, setShowSignOutConfirm] = useState<false | 'choose' | 'remove'>(false)   // the Sign out box, or its remove-data step (#538)
@@ -380,86 +413,69 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     return unsubscribe
   }, [])
 
+  // The latest selections, for the functions kept from one drawing to the next
+  const albumSelRef = useRef(albumSel), photostreamSelRef = useRef(photostreamSel)
+  albumSelRef.current = albumSel; photostreamSelRef.current = photostreamSel
   const exitAlbumSelect = useCallback((): void => {
-    setAlbumSelectMode(false); setAlbumSelectedIds(new Set()); setAlbumLastClickedId(null)
+    setAlbumSelectMode(false); albumSelRef.current.clear()
   }, [])
   // Another album never inherits ticks from the last one, however it was reached (#351): the grid itself is also new for each album, so its filters are too
   const openAlbumId = selectedAlbum?.id ?? null
   useEffect(() => { exitAlbumSelect() }, [openAlbumId, exitAlbumSelect])
 
+  const selecting = useRef(0)   // goes up when Select photos ends, so a late Select all is dropped
   const exitPhotostreamSelect = useCallback((): void => {
-    setPhotostreamSelectMode(false); setPhotostreamSelectedIds(new Set()); setPhotostreamLastClickedId(null); setRemoveHint(null)
+    setPhotostreamSelectMode(false); photostreamSelRef.current.clear(); setRemoveHint(null); selecting.current++
   }, [])
 
-  const handleSelectAll = useCallback((): void => {
-    // Only what's visible: photos hidden by a filter are never selected
-    setAlbumSelectedIds(new Set(albumFilteredPhotos.map((p) => p.id)))
-  }, [albumFilteredPhotos])
-
-  // Every photo shown on the Photostream: the Select all button and Cmd-A
-  const selectAllPhotostream = useCallback((): void => setPhotostreamSelectedIds(new Set(photostreamFilteredPhotos.map(p => p.id))), [photostreamFilteredPhotos])
+  // Select all. With a search or filter on, the Photostream takes everything the search finds, shown or not: the main process makes that list from the library
+  // list and keeps it (#622). Otherwise, and in an album, it takes the photos shown.
+  const matches = useMatches(photostreamFiltersActive && (photostreamSelectMode || photostreamFilteredPhotos.length === 0), photostreamSearch, photostreamFilters, photostreamSort)
+  const [finding, setFinding] = useState(false)
+  const askedNow = useRef(photostreamAsked); askedNow.current = photostreamAsked
+  const takeAllMatches = (): void => {
+    const asked = photostreamAsked, mine = selecting.current, words = searchWords(photostreamSearch, photostreamFilters)
+    setFinding(true)
+    void window.flickrAPI.makeMatchList(photostreamSearch, photostreamFilters, photostreamSort).then(r => {
+      if (askedNow.current !== asked || selecting.current !== mine) return   // the search changed, or Select photos ended, meanwhile
+      if (r.ok) photostreamSelRef.current.takeAll(r.ids, words, r.list); else photostreamSelRef.current.say(NO_MATCHES)
+    }).catch(() => { if (askedNow.current === asked && selecting.current === mine) photostreamSelRef.current.say(NO_MATCHES) }).finally(() => setFinding(false))
+  }
+  const shownWord = (n: number): string => `Select all ${n.toLocaleString('en-US')} shown`
+  const photostreamAll = ((): AllChoice | null => {
+    const n = photostreamFilteredPhotos.length, some = `Select the ${countOf(n, 'photo')} shown below. This doesn’t select every photo on Flickr.`
+    if (!photostreamFiltersActive) return n > 0 ? { label: shownWord(n), title: some, go: photostreamSel.addShown } : null
+    if (finding) return { label: 'Finding all matches…', title: '', busy: true, go: () => undefined }
+    if (!matches) return { label: 'Select all', title: '', busy: true, go: () => undefined }
+    if (matches.ok) return matches.count > 0 ? { label: `Select all ${matches.count.toLocaleString('en-US')}`, title: 'Select every photo your search finds, including the ones not loaded below yet.', go: takeAllMatches } : null
+    return n > 0 ? { label: shownWord(n), title: matches.no === 'rebuild' ? `Selects only the photos shown below. ${NEEDS_REBUILD}` : matches.no === 'list' ? 'Selects only the photos shown below. To select everything a search finds, build your library list first: open Health Check and press the Library button at the top.' : some, go: photostreamSel.addShown } : null
+  })()
+  const albumAll: AllChoice | null = albumFilteredPhotos.length === 0 ? null : {
+    label: shownWord(albumFilteredPhotos.length), title: `Select the ${countOf(albumFilteredPhotos.length, 'photo')} shown below. This doesn’t select every photo in the album.`,
+    go: () => (albumExtraFilters || albumMediaFilter !== 'all' || albumPrivacyFilter !== 'all' ? albumSel.takeAll(albumFilteredPhotos.map(p => p.id), '') : albumSel.addShown())
+  }
 
   useEffect(() => {
     const handleKey = (e: KeyboardEvent): void => {
       if (document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement) return
       // A box open over the photos has the key: Esc used to drop the whole selection behind it (3.42 smoke test)
-      if (e.defaultPrevented || document.querySelector('[data-dialog]')) return
+      if (e.defaultPrevented || document.querySelector('[data-dialog]') || viewerOnScreen()) return   // so has a photo open over them: one found by its ID while you select (code review, 3.47)
       if (e.key === 'Escape') {
         // The first Esc drops what is selected, the next one leaves select mode (#749)
-        if (albumSelectMode) { if (albumSelectedIds.size > 0) { setAlbumSelectedIds(new Set()); setAlbumLastClickedId(null) } else exitAlbumSelect() }
-        else if (photostreamSelectMode) { if (photostreamSelectedIds.size > 0) { setPhotostreamSelectedIds(new Set()); setPhotostreamLastClickedId(null); setRemoveHint(null) } else exitPhotostreamSelect() }
+        if (albumSelectMode) { if (albumSel.ids.size > 0) albumSel.clear(); else exitAlbumSelect() }
+        else if (photostreamSelectMode) { if (photostreamSel.ids.size > 0) { photostreamSel.clear(); setRemoveHint(null) } else exitPhotostreamSelect() }
       }
       if (e.metaKey && e.key === 'a') {
-        if (albumSelectMode) { e.preventDefault(); handleSelectAll() }
+        if (albumSelectMode) { e.preventDefault(); albumAll?.go() }   // ⌘A does what the Select all button does
         else if (photostreamSelectMode) {
           e.preventDefault()
-          selectAllPhotostream()
+          if (photostreamAll && !photostreamAll.busy) photostreamAll.go()
         }
       }
     }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)
-  }, [albumSelectMode, photostreamSelectMode, albumSelectedIds, photostreamSelectedIds, exitAlbumSelect, exitPhotostreamSelect, handleSelectAll, selectAllPhotostream])
-
-  const handleAlbumToggleSelect = (photo: FlickrPhoto, shiftKey: boolean): void => {
-    if (shiftKey && albumLastClickedId) {
-      const fromIdx = albumFilteredPhotos.findIndex((p) => p.id === albumLastClickedId)
-      const toIdx = albumFilteredPhotos.findIndex((p) => p.id === photo.id)
-      if (fromIdx !== -1 && toIdx !== -1) {
-        const [start, end] = fromIdx < toIdx ? [fromIdx, toIdx] : [toIdx, fromIdx]
-        const rangeIds = albumFilteredPhotos.slice(start, end + 1).map((p) => p.id)
-        setAlbumSelectedIds((prev) => new Set([...prev, ...rangeIds]))
-      }
-    } else {
-      setAlbumSelectedIds((prev) => {
-        const next = new Set(prev)
-        if (next.has(photo.id)) next.delete(photo.id)
-        else next.add(photo.id)
-        return next
-      })
-      setAlbumLastClickedId(photo.id)
-    }
-  }
-
-  const handlePhotostreamToggleSelect = (photo: FlickrPhoto, shiftKey: boolean): void => {
-    if (shiftKey && photostreamLastClickedId) {
-      const fromIdx = photostreamFilteredPhotos.findIndex((p) => p.id === photostreamLastClickedId)
-      const toIdx = photostreamFilteredPhotos.findIndex((p) => p.id === photo.id)
-      if (fromIdx !== -1 && toIdx !== -1) {
-        const [start, end] = fromIdx < toIdx ? [fromIdx, toIdx] : [toIdx, fromIdx]
-        const rangeIds = photostreamFilteredPhotos.slice(start, end + 1).map((p) => p.id)
-        setPhotostreamSelectedIds((prev) => new Set([...prev, ...rangeIds]))
-      }
-    } else {
-      setPhotostreamSelectedIds((prev) => {
-        const next = new Set(prev)
-        if (next.has(photo.id)) next.delete(photo.id)
-        else next.add(photo.id)
-        return next
-      })
-      setPhotostreamLastClickedId(photo.id)
-    }
-  }
+  })
 
   // The confirmation can leave out photos downloaded before (#437); a list of photos is cut down here, an album or photostream run uses Smart Download
   const notSkipped = <T extends { id: string }>(photos: T[], choices: DownloadChoices): T[] => {
@@ -523,37 +539,22 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     })
   }
 
-  const handleDownloadAlbumSelected = (): void => {
-    const selected = albumFilteredPhotos.filter((p) => albumSelectedIds.has(p.id))
-    if (selected.length === 0) return
-    const albumTitle = selectedAlbum?.title ?? ''
-    const photoCount = selected.filter(p => p.media !== 'video').length
-    const videoCount = selected.filter(p => p.media === 'video').length
+  // The whole selection, shown or not: what the button's number says is what's downloaded (#622). A Select all takes its titles from the library list
+  const downloadPicked = async (sel: PhotoPicker, title: string, batch: string, folder: string, leave: () => void): Promise<void> => {
+    if (sel.ids.size === 0) return
+    const known = new Map(sel.known().map(p => [p.id, p])), about = sel.about()
+    const items = sel.frozen ? await window.flickrAPI.getPickItems(sel.pick()).catch(() => null) : [...known.values()].map(p => ({ id: p.id, title: p.title, media: p.media }))
+    if (!items || items.length !== sel.ids.size) { sel.say('Couldn’t load the photos you selected. Press Clear, then select them again.'); return }
+    const photos = items.map(p => ({ id: p.id, title: p.title ?? known.get(p.id)?.title ?? '', media: p.media }))
     setPendingDownload({
-      title: `Selected from "${albumTitle}"`,
-      photoCount,
-      videoCount,
-      scope: { photoIds: selected.map(p => p.id) },
+      title,
+      photoCount: photos.filter(p => p.media !== 'video').length,
+      videoCount: photos.filter(p => p.media === 'video').length,
+      ...(about ? { note: about } : {}),
+      scope: { photoIds: photos.map(p => p.id) },
       onConfirm: (track, exportFormat, choices) => {
-        void startListDownload(selected, choices, n => `${albumTitle} (${n} selected)`, albumTitle, track, exportFormat === 'zip')
-        exitAlbumSelect()
-      },
-    })
-  }
-
-  const handleDownloadPhotostreamSelected = (): void => {
-    const selected = photostreamFilteredPhotos.filter((p) => photostreamSelectedIds.has(p.id))
-    if (selected.length === 0) return
-    const photoCount = selected.filter(p => p.media !== 'video').length
-    const videoCount = selected.filter(p => p.media === 'video').length
-    setPendingDownload({
-      title: 'Selected from Photostream',
-      photoCount,
-      videoCount,
-      scope: { photoIds: selected.map(p => p.id) },
-      onConfirm: (track, exportFormat, choices) => {
-        void startListDownload(selected, choices, n => `Photostream (${n} selected)`, '', track, exportFormat === 'zip')
-        exitPhotostreamSelect()
+        void startListDownload(photos, choices, n => `${batch} (${n} selected)`, folder, track, exportFormat === 'zip')
+        leave()
       },
     })
   }
@@ -598,8 +599,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       if (!photostreamPageInfo || photostreamPageInfo.page >= photostreamPageInfo.pages) return
       setFetchingMoreDetail(true)
       try {
-        const result = await window.flickrAPI.getPhotos(photostreamPageInfo.page + 1, photostreamSort)
-        setLoadedPhotostreamPhotos(prev => [...prev, ...result.photos])
+        const result = await window.flickrAPI.getPhotos(photostreamPageInfo.page + 1, photostreamSort, photostreamSearch)   // the same search as the grid: past the photos loaded so far it used to go on into all of them
+        setLoadedPhotostreamPhotos(prev => oncePerPhoto(prev, result.photos))
         setPhotostreamPageInfo({ page: result.page, pages: result.pages })
       } catch (_e) { /* silently ignore — nav buttons stay disabled */ } finally {
         setFetchingMoreDetail(false)
@@ -615,7 +616,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         setFetchingMoreDetail(false)
       }
     }
-  }, [fetchingMoreDetail, detailSnapshot, photoDetailSource, photostreamPageInfo, albumPageInfo, photostreamSort, selectedAlbum])
+  }, [fetchingMoreDetail, detailSnapshot, photoDetailSource, photostreamPageInfo, albumPageInfo, photostreamSort, photostreamSearch, selectedAlbum])
 
   const handleNextPhoto = useCallback((): void => {
     if (photoDetailIndex === null) return
@@ -779,6 +780,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         <div style={{ ...styles.headerActions, ...snug }}>
           {/* Every edit of titles and tags: going, queued, stuck or just finished, on every screen (#765, 3.44) */}
           <EditQueueButton onShown={setPillShown} />
+          <LibrarySign words={signWords && (!pillShown || room === 'wide')} />
           <IconBtn label="History" onClick={() => setShowHistory(true)} showLabel={!compactHeader}>
             <Icon name="clock" size={18} />
           </IconBtn>
@@ -894,7 +896,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           </button>
         </div>
       </div>}
-      {appMode === 'you' && view !== 'onthisday' && view !== 'photo-detail' && view !== 'map' && !(batchProgress || completedBatches.length > 0) && <OnThisDayCard refreshKey={dataKey} onOpen={() => { setOnThisDayVisited(true); setView('onthisday') }} />}
+      {appMode === 'you' && view !== 'onthisday' && view !== 'photo-detail' && !(view === 'photostream' && photostreamSelectMode) && !(view === 'album-detail' && albumSelectMode) && view !== 'map' && !(batchProgress || completedBatches.length > 0) && <OnThisDayCard refreshKey={dataKey} onOpen={() => { setOnThisDayVisited(true); setView('onthisday') }} />}
       {appMode === 'you' && view === 'photostream' && !photostreamSelectMode && (
         <div style={{ padding: '8px 16px 0' }}>
           <ScreenTop
@@ -938,10 +940,11 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               {/* Refresh is a visible button now, not hidden in ⋯ (#470); ⋯ shows only when it has something in it */}
               <button
                 style={toolbarBtn}
-                title="Load your photostream again from Flickr, to show photos added or changed there since it last loaded"
-                onClick={() => { exitPhotostreamSelect(); setLoadedPhotostreamPhotos([]); setPhotostreamRefreshKey(k => k + 1) }}
+                disabled={photostreamRefreshing}
+                title="Load your photos again from Flickr and update your library list (⌘R)"
+                onClick={refreshHere}
               >
-                <Icon name="refresh" /> Refresh
+                <Icon name="refresh" /> {photostreamRefreshing ? 'Refreshing…' : 'Refresh'}
               </button>
               {photostreamFiltersActive && photostreamFilteredPhotos.length > 0 && (
                 <MoreMenu>
@@ -965,7 +968,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
             </span>
           )}
           <div style={styles.albumActions}>   {/* the buttons wrap as one group: Download album leads the second line in a narrow window (Clara, 3.31 UAT) */}
-          {!albumSelectMode ? (
+          {!albumSelectMode && (
             <>
               {albumExtraFilters ? (
                 <button
@@ -1049,54 +1052,18 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
                 )}
               </div>
             </>
-          ) : (
-            <>
-              {/* The same words on every select row (Paige, 3.32 copy review): Select all only takes the photos loaded and shown */}
-              <span style={styles.selectedCount} role="status">{albumSelectedIds.size > 0 ? `${countOf(albumSelectedIds.size, 'photo')} selected` : 'Click photos to select them. Shift-click another photo to also select all the photos in between.'}</span>
-              <button style={styles.selectButton} onClick={handleSelectAll} title={`Select the ${countOf(albumFilteredPhotos.length, 'photo')} shown below. This doesn’t select every photo in the album.`}>Select all {albumFilteredPhotos.length.toLocaleString()} shown</button>
-              {albumSelectedIds.size > 0 && (
-                <button style={styles.selectButton} onClick={() => setAlbumSelectedIds(new Set())}>Clear selection</button>
-              )}
-              {albumSelectedIds.size > 0 && <BatchEditButton inline style={styles.selectButton} getIds={async () => [...albumSelectedIds]} />}
-              {albumSelectedIds.size > 0 && addTagButton(albumSelectedIds, () => setAlbumSelectedIds(new Set()))}
-              {albumSelectedIds.size > 0 && removeTagButton(albumSelectedIds, albumTagFilter, () => setAlbumSelectedIds(new Set()))}
-              <button
-                style={{
-                  ...styles.downloadAllButton,
-                  ...(albumSelectedIds.size === 0 ? styles.downloadAllButtonDisabled : {})
-                }}
-                disabled={albumSelectedIds.size === 0}
-                onClick={handleDownloadAlbumSelected}
-              >
-                <Icon name="arrowDown" /> {albumSelectedIds.size > 0 ? `Download ${countOf(albumSelectedIds.size, 'photo')}` : 'Download selected'}
-              </button>
-              <button style={styles.doneButton} title={albumSelectedIds.size > 0 ? 'Stop selecting. Esc clears the selection first, then stops' : 'Stop selecting (Esc)'} onClick={exitAlbumSelect}>{albumSelectedIds.size > 0 ? 'Done' : 'Cancel'}</button>
-            </>
           )}
           </div>
         </div>
       )}
+      {appMode === 'you' && view === 'album-detail' && selectedAlbum && albumSelectMode && (
+        <PhotoSelectBar sel={albumSel} all={albumAll} onAdd={() => addTag(albumSel)} onRemove={() => removeTag(albumSel)} onDone={exitAlbumSelect}
+          onDownload={() => void downloadPicked(albumSel, `Selected from "${selectedAlbum.title}"`, selectedAlbum.title, selectedAlbum.title, exitAlbumSelect)} />
+      )}
 
       {appMode === 'you' && view === 'photostream' && photostreamSelectMode && (
-        <div style={styles.photostreamToolbar}>
-          <span style={styles.selectedCount} role="status">{photostreamSelectedIds.size > 0 ? `${countOf(photostreamSelectedIds.size, 'photo')} selected` : removeHint ? `Select the photos that shouldn’t have ${removeHint}. Then press the Remove ${removeHint} button that appears.` : 'Click photos to select them. Shift-click another photo to also select all the photos in between.'}</span>
-          <button style={styles.selectButton} onClick={selectAllPhotostream} title={`Select the ${countOf(photostreamFilteredPhotos.length, 'photo')} shown below. This doesn’t select every photo on Flickr.`}>Select all {photostreamFilteredPhotos.length.toLocaleString()} shown</button>
-          {photostreamSelectedIds.size > 0 && (
-            <button style={styles.selectButton} onClick={() => setPhotostreamSelectedIds(new Set())}>Clear selection</button>
-          )}
-          <div style={{ flex: 1 }} />
-          {photostreamSelectedIds.size > 0 && <BatchEditButton inline style={styles.selectButton} getIds={async () => [...photostreamSelectedIds]} />}
-          {photostreamSelectedIds.size > 0 && addTagButton(photostreamSelectedIds, () => setPhotostreamSelectedIds(new Set()))}
-          {photostreamSelectedIds.size > 0 && removeTagButton(photostreamSelectedIds, photostreamTagFilter, () => setPhotostreamSelectedIds(new Set()))}
-          <button
-            style={{ ...styles.downloadAllButton, ...(photostreamSelectedIds.size === 0 ? styles.downloadAllButtonDisabled : {}) }}
-            disabled={photostreamSelectedIds.size === 0}
-            onClick={handleDownloadPhotostreamSelected}
-          >
-            <Icon name="arrowDown" /> {photostreamSelectedIds.size > 0 ? `Download ${countOf(photostreamSelectedIds.size, 'photo')}` : 'Download selected'}
-          </button>
-          <button style={styles.doneButton} title={photostreamSelectedIds.size > 0 ? 'Stop selecting. Esc clears the selection first, then stops' : 'Stop selecting (Esc)'} onClick={exitPhotostreamSelect}>{photostreamSelectedIds.size > 0 ? 'Done' : 'Cancel'}</button>
-        </div>
+        <PhotoSelectBar sel={photostreamSel} all={photostreamAll} hint={removeHint} onAdd={() => addTag(photostreamSel)} onRemove={() => removeTag(photostreamSel)} onDone={exitPhotostreamSelect}
+          onDownload={() => void downloadPicked(photostreamSel, 'Selected from Photostream', 'Photostream', '', exitPhotostreamSelect)} />
       )}
 
       {appMode === 'you' && view === 'collection-detail' && currentCollection && (
@@ -1119,7 +1086,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       )}
 
       {removeFrom && <EditTagCard selection={removeFrom} onClose={edited => { if (edited) removeFrom.clear(); setRemoveFrom(null) }} />}
-      {addTo && <AddTagCard ids={addTo.ids} onClose={started => { if (started) addTo.clear(); setAddTo(null) }} />}
+      {addTo && <AddTagCard ids={addTo.ids} frozen={addTo.frozen} about={addTo.about} onClose={started => { if (started) addTo.clear(); setAddTo(null) }} />}
 
       <main ref={discoverMainRef} style={{ ...styles.main, display: appMode === 'discover' ? 'flex' : 'none', flexDirection: 'column' }}>
         <DiscoverPage isActive={appMode === 'discover'} isPro={user.isPro} />
@@ -1129,13 +1096,20 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         <ErrorBoundary scope="tab" resetKey={view}>
         <div style={view === 'photostream' ? styles.tabPane : styles.tabPaneHidden}>
           <PhotoGrid
-            key={photostreamRefreshKey}
+            refreshSignal={photostreamRefresh}
+            holdRefresh={appMode !== 'you' || view !== 'photostream' || photostreamSel.ids.size > 0}
+            onRefreshing={setPhotostreamRefreshing}
+            onSearchChange={setPhotostreamSearch}
             active={appMode === 'you' && view === 'photostream'}
             onPhotoSelect={handlePhotostreamPhotoSelect}
             selectMode={photostreamSelectMode}
-            selectedIds={photostreamSelectedIds}
-            onToggleSelect={handlePhotostreamToggleSelect}
-            onPhotosLoaded={setLoadedPhotostreamPhotos}
+            selectedIds={photostreamSel.ids}
+            onToggleSelect={photostreamSel.toggle}
+            onFiltersChange={setPhotostreamFilters}
+            onLoadingChange={setPhotostreamLoading}
+            matches={matches}
+            allPicked={!!photostreamSel.frozen}
+            onPhotosLoaded={takePhotostream}
             onPageInfo={(page, pages) => setPhotostreamPageInfo({ page, pages })}
             onSortChange={sort => setPhotostreamSort(sort)}
             onFilteredPhotosChange={setPhotostreamFilteredPhotos}
@@ -1232,12 +1206,12 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         )}
         {albumsVisited && (
           <div style={view === 'albums' ? styles.tabPane : styles.tabPaneHidden}>
-            <AlbumList onAlbumSelect={handleAlbumSelect} active={appMode === 'you' && view === 'albums'} />
+            <AlbumList onAlbumSelect={handleAlbumSelect} active={appMode === 'you' && view === 'albums'} refreshSignal={albumsRefresh} />
           </div>
         )}
         {collectionsVisited && (
           <div style={view === 'collections' ? styles.tabPane : styles.tabPaneHidden}>
-            <CollectionList onCollectionSelect={handleCollectionSelect} active={appMode === 'you' && view === 'collections'} />
+            <CollectionList onCollectionSelect={handleCollectionSelect} active={appMode === 'you' && view === 'collections'} refreshSignal={collectionsRefresh} />
           </div>
         )}
         {currentCollection && (
@@ -1258,8 +1232,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               findActive={appMode === 'you' && view === 'album-detail'}
               onPhotoSelect={handleAlbumPhotoSelect}
               selectMode={albumSelectMode}
-              selectedIds={albumSelectedIds}
-              onToggleSelect={handleAlbumToggleSelect}
+              selectedIds={albumSel.ids}
+              onToggleSelect={albumSel.toggle}
+              onAskedChange={setAlbumAsked}
               onPhotosLoaded={setLoadedAlbumPhotos}
               onPageInfo={(page, pages) => setAlbumPageInfo({ page, pages })}
               // An album the library doesn't list yet (made since the last Update) still gets a count, so Download album turns on (#544, code review)
@@ -1638,11 +1613,6 @@ const styles: Record<string, React.CSSProperties> = {
     pointerEvents: 'none' as const,
     zIndex: 'var(--ff-z-hover)',
   },
-  downloadAllButton: { ...primaryBtn, flexShrink: 0 },
-  downloadAllButtonDisabled: {
-    opacity: 0.5,
-    cursor: 'not-allowed'
-  },
   refreshButton: {
     background: 'none',
     border: '1px solid var(--ff-line-strong)',
@@ -1656,20 +1626,7 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0
   },
   selectButton: { ...quietBtn, flexShrink: 0, display: 'flex', alignItems: 'center', gap: '6px', whiteSpace: 'nowrap' },
-  // Takes a tag off photos, so it has the red ink and edge Delete has in the Edit tag card (Clara, 3.38); a long tag name shortens with …
-  removeTagButton: { ...quietBtn, flexShrink: 0, maxWidth: 320, display: 'flex', alignItems: 'center', whiteSpace: 'nowrap', color: 'var(--ff-error-ink)', border: '1px solid var(--ff-error)' },
-  removeTagLabel: { overflow: 'hidden', textOverflow: 'ellipsis' },
   menuLine: { background: 'none', border: 'none', padding: '6px 4px', fontSize: 13, color: 'var(--ff-text)', cursor: 'pointer', textAlign: 'left', width: '100%', whiteSpace: 'nowrap' },
-  doneButton: {
-    background: 'none',
-    border: 'none',
-    padding: '4px 8px',
-    fontSize: '13px',
-    fontWeight: '700',
-    color: 'var(--ff-text-secondary)',
-    cursor: 'pointer',
-    flexShrink: 0
-  },
   photostreamToolbar: {
     display: 'flex',
     flexWrap: 'wrap',   // a narrow window wraps the buttons onto a second row instead of squeezing them (3.38 UAT: "R…")
@@ -1679,10 +1636,6 @@ const styles: Record<string, React.CSSProperties> = {
     backgroundColor: 'var(--ff-surface)',
     borderBottom: '1px solid var(--ff-border)',
     minHeight: '40px'
-  },
-  selectedCount: {
-    fontSize: '13px',
-    color: 'var(--ff-text-secondary)'
   },
   main: {
     flex: 1,

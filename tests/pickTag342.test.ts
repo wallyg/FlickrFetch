@@ -37,6 +37,6 @@ test('⌘F goes to the search, Esc empties it before it closes the card, and a c
   const pick = src('renderer/components/PickTag.tsx')
   assert.match(pick, /useFindShortcut\(true, find\)/)
   assert.match(pick, /e\.key === 'Escape' && text\) \{ e\.stopPropagation\(\); setText\(''\) \}/)
-  assert.match(pick, /Showing the first \$\{rows\.length\} of/)
+  assert.match(pick, /Showing the first \$\{rows\.length\.toLocaleString\('en-US'\)\} of/)
   assert.match(src('renderer/components/EditTagCard.tsx'), /<PickTag tags=\{shared\}/)
 })

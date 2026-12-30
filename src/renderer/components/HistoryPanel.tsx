@@ -1,3 +1,4 @@
+import { localDay } from '../../shared/localDay'
 import React, { useEffect, useState, useMemo, useRef } from 'react'
 import { videoParts } from '../../shared/batchSummary'
 import Dialog from '../ui/Dialog'
@@ -352,7 +353,7 @@ function PhotosTab() {
     setDatePreset(preset)
     if (preset === 'custom') {
       // Default end date to today when opening custom range
-      if (!customDateMax) setCustomDateMax(new Date().toISOString().slice(0, 10))
+      if (!customDateMax) setCustomDateMax(localDay())
     } else {
       const { min, max } = presetRange(preset)
       setAppliedDateMin(min)

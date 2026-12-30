@@ -1,4 +1,5 @@
 import { forgetOverview } from './components/LibraryOverview'
+import { forgetLibraryUpdate } from './ui/libraryUpdate'
 import FineReasonHost from './components/FineReasonHost'
 import React, { useEffect, useState } from 'react'
 import type { AuthState, FlickrUser } from '../shared/types'
@@ -49,6 +50,7 @@ export default function App(): React.JSX.Element {
       return
     }
     const r = result ?? { removed: false, failed: removeData ? ['your data'] : [] }
+    forgetLibraryUpdate()
     forgetOverview()   // the Health Check front page remembers its last answer; the next account must not see it
     setNotice(!removeData ? '' : r.failed.length === 0
       ? 'You\'re signed out, and your FlickrFetch data was removed from this Mac. Your downloaded photos and videos are still in their folder.'

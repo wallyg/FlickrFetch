@@ -1,3 +1,4 @@
+import { localDay } from '../../shared/localDay'
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react'
 import { tabMark, linkBtn, quietBtn, primaryBtn, chipLabel, headingScreen, selectedOn } from '../ui/kit'
 import Icon from '../ui/Icon'
@@ -637,7 +638,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
       result = result.filter(p => {
         const dateStr = albumPhotosActiveDateField === 'taken'
           ? (p.dateTaken ?? '').substring(0, 10)
-          : p.datePosted ? new Date(Number(p.datePosted) * 1000).toISOString().substring(0, 10) : ''
+          : p.datePosted ? localDay(Number(p.datePosted) * 1000) : ''
         if (!dateStr) return true
         if (albumPhotosActiveDateMin && dateStr < albumPhotosActiveDateMin) return false
         if (albumPhotosActiveDateMax && dateStr > albumPhotosActiveDateMax) return false

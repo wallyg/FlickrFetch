@@ -84,7 +84,7 @@ export default function AddTagsCard({ photos: given, start, more, total, onClose
   const save = (thenNext: boolean): void => {
     if (!p || adding.length === 0 || busy || tooMany) return
     setBusy(true); setMessage(''); setUndoNote(''); setLeaving(null)
-    void window.flickrAPI.startAddTagOnPhotos(adding, [p.photoId]).then(r => {
+    void window.flickrAPI.startAddTagOnPhotos(adding, [p.photoId], 1).then(r => {
       if (!r.ok) { setMessage(r.message); return }
       const s: AddTagsSaved = { photoId: p.photoId, tags: adding, runId: r.runId, queued: r.queued !== undefined }
       setLast(s); onSaved(s)

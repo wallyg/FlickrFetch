@@ -9,7 +9,7 @@ import type { TheirDrill } from './PhotoPeek'
 // Someone else's On This Day and Timeline, as two tabs on their page in Discover (3.32 UAT: their photos live on their page, apart from
 // My Flickr). FlickrFetch keeps a list of the photos they share with you (#414); nothing is downloaded. Before the list exists, each tab
 // says what it is and offers one button that sets up both. While it reads, the tab says so. Afterwards the line at the top of the tab
-// says how big the list is, when it was refreshed, and offers Refresh list and Remove list. Wording: the owner's choice after a cold read.
+// says how big the list is, when it was refreshed, and offers Update list and Remove list. Wording: the owner's choice after a cold read.
 
 export const KEPT_CHANGED = 'ff-kept-changed'   // sent when a list is made, read again or removed, so every place that shows it updates
 export const nameOf = (p: { username: string; realname?: string }): string => p.realname || p.username
@@ -155,8 +155,8 @@ export default function KeptPane({ person, kept, tab, active, jumpTo, onOpenDay,
     <div style={styles.line}>
       <span>List of {countOf(kept.photoCount, 'photo')} · {ago(kept.refreshedAt, now)}{now - kept.refreshedAt > STALE_AFTER_MS
         ? `. Some may have changed or been made private since.`
-        : kept.failed ? ' · couldn’t refresh last time, click Refresh list to try again' : ''}</span>
-      <button style={styles.link} onClick={() => void refresh()}>Refresh list</button>
+        : kept.failed ? ' · couldn’t refresh last time, press Update list to try again' : ''}</span>
+      <button style={styles.link} onClick={() => void refresh()}>Update list</button>
       <button style={styles.link} onClick={() => void remove()}>Remove list</button>
       {note && <span style={styles.note} role="status">{note}</span>}
     </div>

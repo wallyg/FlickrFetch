@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import type { AlbumFitPhoto } from '../../shared/types'
 import PhotoPeek from './PhotoPeek'
 import { wholeThumb } from '../../shared/duplicateSizes'
+import { countOf } from '../../shared/counts'
 
 // A strip of photos with a tick box on each: click a photo to see it larger, untick the ones you do not want. Shared by the
 // "Show the photos" rows (May be missing from an album, Photos missing a tag). Shows the first SHOWN until "Show all".
@@ -10,7 +11,7 @@ const SHOWN = 24
 /** The Add card shows this many before Show all, so a guessed tag is never added to photos nobody saw (Clara C1, 3.39). */
 export const ADD_SHOWN = 120
 
-export default function PhotoStrip({ photos, ticked, onToggle, first = SHOWN, all: allProp, onAll, hintFirst = false }: { photos: AlbumFitPhoto[]; ticked: Set<string>; onToggle: (id: string, on: boolean) => void; first?: number; all?: boolean; onAll?: () => void; hintFirst?: boolean }): React.JSX.Element {
+export default function PhotoStrip({ photos, ticked, onToggle, first = SHOWN, all: allProp, onAll, hintFirst = false, of = photos.length }: { photos: AlbumFitPhoto[]; ticked: Set<string>; onToggle: (id: string, on: boolean) => void; first?: number; all?: boolean; onAll?: () => void; hintFirst?: boolean; of?: number }): React.JSX.Element {
   const [allOwn, setAllOwn] = useState(false)
   const all = allProp ?? allOwn
   const setAll = (_v: true): void => { if (onAll) onAll(); else setAllOwn(true) }
@@ -19,7 +20,7 @@ export default function PhotoStrip({ photos, ticked, onToggle, first = SHOWN, al
   const hint = (
     <div style={{ ...styles.hint, ...(hintFirst ? { marginTop: 0 } : {}) }}>
       {photos.length === 1 ? 'Press the photo to see it larger.' : 'Press a photo to see it larger. Uncheck the ones that don’t belong.'}
-      {photos.length > first && !all && <> <button style={styles.small} onClick={() => setAll(true)}>Show all {photos.length.toLocaleString()}</button></>}
+      {photos.length > first && !all && <> <button style={styles.small} onClick={() => setAll(true)}>{of > photos.length ? `Show ${countOf(photos.length, 'photo')}` : `Show all ${photos.length.toLocaleString()}`}</button></>}
     </div>
   )
   return (
@@ -49,6 +50,6 @@ const styles: Record<string, React.CSSProperties> = {
   tileImg: { display: 'block', width: '100%', height: '100%', padding: 0, border: 'none', background: 'none', cursor: 'pointer' },
   tileThumb: { width: '100%', height: '100%', objectFit: 'cover', display: 'block' },
   tick: { position: 'absolute', top: 4, left: 4, margin: 0, cursor: 'pointer' },
-  hint: { fontSize: 12, color: 'var(--ff-text-muted)', marginTop: 6 },
+  hint: { fontSize: 12, color: 'var(--ff-text-secondary)', marginTop: 6 },
   small: { background: 'none', border: 'none', padding: 0, fontSize: 12, color: 'var(--ff-blue)', textDecoration: 'underline', cursor: 'pointer' }
 }

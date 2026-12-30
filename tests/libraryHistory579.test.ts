@@ -154,9 +154,9 @@ test('#417: the deleted-photo sweep runs when the list is larger than Flickr\'s 
   assert.match(t, /if \(missing\.length > SWEEP_CONFIRM_MAX\) return \{ checked: true, removed: 0, tooMany: true \}/)
   assert.match(t, /forgetGonePhotos\(gone, 'sweep'\)/)
   assert.match(t, /if \(!skipAlbums\) \{\n    const localCount[\s\S]{0,200}sweepPending = true/, 'not after a tag edit\'s quick Update, and not inside the Update itself')
-  assert.match(t, /if \(sweepPending && !cancelRequested\) setTimeout\(\(\) => startQuietSweep\(getWindow\), 0\)/, 'runs quietly once the Update is done')
+  assert.match(t, /else if \(sweepPending && !more\) setTimeout\(\(\) => startQuietSweep\(getWindow\), 0\)/, 'runs quietly once the Update is done')
   assert.match(t, /scanning = true; quiet = true; runningMode = 'sweep'/)
-  assert.match(t, /\.finally\(\(\) => \{ scanning = false; quiet = false; followUp\.ended\(cancelRequested\) \}\)   \/\/ an edit's quick Update/)
+  assert.match(t, /\.finally\(\(\) => \{ scanning = false; quiet = false; followUp\.ended\(\) \}\)   \/\/ an edit's quick Update/)
   assert.match(read('src/main/database.ts'), /try \{ recordGone\(d, mine, how\) \} catch[\s\S]{0,200}d\.transaction\(\(\) => \{\n    for \(const id of mine\) for \(const t of tables\)/, 'downloads that find a deleted photo record it too, before it goes')
 })
 
@@ -242,5 +242,5 @@ test('code review: an Undo made in FlickrFetch is FlickrFetch\'s own change, not
   assert.equal(rows(db).length, 0)
   const t = read('src/main/tagIndex.ts')
   assert.match(t, /historyToday: \(\(\) => \{ try \{ return historyToday\(db\) \} catch/)
-  assert.match(t, /if \(runningMode === 'sweep'\) \{ followUp\.ask\(/)
+  assert.match(t, /if \(runningMode === 'sweep'\) \{ next\(\); return \{ started: true \} \}/)
 })

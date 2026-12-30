@@ -280,7 +280,7 @@ export default function OnThisDayPanel({ refreshKey, jumpTo, onOpenRange, onDown
       {selectMode && (
         <div style={{ ...styles.row, justifyContent: 'flex-end' }}>
           {/* The same words on every select row, as on the Photostream, albums and the Timeline (3.32 UAT) */}
-          <span style={styles.muted} role="status">{selected.size > 0 ? `${countOf(selected.size, 'photo')} selected` : 'Click photos to select them.'}</span>
+          <span style={styles.muted} role="status">{selected.size > 0 ? `${countOf(selected.size, 'photo')} selected` : 'Press photos to select them.'}</span>
           {(() => {
             const shown = data.years.flatMap(g => expanded[g.year] ?? g.photos.slice(0, PREVIEW))
             return shown.length > 0 && selected.size < shown.length

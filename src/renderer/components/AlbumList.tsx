@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
+import { updateLibrary } from '../ui/libraryUpdate'
 import Icon from '../ui/Icon'
 import type { FlickrAlbum } from '../../shared/types'
 import { GridIcon, ListIcon, NameSearch, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize, sharedStyles } from './PhotoGridShared'
@@ -23,9 +24,10 @@ const COVER_HEIGHT: Record<GridSize, string> = {
 interface AlbumListProps {
   onAlbumSelect: (album: FlickrAlbum) => void
   active?: boolean   // this tab is showing (Cmd+F then jumps to the search box)
+  refreshSignal?: number   // goes up when ⌘R is pressed here (#748)
 }
 
-export default function AlbumList({ onAlbumSelect, active = true }: AlbumListProps): React.JSX.Element {
+export default function AlbumList({ onAlbumSelect, active = true, refreshSignal = 0 }: AlbumListProps): React.JSX.Element {
   const searchRef = useRef<HTMLInputElement | null>(null)
   useFindShortcut(active, searchRef)
   const [albums, setAlbums] = useState<FlickrAlbum[]>([])
@@ -41,6 +43,7 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
   const [reloadKey, setReloadKey] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshNote, setRefreshNote] = useState<string | null>(null)
+  useEffect(() => { if (refreshSignal > 0 && !refreshing && !loadingAll) setReloadKey(k => k + 1) }, [refreshSignal])
 
   const setAndSaveViewMode = (mode: AlbumViewMode): void => {
     setViewMode(mode)
@@ -165,8 +168,8 @@ export default function AlbumList({ onAlbumSelect, active = true }: AlbumListPro
           <button
             style={toolbarBtn}
             disabled={refreshing || loadingAll}
-            title="Load the album list again from Flickr, to show albums added or changed there since FlickrFetch opened"
-            onClick={() => setReloadKey(k => k + 1)}
+            title="Load your albums again from Flickr and update your library list (⌘R)"
+            onClick={() => { setReloadKey(k => k + 1); void updateLibrary() }}
           >
             <Icon name="refresh" /> {refreshing ? 'Refreshing…' : 'Refresh'}
           </button>

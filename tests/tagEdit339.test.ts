@@ -141,7 +141,7 @@ test('Add tags walks No tags one photo at a time, adding with addTags only, seve
   const health = src('renderer/components/HealthPanel.tsx')
   assert.match(health, /tagsList && !added\[p\.photoId\] \? <button style=\{doThisBtn\}[^\n]*>Add tags…<\/button>/)
   const card = src('renderer/components/AddTagsCard.tsx')
-  assert.match(card, /window\.flickrAPI\.startAddTagOnPhotos\(adding, \[p\.photoId\]\)/)
+  assert.match(card, /window\.flickrAPI\.startAddTagOnPhotos\(adding, \[p\.photoId\], 1\)/)
   assert.match(card, /e\.key === 'Enter' && e\.metaKey/, '⌘Return saves; Return stays for adding a tag')
   assert.match(card, /The tags you typed aren’t saved\./)
   const main = src('main/tagEdit.ts')

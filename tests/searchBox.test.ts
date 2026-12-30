@@ -26,7 +26,7 @@ test('every search box carries the ff-search class, so its focus ring is drawn a
 
 test('Return in the photo ID box opens the photo, and Open has room beside the field', () => {
   // Return in the shared box calls onSubmit, which opens the photo in Photo ID mode (3.37)
-  assert.match(read('PhotoGridShared.tsx'), /if \(e\.key === 'Enter'\) onSubmit\(\)/)
+  assert.match(read('PhotoGridShared.tsx'), /if \(e\.key === 'Enter'\) \{ e\.preventDefault\(\); onSubmit\(\) \}/)
   assert.match(read('PhotoGrid.tsx'), /onSubmit=\{\(\) => \{ if \(searchMode === 'id'\) \{ if \(photoIdQuery\.trim\(\)\) void handlePhotoIdLookup\(photoIdQuery\) \}/)
   assert.match(read('PhotoGridShared.tsx'), /idOpenDetailBtn: \{[^}]*padding: '0 6px'/)
 })

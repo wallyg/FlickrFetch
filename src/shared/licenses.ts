@@ -1,3 +1,5 @@
+import type { LicenseFilter } from './types'
+
 // Flickr license numbers, their names and their license pages (used for embedded metadata and credit lines).
 export const LICENSE_MAP: Record<string, { name: string; url: string }> = {
   '0':  { name: 'All Rights Reserved', url: '' },
@@ -38,4 +40,13 @@ export function buildAttribution(license: string, title: string, owner: string, 
     return `${name} by ${who} (${photoUrl}). ${lic.name}: no credit required, link given as a courtesy.`
   }
   return `${name} by ${who}, ${lic.name}${lic.url ? ` (${lic.url})` : ''}. Source: ${photoUrl}`
+}
+
+/** Which licenses each choice of the License filter covers. One rule, for the grids and for Select all (#622). */
+export const LICENSE_FILTER_IDS: Record<LicenseFilter, string[]> = {
+  all:    [],
+  cc:     ['1', '2', '3', '4', '5', '6', '11', '12', '13', '14', '15', '16'],
+  public: ['7', '9', '10'],
+  gov:    ['8'],
+  arr:    ['0'],
 }

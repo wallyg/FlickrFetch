@@ -1,5 +1,6 @@
 import { chipLabel, toolbarBtn } from '../ui/kit'
 import React, { useState, useEffect, useMemo, useRef } from 'react'
+import { updateLibrary } from '../ui/libraryUpdate'
 import Icon from '../ui/Icon'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import type { FlickrCollection } from '../../shared/types'
@@ -11,9 +12,10 @@ type SearchOperator = 'contains' | 'starts' | 'ends' | 'exact'
 interface CollectionListProps {
   onCollectionSelect: (collection: FlickrCollection) => void
   active?: boolean   // this tab is showing (Cmd+F then jumps to the search box)
+  refreshSignal?: number   // goes up when ⌘R is pressed here (#748)
 }
 
-export default function CollectionList({ onCollectionSelect, active = true }: CollectionListProps): React.JSX.Element {
+export default function CollectionList({ onCollectionSelect, active = true, refreshSignal = 0 }: CollectionListProps): React.JSX.Element {
   const searchRef = useRef<HTMLInputElement | null>(null)
   useFindShortcut(active, searchRef)
   const [collections, setCollections] = useState<FlickrCollection[]>([])
@@ -27,6 +29,7 @@ export default function CollectionList({ onCollectionSelect, active = true }: Co
   const [reloadKey, setReloadKey] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshNote, setRefreshNote] = useState<string | null>(null)
+  useEffect(() => { if (refreshSignal > 0 && !refreshing) setReloadKey(k => k + 1) }, [refreshSignal])
   useEffect(() => {
     if (reloadKey > 0) { setRefreshing(true); setRefreshNote(null) }
     window.flickrAPI.getCollectionTree()
@@ -41,8 +44,8 @@ export default function CollectionList({ onCollectionSelect, active = true }: Co
     <button
       style={toolbarBtn}
       disabled={refreshing}
-      title="Load the collection list again from Flickr, to show collections added or changed there since FlickrFetch opened"
-      onClick={() => setReloadKey(k => k + 1)}
+      title="Load your collections again from Flickr and update your library list (⌘R)"
+      onClick={() => { setReloadKey(k => k + 1); void updateLibrary() }}
     >
       <Icon name="refresh" /> {refreshing ? 'Refreshing…' : 'Refresh'}
     </button>

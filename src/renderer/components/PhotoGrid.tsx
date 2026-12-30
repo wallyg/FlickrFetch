@@ -1,15 +1,17 @@
 import { retitled, useTextNews } from '../ui/textBus'
 import { countOf } from '../../shared/counts'
+import { isGoneFromFlickr } from '../../shared/goneFromFlickr'
+import { useLibraryUpdate } from '../ui/libraryUpdate'
 import { ALL_TIME } from '../../shared/dashboardInsights'
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import Icon from '../ui/Icon'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { quietBtn, primaryBtn } from '../ui/kit'
 import { DEBOUNCE, useDebouncedEffect } from '../ui/useDebounce'
-import type { AlbumFitPhoto, FlickrPhoto, PhotoSearchParams, SearchOperator, DateRangeField, TagMode, LicenseFilter } from '../../shared/types'
+import type { AlbumFitPhoto, FlickrPhoto, PhotoPage, PhotoSearchParams, SearchOperator, DateRangeField, TagMode, LicenseFilter, PickFilters, MatchCount } from '../../shared/types'
 import { TitleSearchBox, TagsSearchBox, LoadMoreRow, oncePerPhoto, type SearchMenuValue } from './PhotoGridShared'
 import { searchChip, searchEmptyText, searchCountLine } from '../../shared/titleSearch'
-import { MediaFilter, PhotoViewMode, DownloadFilter, PrivacyFilter, PrivacyLevel, PRIVACY_OPTIONS, PRIVACY_LABELS, GRID_COLUMNS, JustifiedIcon, GridIcon, ListIcon, PrivacyIcon, Chip, PhotoListRow, tileKeys, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, LICENSE_FILTER_LABEL, sameSearchParams, getPrivacyLevel, sharedStyles, DateMode, getPresetDates, formatDateChip, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows, DOWNLOAD_FILTER_LABEL } from './PhotoGridShared'
+import { keptAfter, furtherDown, MediaFilter, PhotoViewMode, DownloadFilter, PrivacyFilter, PrivacyLevel, PRIVACY_OPTIONS, PRIVACY_LABELS, GRID_COLUMNS, JustifiedIcon, GridIcon, ListIcon, PrivacyIcon, Chip, PhotoListRow, tileKeys, DownloadFilterSelect, LicenseFilterSelect, matchesLicenseFilter, LICENSE_FILTER_LABEL, sameSearchParams, getPrivacyLevel, sharedStyles, DateMode, getPresetDates, formatDateChip, loadPhotoViewMode, savePhotoViewMode, loadRowHeight, saveRowHeight, computeJustifiedRows, DOWNLOAD_FILTER_LABEL } from './PhotoGridShared'
 import EmptyState from './EmptyState'
 import BackToTop from '../ui/BackToTop'
 import DateInput from '../ui/DateInput'
@@ -22,10 +24,12 @@ import { listNames } from '../../shared/tags'
 type SortOrder = 'date-posted-desc' | 'date-posted-asc' | 'date-taken-desc' | 'date-taken-asc' | 'interestingness-desc'
 
 
+const REFRESH_PAGES = 20   // 2,000 photos: what a Refresh reads again from Flickr at most
+
 interface PhotoGridProps {
   onPhotoSelect: (photo: FlickrPhoto) => void
   selectMode?: boolean
-  selectedIds?: Set<string>
+  selectedIds?: ReadonlySet<string>
   onToggleSelect?: (photo: FlickrPhoto, shiftKey: boolean) => void
   onPhotosLoaded?: (photos: FlickrPhoto[]) => void
   onPageInfo?: (page: number, pages: number) => void
@@ -38,12 +42,20 @@ interface PhotoGridProps {
   // Shown next to the tag chip while viewing the result of a Tags tab search
   onBackToTags?: () => void
   backToTagsLabel?: string   // where 'Back' goes: Tags (default) or Cleanup
-  // Remembers which request was already applied, so remounting this grid (Refresh) doesn't replay it
+  // Remembers which request was already applied, so a grid made anew doesn't replay it
   handledTagRequest?: React.MutableRefObject<number>
   // From On This Day or the Timeline: show the photos taken between two dates (replaces any search or filters in place)
   dateSearchRequest?: { from: string; to: string; privacy?: PrivacyFilter; media?: 'photo' | 'video'; tag?: string; backLabel?: string; dateField?: 'taken' | 'posted'; nonce: number } | null   // dateField: an Uploaded date clicked in the viewer (#542)
   handledDateRequest?: React.MutableRefObject<number>
   onBackToDates?: () => void
+  onSearchChange?: (search: PhotoSearchParams) => void   // what the photos were asked for with, so the photo page steps on through the same ones
+  refreshSignal?: number     // goes up when Refresh is pressed (#748)
+  holdRefresh?: boolean      // another screen is showing, or photos are selected: the photos reload when that's over
+  onRefreshing?: (going: boolean) => void
+  onFiltersChange?: (filters: PickFilters) => void   // the filters beside the search, for Select all (#622)
+  onLoadingChange?: (loading: boolean) => void
+  matches?: MatchCount | null   // while selecting, or when none of the loaded photos match: how many the library list has for this search
+  allPicked?: boolean           // Select all took everything this search finds
   active?: boolean   // this tab is showing (Cmd+F then jumps to the search box)
 }
 
@@ -53,7 +65,7 @@ function librarySearch(search: PhotoSearchParams): { groups: string[][]; mode: T
   return { groups, mode: search.tagMode ?? 'any' }
 }
 
-export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onSortChange, onFilteredPhotosChange, onFiltersActiveChange, onTagFilterChange, tagSearchRequest, onBackToTags, backToTagsLabel, handledTagRequest, dateSearchRequest, handledDateRequest, onBackToDates , active = true}: PhotoGridProps): React.JSX.Element {
+export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onSortChange, onFilteredPhotosChange, onFiltersActiveChange, onTagFilterChange, tagSearchRequest, onBackToTags, backToTagsLabel, handledTagRequest, dateSearchRequest, handledDateRequest, onBackToDates, onSearchChange, refreshSignal = 0, holdRefresh = false, onRefreshing, onFiltersChange, onLoadingChange, matches, allPicked, active = true }: PhotoGridProps): React.JSX.Element {
   const [photos, setPhotos] = useState<FlickrPhoto[]>([])
   useTextNews(n => setPhotos(prev => retitled(prev, n)))   // a title changed here shows at once (#337)
   const [page, setPage] = useState(1)
@@ -90,7 +102,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
   const [searchQuery, setSearchQuery] = useState('')
   const [searchOperator, setSearchOperator] = useState<SearchOperator>('contains')
   const [photoIdQuery, setPhotoIdQuery] = useState('')
-  const [photoIdStatus, setPhotoIdStatus] = useState<'idle' | 'searching' | 'not-found'>('idle')
+  const [photoIdStatus, setPhotoIdStatus] = useState<'idle' | 'searching' | 'not-found' | 'failed'>('idle')
   const [idPeek, setIdPeek] = useState<AlbumFitPhoto | null>(null)   // a photo found by its ID that is not among the photos loaded so far (#418)
   const [idPeekNotMine, setIdPeekNotMine] = useState(false)   // someone else's photo: it opens as Discover shows it (#435)
   const [idPeekOwner, setIdPeekOwner] = useState('')
@@ -125,6 +137,10 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
   const loadReqRef = useRef(0)
   const loadedOnceRef = useRef(false)
 
+  const topRef = useRef<HTMLDivElement | null>(null)
+  /** A new search or sort shows its first photos. Refresh doesn't come this way, so it keeps your place. */
+  const toTop = (): void => { for (let el = topRef.current?.parentElement; el; el = el.parentElement) if (el.scrollTop > 0) { el.scrollTop = 0; return } }
+
   const loadPage = async (pageNum: number, currentSort: SortOrder = sort, searchParams: PhotoSearchParams = activeSearchRef.current): Promise<void> => {
     const reqId = ++loadReqRef.current
     // Page 1 keeps whatever is on screen until the new results arrive (dimmed), so a search or
@@ -133,11 +149,13 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     else setLoadingMore(true)
     setError(null)
     setMoreFailed(false)
+    setRefreshFailed(false)
     try {
       const result = await window.flickrAPI.getPhotos(pageNum, currentSort, searchParams)
       if (reqId !== loadReqRef.current) return
       setPhotos(prev => pageNum === 1 ? oncePerPhoto(result.photos) : oncePerPhoto(prev, result.photos))
       if (pageNum === 1) setSearchInfo({ fromLibrary: !!result.fromLibrary, libraryAt: result.libraryAt, checked: result.checked, capped: !!result.capped, needsRebuild: !!result.needsRebuild })
+      if (pageNum === 1 && loadedOnceRef.current) toTop()
       setPage(result.page)
       setPages(result.pages)
       setTotal(result.total)
@@ -158,6 +176,49 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
   }
 
   useEffect(() => { loadPage(1) }, [])
+
+  // Refresh (#748): the photos load again behind the ones on screen and take their place in one step, so the search, filters, sort, place and selection all
+  // stay. As many as were showing, up to REFRESH_PAGES pages from Flickr; further down, the ones already here stay (a Refresh of a whole big photostream
+  // would use up Flickr's hourly limit). Asked for while another screen is showing, or while photos are selected, it waits until they aren't.
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshFailed, setRefreshFailed] = useState(false)
+  const stale = useRef(false)
+  const refresh = async (): Promise<void> => {
+    if (loading || refreshing) return   // already loading: they're fresh
+    if (error || photos.length === 0) { void loadPage(1); return }
+    const reqId = ++loadReqRef.current   // a new search meanwhile makes this one's answer count for nothing
+    const mine = (): boolean => reqId === loadReqRef.current
+    const params = activeSearchRef.current, want = Math.min(page, REFRESH_PAGES), before = photos
+    setRefreshing(true); setRefreshFailed(false); setLoadingMore(false); setMoreFailed(false)
+    try {
+      const first = await window.flickrAPI.getPhotos(1, sort, params)
+      const rest: PhotoPage[] = []
+      for (let n = 2; n <= Math.min(want, first.pages) && mine(); n += 4) {
+        const few = Array.from({ length: Math.min(4, Math.min(want, first.pages) - n + 1) }, (_, i) => n + i)
+        rest.push(...await Promise.all(few.map(p => window.flickrAPI.getPhotos(p, sort, params))))
+      }
+      if (!mine()) return
+      const last = rest[rest.length - 1] ?? first
+      const kept = page > want ? keptAfter(before, [first, ...rest].flatMap(r => r.photos), want * Math.max(1, first.photos.length)) : []
+      const list = oncePerPhoto(first.photos, ...rest.map(r => r.photos), kept)
+      const at = kept.length ? Math.min(page, last.pages) : last.page
+      setPhotos(list); setPage(at); setPages(last.pages); setTotal(last.total)
+      setSearchInfo({ fromLibrary: !!first.fromLibrary, libraryAt: first.libraryAt, checked: first.checked, capped: !!first.capped, needsRebuild: !!first.needsRebuild })
+      onPhotosLoaded?.(list); onPageInfo?.(at, last.pages)
+    } catch { if (mine()) setRefreshFailed(true) } finally { setRefreshing(false) }
+  }
+  useEffect(() => { onRefreshing?.(refreshing) }, [refreshing])
+  useEffect(() => { onLoadingChange?.(loading) }, [loading])
+  useEffect(() => { onFiltersChange?.({ media: mediaFilter, privacy: privacyFilter, downloaded: downloadFilter, license: licenseFilter }) }, [mediaFilter, privacyFilter, downloadFilter, licenseFilter])
+  useEffect(() => { onSearchChange?.(activeSearch) }, [activeSearch])
+  const lib = useLibraryUpdate()
+  useEffect(() => { if (refreshSignal > 0 && !refreshing) stale.current = true }, [refreshSignal])   // ⌘R held down doesn't line up one after another
+  useEffect(() => { if (lib.state === 'done' && searchInfo.fromLibrary) stale.current = true }, [lib.state])   // this search is answered from the library list, which has just changed
+  useEffect(() => {
+    if (!stale.current || holdRefresh || loading || refreshing) return
+    stale.current = false
+    void refresh()
+  }, [refreshSignal, holdRefresh, lib.state, loading, refreshing])
 
   const applySearch = (params: PhotoSearchParams): void => {
     activeSearchRef.current = params
@@ -182,6 +243,9 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     return params
   }
 
+  /** An empty ID box, back on the title search: Clear all, or a tag or date you came here with (#673). A lookup still going is forgotten. */
+  const clearPhotoId = (): void => { idLookup.current++; setPhotoIdQuery(''); setPhotoIdStatus('idle'); setSearchMode('title') }
+
   const triggerSearch = (): void => {
     const next = buildSearchParams()
     if (sameSearchParams(next, activeSearchRef.current)) return
@@ -199,7 +263,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     if (handledTagRequest) handledTagRequest.current = tagSearchRequest.nonce
     const tq = tagSearchRequest.tags.join(', ')
     setMediaFilter('all'); setPrivacyFilter('all'); setDownloadFilter('all'); setLicenseFilter('all')
-    setSearchQuery(''); setDateMode('all'); setDateCustomMin(''); setDateCustomMax('')
+    setSearchQuery(''); clearPhotoId(); setDateMode('all'); setDateCustomMin(''); setDateCustomMax('')
     setTagQuery(tq); setTagMode(tagSearchRequest.mode)
     applySearch({ tagQuery: tq, tagMode: tagSearchRequest.mode })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -212,7 +276,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     setMediaFilter(dateSearchRequest.media ?? 'all'); setPrivacyFilter(dateSearchRequest.privacy ?? 'all'); setDownloadFilter('all'); setLicenseFilter('all')
     // A tag chosen on the On This Day page narrows the Photostream too (commas would split it into several tags)
     const tq = (dateSearchRequest.tag ?? '').replace(/,/g, ' ').trim()
-    setSearchQuery(''); setTagQuery(tq)
+    setSearchQuery(''); clearPhotoId(); setTagQuery(tq)
     // The dashboard's "every date" range (only privacy or photo or video narrows) is no date filter at all, so there is no date chip to read
     const everyDate = dateSearchRequest.from === ALL_TIME.from && dateSearchRequest.to === ALL_TIME.to
     const field = dateSearchRequest.dateField ?? 'taken'
@@ -280,7 +344,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
 
   const clearAllFilters = (): void => {
     setMediaFilter('all'); setPrivacyFilter('all'); setDownloadFilter('all'); setLicenseFilter('all')
-    setSearchQuery(''); setTagQuery('')
+    setSearchQuery(''); setTagQuery(''); clearPhotoId()
     setDateMode('all'); setDateCustomMin(''); setDateCustomMax('')
     applySearch({})
   }
@@ -306,8 +370,8 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
       setIdPeekOwner(info.ownerName || '')
       setIdPeek({ photoId: trimmed, title: info.title, thumbUrl: thumb?.source ?? '', flickrUrl: `https://www.flickr.com/photo.gne?id=${trimmed}`, dateTaken: info.dateTaken ?? undefined, ...(info.media ? { media: info.media } : {}) } as AlbumFitPhoto)
       setPhotoIdStatus('idle')
-    } catch {
-      if (ask === idLookup.current) setPhotoIdStatus('not-found')
+    } catch (err) {
+      if (ask === idLookup.current) setPhotoIdStatus(isGoneFromFlickr(err) ? 'not-found' : 'failed')   // "Not on Flickr" only when Flickr says so (#673)
     }
   }
 
@@ -323,11 +387,8 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     if (licenseFilter !== 'all') {
       result = result.filter(p => matchesLicenseFilter(p.license, licenseFilter))
     }
-    if (searchMode === 'id' && photoIdQuery.trim()) {
-      result = result.filter(p => p.id === photoIdQuery.trim())
-    }
-    return result
-  }, [photos, mediaFilter, privacyFilter, downloadFilter, licenseFilter, downloadRecords, searchMode, photoIdQuery])
+    return result   // a photo ID opens one photo and never narrows the list (#673)
+  }, [photos, mediaFilter, privacyFilter, downloadFilter, licenseFilter, downloadRecords])
 
   // While a new search loads, nothing counts as shown yet: the old list would read "Download 100 shown" for a moment (#365)
   useEffect(() => { onFilteredPhotosChange?.(loading ? [] : filteredPhotos) }, [filteredPhotos, loading, onFilteredPhotosChange])
@@ -341,7 +402,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
 
   useEffect(() => {
     const filterActive = mediaFilter !== 'all' || privacyFilter !== 'all' || licenseFilter !== 'all'
-    if (filterActive && photos.length > 0 && page < pages && !loadingMore && !loading && !autoLoadError) {
+    if (filterActive && photos.length > 0 && page < pages && !loadingMore && !loading && !refreshing && !autoLoadError) {
       if (scanAllMode || autoLoadCountRef.current < 10) {
         autoLoadCountRef.current++
         const nextPage = page + 1
@@ -360,7 +421,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
         setAutoLoadCapped(true)
       }
     }
-  }, [mediaFilter, privacyFilter, licenseFilter, photos.length, page, pages, loadingMore, loading, sort, scanAllMode, autoLoadError])
+  }, [mediaFilter, privacyFilter, licenseFilter, photos.length, page, pages, loadingMore, loading, refreshing, sort, scanAllMode, autoLoadError])
 
 
   useLayoutEffect(() => {
@@ -399,6 +460,12 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     (downloadFilter !== 'all' ? 1 : 0) +
     (licenseFilter !== 'all' ? 1 : 0)
 
+  // Select all counts from the library list, and this row from Flickr's search. When the two differ, it says why (#622)
+  const apart = selectMode && matches?.ok && !loading && !hasClientFilter && !searchInfo.fromLibrary && !searchInfo.capped ? total - matches.count : 0
+  // Flickr's search can miss some, and an update doesn't change that, so ⌘R is offered only when the list is the one that's short
+  const notInList = apart > 0 ? ` · Select all finds ${apart.toLocaleString()} fewer. Press ⌘R to update your library list` : apart < 0 ? ` · Select all includes ${(-apart).toLocaleString()} more from your library list` : ''
+  const further = matches?.ok && hasClientFilter ? matches.count : 0   // filters look only at the photos loaded; Select all looks at the whole list
+
   const showDateInputs = dateMode === 'since' || dateMode === 'between'
 
   if (loading && !loadedOnceRef.current) return (
@@ -417,6 +484,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
       <button style={styles.retryButton} onClick={() => loadPage(1)}>Try again</button>
     </div>
   )
+  const below = further > 0 ? furtherDown(further, !selectMode ? 'looking' : allPicked ? 'selected' : 'selecting', autoLoadCapped && page < pages, photos.length) : null
   if (photos.length === 0 && !hasServerSearch && !loading) return <EmptyState title="Your photostream is empty" body="Photos and videos you upload to Flickr will show up here." />
 
   return (
@@ -424,15 +492,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
       {libraryPeek}
       {idPeek && <PhotoPeek notMine={idPeekNotMine} photos={[idPeek]} start={0} sourceName={idPeekNotMine ? `${idPeekOwner ? `${idPeekOwner}’s` : 'Someone else’s'} photo (found by its ID)` : 'Photostream'} onClose={() => setIdPeek(null)} />}
       <style>{`@keyframes ff-pop { 0% { transform: scale(0.5); opacity: 0 } 65% { transform: scale(1.2) } 100% { transform: scale(1); opacity: 1 } } @keyframes ff-shimmer { 0%,100% { opacity: 0.55; } 50% { opacity: 1; } }`}</style>
-      {selectMode && hasClientFilter && (
-        <div style={styles.selectModeCount}>
-          {/* Only the photos loaded so far are checked, so it says which ones (Paige, 3.32 cold read) */}
-          {page < pages ? `${filteredPhotos.length.toLocaleString()} of the first ${photos.length.toLocaleString()} photos match · ${countOf(total, 'photo')} in all` : `${filteredPhotos.length.toLocaleString()} of ${countOf(photos.length, 'photo')} match`}
-        </div>
-      )}
-
-      {!selectMode && (
-        <div style={styles.toolbarWrap}>
+        <div ref={topRef} style={styles.toolbarWrap}>
 
           {/* Two lines (3.37 UAT, layout C, Clara): Show (photos or videos, view, size, sort) and Find (search, tags, Filters above its drawer).
               The lines stay put as the window changes; only the Tags box grows or shrinks, dropping to a line of its own when narrow. */}
@@ -502,7 +562,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
               onClear={() => { if (searchMode === 'id') { setPhotoIdQuery(''); setPhotoIdStatus('idle') } else if (activeSearch.query) dismissSearchQuery(); else setSearchQuery('') }}
               trailing={searchMode === 'id' ? (
                 <>
-                  {photoIdQuery.trim() && filteredPhotos.length === 0 && photoIdStatus !== 'searching' && (
+                  {photoIdQuery.trim() && photoIdStatus !== 'searching' && (
                     photoIdStatus === 'not-found'
                       ? <span style={styles.idStatusErr}>Not on Flickr</span>
                       : <button style={styles.idOpenDetailBtn} onClick={() => handlePhotoIdLookup(photoIdQuery)}>Open <Icon name="arrowRight" /></button>
@@ -517,6 +577,8 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
               mode={tagMode} onMode={setTagMode}
             />
           </div>
+          {refreshFailed && <div style={styles.idFailed} role="alert">Couldn’t refresh your photos. Check your internet connection, then press Refresh again.</div>}
+          {photoIdStatus === 'failed' && <div style={styles.idFailed} role="alert">Couldn’t look up this photo ID. Check your internet connection, then press Open again.</div>}
 
           {/* ── More filters drawer ── */}
           {drawerOpen && (
@@ -641,7 +703,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
               : activeSearch.query
                 ? searchCountLine(activeSearch, total, photos.length, searchInfo)
                 : `${photos.length.toLocaleString()} of ${countOf(total, 'photo')} loaded${page < pages ? ' · Load more at the bottom' : ''}${sort === 'interestingness-desc' ? ' · Flickr ranks about 4,000 photos at most' : ''}`
-            }
+            }{notInList}
               </span>}
             </div>
           )}
@@ -652,7 +714,6 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
           )}
 
         </div>
-      )}
 
       {loading && photos.length === 0 && (
         <div style={{ ...styles.grid, gridTemplateColumns: GRID_COLUMNS['medium'], padding: '16px' }}>
@@ -664,8 +725,9 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
 
       {filteredPhotos.length === 0 && photos.length > 0 && !loadingMore && !loading && (
         <EmptyState
-          title="No photos match these filters"
-          body={autoLoadError ? `Couldn't load more photos. Check your internet connection, then press Try again below. None of the ${countOf(photos.length, 'photo')} scanned so far match.` : `None of the ${countOf(photos.length, 'photo')} scanned so far match. Remove a filter${autoLoadCapped && page < pages ? ', or press Scan next 1,000.' : '.'}`}
+          title={below?.title ?? 'No photos match these filters'}
+          body={autoLoadError ? `Couldn't load more photos. Check your internet connection, then press Try again below. None of the ${countOf(photos.length, 'photo')} scanned so far match.` : below ? below.body
+            : `None of the ${countOf(photos.length, 'photo')} scanned so far match. Remove a filter${autoLoadCapped && page < pages ? ', or press Scan next 1,000.' : '.'}`}
         >
           {autoLoadCapped && page < pages && (
             <>
@@ -848,7 +910,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
 
       {!loading && page < pages && (
         <LoadMoreRow
-          failed={moreFailed || autoLoadError} loading={loadingMore} left={total - photos.length}
+          failed={moreFailed || autoLoadError} loading={loadingMore || refreshing} left={total - photos.length}
           onLoad={() => { if (autoLoadError) setAutoLoadError(false); else loadPage(page + 1) }}   // a stopped scan picks up where it stopped (H2)
         />
       )}
@@ -867,6 +929,7 @@ const styles: Record<string, React.CSSProperties> = {
   thumbPlaceholder: { width: '100%', height: '100%', backgroundColor: 'var(--ff-line-strong)' },
   overlay: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: 'var(--ff-scrim-strong)', padding: '6px 8px', display: 'flex', alignItems: 'flex-start', gap: '6px', opacity: 0, transition: 'opacity 0.15s ease' },
   overlayTitle: { flex: 1, color: 'var(--ff-white)', fontSize: '12px', lineHeight: '1.3', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' } as React.CSSProperties,
+  idFailed: { padding: '4px 16px 0', fontSize: '12px', color: 'var(--ff-error-ink)' },   // under the search row, in full: beside Open there's no room for it
   errorText: { color: 'var(--ff-error-ink)', fontSize: '14px', margin: 0 },
   retryButton: { ...primaryBtn },
   loadMoreRow: { display: 'flex', justifyContent: 'center', padding: '24px 16px' },

@@ -54,7 +54,7 @@ test('the 200-photo limit leaves Keep both alone, as the edit itself does', () =
 
 test('a long edit that can’t be undone says nothing about Undo, and the line under it follows noUndo', () => {
   assert.doesNotMatch(longRunNotice(7148)!, /undo/i)
-  assert.match(src('renderer/components/EditTagCard.tsx'), /undo=\{preview\.willChange > 0 && !preview\.noUndo && \(scope \? 'You can usually undo it later\.' : 'You can undo it later\.'\)\}/)
+  assert.match(src('renderer/components/EditTagCard.tsx'), /undo=\{preview\.willChange > 0 && !preview\.noUndo && \(scope \|\| selection \? 'You can usually undo it later\.' : 'You can undo it later\.'\)\}/)
   assert.match(src('renderer/components/PutBothCard.tsx'), /undo=\{!noUndo && \(two \? 'You can undo each tag later\.' : 'You can undo it later\.'\)\}/)
 })
 
@@ -136,6 +136,9 @@ test('the back-to-top arrow sits above the On This Day card while the card shows
   assert.match(src('renderer/ui/BackToTop.tsx'), /bottom: 'calc\(16px \+ var\(--ff-day-card-lift, 0px\)\)'/)
   const card = src('renderer/components/OnThisDayCard.tsx')
   assert.match(card, /setProperty\('--ff-day-card-lift'/); assert.match(card, /removeProperty\('--ff-day-card-lift'\)/); assert.match(card, /ResizeObserver/)
+  // #720: a list leaves room for the card at its end, and the card stays away while photos are selected
+  assert.match(src('renderer/ui/BackToTop.tsx'), /height: 'var\(--ff-day-card-room, 0px\)'/); assert.match(card, /setProperty\('--ff-day-card-room'/); assert.match(card, /removeProperty\('--ff-day-card-room'\)/)
+  const page = src('renderer/pages/MainPage.tsx'); assert.match(page, /!\(view === 'photostream' && photostreamSelectMode\) && !\(view === 'album-detail' && albumSelectMode\)[^\n]*<OnThisDayCard/)
 })
 
 test('a changed Names broken into pieces rule works a saved answer out again: when this fails, raise BROKEN_RULE and copy the new mark here', () => {

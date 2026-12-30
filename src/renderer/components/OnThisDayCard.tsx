@@ -26,8 +26,8 @@ export default function OnThisDayCard({ refreshKey, onOpen }: { refreshKey: numb
   const cardRef = useCallback((el: HTMLDivElement | null) => {
     sizes.current?.disconnect(); sizes.current = null
     const root = document.documentElement.style
-    if (!el) { root.removeProperty('--ff-day-card-lift'); return }
-    sizes.current = new ResizeObserver(() => root.setProperty('--ff-day-card-lift', `${el.offsetHeight + 8}px`))
+    if (!el) { root.removeProperty('--ff-day-card-lift'); root.removeProperty('--ff-day-card-room'); return }
+    sizes.current = new ResizeObserver(() => { root.setProperty('--ff-day-card-lift', `${el.offsetHeight + 8}px`); root.setProperty('--ff-day-card-room', `${el.offsetHeight + 24}px`) })   // room: what a list leaves empty at its end, so its last row scrolls clear of the card (#720)
     sizes.current.observe(el)
   }, [])
 

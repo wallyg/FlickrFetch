@@ -13,6 +13,8 @@ import EditFacts, { editDetails } from './EditFacts'
 import { addTypedTags, parseTypedEntry, photosWord, staysOnPhotos, replaceOnPhoto, respellTooBig, alsoAdds, longRunNotice, isVeryLongRun, keepsAndAdds, NOT_COUNTED } from '../../shared/tagEdit'
 import { aheadLine, inQueue, type LineDone } from '../../shared/editLine'
 import { cleanTag } from '../../shared/tags'
+import { askFor } from '../../shared/pick'
+import type { PickedPhotos } from '../hooks/usePhotoSelection'
 import { useEditLine, readEditLine } from '../ui/editLine'
 import { sameTag } from '../../shared/tags'
 import { straightNote, straightTag } from '../../shared/straighten'
@@ -35,7 +37,7 @@ export interface TypedTag { tag: string; spelled: string; counted: boolean; cate
 /** The next finding in the list the card was opened from: the button's words, and what opens it (#408). go(walking, sent): walking once Change and next or Skip was used (#410); sent, the tags just sent, so the list doesn't offer them again. */
 export interface NextFinding { label: string; go: (walking?: boolean, sent?: string[]) => void }
 /** Photos picked in Select photos (#560): their ids, and the tag the screen is filtered to, when there is exactly one. */
-export interface PhotoSelection { ids: string[]; tag?: string }
+export interface PhotoSelection extends PickedPhotos { tag?: string }
 
 export default function EditTagCard({ initialFrom, initialTo, startDeleting, onlyPhoto, typed, straight, next, walking, selection, onClose }: { initialFrom?: string[]; initialTo?: string[]; startDeleting?: boolean; onlyPhoto?: { id: string; tags: string[] }; typed?: TypedTag; straight?: boolean; next?: NextFinding; walking?: boolean; selection?: PhotoSelection; onClose: (edited?: string[]) => void }): React.JSX.Element {
   const [step, setStep] = useState<Step>('loading')
@@ -58,7 +60,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   const [started, setStarted] = useState<{ runId?: number; id?: number } | null>(null)   // the edit made from this card: its run, or its place in the queue
   const [shared, setShared] = useState<{ tag: string; photos: number }[] | null>(null)   // Remove a tag from N photos: the tags on the selection (#560)
   const picking = !!selection && !selection.tag && (initialFrom?.length ?? 0) === 0
-  useEffect(() => { if (picking && selection) void window.flickrAPI.getTagsOnPhotos(selection.ids).then(setShared).catch(() => setShared([])) }, [])
+  useEffect(() => { if (picking && selection) void window.flickrAPI.getTagsOnPhotos(askFor(new Set(selection.ids), selection.frozen)).then(setShared).catch(() => setShared([])) }, [])
   const fromAll = withDraft(from, fromDraft)
   const toAll = deleting ? [] : withDraft(to, toDraft)
   // The limit to the oddly typed photos holds only while the tag being replaced is the one the card was opened with
@@ -92,7 +94,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     if (fromAll.length === 0) { setCount(null); dropCountWarning(); return }
     if (scope) { setCount(scope.tags.some(t => fromAll.some(f => sameTag(t, f))) ? 1 : 0); dropCountWarning(); return }
     let alive = true
-    if (selection) { void window.flickrAPI.previewTagEditOnPhotos(fromAll, selection.ids).then(p => { if (alive) { setCount(p.photos); setPreview(p) } }).catch(() => { if (alive) setCount(null) }); return () => { alive = false } }
+    if (selection) { void window.flickrAPI.previewTagEditOnPhotos(fromAll, askFor(new Set(selection.ids), selection.frozen)).then(p => { if (alive) { setCount(p.photos); setPreview(p) } }).catch(() => { if (alive) setCount(null) }); return () => { alive = false } }
     const timer = setTimeout(() => { void window.flickrAPI.previewTagEdit(fromAll, toAll, limit, limit ? typed?.category : undefined).then(p => { if (alive) { setCount(p.needsCount ? null : p.photos); if (p.needsCount) setMessage(NOT_COUNTED); else dropCountWarning() } }).catch(() => { if (alive) setCount(null) }) }, 250)
     return () => { alive = false; clearTimeout(timer) }
   }, [step, scope, limit, fromAll.join('\u0000'), toAll.join('\u0000')])
@@ -105,7 +107,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
       return
     }
     setBusy(true); setMessage(note)
-    const ask = selection ? window.flickrAPI.previewTagEditOnPhotos(fromAll, selection.ids) : window.flickrAPI.previewTagEdit(fromAll, toAll, limit, limit ? typed?.category : undefined)
+    const ask = selection ? window.flickrAPI.previewTagEditOnPhotos(fromAll, askFor(new Set(selection.ids), selection.frozen)) : window.flickrAPI.previewTagEdit(fromAll, toAll, limit, limit ? typed?.category : undefined)
     void ask.then(p => { if (p.needsCount) { setMessage(NOT_COUNTED); return } setPreview(p); setStep('preview') }).catch(() => setMessage("Couldn't check what would change. Nothing was changed. Check your internet connection, then press Preview again.")).finally(() => setBusy(false))
   }
   // A finding with its fix filled in has nothing left to choose: show what will change. Back still reaches the choice.
@@ -117,7 +119,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
   // Change puts the edit in the queue, where it starts now or when its turn comes (#765). andNext: Change and next opens the next finding at once (#410).
   const begin = (andNext = false): void => {
     setBusy(true); setMessage('')
-    const ask: Promise<TagEditStartReply> = selection ? window.flickrAPI.startTagEditOnPhotos(fromAll, selection.ids, preview?.willChange ?? 0) : window.flickrAPI.startTagEdit(fromAll, toAll, scope?.id, limit, limit ? typed?.category : undefined, preview?.willChange ?? 0)
+    const ask: Promise<TagEditStartReply> = selection ? window.flickrAPI.startTagEditOnPhotos(fromAll, askFor(new Set(selection.ids), selection.frozen), preview?.willChange ?? 0) : window.flickrAPI.startTagEdit(fromAll, toAll, scope?.id, limit, limit ? typed?.category : undefined, preview?.willChange ?? 0)
     void ask.then(async r => {
       if (!r.ok) { if (r.grown) toPreview(r.message); else setMessage(r.message); return }   // the library updated while this was open: the check is shown again, with the new count (#802)
       if (andNext && next) { next.go(true, fromAll); return }
@@ -171,13 +173,14 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
         {scope && <span style={styles.hint}>Only this photo changes.</span>}
         {selection && picking && fromAll.length === 0 && (
           <div style={styles.pickBox}>
+            {selection.about && <span style={styles.hint}>{selection.about}</span>}
             <span style={styles.hint}>Choose the tag to remove. You'll see what changes before anything is sent to Flickr.</span>
-            {shared === null ? <span style={styles.hint}>Loading…</span> : shared.length === 0 ? <span style={styles.hint}>Your library list has no tags for these photos. Update it with the Library button at the top of Tags, then try again.</span>
+            {shared === null ? <span style={styles.hint}>Loading…</span> : shared.length === 0 ? <span style={styles.hint}>Your library list has no tags for these photos. Close this, press ⌘R to update your library, then try again.</span>
               : <PickTag tags={shared} photos={selection.ids.length} onPick={t => setFrom([t])} />}
           </div>
         )}
         {selection && fromAll.length > 0 && (
-          <span style={styles.hint}>{preview?.others ? `Your other ${photosWord(preview.others)} with ${fromAll.join(', ')} keep it. ` : `Only the ${selection.ids.length === 1 ? 'selected photo changes' : `${selection.ids.length} selected photos change`}. `}You'll see what changes before anything is sent to Flickr.{picking && <> <button style={linkBtn} onClick={() => setFrom([])}>Choose another tag</button></>}</span>
+          <span style={styles.hint}>{preview?.others ? `Your other ${photosWord(preview.others)} with ${fromAll.join(', ')} keep it. ` : `Only the ${selection.ids.length === 1 ? 'selected photo changes' : `${selection.ids.length.toLocaleString('en-US')} selected photos change`}. `}You'll see what changes before anything is sent to Flickr.{picking && <> <button style={linkBtn} onClick={() => setFrom([])}>Choose another tag</button></>}</span>
         )}
         {!selection && <div style={styles.line}>
           <span style={styles.word}>{deleting ? 'Delete' : 'Replace'}</span>
@@ -187,7 +190,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
           <span style={styles.hint}>{scope
             ? (count === 0 ? "This photo doesn't have this tag." : 'This photo has it.')
             : limit ? (count === 0 ? `No photos are spelled ${typed?.spelled}.` : `${photosWord(count)} ${count === 1 ? 'is' : 'are'} spelled ${typed?.spelled}.`)
-            : count === 0 ? 'No photos in your library list have this tag. To refresh it, close this, press the Library button at the top of Tags, choose Update now and try again.' : `${photosWord(count)} in your library list ${count === 1 ? 'has' : 'have'} ${fromAll.length === 1 ? 'it' : 'one of them'}.`}</span>
+            : count === 0 ? 'No photos in your library list have this tag. Close this, press ⌘R to update your library, then try again.' : `${photosWord(count)} in your library list ${count === 1 ? 'has' : 'have'} ${fromAll.length === 1 ? 'it' : 'one of them'}.`}</span>
         )}
         {!deleting && (
           <>
@@ -198,7 +201,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
             <span style={styles.hint}>Press Return, Tab, a comma or a semicolon after each tag, or paste a list. A space stays inside a tag. Every other tag on {scope ? 'this photo' : 'those photos'} stays as it is.</span>
           </>
         )}
-        {deleting && <span style={styles.hint}>Every other tag on {scope ? 'this photo' : 'those photos'} stays as it is. You can usually undo this afterward.</span>}
+        {deleting && <span style={styles.hint}>Every other tag on {scope ? 'this photo' : 'those photos'} stays as it is. You can usually undo it later.</span>}
         {!deleting && stays.length > 0 && <span style={styles.hint}>{spellingOnly ? 'The tag stays on these photos; only its spelling changes.' : addedToo && !adding ? `The tag’s spelling changes, and ${addedToo} ${addedMany ? 'are' : 'is'} added.` : `${stays.map(t => `“${t}”`).join(', ')} stays on these photos; the new tags are added.`}</span>}
         {limitNote && <span style={styles.hint}>{limitNote}</span>}
         {wayNote}
@@ -228,9 +231,10 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
     ]
     body = (
       <>
-        <div style={styles.big}>{tooBig ? 'Too many photos for FlickrFetch' : preview.willChange === 0 ? 'No photos need to change' : selection ? `${photosWord(preview.willChange)} will lose ${fromAll.join(', ')}` : deleting ? `${photosWord(preview.willChange)} will lose ${fromAll.length > 1 ? 'these tags' : 'this tag'}` : `${upTo ? 'Up to ' : ''}${photosWord(preview.willChange)} will change`}</div>
+        <div style={styles.big}>{tooBig ? 'Too many photos for FlickrFetch' : preview.willChange === 0 ? 'No photos need to change' : selection ? `${photosWord(preview.willChange)} will lose the ${fromAll.length > 1 ? 'tags' : 'tag'} ${fromAll.map(t => `“${t}”`).join(', ')}` : deleting ? `${photosWord(preview.willChange)} will lose ${fromAll.length > 1 ? 'these tags' : 'this tag'}` : `${upTo ? 'Up to ' : ''}${photosWord(preview.willChange)} will change`}</div>
         {selection && (preview.selected ?? 0) > preview.photos && <span style={styles.hint}>{(() => { const n = (preview.selected ?? 0) - preview.photos; return `${n.toLocaleString('en-US')} of the ${(preview.selected ?? 0).toLocaleString('en-US')} selected photos ${n === 1 ? "doesn't" : "don't"} have it.` })()}</span>}
         {selection && (preview.others ?? 0) > 0 && <span style={styles.hint}>Your other {photosWord(preview.others ?? 0)} with {fromAll.join(', ')} {preview.others === 1 ? 'keeps' : 'keep'} it.</span>}
+        {selection?.about && preview.willChange > 0 && <span style={styles.hint}>{selection.about}</span>}
         {preview.willChange === 0 && sameLine && <span style={styles.hint}>{sameLine}</span>}
         {preview.oldForms && preview.oldForms.length > 0 && <div style={styles.warn} role="note">{preview.oldForms.length === 1 ? 'Another tag on these photos' : 'Other tags on these photos'}, {preview.oldForms.join(', ')}, still {preview.oldForms.length === 1 ? 'has an old name' : 'have old names'} on Flickr. Changing these photos can split {preview.oldForms.length === 1 ? 'it' : 'each of them'} into two tags. To avoid that, change {preview.oldForms.join(', ')} on all {preview.oldForms.length === 1 ? 'its' : 'their'} photos first.</div>}
         {tooBig && <div style={styles.warn} role="alert">{tooBig}{renameOffer ? ` ${renameOffer.ok ? 'Flickr can change them all at once. You can’t undo that.' : renameOffer.kind === 'no' ? 'Flickr’s page can’t safely change this tag either. Use Flickr’s organizer. For just a few photos, open each one and choose Edit this tag on this photo only… in the tag’s menu.' : renameOffer.message}` : ''}</div>}
@@ -247,7 +251,7 @@ export default function EditTagCard({ initialFrom, initialTo, startDeleting, onl
         <div style={styles.ba}><span style={styles.label}>After</span>{deleting ? <span style={styles.hint}>Deleted. Every other tag stays.</span> : chips(straightAfter)}</div>
         {!deleting && toAll.map(t => straightNote(t, 'tag')).find(Boolean) && <span style={styles.hint}>{toAll.map(t => straightNote(t, 'tag')).find(Boolean)}</span>}   {/* what's saved is straight (#485, 3.36) */}
         {runningSame || alreadyQueued ? <div style={styles.ok} role="status">{runningSame ? 'This edit is going now.' : 'This edit is already in the queue.'}</div>
-          : !tooBig && <EditFacts behind={preview.willChange > 0 ? behind : ''} lead={mayGrow && 'An edit ahead may add this tag to more photos. Those change too.'} undo={preview.willChange > 0 && !preview.noUndo && (scope ? 'You can usually undo it later.' : 'You can undo it later.')} details={factsMore} />}
+          : !tooBig && <EditFacts behind={preview.willChange > 0 ? behind : ''} lead={mayGrow && 'An edit ahead may add this tag to more photos. Those change too.'} undo={preview.willChange > 0 && !preview.noUndo && (scope || selection ? 'You can usually undo it later.' : 'You can undo it later.')} details={factsMore} />}
         {message && <div style={styles.error} role="alert">{message}</div>}
       </>
     )

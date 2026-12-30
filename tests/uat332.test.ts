@@ -63,11 +63,12 @@ test('the viewer fills privacy and dates from the photo\'s details, counts the t
 
 test('every select row uses the same words: albums, a Timeline day and On This Day', () => {
   const page = read('src/renderer/pages/MainPage.tsx')
-  assert.match(page, /\{albumSelectedIds\.size > 0 \? `\$\{countOf\(albumSelectedIds\.size, 'photo'\)\} selected` : 'Click photos to select them\. Shift-click another photo to also select all the photos in between\.'\}/)
+  assert.equal((page.match(/<PhotoSelectBar /g) ?? []).length, 2)
+  assert.match(read('src/renderer/components/PhotoSelectBar.tsx'), /'Press photos to select them\. Hold Shift to select a range\.'/)
   const roll = read('src/renderer/components/CameraRoll.tsx')
   assert.match(roll, />Select all \{peekList\.length\.toLocaleString\(\)\} shown<\/button>/)
   const otd = read('src/renderer/components/OnThisDayPanel.tsx')
-  assert.match(otd, /`\$\{countOf\(selected\.size, 'photo'\)\} selected` : 'Click photos to select them\.'/)
+  assert.match(otd, /`\$\{countOf\(selected\.size, 'photo'\)\} selected` : 'Press photos to select them\.'/)
   assert.match(otd, />Select all \{shown\.length\.toLocaleString\(\)\} shown<\/button>/)
   assert.match(otd, /\{selected\.size > 0 \? `Download \$\{countOf\(selected\.size, 'photo'\)\}` : 'Download selected'\}/)
   assert.match(otd, />Clear selection<\/button>/)
@@ -100,7 +101,7 @@ test('someone\'s kept photos: tabs on their page, the owner\'s wording, a readin
   assert.match(k, /`Show \$\{name\}’s On This Day` : `Show \$\{name\}’s Timeline`/)
   assert.match(k, /Remove the list of \$\{name\}’s photos\?`, `\$\{name\}’s On This Day and Timeline tabs will be empty until you click their Show button again\. Nothing changes on Flickr\. Time Machine backups of this Mac may still have an older copy\.`, 'Remove list'/)   // reworded in 3.33 after Paige's cold read (#556)
   assert.match(k, /Reading \{name\}’s photos…/)
-  assert.match(k, />Refresh list<\/button>\n\s*<button style=\{styles\.link\} onClick=\{\(\) => void remove\(\)\}>Remove list<\/button>/)
+  assert.match(k, />Update list<\/button>\n\s*<button style=\{styles\.link\} onClick=\{\(\) => void remove\(\)\}>Remove list<\/button>/)
   assert.doesNotMatch(k, /isn’t told|Stop keeping/)
   const people = read('src/renderer/components/DiscoverPeople.tsx')
   assert.match(people, /<ChevronLeftIcon \/>People<\/button>/)

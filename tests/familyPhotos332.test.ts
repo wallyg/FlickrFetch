@@ -49,7 +49,7 @@ test('#414: kept lists stay out of the logs and out of your library, and every p
   assert.match(k, /if \(gen !== dbGeneration\(\) \|\| flag\.stop \|\| mySession !== session\)/)   // the account is checked before writing
   const idx = read('src/main/index.ts')
   // Sign out stops kept-list reads first, before any of its waits, so no request goes out with the account you're leaving (Vera, release pass)
-  assert.match(idx, /async function endAccountSession\(\): Promise<void> \{\n  try \{ await leaveAccount\(\) \}[^\n]*\n\}\nasync function leaveAccount\(\): Promise<void> \{\n  stopAllKept\(\)/)
+  assert.match(idx, /async function endAccountSession\(\): Promise<void> \{\n  try \{ await leaveAccount\(\) \}[^\n]*\n\}\nasync function leaveAccount\(\): Promise<void> \{\n  lineLeaving\(\)[^\n]*\n  stopAllKept\(\)/)
 })
 
 test('#415: On This Day and the Timeline read a kept person\'s photos when asked, and your own otherwise', async () => {
@@ -291,7 +291,7 @@ test('3.32 polish: Photostream tiles work from the keyboard, its choices say whi
   // The search and Tags boxes are shared since 3.37: their clear buttons and the Any/All menu are named there
   for (const n of ['Clear search', 'Clear tags', 'Match any or all tags', 'Search by']) assert.match(shared, new RegExp(`aria-label="${n}"`))
   for (const v of ['mediaFilter === v', 'privacyFilter === v', 'dateField === f']) assert.ok(grid.includes(`aria-pressed={${v}}`), v)
-  assert.match(grid, /of the first \$\{photos\.length\.toLocaleString\(\)\} photos match · \$\{countOf\(total, 'photo'\)\} in all/)
+  assert.match(grid, /matching · \$\{photos\.length\.toLocaleString\(\)\} of \$\{countOf\(total, 'photo'\)\} scanned/)
 })
 
 test('3.32 polish: Esc in Select photos on the camera roll leaves Select and keeps the day; one set of select words; the Timeline points to Updated', () => {
@@ -305,8 +305,7 @@ test('3.32 polish: Esc in Select photos on the camera roll leaves Select and kee
   assert.match(roll, /aria-pressed=\{order === o\}/)
   assert.match(roll, />Clear selection<\/button>/)
   const page = read('src/renderer/pages/MainPage.tsx')
-  assert.match(page, /Select all \{photostreamFilteredPhotos\.length\.toLocaleString\(\)\} shown/)
-  assert.match(page, /Select all \{albumFilteredPhotos\.length\.toLocaleString\(\)\} shown/)
-  assert.ok(!/onClick=\{exitPhotostreamSelect\}>Cancel|onClick=\{exitAlbumSelect\}>Cancel/.test(page), 'Done, not Cancel')
+  assert.match(page, /const shownWord = \(n: number\): string => `Select all \$\{n\.toLocaleString\('en-US'\)\} shown`/)
+  assert.equal((page.match(/label: shownWord\(/g) ?? []).length, 3)
   assert.match(read('src/renderer/components/SelectBar.tsx'), /Select all \{shown\.toLocaleString\(\)\} shown/)
 })

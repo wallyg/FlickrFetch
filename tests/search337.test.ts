@@ -155,7 +155,7 @@ test('code review: a library search more than an hour old says how old the list 
   assert.match(searchCountLine({ query: 'harbor' }, 3, 3, { fromLibrary: true, libraryAt: hourAgo }), /3 photos found · from your library list, updated 6 h ago$/)
   assert.equal(searchCountLine({ query: 'harbor' }, 3, 3, { fromLibrary: true, libraryAt: Date.now() - 5 * 60_000 }), '3 photos found', 'a fresh list says nothing more')
   assert.equal(searchCountLine({ query: 'harbor' }, 3, 3, { fromLibrary: false, libraryAt: hourAgo }), '3 photos found', 'a Flickr search says nothing about the list')
-  assert.match(searchEmptyText({ query: 'harbor' }, { fromLibrary: true, libraryAt: hourAgo }).body, /To search more widely, choose Title or description in the menu beside the search box, or remove a filter\. This search used your library list from 6 hours ago, so it misses photos added or retitled on Flickr since then\. To update your library list, go to Health Check, press the Library button at the top, then choose Update now\.$/)
+  assert.match(searchEmptyText({ query: 'harbor' }, { fromLibrary: true, libraryAt: hourAgo }).body, /To search more widely, choose Title or description in the menu beside the search box, or remove a filter\. This search used your library list from 6 hours ago, so it misses photos added or retitled on Flickr since then\. To update your library list, press Refresh at the top \(or ⌘R\)\.$/)
   const { readFileSync } = await import('node:fs')
   assert.match(readFileSync('src/main/index.ts', 'utf8'), /\{ \.\.\.librarySearchPage\(db, page, sort \?\? 'date-posted-desc', search as PhotoSearchParams\), libraryAt: ready\.at \}/)
 })

@@ -1,5 +1,6 @@
 import { ipcMain, app } from 'electron'
 import { longEditGoing } from './longEdit'
+import { isLeaving } from './leaving'
 import type { BrowserWindow } from 'electron'
 import type Database from 'better-sqlite3'
 import { apiKey } from './credentials'
@@ -13,10 +14,10 @@ import { isGoneFromFlickr } from '../shared/goneFromFlickr'
 import { realWords } from './wordList'
 import { descriptionFlags } from '../shared/descriptionFlags'
 import { syncAlbums } from './albumSync'
-import { FollowUp } from './followUp'
+import { FollowUp, PRESSED, REBUILD } from './followUp'
 import { checksHeld, checkTime, holdChecks, savedTimes } from './checkTime'
 import type {
-  FlickrTokenData, TagIndexStatus, TagScanProgress, TagListQuery, TagListPage, TagRow, TagLetterGroup
+  FlickrTokenData, LibraryRefresh, TagIndexStatus, TagScanProgress, TagListQuery, TagListPage, TagRow, TagLetterGroup
 } from '../shared/types'
 import { logError, logLine } from './logSafe'
 import { HistoryRun, recordGone, historyToday, type RunInfo } from './libraryHistory'
@@ -32,7 +33,8 @@ const REFRESH_MARGIN_MS = 60 * 60 * 1000   // look back an extra hour to cover c
 
 let scanning = false
 let cancelRequested = false
-const followUp = new FollowUp(() => scanning, job => { setTimeout(job, 2000) })   // a moment, as after an edit: Flickr is slow to list a change
+export const followUpAfter = { ms: 2000 }   // the tests shorten it
+const followUp = new FollowUp(() => scanning, job => { setTimeout(job, followUpAfter.ms) })   // a moment, as after an edit: Flickr is slow to list a change
 let schemaReady: Database.Database | null = null
 
 interface RawPhoto {
@@ -160,8 +162,8 @@ function metaNumber(db: Database.Database, key: string): number | null {
 }
 
 /** What search can read from the library list (3.37): titles once any full read is done; descriptions and licenses once a Rebuild since 3.37. */
-export function searchReadiness(db: Database.Database): { titles: boolean; descriptions: boolean; at: number | null } {
-  try { return { titles: metaNumber(db, 'has_photo_meta') === 1, descriptions: metaNumber(db, 'has_search_37') === 1, at: metaNumber(db, 'last_scan_at') } } catch { return { titles: false, descriptions: false, at: null } }
+export function searchReadiness(db: Database.Database): { titles: boolean; descriptions: boolean; privacy: boolean; uploads: boolean; at: number | null } {
+  try { return { titles: metaNumber(db, 'has_photo_meta') === 1, descriptions: metaNumber(db, 'has_search_37') === 1, privacy: metaNumber(db, 'has_catalog_v2') === 1, uploads: metaNumber(db, 'has_scan_36') === 1, at: metaNumber(db, 'last_scan_at') } } catch { return { titles: false, descriptions: false, privacy: false, uploads: false, at: null } }
 }
 
 const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms))
@@ -562,6 +564,7 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
   keepOldLists(db)
   setMeta(db, 'last_scan_at', Date.now())
   setMeta(db, 'last_full_scan_at', Date.now())
+  setMeta(db, 'last_whole_at', Date.now())
   setMeta(db, 'has_photo_meta', 1)
   setMeta(db, 'has_catalog_v2', 1)   // privacy and coordinates are saved too (3.5)
   setMeta(db, 'has_scan_36', 1)   // media type, upload date, geotag accuracy and description flags are saved too (3.6)
@@ -642,6 +645,7 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
   setMeta(db, 'last_scan_start', startedAt)
   keepOldLists(db)
   setMeta(db, 'last_scan_at', Date.now())
+  if (!skipAlbums) setMeta(db, 'last_whole_at', Date.now())   // the short one after an edit doesn't count for the daily update (Dana, 3.47)
   clearTagSearchMemory()
   const tTotal = lap()
   // Albums that changed since the last read (only once a Rebuild has read them all). A problem here must not spoil the Update.
@@ -676,6 +680,8 @@ onDatabaseChange(() => { owed = nothing(); given = null })
 
 /** Whether any scan, quiet or not, is writing the library list. */
 export const scanRunning = (): boolean => scanning
+/** One runs, or starts in a moment: a restore waits for both (Vera, 3.47). */
+export const scanAhead = (): boolean => scanning || followUp.size >= 0
 
 // True while an automatic (background) Update is running: it sends no progress and the UI does not show it as a scan
 let quiet = false
@@ -685,6 +691,7 @@ let allToo = false         // Update was pressed during that one: a whole update
 
 // Stops a running scan and waits for it to finish (up to 10 seconds), so the database can be closed without it still writing
 export async function stopTagScan(): Promise<void> {
+  followUp.cancel()
   if (!scanning) return
   cancelRequested = true
   for (let i = 0; i < 100 && scanning; i++) await new Promise(r => setTimeout(r, 100))
@@ -702,7 +709,7 @@ export const lastScanStartedAt = (): number => scanStartedAt
 let sweepPending = false
 function startQuietSweep(getWindow: () => BrowserWindow | null): void {
   sweepPending = false
-  if (scanning || longEditGoing('titles')) return
+  if (scanning || isLeaving() || longEditGoing('titles')) return
   const tokenData = loadToken()
   if (!tokenData) return
   let db: Database.Database
@@ -716,7 +723,7 @@ function startQuietSweep(getWindow: () => BrowserWindow | null): void {
       if (r.removed) getWindow()?.webContents.send('tags:scanProgress', { mode: 'refresh', phase: 'done', page: 0, pages: 0, photos: 0, total: 0 })
     })
     .catch(err => logError('Checking for deleted photos stopped', err))
-    .finally(() => { scanning = false; quiet = false; followUp.ended(cancelRequested) })   // an edit's quick Update asked for meanwhile runs now
+    .finally(() => { scanning = false; quiet = false; followUp.ended() })   // an edit's quick Update asked for meanwhile runs now
 }
 
 /** Many titles are being fixed (or put back): no update starts, so none reads a photo halfway, and one runs when that ends or pauses (Vera, 3.42 W4) */
@@ -729,10 +736,12 @@ export function updateAfterTitles(getWindow: () => BrowserWindow | null): void {
   const want = asked
   asked = null
   if (!want || want.opened !== dbGeneration()) { refreshAfterChange(getWindow); return }
-  followUp.ask(() => { if (want.opened === dbGeneration()) try { startTagScan(want.mode, getWindow) } catch { /* signed out, or titles are being fixed again: then it waits again */ } })
+  followUp.ask(() => { if (want.opened === dbGeneration()) try { startTagScan(want.mode, getWindow) } catch { /* signed out, or titles are being fixed again: then it waits again */ } }, sizeOf(want.mode))
 }
 
+const sizeOf = (mode: 'full' | 'refresh'): number => mode === 'full' ? REBUILD : PRESSED
 export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserWindow | null, silent = false, skipAlbums = false): { started: boolean } {
+  if (isLeaving()) return { started: false }   // signing out, quitting or restoring: no update starts, however it was asked for (Vera, 3.47 rule 17)
   if (!scanning && longEditGoing('titles')) {
     if (!silent) {
       askAfterTitles(mode)
@@ -741,9 +750,12 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
     return { started: false }
   }
   if (scanning) {
+    const next = (): void => followUp.ask(() => { try { startTagScan(mode, getWindow, false, skipAlbums) } catch { if (waits()) getWindow()?.webContents.send('tags:scanProgress', { mode, phase: 'done', page: 0, pages: 0, photos: 0, total: 0 }) /* titles began being fixed meanwhile: the sign then says it waits. Or signed out */ } }, sizeOf(mode))
+    // Pressed again just after Cancel, or a Rebuild while an update you asked for is going: it starts when that one has ended
+    if (!silent && (cancelRequested || (!quiet && mode === 'full' && runningMode !== 'full'))) { next(); return { started: true } }
     // The user pressed Update or Rebuild while the quiet one was running: let them see it from here on
     if (quiet && !silent) {
-      if (runningMode === 'sweep') { followUp.ask(() => { try { startTagScan(mode, getWindow, false, skipAlbums) } catch { /* signed out meanwhile */ } }); return { started: false } }   // asked for during the quiet deleted-photo check: runs as soon as it ends (code review)
+      if (runningMode === 'sweep') { next(); return { started: true } }   // asked for during the quiet deleted-photo check: runs as soon as it ends (code review)
       if (mode !== runningMode) throw new Error('An automatic update is running in the background. Try again in a minute.')
       if (runningShort && !skipAlbums && longEditGoing('titles')) { askAfterTitles(mode); throw new Error(UPDATE_WAITS) }   // the short one goes on; the whole one waits for the titles, as when nothing is running
       quiet = false; allToo ||= runningShort && !skipAlbums; return { started: true }
@@ -754,7 +766,8 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
   if (!tokenData) throw new Error('Not authenticated')
   const db = requireDb()
   // A background (automatic) update stays quiet: no progress screen, only the final "done" so open screens refresh
-  const send: Sender = progress => { if (progress.phase === 'done' && allToo) return; if (!quiet || progress.phase === 'done') getWindow()?.webContents.send('tags:scanProgress', progress) }
+  // Nor is it said to be canceled when the same thing was asked for again meanwhile: it goes on, as one
+  const send: Sender = progress => { if (progress.phase === 'done' && allToo) return; if (progress.phase === 'cancelled' && followUp.size === sizeOf(mode)) return; if (!quiet || progress.phase === 'done') getWindow()?.webContents.send('tags:scanProgress', progress) }
 
   after?.starting()
   takeBack()
@@ -778,12 +791,32 @@ export function startTagScan(mode: 'full' | 'refresh', getWindow: () => BrowserW
       send({ mode, phase: 'error', page: 0, pages: 0, photos: 0, total: 0, error: message })
     })
     .finally(() => {
-      scanning = false; quiet = false; followUp.ended(cancelRequested)
-      if (sweepPending && !cancelRequested) setTimeout(() => startQuietSweep(getWindow), 0)
-      else sweepPending = false
+      scanning = false; quiet = false
+      const more = followUp.ended()
+      if (cancelRequested || mode === 'full') sweepPending = false   // a Rebuild finds the deleted ones itself
+      else if (sweepPending && !more) setTimeout(() => startQuietSweep(getWindow), 0)   // with another one waiting, the check comes after that
       checksDue(getWindow)
     })
   return { started: true }
+}
+
+const waits = (): boolean => asked !== null && asked.opened === dbGeneration()
+/** Refresh: the button on the Photostream, Albums and Collections, Update now, or ⌘R (#748). It says what happened instead of failing, so ⌘R never brings up an error.
+ *  Presses never pile up: one update goes, and at most one waits. 'none': nothing to update (signed out, leaving, or no library list yet). */
+export function updateLibrary(getWindow: () => BrowserWindow | null): LibraryRefresh {
+  if (isLeaving() || !loadToken()) return 'none'
+  if (metaNumber(requireDb(), 'last_full_scan_at') === null) return 'none'
+  if (scanning && !quiet && !cancelRequested) return runningMode === 'full' ? 'rebuilding' : 'started'
+  try { startTagScan('refresh', getWindow); return 'started' } catch (err) {
+    if (waits()) return 'waiting'
+    throw err
+  }
+}
+/** Cancel on the update's box: the one that waits for the title fixes, or the one going. */
+export function cancelUpdate(getWindow: () => BrowserWindow | null = () => null): void {
+  if (waits()) { asked = null; return }
+  if (followUp.cancel() === REBUILD) getWindow()?.webContents.send('tags:scanProgress', { mode: 'full', phase: 'cancelled', page: 0, pages: 0, photos: 0, total: 0 })   // its card goes, though it hadn't begun
+  if (scanning) cancelRequested = true
 }
 
 // The quiet update after an edit or an Undo. One already running may have read past the photos just changed, so another follows it (#395).
@@ -801,6 +834,8 @@ export function getTagIndexStatus(): TagIndexStatus {
   return {
     hasIndex: metaNumber(db, 'last_full_scan_at') !== null,
     scanning: scanning && !quiet,
+    rebuilding: scanning && !quiet && runningMode === 'full',
+    updateWaits: waits(),
     lastScanAt: metaNumber(db, 'last_scan_at'),
     checksAt: Number(checkTime(db, 'last_scan_at')) || null,
     lastFullScanAt: metaNumber(db, 'last_full_scan_at'),
@@ -1057,7 +1092,8 @@ function maybeAutoUpdate(getWindow: () => BrowserWindow | null, atLaunch = false
     if (scanning || mode === 'off' || !loadToken()) return
     const db = getDb()
     if (!db || metaNumber(db, 'last_full_scan_at') === null) return   // nothing built yet: the user starts that
-    const last = metaNumber(db, 'last_scan_at')
+    // The day is counted from the last whole update: the short ones after each edit leave the albums alone, and used to put the daily one off for good
+    const last = metaNumber(db, 'last_whole_at') ?? metaNumber(db, 'albums_scanned_at') ?? metaNumber(db, 'last_scan_at')
     const always = atLaunch && mode === 'open'
     if (!always && last !== null && Date.now() - last < AUTO_UPDATE_AGE_MS) return
     startTagScan('refresh', getWindow, true)
@@ -1069,7 +1105,8 @@ export function registerTagIpc(getWindow: () => BrowserWindow | null): void {
   setInterval(() => maybeAutoUpdate(getWindow), 3600 * 1000)
   ipcMain.handle('tags:getStatus', () => getTagIndexStatus())
   ipcMain.handle('tags:startScan', (_event, mode: 'full' | 'refresh') => startTagScan(mode, getWindow))
-  ipcMain.on('tags:cancelScan', () => { cancelRequested = true })
+  ipcMain.handle('tags:updateLibrary', () => updateLibrary(getWindow))
+  ipcMain.on('tags:cancelScan', () => cancelUpdate(getWindow))
   ipcMain.handle('tags:getGroups', (_event, prefix: string, includeMachine: boolean) => listTagGroups(prefix, includeMachine))
   ipcMain.handle('tags:list', (_event, query: TagListQuery) => listTags(query))
   ipcMain.handle('tags:names', (_event, query: TagListQuery) => listTagNames(query))

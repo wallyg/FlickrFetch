@@ -1,3 +1,4 @@
+import { localDay } from '../../shared/localDay'
 import { retitled, useTextNews } from '../ui/textBus'
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
 import Icon from '../ui/Icon'
@@ -37,7 +38,8 @@ interface AlbumPhotoGridProps {
   findActive?: boolean   // this album is the screen being shown, so Cmd+F goes to its title search
   onPhotoSelect: (photo: FlickrPhoto) => void
   selectMode?: boolean
-  selectedIds?: Set<string>
+  selectedIds?: ReadonlySet<string>
+  onAskedChange?: (asked: string) => void   // the search and filters as one string: a change clears a Select all (#621)
   onToggleSelect?: (photo: FlickrPhoto, shiftKey: boolean) => void
   onPhotosLoaded?: (photos: FlickrPhoto[]) => void
   onPageInfo?: (page: number, pages: number) => void
@@ -55,7 +57,7 @@ interface AlbumPhotoGridProps {
   handledTagRequest?: React.MutableRefObject<number>
 }
 
-export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive, onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onFirstPage, onFilteredPhotosChange, onMediaFilterChange, onPrivacyFilterChange, onExtraFiltersChange, tagFilterRequest, onSearchWholePhotostream, handledTagRequest }: AlbumPhotoGridProps): React.JSX.Element {
+export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive, onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onFirstPage, onAskedChange, onFilteredPhotosChange, onMediaFilterChange, onPrivacyFilterChange, onExtraFiltersChange, tagFilterRequest, onSearchWholePhotostream, handledTagRequest }: AlbumPhotoGridProps): React.JSX.Element {
   const [photos, setPhotos] = useState<FlickrPhoto[]>([])
   useTextNews(n => setPhotos(prev => retitled(prev, n)))   // a title changed here shows at once (#337)
   const [pageInfo, setPageInfo] = useState<Pick<PhotoPage, 'page' | 'pages' | 'total'> | null>(null)
@@ -242,7 +244,7 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
       .filter(p => {
         if (!activeDateMin && !activeDateMax) return true
         const photoDate = activeDateField === 'posted'
-          ? (p.datePosted ? new Date(parseInt(p.datePosted) * 1000).toISOString().slice(0, 10) : '')
+          ? (p.datePosted ? localDay(parseInt(p.datePosted) * 1000) : '')
           : (p.dateTaken ? p.dateTaken.slice(0, 10) : '')
         if (!photoDate) return true
         if (activeDateMin && photoDate < activeDateMin) return false
@@ -261,6 +263,8 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
   }, [licenseFilter, sortedPhotos, activeTitleQuery, activeTitleOperator, activeTagQuery, activeTagMode, activeDateMin, activeDateMax, activeDateField, mediaFilter, privacyFilter, downloadFilter, downloadRecords])
 
   useEffect(() => { onFilteredPhotosChange?.(filteredPhotos) }, [filteredPhotos, onFilteredPhotosChange])
+  const asked = JSON.stringify([activeTitleQuery, activeTitleQuery && activeTitleOperator, activeTagQuery, activeTagQuery && activeTagMode, activeDateMin, activeDateMax, (activeDateMin || activeDateMax) && activeDateField, mediaFilter, privacyFilter, downloadFilter, licenseFilter])
+  useEffect(() => { onAskedChange?.(asked) }, [asked, onAskedChange])
   useEffect(() => { onMediaFilterChange?.(mediaFilter) }, [mediaFilter, onMediaFilterChange])
   useEffect(() => { onPrivacyFilterChange?.(privacyFilter) }, [privacyFilter, onPrivacyFilterChange])
 
@@ -310,13 +314,6 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
   return (
     <div style={styles.container}>
       <style>{`@keyframes ff-pop { 0% { transform: scale(0.5); opacity: 0 } 65% { transform: scale(1.2) } 100% { transform: scale(1); opacity: 1 } }`}</style>
-      {selectMode && (mediaFilter !== 'all' || privacyFilter !== 'all' || downloadFilter !== 'all' || licenseFilter !== 'all' || !!activeTitleQuery || !!activeTagQuery || !!activeDateMin || !!activeDateMax) && (
-        <div style={styles.selectModeCount}>
-          {filteredPhotos.length.toLocaleString()} matching · {photos.length.toLocaleString()} of {pageInfo?.total.toLocaleString() ?? '?'} loaded
-        </div>
-      )}
-
-      {!selectMode && (
         <div style={styles.toolbarWrap}>
 
           {/* Two lines, as on the Photostream (3.37 UAT, layout C): Show, then Find with Filters above its drawer */}
@@ -482,7 +479,6 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
           </div>
 
         </div>
-      )}
 
       {filteredPhotos.length === 0 && photos.length > 0 && !loadingMore && !loading && (
         <EmptyState title="No photos match these filters" body="Try removing a filter.">
@@ -567,7 +563,6 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
               </div>
             )
           })}
-          <BackToTop />
         </div>
       ) : (
         <div ref={gridContainerRef} style={styles.justifiedContainer}>
@@ -643,6 +638,7 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
       {hasMore && (
         <LoadMoreRow failed={!!moreError} loading={loadingMore} left={(pageInfo?.total ?? 0) - photos.length} onLoad={() => void handleLoadMore()} />
       )}
+      <BackToTop />   {/* last in what scrolls, in all three views; inside the squares it never showed (3.47) */}
     </div>
   )
 }

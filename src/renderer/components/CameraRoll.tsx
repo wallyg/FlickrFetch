@@ -125,7 +125,7 @@ export default function CameraRoll({ from, to, title, scope, extra, extraText, o
       {selectMode && (
         <div style={{ ...styles.bar, background: 'var(--ff-tint)', border: '1px solid #ffc2de', borderRadius: 8, padding: '6px 8px' }}>
           {/* The same words on every select row (Paige, 3.32 copy review) */}
-          <span style={styles.muted} role="status">{selected.size > 0 ? `${countOf(selected.size, 'photo')} selected` : 'Click photos to select them.'}{selected.size > 0 && from === to ? '. Moving to another day clears your selection.' : ''}</span>
+          <span style={styles.muted} role="status">{selected.size > 0 ? `${countOf(selected.size, 'photo')} selected` : 'Press photos to select them.'}{selected.size > 0 && from === to ? '. Moving to another day clears your selection.' : ''}</span>
           {/* Select all, as on the Photostream and in albums (3.32 UAT): the photos on screen, not every photo of the period */}
           {peekList.length > 0 && selected.size < peekList.length && <button style={styles.btn} title={`Select the ${countOf(peekList.length, 'photo')} shown below.`} onClick={() => setSelected(new Map(days.flatMap(d => d.photos).map(p => [p.id, p] as const)))}>Select all {peekList.length.toLocaleString()} shown</button>}
           <button style={styles.btn} disabled={selected.size === 0} onClick={() => onDownload([...selected.values()].map(p => ({ id: p.id, title: p.title })), `Camera roll, ${title} (selected)`, 'Only the photos you selected')}>{selected.size > 0 ? `Download ${countOf(selected.size, 'photo')}` : 'Download selected'}</button>

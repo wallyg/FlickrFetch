@@ -18,7 +18,7 @@ export default function PickTag({ tags, photos, onPick }: { tags: { tag: string;
   useFindShortcut(true, find)
   const found = useMemo(() => tagsToPick(tags, text, sort), [tags, text, sort])
   const rows = found.slice(0, PICK_ROWS)
-  const on = (n: number): string => (n === photos ? (n === 1 ? 'on it' : `on all ${n}`) : `on ${n} of ${photos}`)
+  const on = (n: number): string => (n === photos ? (n === 1 ? 'on it' : `on all ${n.toLocaleString('en-US')}`) : `on ${n.toLocaleString('en-US')} of ${photos.toLocaleString('en-US')}`)
   return (
     <>
       {tags.length > 1 && (
@@ -35,7 +35,7 @@ export default function PickTag({ tags, photos, onPick }: { tags: { tag: string;
       )}
       <span role="status" style={styles.hint}>
         {found.length === 0 ? 'No tags match. Try fewer letters, or clear the search.'
-          : found.length > rows.length ? `Showing the first ${rows.length} of ${countOf(found.length, 'tag')}. Search to find the rest.`
+          : found.length > rows.length ? `Showing the first ${rows.length.toLocaleString('en-US')} of ${countOf(found.length, 'tag')}. Search to find the rest.`
           : text.trim() ? `${countOf(found.length, 'tag')} found.` : ''}
       </span>
       <div role="radiogroup" aria-label="The tag to remove" style={{ ...styles.list, ...(tags.length > 6 ? { height: 240 } : {}) }}>

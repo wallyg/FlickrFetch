@@ -123,6 +123,9 @@
       /* Checkboxes and radio buttons follow the pink selection rule. */
       input[type="checkbox"], input[type="radio"] { accent-color: var(--ff-pink-action); }
       /* Motion: when the Mac is set to reduce motion, animations and transitions are switched off. A spinner that shows work is going on keeps turning (data-motion="keep"). */
+      /* the refresh icon while the library updates (#748) */
+      @keyframes ff-turn { to { transform: rotate(360deg); } }
+      .ff-turn { animation: ff-turn 1.2s linear infinite; }
       @media (prefers-reduced-motion: reduce) {
         *:not([data-motion="keep"]), *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
       }

@@ -24,6 +24,8 @@ import { refreshAfterChange } from './tagIndex'
 import type { AuditCategory, TagEditPreview, TagEditProgress, TagEditState, Leftovers, TagEditKind, QueuedEdit, TagEditStartReply, PhotoTagsForEdit, FlickrTokenData, NeighborTags } from '../shared/types'
 import type { LineItem } from '../shared/editLine'
 import { logError } from './logSafe'
+import { listedPhotos } from './pickList'
+import { MAX_SELECTED, OVER_LIMIT } from '../shared/pick'
 
 // Tag edits (#311): the saved log of each run (what every photo's tags were, and became), the preview from the local tag list, and the
 // runner's hookup to Flickr and the window. The logic of a run itself is in tagEditRun.ts. Every Flickr call here starts with requireEditing().
@@ -315,11 +317,23 @@ function withOldForms(p: TagEditPreview, photos: Map<string, string[]>): TagEdit
 // ── Photos picked in Select photos (#560) ──────────────────────────────────────
 // The list comes from the window, so it is checked here: digits only, no repeats, not too long, and only your own photos (the library list). An
 // empty or broken list is refused: it is never widened to every photo with the tag (Vera, 3.38).
-export const MAX_SELECTED = 5000
+export { MAX_SELECTED }
 export function cleanPhotoIds(v: unknown): string[] | null {
   if (!Array.isArray(v) || v.length === 0 || v.length > MAX_SELECTED) return null
   if (!v.every(x => typeof x === 'string' && /^\d{1,20}$/.test(x))) return null
   return [...new Set(v as string[])]
+}
+/** The photos an edit of selected ones is about: numbers picked by hand, or a Select all list kept in the main process (#622). Over the limit it's refused
+ *  whole, never cut to the first ones (Vera, 3.46 rule 15d). */
+export function chosenPhotos(v: unknown): string[] | null {
+  if (Array.isArray(v)) return cleanPhotoIds(v)
+  const ids = listedPhotos(v)
+  return ids && ids.length <= MAX_SELECTED ? ids : null
+}
+/** Why a selection can't be used: too many, or not known anymore. */
+function badPick(v: unknown, what = "Couldn't tell which photos were selected."): string {
+  const n = Array.isArray(v) ? v.length : listedPhotos(v)?.length ?? 0
+  return n > MAX_SELECTED ? `${OVER_LIMIT} Nothing was changed.` : `${what} Nothing was changed. Close this and select them again.`
 }
 export function inLibrary(ids: string[]): string[] {
   const d = db()
@@ -886,7 +900,7 @@ function samePhotos(runId: number, a: EditAsk): boolean {
   const mine = new Set(found.ids), its = db().prepare('SELECT photo_id FROM tag_edit_row WHERE run_id = ?').pluck().all(runId) as string[]
   return its.length === mine.size && its.every(id => mine.has(id))
 }
-const NOT_IN_LIST = 'This photo isn’t in your library list yet, so nothing was changed. On the Tags screen, press the Library button and choose Update now, then try again.'
+const NOT_IN_LIST = 'This photo isn’t in your library list yet, so nothing was changed. Close this, press ⌘R to update your library, then try again.'
 /** Puts an approved edit in the queue. It starts right away when nothing is ahead of it (#489, #765). */
 export function startOrQueue(a: EditAsk, shown?: unknown): TagEditStartReply {   // shown: how many photos the check said will change; left out when the photos were fixed before it
   const why = whyNot()
@@ -972,8 +986,8 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
   // Remove a tag from only the photos picked in Select photos (#560): its own call, so a missing or broken list can never become every photo with the tag
   ipcMain.handle('tagEdit:startOnPhotos', (_e, from: unknown, photoIds: unknown, shown?: unknown): TagEditStartReply => {
     const f = stringList(from, 20)
-    const ids = cleanPhotoIds(photoIds)
-    if (!f || f.length === 0 || !ids) return { ok: false, message: "Couldn't tell which photos were selected. Nothing was changed. Close this and select them again." }
+    const ids = chosenPhotos(photoIds)
+    if (!f || f.length === 0 || !ids) return { ok: false, message: badPick(photoIds) }
     const mine = inLibrary(ids)
     if (mine.length === 0) return { ok: false, message: 'None of the selected photos are in your library list. Nothing was changed.' }
     return startOrQueue({ from: f, to: [], photoIds: mine }, shown ?? 0)
@@ -992,15 +1006,17 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
   })
   // Add a tag you type to the photos picked in Select photos (#684): only your own photos in the library list; nothing picked is nothing done
   // One tag on several photos (#684), or several tags on one photo (Add tags, #145)
-  ipcMain.handle('tagEdit:startAddOnPhotos', (_e, typed: unknown, photoIds: unknown): TagEditStartReply => {
-    const ids = cleanPhotoIds(photoIds)
+  ipcMain.handle('tagEdit:startAddOnPhotos', (_e, typed: unknown, photoIds: unknown, shown?: unknown): TagEditStartReply => {   // shown: the number on the button (Vera, 3.46 rule 16)
+    const ids = chosenPhotos(photoIds)
+    if (!ids) return { ok: false, message: badPick(photoIds) }
     const list = typeof typed === 'string' ? (typed.length <= 200 ? [typed] : null) : stringList(typed, MAX_TAGS_PER_PHOTO)
     const tags = list ? [...new Set(straightTags(list).map(t => t.trim()).filter(Boolean))] : []
-    if (!ids || tags.length === 0 || tags.some(t => t.length > 200) || (tags.length > 1 && ids.length > 1)) return { ok: false, message: "Couldn't tell which tag or photos. Nothing was changed. Close this and try again." }
+    if (tags.length === 0 || tags.some(t => t.length > 200) || (tags.length > 1 && ids.length > 1)) return { ok: false, message: "Couldn't tell which tag or photos. Nothing was changed. Close this and try again." }
     if (quotedTags(tags).length) return { ok: false, message: `Flickr can't take a tag with a straight double quote (") in it. Remove the quote mark, then try again.` }
     if (tags.some(t => t.includes(':') && t.includes('='))) return { ok: false, message: 'That looks like a machine tag, which FlickrFetch doesn’t add. Nothing was changed.' }
     const mine = inLibrary(ids)
     if (mine.length === 0) return { ok: false, message: ids.length === 1 ? NOT_IN_LIST : 'None of the selected photos are in your library list. Nothing was changed.' }
+    if (mine.length !== shown) return { ok: false, message: `Your library has updated, and this would now add the tag to ${photosWord(mine.length)}, so no tags were added. Press Cancel, then select the photos again.`, grown: true }
     return startOrQueue({ from: [], to: tags, photoIds: mine, add: true })
   })
   // Take off one tag someone else added to one photo (#657): its own call and its own kind. Before the removal the run reads the photo again and checks that
@@ -1012,13 +1028,14 @@ export function registerTagEditIpc(getWindow: () => BrowserWindow | null): void 
     return startOrQueue({ from: [], to: [], theirs: { by, items: [item] } })
   })
   ipcMain.handle('tagEdit:previewOnPhotos', (_e, from: unknown, photoIds: unknown): TagEditPreview => {
-    const f = stringList(from, 20), ids = cleanPhotoIds(photoIds)
+    const f = stringList(from, 20), ids = chosenPhotos(photoIds)
     if (!f || !ids) return { photos: 0, willChange: 0, alreadyHave: 0, selected: 0, others: 0 }
     return withNoUndo(previewOnPhotos(f, inLibrary(ids)), f)
   })
-  ipcMain.handle('tagEdit:countInLibrary', (_e, photoIds: unknown): number => { const ids = cleanPhotoIds(photoIds); try { return ids ? inLibrary(ids).length : 0 } catch { return 0 } })
+  // The selected photos that aren't in the library list yet, so the card can leave them out of the number on its button (Clara C3)
+  ipcMain.handle('tagEdit:notInLibrary', (_e, photoIds: unknown): string[] => { const ids = chosenPhotos(photoIds); if (!ids) return []; const have = new Set(inLibrary(ids)); return ids.filter(id => !have.has(id)) })
   ipcMain.handle('tagEdit:neighborTags', (_e, photoId: unknown): NeighborTags => { try { return typeof photoId === 'string' && PHOTO_ID.test(photoId) ? neighborTags(photoId) : { before: null, after: null } } catch { return { before: null, after: null } } })
-  ipcMain.handle('tagEdit:tagsOnPhotos', (_e, photoIds: unknown) => { const ids = cleanPhotoIds(photoIds); try { return ids ? tagsOnPhotos(inLibrary(ids)) : [] } catch { return [] } })
+  ipcMain.handle('tagEdit:tagsOnPhotos', (_e, photoIds: unknown) => { const ids = chosenPhotos(photoIds); try { return ids ? tagsOnPhotos(inLibrary(ids)) : [] } catch { return [] } })
   ipcMain.handle('tagEdit:queuedEdit', (_e, id: unknown): QueuedEdit | null => { try { return typeof id === 'number' ? queuedEdit(id) : null } catch { return null } })
   ipcMain.handle('tagEdit:photoTags', async (_e, photoId: unknown): Promise<PhotoTagsForEdit> => {
     const r = await photoTagsNow(String(photoId ?? ''))

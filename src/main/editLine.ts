@@ -1,3 +1,4 @@
+import { isLeaving, startLeaving, stayHere } from './leaving'
 import { ipcMain, type BrowserWindow } from 'electron'
 import type Database from 'better-sqlite3'
 import { getDb, dbGeneration } from './database'
@@ -100,7 +101,6 @@ export function moveOver(d: Database.Database): void {
 // The line moves only while `moving` names the open database: after a quit, a crash, a sign-out or a restore nothing starts by itself (rule 14)
 let moving = -1
 let heldWhy: { opened: number; why: EditLine['why'] } | null = null
-let leaving = -1
 /** How many photos failed one after another, whichever edits they were in: small edits must not each use up a lost connection (#774). */
 export const lostInRow = newRow()
 let ready: { opened: number; go: () => void } | null = null   // what Resume or Undo asked for, once a one-photo save in hand is done
@@ -112,11 +112,10 @@ let getWindow: () => BrowserWindow | null = () => null
 
 const release = (): void => { moving = dbGeneration(); heldWhy = null }
 const hold = (why: EditLine['why'] = ''): void => { moving = -1; heldWhy = { opened: dbGeneration(), why } }
-const isLeaving = (): boolean => leaving === dbGeneration()
 /** Signing out, quitting, restoring or removing data: nothing in the line starts from here on (rule 13). */
-export const lineLeaving = (): void => { leaving = dbGeneration() }
+export const lineLeaving = startLeaving
 /** It didn't happen after all. */
-export const lineStays = (): void => { leaving = -1 }
+export const lineStays = stayHere
 
 const waiting = (): LineRow[] => db().prepare("SELECT * FROM edit_line WHERE state = 'waiting' ORDER BY place").all() as LineRow[]
 const rowOf = (id: number): LineRow | undefined => db().prepare('SELECT * FROM edit_line WHERE id = ?').get(id) as LineRow | undefined

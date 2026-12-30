@@ -85,9 +85,9 @@ test('removing from selected photos counts only the selected photos that have th
 })
 
 test('the select rows name the tag on the button when the screen is filtered to exactly one (#560, the owner\'s pick)', () => {
-  const page = src('renderer/pages/MainPage.tsx')
-  assert.match(page, /const label = tag \? `Remove \$\{tag\} from \$\{countOf\(ids\.size, 'photo'\)\}…` : `Remove a tag from \$\{countOf\(ids\.size, 'photo'\)\}…`/)
-  assert.equal((page.match(/removeTagButton\((?:album|photostream)SelectedIds/g) ?? []).length, 2, 'on the Photostream and album select rows')
+  const bar = src('renderer/components/PhotoSelectBar.tsx'), page = src('renderer/pages/MainPage.tsx')
+  assert.match(bar, /\{tag \? <><span>Remove “<\/span><span style=\{styles\.cut\}>\{tag\}<\/span><span>”…<\/span><\/> : 'Remove a tag…'\}/, 'only the tag name shortens (#700)')
+  assert.equal((page.match(/onRemove=\{\(\) => removeTag\((?:album|photostream)Sel\)\}/g) ?? []).length, 2, 'on the Photostream and album select rows')
 })
 
 // ── #616 ──

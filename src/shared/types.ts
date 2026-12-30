@@ -330,6 +330,23 @@ export interface PhotoSearchParams {
   needLicense?: boolean   // the License filter is on: a library-list search needs every photo's license (3.37)
 }
 
+/** The filters beside a Photostream search, as Select all sends them (#622). Every one is always sent, so a missing one is never read as "off". */
+export interface PickFilters {
+  media: 'all' | 'photo' | 'video'
+  privacy: 'all' | import('./privacy').PrivacyLevel
+  downloaded: 'all' | 'downloaded' | 'not-downloaded'
+  license: LicenseFilter
+}
+/** Photos chosen for an edit: their numbers when picked by hand, or a Select all list kept in the main process, less the ones unticked since, plus any
+ *  picked by hand. count: how many the button said. */
+export interface FrozenPick { list: number; without: string[]; also: string[]; count: number }
+export type PhotoPick = string[] | FrozenPick
+/** title null: not in the library list, so the window's own title is used */
+export interface PickItem { id: string; title: string | null; media: 'photo' | 'video' }
+/** no: why the library list can't answer. rebuild: it needs a Rebuild first; list: there's no list yet; off: the search or a filter wasn't understood. */
+export type MatchCount = { ok: true; count: number } | { ok: false; no: 'rebuild' | 'list' | 'off' }
+export type MatchList = { ok: true; list: number; ids: string[] } | { ok: false; no: 'rebuild' | 'list' | 'off' }
+
 export interface DiscoverUser {
   nsid: string
   username: string
@@ -370,9 +387,14 @@ export interface AuthState {
 
 // ── Tag index (Tags tab) ─────────────────────────────────────────────────────
 
+/** What Refresh did for the library (#748): an update goes, waits for the title fixes, isn't needed because a Rebuild is going, or there's nothing to update. */
+export type LibraryRefresh = 'started' | 'waiting' | 'rebuilding' | 'none'
+
 export interface TagIndexStatus {
   hasIndex: boolean
   scanning: boolean
+  rebuilding?: boolean            // the one going is a Rebuild, which has the large card; an update has the small sign at the top (#748)
+  updateWaits?: boolean           // an update asked for waits until the title fixes are done
   lastScanAt: number | null       // ms; last completed scan or refresh
   checksAt?: number | null        // ms; the update Health Check's lists are about, a few seconds behind lastScanAt after an update (#746)
   lastFullScanAt: number | null   // ms; last completed full scan

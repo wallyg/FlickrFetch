@@ -33,7 +33,7 @@ test('nothing is named from the label any more: every caller names its folder, a
   assert.ok(calls.some(l => /exportFormat === 'zip', title\)/.test(l)))
   assert.ok(calls.some(l => /startSelectedBatch\(go, batchTitle\(go\.length\), track, zip, folderName, videosNote\)/.test(l)))   // + the videos left out, for the history (#473)
   const lists = page.split("\n").filter(l => /^\s+void startListDownload\(/.test(l))
-  assert.equal(lists.length, 3)
+  assert.equal(lists.length, 2)   // the photos shown, and the photos picked on the Photostream or in an album (one place since 3.47)
   for (const l of lists) assert.ok(/, exportFormat === 'zip'\)/.test(l), l.trim())
   // Try again sends only the download's number (#350): the folder is the one the app remembers (saferDownloads346.test.ts)
   const bar = readFileSync(join(process.cwd(), 'src/renderer/components/DownloadQueueBar.tsx'), 'utf8')

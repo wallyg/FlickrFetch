@@ -1,13 +1,17 @@
+import { presetDays } from '../../shared/localDay'
 import React, { useState } from 'react'
 import Icon from '../ui/Icon'
 import { segGroup as kitSegGroup, segBtn as kitSegBtn, selectedOn as kitSelectedOn, fieldCompact, selectBox, linkBtn, quietBtn, smallBtn } from '../ui/kit'
-import type { FlickrPhoto, LicenseFilter, PhotoSearchParams, SearchOperator, TagMode } from '../../shared/types'
+import { searchChip } from '../../shared/titleSearch'
+import { LICENSE_FILTER_IDS } from '../../shared/licenses'
+import type { FlickrPhoto, LicenseFilter, PhotoSearchParams, PickFilters, SearchOperator, TagMode } from '../../shared/types'
 import { SEARCH_CHOICES, searchChoice } from '../../shared/titleSearch'
 import { TagQueryBox } from '../ui/TagBox'
 import InfoTip from '../ui/InfoTip'
 import { privacyLevelOf, PRIVACY_WORDS, type PrivacyLevel } from '../../shared/privacy'
 import { DownloadDot } from '../ui/DownloadDot'
 import type { DownloadMark } from '../hooks/useDownloadMarks'
+import { countOf } from '../../shared/counts'
 export type { LicenseFilter, PrivacyLevel }
 
 // ── Shared types ──────────────────────────────────────────────────────────────
@@ -30,11 +34,31 @@ export const GRID_COLUMNS: Record<GridSize, string> = {
 // ── Shared utilities ──────────────────────────────────────────────────────────
 /** A photo list with each photo once. Flickr can send the same photo twice (on one page or across pages); a repeat confused the grid, which left
  *  stray tiles on screen that stayed through later searches (Tess, 3.37 UAT). Every photo list goes through here. */
-export function oncePerPhoto<T extends { id: string }>(list: readonly T[], more: readonly T[] = []): T[] {
+export function oncePerPhoto<T extends { id: string }>(...lists: (readonly T[])[]): T[] {   // any number of pages: it used to take two, and Refresh lost the rest (Tess, 3.47)
   const seen = new Set<string>()
   const out: T[] = []
-  for (const p of [...list, ...more]) if (!seen.has(p.id)) { seen.add(p.id); out.push(p) }
+  for (const p of lists.flat()) if (!seen.has(p.id)) { seen.add(p.id); out.push(p) }
   return out
+}
+
+/** After a Refresh that read only the first pages again: the photos that were further down, which stay. New uploads push photos past the last page read again,
+ *  so it's everything after the last one that was read, not everything after a fixed place: those just before it would be gone (code review, 3.47). */
+export function keptAfter<T extends { id: string }>(before: readonly T[], again: readonly T[], place: number): T[] {
+  const read = new Set(again.map(p => p.id))
+  let last = before.length - 1
+  while (last >= 0 && !read.has(before[last].id)) last--
+  return before.slice(Math.min(place, last + 1))
+}
+
+/** Filters look only at the photos loaded; the library list knows about the rest. What to say when it has matches further down. scan: there's more to scan now. */
+export function furtherDown(n: number, now: 'looking' | 'selecting' | 'selected', scan: boolean, scanned: number): { title: string; body: string } {
+  const one = n === 1, all = `Select all ${n.toLocaleString('en-US')}`
+  const among = `${one ? 'It isn’t' : 'They aren’t'} among the ${countOf(scanned, 'photo')} scanned so far.`
+  const press = scan ? `press Scan next 1,000 or Scan the rest.` : ''
+  if (now === 'selected') return { title: one ? 'The one match is selected' : `All ${n.toLocaleString('en-US')} matches are selected`,
+    body: `${among} You can still press Download, Add a tag… or the other buttons at the top.${scan ? ` To look for ${one ? 'it' : 'them'} here first, ${press}` : ''}` }
+  return { title: one ? '1 match, but it isn’t showing yet' : `${n.toLocaleString('en-US')} matches, but none are showing yet`,
+    body: `${among}${scan ? ` To look for ${one ? 'it' : 'them'} here, ${press}` : ''} To select ${one ? 'it' : 'them all'} without scanning, press ${now === 'looking' ? `Select photos, then ${all}` : `${all} at the top`}.` }
 }
 
 export function getPrivacyLevel(photo: FlickrPhoto): PrivacyLevel {
@@ -367,14 +391,6 @@ export const LICENSE_FILTER_LABEL: Record<LicenseFilter, string> = Object.fromEn
   LICENSE_FILTER_OPTIONS.map(o => [o.value, o.label])
 ) as Record<LicenseFilter, string>
 
-export const LICENSE_FILTER_IDS: Record<LicenseFilter, string[]> = {
-  all:    [],
-  cc:     ['1', '2', '3', '4', '5', '6', '11', '12', '13', '14', '15', '16'],
-  public: ['7', '9', '10'],
-  gov:    ['8'],
-  arr:    ['0'],
-}
-
 export function matchesLicenseFilter(license: string | undefined, filter: LicenseFilter): boolean {
   if (filter === 'all') return true
   // Unknown license (not fetched) never matches a specific license group
@@ -408,15 +424,7 @@ export function Chip({ label, onDismiss }: { label: string; onDismiss: () => voi
 export type DateMode = 'all' | 'last7' | 'last30' | 'thisYear' | 'lastYear' | 'since' | 'between'
 
 export function getPresetDates(mode: DateMode): { min: string; max: string } {
-  const now = new Date()
-  const today = now.toISOString().slice(0, 10)
-  switch (mode) {
-    case 'last7': { const d = new Date(now); d.setDate(d.getDate() - 7); return { min: d.toISOString().slice(0, 10), max: today } }
-    case 'last30': { const d = new Date(now); d.setDate(d.getDate() - 30); return { min: d.toISOString().slice(0, 10), max: today } }
-    case 'thisYear': return { min: `${now.getFullYear()}-01-01`, max: today }
-    case 'lastYear': { const y = now.getFullYear() - 1; return { min: `${y}-01-01`, max: `${y}-12-31` } }
-    default: return { min: '', max: '' }
-  }
+  return mode === 'all' || mode === 'since' || mode === 'between' ? { min: '', max: '' } : presetDays(mode)
 }
 
 export function formatDateChip(min: string, max: string, field: import('../../shared/types').DateRangeField): string {
@@ -427,6 +435,20 @@ export function formatDateChip(min: string, max: string, field: import('../../sh
   if (min) return `${label}: after ${fmt(min)}`
   if (max) return `${label}: before ${fmt(max)}`
   return ''
+}
+
+/** A search and its filters in words, as their chips say them: for the boxes that act on everything a search finds (#622). */
+export function searchWords(s: PhotoSearchParams, f: PickFilters): string {
+  const tags = (s.tagQuery ?? '').split(',').map(t => t.trim()).filter(Boolean)
+  return [
+    s.query?.trim() && searchChip(s.operator, s.query),
+    tags.length > 0 && `${tags.length === 1 ? 'Tag' : 'Tags'}: ${tags.join(s.tagMode === 'all' ? ' and ' : ' or ')}`,
+    (s.dateMin || s.dateMax) && formatDateChip(s.dateMin ?? '', s.dateMax ?? '', s.dateField ?? 'taken'),
+    f.media !== 'all' && (f.media === 'photo' ? 'Photos only' : 'Videos only'),
+    f.privacy !== 'all' && `Privacy: ${PRIVACY_LABELS[f.privacy]}`,
+    f.downloaded !== 'all' && DOWNLOAD_FILTER_LABEL[f.downloaded],
+    f.license !== 'all' && LICENSE_FILTER_LABEL[f.license]
+  ].filter(Boolean).join(' · ')
 }
 
 // ── Shared styles (toolbar chrome, filters, grid tiles) ───────────────────────
@@ -486,7 +508,7 @@ export function TitleSearchBox({ op, onOp, value, onChange, onSubmit, onClear, i
         value={value}
         onChange={e => onChange(e.target.value)}
         onKeyDown={e => {
-          if (e.key === 'Enter') onSubmit()
+          if (e.key === 'Enter') { e.preventDefault(); onSubmit() }   // or the same press also lands on what opens: a photo found by its ID opened and closed at once (Tess, 3.47)
           else if (e.key === 'Escape') { if (value) { e.stopPropagation(); onClear() } else e.currentTarget.blur() }
         }}
       />
@@ -564,7 +586,7 @@ export function NameSearch({ value, onChange, op, onOp, placeholder, label, inpu
 
 export const sharedStyles: Record<string, React.CSSProperties> = {
   // Toolbar chrome
-  toolbarWrap: { position: 'sticky' as const, top: 0, zIndex: 'var(--ff-z-sticky)', backgroundColor: 'var(--ff-grey-100)', borderBottom: '1px solid var(--ff-border)' },
+  toolbarWrap: { position: 'sticky' as const, top: -1, zIndex: 'var(--ff-z-sticky)', backgroundColor: 'var(--ff-grey-100)', borderBottom: '1px solid var(--ff-border)' },
   toolbar: { display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' as const, padding: '8px 16px 8px' },
   drawer: { display: 'flex', flexDirection: 'column' as const, borderTop: '1px solid var(--ff-border)', backgroundColor: 'var(--ff-cream)' },
   drawerRow: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' as const, padding: '6px 16px', borderBottom: '1px solid var(--ff-border)' },
@@ -582,7 +604,7 @@ export const sharedStyles: Record<string, React.CSSProperties> = {
   tagsBox: { display: 'flex', alignItems: 'center', border: '1px solid var(--ff-line-strong)', borderRadius: '6px', overflow: 'visible', backgroundColor: 'var(--ff-surface)', flex: '3 1 300px', minWidth: 300, height: 30, boxSizing: 'border-box' as const },
   showRow: { display: 'flex', alignItems: 'center', gap: '6px 8px', flexWrap: 'wrap' as const, padding: '8px 16px 0' },
   findRow: { display: 'flex', alignItems: 'center', gap: '6px 8px', flexWrap: 'wrap' as const, padding: '6px 16px 8px' },
-  countRight: { marginLeft: 'auto', fontSize: '12px', color: 'var(--ff-text-secondary)', whiteSpace: 'nowrap' as const },
+  countRight: { marginLeft: 'auto', fontSize: '12px', color: 'var(--ff-text-secondary)', textAlign: 'right' as const },
   tagsWord: { fontSize: '12px', color: 'var(--ff-text-secondary)', paddingRight: 6, flexShrink: 0 },   // a gap before the box, so the opened box sits clear of the label (#658)
   loadMoreRow: { display: 'flex', flexDirection: 'column' as const, alignItems: 'center', gap: '8px', padding: '24px 16px' },
   loadMoreButton: { ...quietBtn, padding: '8px 24px', fontSize: '14px' },
@@ -608,7 +630,6 @@ export const sharedStyles: Record<string, React.CSSProperties> = {
   // Active filter chips
   chipRow: { display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap' as const, padding: '4px 16px 6px' },
   countLabel: { fontSize: '12px', color: 'var(--ff-text-secondary)', margin: '0', padding: '0 16px 8px' },
-  selectModeCount: { fontSize: '12px', color: 'var(--ff-text-secondary)', padding: '8px 16px', backgroundColor: 'var(--ff-grey-100)', borderBottom: '1px solid var(--ff-border)' },
   // Grid tiles
   tile: { position: 'relative', aspectRatio: '1', overflow: 'hidden', backgroundColor: 'var(--ff-border)', cursor: 'pointer' },
   thumb: { width: '100%', height: '100%', objectFit: 'cover', display: 'block' },
