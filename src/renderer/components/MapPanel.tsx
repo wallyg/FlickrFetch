@@ -713,7 +713,7 @@ export default function MapPanel({ active, onDownload, onFullRescan, refreshKey,
             </div>
             {far.located < 5
               ? <div style={dash.muted}>Too few photos in this album have a location to compare. It takes 5 or more.</div>
-              : <div style={dash.muted}>More than {milesLabel(far.farKm)} from where most of this album was taken, with few other photos nearby.</div>}
+              : <div style={dash.muted}>More than {milesLabel(far.farKm)} from where most of this album was taken.</div>}
             {far.located >= 5 && far.farCount === 0 && <div style={dash.muted}>None of the photos on this map are far from the rest.</div>}
             {far.far.map((row, i) => {
               const card = farCards.find(c => c.photoId === row.id)

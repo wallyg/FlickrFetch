@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3'
 import { albumsDb } from './albumDb'
 import { clearFineReason } from './fineReasons'
 import { setPlanned, noteHealthFixes } from './fixRecord'
-import { fitCounts, fitKinds, fitOpen, fitPhotos, fitQuery, fitPhotoIds, fitSetFine, fitSetKind, fitStats } from './albumFit'
+import { fitCounts, fitCsv, fitKinds, fitOpen, fitPhotos, fitQuery, fitSet, fitSetKind, fitStats } from './albumFit'
 import { loadSettings } from './settings'
 import { ruleState } from '../shared/cleanupRules'
 import type { CleanupRuleState } from '../shared/cleanupRules'
@@ -189,7 +189,7 @@ export function albumPhotoIds(q: AlbumExportQuery): string[] {
 }
 
 export function albumSet(req: AlbumSetRequest): void {
-  if (req.condition === 'misfit' || req.condition === 'missing') { fitSetFine(req); return }
+  if (req.condition === 'misfit' || req.condition === 'missing') { fitSet(req); return }
   const db = albumsDb()
   const table = req.condition === NO_ALBUM ? 'photo_health_state' : 'album_health_state'
   const key = req.condition === NO_ALBUM ? 'photo_id' : 'album_id'
@@ -204,6 +204,7 @@ export function albumSet(req: AlbumSetRequest): void {
 }
 
 function csvRows(q: AlbumExportQuery): string[][] {
+  if (q.condition === 'misfit' || q.condition === 'missing') return fitCsv(q).map(r => [r.title || '(no title)', r.album, r.detail, r.why, r.better, r.url].map(csvCell))
   return query(q, 1_000_000, 0).rows.map(r => [csvCell(r.title || '(no title)'), r.detail, csvCell(r.flickrUrl)])
 }
 
@@ -213,13 +214,13 @@ export function registerAlbumsIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('albums:ids', (_event, q: AlbumExportQuery) => albumPhotoIds(q))
   ipcMain.handle('albums:set', (_event, req: AlbumSetRequest) => albumSet(req))
   ipcMain.handle('albums:fitStats', () => fitStats())
-  ipcMain.handle('albums:fitIds', (_event, albumId: string) => (typeof albumId === 'string' ? fitPhotoIds(albumId) : []))
-  ipcMain.handle('albums:fitPhotos', (_event, albumId: string) => (typeof albumId === 'string' ? fitPhotos(albumId) : []))
+  ipcMain.handle('albums:fitPhotos', (_event, keys: unknown) => (Array.isArray(keys) ? fitPhotos(keys.filter((k): k is string => typeof k === 'string')) : []))
   ipcMain.handle('albums:kinds', () => fitKinds())
   ipcMain.handle('albums:setKind', (_event, req: AlbumKindRequest) => {
     // Only the four kinds, or 'auto' to go back to the app's pick
-    if (typeof req?.albumId === 'string' && ['auto', 'date', 'place', 'tag', 'anything'].includes(req.kind)) fitSetKind(req.albumId, req.kind)
+    if (typeof req?.albumId === 'string' && ['auto', 'date', 'place', 'tag', 'anything'].includes(req.kind)) return fitSetKind(req.albumId, req.kind)
+    throw new Error('Not a kind of album')
   })
   ipcMain.handle('albums:saveCsv', (_event, q: AlbumExportQuery) =>
-    saveCsvFile(getWindow, `albums-${q.condition}-${q.status}.csv`, ['Title', 'Details', 'Flickr page'], csvRows(q)))
+    saveCsvFile(getWindow, `albums-${q.condition}-${q.status}.csv`, q.condition === 'misfit' || q.condition === 'missing' ? ['Title', 'Album', 'Details', 'Why', 'Better fit', 'Flickr page'] : ['Title', 'Details', 'Flickr page'], csvRows(q)))
 }

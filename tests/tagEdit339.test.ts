@@ -330,7 +330,7 @@ test('Clara C1, C4, C5: a fix box names its tag, the notes beside the boxes shar
   assert.match(panel, /aria-label=\{`\$\{info\.label \|\| 'Replace with'\}, for \$\{f\.display\}`\}/)
   assert.doesNotMatch(panel, /Edit the replacement tags/)
   assert.match(panel, /besideBox: \{ fontSize: 13, color: 'var\(--ff-text-secondary\)', minWidth: 240 \}/)
-  assert.match(src('renderer/components/PhotoStrip.tsx'), /Press a photo to see it larger\. Uncheck the ones that don’t belong\./)
+  assert.match(src('renderer/components/PhotoStrip.tsx'), /Press a photo to see it larger\.\$\{leaveOut \? '' : ' Uncheck the ones that don’t belong\.'\}/)
 })
 
 test('Put both on every photo: two edits that each keep their tag and add the other, a name with a comma stays one tag, on the new list and Singular and plural (owner, 3.39 UAT; Clara)', async () => {

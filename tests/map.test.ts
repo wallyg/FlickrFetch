@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { clusterPoints, cellPhotos, cleanFilter, findAlbums, loadPoints, makeAllowCache, passes, resolveAllow, worldPixel, type MapPoint } from '../src/main/mapPoints'
+import { searchFold } from '../src/shared/straighten'
 import { addAlbum, addPhotos, addTag, memoryDb } from './helpers'
 
 const pt = (id: string, lat: number, lon: number, o: Partial<MapPoint> = {}): MapPoint => ({ id, lat, lon, taken: 20200101, posted: 20200201, privacy: 0, video: false, acc: 16, ...o })
@@ -157,6 +158,7 @@ test('only filters the map understands get through, in the right shape', () => {
 
 test('the album box finds albums by any part of the title, the ones that start with it first, and treats % and _ as plain letters', () => {
   const db = memoryDb()
+  db.function('ff_fold', { deterministic: true }, s => searchFold(String(s ?? '')))
   addAlbum(db, '1', 'Summer in Paris', ['a'])
   addAlbum(db, '2', 'Paris 2019', ['a', 'b', 'c'])
   addAlbum(db, '3', 'Rome', ['a'])
@@ -167,6 +169,9 @@ test('the album box finds albums by any part of the title, the ones that start w
   assert.deepEqual(findAlbums(db, '%').map(h => h.id), ['4'])        // a plain percent sign, not "everything"
   assert.deepEqual(findAlbums(db, 'rome').map(h => h.count), [1, 1])
   assert.equal(findAlbums(db, 'zzz').length, 0)
+  addAlbum(db, '5', 'Fête du Port', ['a']); addAlbum(db, '6', 'Rome by night', ['a', 'b'])
+  assert.deepEqual(findAlbums(db, 'fete').map(h => h.id), ['5'])     // without its accent (3.48)
+  assert.equal(findAlbums(db, 'rome')[0].id, '3')                   // the album with exactly this name first, however few photos it has
   for (let i = 0; i < 20; i++) addAlbum(db, 'x' + i, 'Trip ' + i, ['a'])
   assert.equal(findAlbums(db, 'trip').length, 12)
 })

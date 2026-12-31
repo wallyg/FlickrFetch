@@ -8,6 +8,7 @@ import type { RingPart, StatusRow } from './DashboardParts'
 import { asButton } from '../ui/a11y'
 import { selectedOn, chip as chipBase } from '../ui/kit'
 import { ruleById } from '../../shared/cleanupRules'
+import AlbumBox, { type PickedAlbum } from './AlbumBox'
 
 // The dashboard side of the metadata health report: how complete the library is, which gaps are
 // biggest, how they spread across the years, and where they bunch up.
@@ -16,12 +17,13 @@ const NAMES = (c: HealthCondition): string => ruleById(`photos:${c}`)?.name ?? c
 const PHRASES = (c: HealthCondition): string => ruleById(`photos:${c}`)?.phrase ?? c
 type Metric = 'anyGap' | HealthCondition
 
-export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey: number; onOpenList: (condition: HealthCondition, year?: string) => void }): React.JSX.Element {
+export default function HealthOverview({ refreshKey, onOpenList, onOpenAlbum }: { refreshKey: number; onOpenList: (condition: HealthCondition, year?: string) => void; onOpenAlbum: (album: PickedAlbum, condition?: HealthCondition) => void }): React.JSX.Element {
   const isNew = useNewChecks()
   const [data, setData] = useState<Overview | null>(null)
   const [metric, setMetric] = useState<Metric>('anyGap')
   const [hot, setHot] = useState<number | null>(null)   // the ring part under the mouse
   const [more, setMore] = useState(false)               // Best places to start: five, or all
+  const [moreAlbums, setMoreAlbums] = useState(false)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
   useEffect(() => {
@@ -164,6 +166,23 @@ export default function HealthOverview({ refreshKey, onOpenList }: { refreshKey:
             <button style={{ ...styles.chip, marginTop: 8 }} onClick={() => setMore(m => !m)}>{more ? 'Show fewer' : `Show ${data.clusters.length - 5} more`}</button>
           )}
         </div>
+        {/* What one album needs, across every check: the lists then show only that album (#516) */}
+        <div style={dash.card}>
+          <h3 style={dash.cardTitle}>Albums that stand out <span style={dash.hint}>(a problem much more common in one album than the others)</span></h3>
+          {data.albums.length === 0 && <span style={dash.muted}>No album stands out.</span>}
+          {(moreAlbums ? data.albums : data.albums.slice(0, 5)).map(a => (
+            <div key={`${a.condition}|${a.albumId}`} style={dash.item} {...asButton(() => onOpenAlbum({ id: a.albumId, title: a.title }, a.condition))}>
+              <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>{a.title || '(no title)'}<div>{((p: string) => p.charAt(0).toUpperCase() + p.slice(1))(PHRASES(a.condition))}</div><div style={dash.muted}>{countOf(a.count, 'photo')}, {pct(a.count, a.total)} of the album</div></span>
+            </div>
+          ))}
+          {data.albums.length > 5 && (
+            <button style={{ ...styles.chip, marginTop: 8 }} onClick={() => setMoreAlbums(m => !m)}>{moreAlbums ? 'Show fewer' : `Show ${data.albums.length - 5} more`}</button>
+          )}
+          <div style={styles.another}>
+            <span style={dash.muted}>Check another album</span>
+            <AlbumBox chosen={[]} onToggle={a => onOpenAlbum(a)} minWidth={150} go="Show its problems" />
+          </div>
+        </div>
       </div>
 
     </div>
@@ -178,6 +197,7 @@ const styles: Record<string, React.CSSProperties> = {
   stack: { display: 'flex', flexDirection: 'column', gap: 2, overflow: 'hidden' },   // the white gap between Issue and Warning (brand guide)
   key: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ff-text-secondary)', marginTop: 8 },
   axis: { display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--ff-text-secondary)', marginTop: 4 },
+  another: { display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid var(--ff-warm)', marginTop: 8, paddingTop: 8 },
   chip: { ...chipBase, fontSize: 12, padding: '2px 8px' },
   chipOn: { ...selectedOn }
 }

@@ -562,6 +562,7 @@ export interface HealthListQuery {
   sort?: HealthSort
   search?: string
   year?: string         // only photos taken in this year (from a dashboard cluster)
+  album?: string        // only photos in this album (#516)
   reason?: string   // No title or camera-file title (none, camera), Unknown or default date (unknown, default, reset): only one kind
   offset: number
   limit: number
@@ -605,7 +606,7 @@ export interface DuplicatePhoto {
 }
 export interface DuplicateGroup { taken: string; gapSeconds: number; photos: DuplicatePhoto[]; unflagged?: boolean }   // unflagged: planned photos the check no longer groups
 export type DuplicateSort = 'gap' | 'newest' | 'oldest'
-export interface DuplicateQuery { status: PlanStatus; search?: string; sort?: DuplicateSort; offset: number; limit: number }
+export interface DuplicateQuery { status: PlanStatus; search?: string; album?: string; sort?: DuplicateSort; offset: number; limit: number }
 export interface DuplicatePage { groups: DuplicateGroup[]; total: number; photos: number }   // total: groups in this list; photos: photos in them
 export interface DuplicateSettings { gapMinutes: number }   // how far apart (in minutes) two uploads must be to count as a possible duplicate
 export interface DuplicateStats { groups: number; photos: number }
@@ -616,7 +617,7 @@ export type AlbumCondition = 'noAlbum' | 'empty' | 'noCollection' | 'oneItem' | 
 export type AlbumKind = 'date' | 'place' | 'tag' | 'anything'
 // photos and albums: for May not fit and May be missing, the DISTINCT photos and the albums involved (open is the number of rows in the list)
 // open, photos and albums leave out what is in your plan (plan counts those rows); allPhotos and allAlbums include it, for the pages that show everything still to fix
-export interface AlbumSummaryRow { condition: AlbumCondition; open: number; fine: number; plan: number; photos?: number; albums?: number; allPhotos?: number; allAlbums?: number }
+export interface AlbumSummaryRow { condition: AlbumCondition; open: number; fine: number; plan: number; allPhotos?: number; allAlbums?: number }   // allPhotos, allAlbums: the two fit checks, planned ones included
 export interface AlbumGroupCount { total: number; issue: number; warning: number }   // of the whole: how many have an Issue, how many only a Warning
 export interface AlbumBiggest { condition: 'misfit' | 'missing'; albumId: string; title: string; photos: number }
 export interface AlbumSummary {
@@ -631,23 +632,29 @@ export interface AlbumSummary {
 }
 export type AlbumSort = 'newest' | 'oldest' | 'title' | 'titleDesc'
 export type MisfitReason = 'date' | 'place' | 'tag' | 'wrong' | 'double'
-export interface AlbumListQuery { condition: AlbumCondition; status: PlanStatus; search?: string; sort?: AlbumSort; reason?: MisfitReason; offset: number; limit: number }
+export interface AlbumListQuery { condition: AlbumCondition; status: PlanStatus; search?: string; sort?: AlbumSort; reason?: MisfitReason; albumId?: string; offset: number; limit: number }   // albumId: the two fit checks, only this album's rows
 export type AlbumExportQuery = Omit<AlbumListQuery, 'offset' | 'limit'>
+export interface FitCsvRow { title: string; album: string; detail: string; why: string; better: string; url: string }
 // One row of a list: a photo (Photos in no album) or an album (every other check)
 export interface AlbumItem {
   id: string; title: string; thumbUrl: string; detail: string; flickrUrl: string; status: PlanStatus; isPhoto: boolean
-  // Album fit rows (3.8) only: why it was suggested, the album concerned and what it is organised by
+  // Album fit rows (3.8) only: why it was suggested (a line for each reason), the album concerned and what it is organised by
   why: string; albumId: string; albumUrl: string; kind: AlbumKind | ''; kindGuessed: boolean
   description?: string   // the album's own description, on May be missing rows (only when it has one)
-  count?: number         // May be missing rows: how many photos are suggested for this album
+  // The two fit checks: a row is one photo or a group with the same problem (3.48, #491)
+  count?: number         // how many photos the row holds
+  keys?: string[]        // what your marks are kept by, "photo|album", one for each photo
+  better?: { title: string; already: boolean; note: string }   // the album it fits better; already: it's in that one too
+  judged?: string        // "Lakeport: Harbor is judged by place (the app's pick…)."
   album?: { id: string; title: string; photos: number }   // the album this row is about, so it can be opened in FlickrFetch (#346)
   unflagged?: boolean    // in your plan, though the check no longer flags it
 }
-export interface AlbumListPage { rows: AlbumItem[]; total: number; reasons?: Record<'all' | MisfitReason, number> }   // reasons: May not fit only, how many rows each reason has (before the reason filter)
-export interface AlbumFitPhoto { photoId: string; title: string; thumbUrl: string; flickrUrl: string; privacy?: number; dateTaken?: string; media?: 'photo' | 'video' }   // privacy (0 public, 1 friends, 2 family, 3 both, 4 private) and dateTaken are given when the list knows them, so the viewer can show them; media is given when the list knows it, so a video opens with its play button (#323)
+export interface AlbumListPage { rows: AlbumItem[]; total: number; photos?: number; reasons?: Record<'all' | MisfitReason, number> }   // photos: the two fit checks, how many photos the rows hold, each counted once. reasons: May not fit only, how many photos each reason has (before the reason filter)
+export interface AlbumFitPhoto { photoId: string; title: string; thumbUrl: string; flickrUrl: string; note?: string; privacy?: number; dateTaken?: string; media?: 'photo' | 'video' }   // privacy (0 public, 1 friends, 2 family, 3 both, 4 private) and dateTaken are given when the list knows them, so the viewer can show them; media is given when the list knows it, so a video opens with its play button (#323)
 // One album in Settings > Album Checks (How each album is judged)
 export interface AlbumKindRow { albumId: string; title: string; photos: number; kind: AlbumKind; pick: AlbumKind; overridden: boolean; why: string }
-export interface AlbumSetRequest { id: string; condition: AlbumCondition; status: PlanStatus }
+export interface AlbumSetRequest { id: string; ids?: string[]; condition: AlbumCondition; status: PlanStatus }   // ids: several at once, instead of id
+export interface AlbumKindLeft { kind: AlbumKind; left: Record<'misfit' | 'missing', number> }   // the kind in use now, and how many photos of the album left each list
 export interface AlbumKindRequest { albumId: string; kind: AlbumKind | 'auto' }
 // Editing one photo's title and description (#337)
 export interface PhotoText { title: string; description: string }
@@ -684,18 +691,18 @@ export interface MyAuditsResult { opened: boolean; refreshFailed: boolean }
 export type PlanStatus = 'open' | 'plan' | 'fine'
 export type PlanReport = 'photos' | 'albums'
 export interface PlanItemsRequest { report: PlanReport; condition: string; ids: string[]; status: 'open' | 'plan' }   // ids: photo ids, album ids or May not fit's "photo|album"
-export interface HealthPlanItem { id: string; title: string; thumbUrl: string; flickrUrl: string; unflagged?: boolean }
-export interface HealthPlanGroup { report: PlanReport; condition: string; name: string; unit: 'photo' | 'album'; count: number; items: HealthPlanItem[]; organizer: boolean; unflagged: number }   // items: the first few only
+export interface HealthPlanItem { id: string; ids?: string[]; album?: true; title: string; thumbUrl: string; flickrUrl: string; unflagged?: boolean }   // ids: the marks of a line that holds several photos ("photo|album"); album: about an album, so it has an album's icon when there's no cover
+export interface HealthPlanGroup { report: PlanReport; condition: string; name: string; unit: 'photo' | 'album'; count: number; lines: number; items: HealthPlanItem[]; organizer: boolean; unflagged: number }   // count: photos or albums. lines: how many lines they make. items: the first few only
 export interface HealthPlan { groups: HealthPlanGroup[]; total: number }
 // The Done group of your plan (3.37, #620): what you parked that no longer needs doing, each with why
 export type PlanDoneKind = 'fixed' | 'gone' | 'unflagged'
-export interface PlanDoneItem { key: string; kind: PlanDoneKind; report: PlanReport | 'tags'; checkName: string; title: string; detail: string; at?: number; thumbUrl?: string; flickrUrl?: string }
+export interface PlanDoneItem { key: string; kind: PlanDoneKind; report: PlanReport | 'tags'; checkName: string; title: string; detail: string; at?: number; album?: true; thumbUrl?: string; flickrUrl?: string }
 export interface PlanDone { items: PlanDoneItem[]; total: number }   // items: the first few only
 // What Clear done changed, handed back for Undo
-export interface PlanClearToken { was: number; unflagged: { report: PlanReport | 'tags'; check: string; id: string; title: string; thumbUrl?: string; flickrUrl?: string; category?: AuditCategory; replacement?: string }[] }
+export interface PlanClearToken { was: number; unflagged: { report: PlanReport | 'tags'; check: string; id: string; ids?: string[]; album?: true; title: string; thumbUrl?: string; flickrUrl?: string; category?: AuditCategory; replacement?: string }[] }
 
 // Why something was marked "This one is fine" (#189)
-export interface FineReasonRequest { checkId: string; key: string; label: string; reason: string; note?: string }
+export interface FineReasonRequest { checkId: string; key: string; keys?: string[]; label: string; reason: string; note?: string }
 export interface FineReasonSummaryRow { checkId: string; reason: string; count: number }
 
 // The numbers behind the Photos hints (defaults in locationHints.ts)
@@ -842,6 +849,7 @@ export interface HealthOverview {
   byType: { condition: HealthCondition; state: 'optional' | 'on'; open: number }[]   // checks that are Off are left out; gap counts below cover the checks that are On
   byYear: { year: string; total: number; anyGap: number; both: number; warnOnly: number; by: Record<HealthCondition, number> }[]   // by: photos with each gap in that year (checks that are Off are 0)
   clusters: { condition: HealthCondition; year: string; count: number; total: number }[]
+  albums: { condition: HealthCondition; albumId: string; title: string; count: number; total: number }[]   // albums that stand out: the biggest share of the album first (#516)
 }
 
 // ── The Photo Map (3.10): your located photos as dots and numbered circles, worked out from the local library list ──

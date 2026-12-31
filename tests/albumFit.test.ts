@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { compute, dayText, levelFrom, loadPhotoInfos, nearbyPhotos, titleRulesOn, type Info } from '../src/main/albumFit'
+import { compute, levelFrom, loadPhotoInfos, nearbyPhotos, titleRulesOn, type Info } from '../src/main/albumFit'
+import { dayText } from '../src/shared/albumFitWords'
 import { addAlbum, addPhotos, farDate, memoryDb, type PhotoRow } from './helpers'
 
 const info = (o: Partial<Info>): Info => ({ date: '2020-05-01', ts: 1000, lat: 48.85, lon: 2.35, title: '', thumb: '', ...o })
@@ -188,7 +189,5 @@ test('a photo’s row says its date once: "Taken Jan 27, 2024" on the row, and t
   assert.equal(dayText('2024-01-27'), 'Jan 27, 2024')
   assert.equal(dayText('2016-12-05 18:42:00'), 'Dec 5, 2016')
   assert.equal(dayText('2016-00-00'), '2016-00-00', 'an unreadable date is shown as it is, never Invalid Date')
-  const code = readFileSync('src/main/albumFit.ts', 'utf8')
-  assert.ok(!/Taken \$\{month\(info\.date\)\}\. This album/.test(code), 'the reason no longer starts with the month it was taken')
-  assert.equal((code.match(/· Taken \$\{dayText\(info\.date\)\}/g) ?? []).length, 2, 'both kinds of row')
+  assert.ok(!/Taken \$\{/.test(readFileSync('src/main/albumFit.ts', 'utf8')), 'the date is worded in one place, albumFitWords.ts')
 })

@@ -5,9 +5,10 @@ import { checksHeld, checkTime, titlesNoted } from './checkTime'
 import { allAtOnce, inSteps, type Steps } from './steps'
 import { longEditGoing } from './longEdit'
 import { csvCell, saveCsvFile } from './csv'
+import { countOf } from '../shared/counts'
 import { healthAll, healthIds, healthSet, photoFlagged, titleSpellingKnown } from './photoHealth'
 import { albumAll, albumFlagged, albumPhotoIds, albumSet } from './albumChecks'
-import { fitFlagged } from './albumFit'
+import { fitFlagged, fitPlanLines } from './albumFit'
 import { planCsvRows, planText, auditPlan, auditSet } from './tagAudit'
 import { planDone, clearDone, undoClearDone, doneItems, type ClearToken, type Unflagged } from './planDone'
 import { markedKeys, noteHealthFixes, observe, plannedKeys, setHealthLooker, type Found } from './fixRecord'
@@ -62,8 +63,8 @@ function* lookSteps(busy: boolean): Steps<number> {
     for (const c of ALBUM_CONDITIONS) if (c !== 'misfit' && c !== 'missing') { yield; found.push({ check: `albums:${c}`, keys: albumFlagged(c) }) }
     yield
     const fit = fitFlagged()
-    found.push({ check: 'albums:misfit', keys: fit.misfits.map(m => m.key) })
-    found.push({ check: 'albums:missing', keys: fit.missing.map(m => m.albumId), suggested: new Map(fit.missing.map(m => [m.albumId, m.photoIds])) })
+    found.push({ check: 'albums:misfit', keys: fit.misfit })
+    found.push({ check: 'albums:missing', keys: fit.missing })
   }
   yield
   const logged = observe(db, found)
@@ -72,14 +73,19 @@ function* lookSteps(busy: boolean): Steps<number> {
 }
 setHealthLooker(() => { lookForFixes() })
 
-const albumTitle = (id: string): string => (getDb()!.prepare('SELECT title FROM album WHERE id = ?').get(id) as { title: string } | undefined)?.title.trim() || '(no title)'
-
 const photoItem = (p: HealthPhoto): HealthPlanItem => ({ ...(p.unflagged ? { unflagged: true } : {}), id: p.photoId, title: p.title.trim() || `(no title)${p.dateTaken ? ` taken ${p.dateTaken.slice(0, 10)}` : ''}`, thumbUrl: p.thumbUrl, flickrUrl: p.flickrUrl })
 function albumItem(condition: AlbumCondition, a: AlbumItem): HealthPlanItem {
   const name = a.title.trim() || '(no title)'
-  const title = condition === 'misfit' ? `${name} — in ${albumTitle(a.albumId)}` : condition === 'missing' ? `${name} — ${a.detail}` : name
-  return { id: a.id, title, thumbUrl: a.thumbUrl, flickrUrl: a.flickrUrl, ...(a.unflagged ? { unflagged: true } : {}) }
+  const more = { thumbUrl: a.thumbUrl, flickrUrl: a.flickrUrl, ...(a.unflagged ? { unflagged: true } : {}), ...(a.isPhoto ? {} : { album: true as const }) }
+  if (condition !== 'misfit' && condition !== 'missing') return { id: a.id, title: name, ...more }
+  // A line of these two says what to do, and holds the photos you picked (#589, #637)
+  const line = fitPlanLines(condition, a), n = line.photos.length, link = condition === 'misfit' ? 'in' : 'for', album = a.album?.title.trim() || '(no title)'
+  const title = !a.unflagged ? line.job : n === 1 ? `${line.photos[0].title} (${link} ${album})` : `${countOf(n, 'photo')} ${link} ${album}`
+  return { id: a.id, ids: a.keys, title, ...more }
 }
+
+// How many things a list of lines holds: a line of several photos counts each, and a photo on two lines counts once (#490)
+const photosIn = (items: HealthPlanItem[]): number => new Set(items.flatMap(i => i.ids?.map(k => k.split('|')[0]) ?? [i.id])).size
 
 // Your plan holds to-dos only; what the checks no longer flag is listed under Done (3.37, #620)
 interface Planned { groups: HealthPlanGroup[]; unflagged: Unflagged[] }
@@ -91,9 +97,9 @@ function readPlan(): Planned {
   const unflagged: Unflagged[] = []
   const add = (report: PlanReport, condition: string, items: HealthPlanItem[], unit: 'photo' | 'album', organizer: boolean): void => {
     const check = `${report}:${condition}`
-    for (const i of items.filter(x => x.unflagged)) unflagged.push({ report, check, id: i.id, title: i.title, thumbUrl: i.thumbUrl, flickrUrl: i.flickrUrl })
+    for (const i of items.filter(x => x.unflagged)) unflagged.push({ report, check, id: i.id, ...(i.ids ? { ids: i.ids } : {}), ...(i.album ? { album: true } : {}), title: i.title, thumbUrl: i.thumbUrl, flickrUrl: i.flickrUrl })
     const todo = items.filter(x => !x.unflagged)
-    if (todo.length) groups.push({ report, condition, name: ruleById(check)?.name ?? condition, unit, count: todo.length, items: todo.slice(0, SHOWN), organizer, unflagged: 0 })
+    if (todo.length) groups.push({ report, condition, name: ruleById(check)?.name ?? condition, unit, count: photosIn(todo), lines: todo.length, items: todo.slice(0, SHOWN), organizer, unflagged: 0 })
   }
   for (const condition of HEALTH_CONDITIONS) {
     if (!plannedKeys(db, `photos:${condition}`).length) continue
@@ -101,7 +107,7 @@ function readPlan(): Planned {
   }
   for (const condition of ALBUM_CONDITIONS) {
     if (!plannedKeys(db, `albums:${condition}`).length) continue
-    add('albums', condition, albumAll({ condition, status: 'plan' }).map(a => albumItem(condition, a)), ALBUM_ONLY.includes(condition) || condition === 'missing' ? 'album' : 'photo', condition === 'noAlbum' || condition === 'misfit')
+    add('albums', condition, albumAll({ condition, status: 'plan' }).map(a => albumItem(condition, a)), ALBUM_ONLY.includes(condition) ? 'album' : 'photo', condition === 'noAlbum' || condition === 'misfit')
   }
   return { groups, unflagged }
 }
@@ -130,7 +136,7 @@ export function planDoneGroup(): PlanDone {
 function setPlan(items: Unflagged[], status: 'open' | 'plan'): void {
   for (const u of items) {
     if (u.report === 'tags') { if (u.category) auditSet({ tag: u.id, category: u.category as AuditCategory, status, ...(status === 'plan' && u.replacement ? { replacement: u.replacement } : {}) }) }
-    else planItems({ report: u.report, condition: u.check.split(':')[1], ids: [u.id], status })
+    else planItems({ report: u.report, condition: u.check.split(':')[1], ids: u.ids ?? [u.id], status })
   }
 }
 export function clearPlanDone(): ClearToken | null {
@@ -140,7 +146,7 @@ export function clearPlanDone(): ClearToken | null {
 export function undoPlanClear(token: ClearToken): void {
   const db = getDb()
   if (!db || !token || typeof token.was !== 'number' || !Number.isFinite(token.was) || token.was < 0 || token.was > Date.now() || !Array.isArray(token.unflagged)) return
-  const ok = token.unflagged.filter(u => u && typeof u.id === 'string' && typeof u.check === 'string' && (u.report === 'photos' || u.report === 'albums' || u.report === 'tags'))
+  const ok = token.unflagged.filter(u => u && typeof u.id === 'string' && typeof u.check === 'string' && (u.report === 'photos' || u.report === 'albums' || u.report === 'tags') && (u.ids === undefined || (Array.isArray(u.ids) && u.ids.every(k => typeof k === 'string'))))
   undoClearDone(db, { was: token.was, unflagged: ok }, items => setPlan(items, 'plan'))
 }
 
@@ -148,7 +154,7 @@ export function undoPlanClear(token: ClearToken): void {
 export function planPhotoIds(report: PlanReport, condition: string): string[] {
   if (report === 'photos') return healthIds({ condition: condition as HealthCondition, status: 'plan' })
   if (condition === 'noAlbum') return albumPhotoIds({ condition: 'noAlbum', status: 'plan' })
-  if (condition === 'misfit') return [...new Set(albumAll({ condition: 'misfit', status: 'plan' }).map(a => a.id.split('|')[0]))]
+  if (condition === 'misfit') return [...new Set(albumAll({ condition: 'misfit', status: 'plan' }).filter(a => !a.unflagged).flatMap(a => a.keys ?? []).map(k => k.split('|')[0]))]
   return []
 }
 
@@ -162,6 +168,7 @@ export function planItems(req: PlanItemsRequest): void {
   const marked = new Set(markedKeys(db, check, req.status === 'plan' ? 'fine' : 'plan'))
   const ids = req.ids.filter(id => marked.has(id) === (req.status === 'open'))
   db.transaction(() => {
+    if (req.condition === 'misfit' || req.condition === 'missing') { albumSet({ id: '', ids, condition: req.condition, status: req.status }); return }
     for (const id of ids) {
       if (req.report === 'photos') healthSet({ photoId: id, condition: req.condition as HealthCondition, status: req.status })
       else albumSet({ id, condition: req.condition as AlbumCondition, status: req.status })
@@ -174,15 +181,14 @@ export function removePlanGroup(report: PlanReport, condition: string): void {
   if (db) planItems({ report, condition, ids: plannedKeys(db, `${report}:${condition}`), status: 'open' })
 }
 
-interface Line { report: PlanReport; check: string; title: string; job: string; url: string }
+interface Line { report: PlanReport; check: string; title: string; job: string; url: string; photos?: { title: string; job: string; url: string }[] }   // photos: a line that holds several, named one by one
 function planLines(): Line[] {
   return healthPlan().groups.flatMap((g): Line[] => {
     const check = `${g.report}:${g.condition}`
     if (g.report === 'photos') return healthAll({ condition: g.condition as HealthCondition, status: 'plan' }).filter(p => !p.unflagged).map(p => ({ report: g.report, check, title: p.title, job: healthJob(check, p.title), url: p.flickrUrl }))
-    return albumAll({ condition: g.condition as AlbumCondition, status: 'plan' }).filter(a => !a.unflagged).map(a => ({
-      report: g.report, check, title: a.title,
-      job: healthJob(check, a.title, g.condition === 'misfit' ? albumTitle(a.albumId) : '', a.count ?? 0), url: a.flickrUrl
-    }))
+    const rows = albumAll({ condition: g.condition as AlbumCondition, status: 'plan' }).filter(a => !a.unflagged)
+    if (g.condition === 'misfit' || g.condition === 'missing') return rows.map(a => { const l = fitPlanLines(g.condition as 'misfit' | 'missing', a); return { report: g.report, check, title: a.title, job: l.job, url: a.flickrUrl, photos: l.photos } })
+    return rows.map(a => ({ report: g.report, check, title: a.title, job: healthJob(check, a.title), url: a.flickrUrl }))
   })
 }
 
@@ -196,8 +202,11 @@ export function fullPlanText(): string {
     const mine = lines.filter(l => l.report === report)
     for (const check of [...new Set(mine.map(l => l.check))]) {
       const group = mine.filter(l => l.check === check)
-      out.push('', `${report === 'photos' ? 'Photos' : 'Albums'}: ${ruleById(check)?.name ?? check} (${group.length.toLocaleString('en-US')})`)
-      for (const l of group) out.push(`[ ] ${l.job}${l.url ? `\n      ${l.url}` : ''}`)
+      out.push('', `${report === 'photos' ? 'Photos' : 'Albums'}: ${ruleById(check)?.name ?? check} (${group.reduce((n, l) => n + (l.photos?.length ?? 1), 0).toLocaleString('en-US')})`)
+      for (const l of group) {
+        const many = (l.photos?.length ?? 0) > 1 ? l.photos! : []
+        out.push(`[ ] ${l.job}${l.url ? `\n      ${l.url}` : ''}`, ...many.map(p => `      - ${p.title}\n        ${p.url}`))
+      }
     }
   }
   const tags = planCsvRows().length ? planText().split('\n').slice(2) : []
@@ -215,7 +224,8 @@ function doneLines(): ReturnType<typeof doneItems> {
 export const PLAN_CSV_HEADER = ['Status', 'Type', 'Item', 'Photos', 'What to do or replace with', 'Flickr page']
 export function fullPlanCsvRows(): string[][] {
   const done = doneLines().map(d => [csvCell(d.kind === 'unflagged' ? NOT_FLAGGED : d.kind === 'gone' ? 'Deleted from Flickr' : 'Done'), csvCell(d.checkName), csvCell(d.title), '', csvCell(d.detail), csvCell(d.flickrUrl ?? '')])
-  return planLines().map(l => ['To do', csvCell(ruleById(l.check)?.name ?? l.check), csvCell(l.title || '(no title)'), '', csvCell(l.job), csvCell(l.url)]).concat(planCsvRows(), done)
+  // One row for each photo, so the sheet can be sorted by title or page
+  return planLines().flatMap(l => (l.photos ?? [l]).map(p => ['To do', csvCell(ruleById(l.check)?.name ?? l.check), csvCell(p.title || '(no title)'), '', csvCell(p.job), csvCell(p.url)])).concat(planCsvRows(), done)
 }
 
 export function registerPlanIpc(getWindow: () => BrowserWindow | null): void {

@@ -23,12 +23,12 @@ export default function FineReasonHost(): React.JSX.Element | null {
   useEffect(() => clear, [])
 
   if (!ask) return null
-  const rule = ruleById(ask.checkId)
+  const rule = ruleById(ask.checkId), count = ask.keys?.length ?? 1
   const save = (reason: string, note?: string): void => {
-    void window.flickrAPI.setFineReason({ checkId: ask.checkId, key: ask.key, label: ask.label, reason, note })
-    setDone(fineSaved(ask.label, reason, note)); clear(); timer.current = setTimeout(() => setAsk(null), SAVED_MS)
+    void window.flickrAPI.setFineReason({ checkId: ask.checkId, key: ask.key, ...(ask.keys ? { keys: ask.keys } : {}), label: ask.label, reason, note })
+    setDone(fineSaved(ask.label, reason, note, count, ask.checkId)); clear(); timer.current = setTimeout(() => setAsk(null), SAVED_MS)
   }
-  const undone = fineUndone(ask.label, false), undoneSaved = fineUndone(ask.label, true)
+  const undone = fineUndone(ask.label, false, count), undoneSaved = fineUndone(ask.label, true, count)
   const undoLink = ask.undo && done !== undone && done !== undoneSaved ? <button style={styles.skip} onClick={() => { ask.undo?.(); setDone(done && !done.startsWith('Added') ? undoneSaved : undone); clear(); timer.current = setTimeout(() => setAsk(null), SAVED_MS) }}>Undo</button> : null
   // With rows ticked, the tray sits at the bottom of the list: the bar sits just above it instead of over its buttons (#487)
   return (
@@ -36,7 +36,7 @@ export default function FineReasonHost(): React.JSX.Element | null {
       onFocus={() => { hold.current = true }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hold.current = other !== null }}>
       {done ? <><span>{done}</span>{undoLink}</> : (
         <>
-          <span style={styles.lead}>{fineLead(ask.label, rule?.name)}</span>
+          <span style={styles.lead}>{fineLead(ask.label, rule?.name, count, ask.checkId)}</span>
           {other === null ? (
             <>
               {fineReasonsFor(ask.checkId).map(r => {
@@ -45,7 +45,7 @@ export default function FineReasonHost(): React.JSX.Element | null {
                 // An "I'll … later" reason puts the row in your plan instead of marking it fine, so it comes back to you
                 const later = LATER_REASONS.has(r) && ask.later
                 return <button key={r} style={styles.chip} title={later ? 'Adds it to your plan instead of marking it fine' : undefined}
-                  onClick={() => { if (later) { ask.later?.(); setDone(`Added "${shortLabel(ask.label)}" to your plan. Find it under Plan, at the top right.`); clear(); timer.current = setTimeout(() => setAsk(null), SAVED_MS) } else save(r) }}>{label}</button>
+                  onClick={() => { if (later) { ask.later?.(); setDone(`Added ${count > 1 ? `${count.toLocaleString()} photos` : `"${shortLabel(ask.label)}"`} to your plan. Find ${count > 1 ? 'them' : 'it'} under Plan, at the top right.`); clear(); timer.current = setTimeout(() => setAsk(null), SAVED_MS) } else save(r) }}>{label}</button>
               })}
               <button style={styles.chip} onClick={() => { setOther(''); hold.current = true }}>Other…</button>
               <button style={styles.skip} onClick={() => { clear(); setAsk(null) }}>No reason</button>

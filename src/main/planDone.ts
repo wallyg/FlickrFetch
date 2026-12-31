@@ -1,5 +1,7 @@
 import type Database from 'better-sqlite3'
-import { ensureFixTables } from './fixRecord'
+import { ADDED, TAKEN_OUT, ensureFixTables } from './fixRecord'
+import { ownerNsid } from './owner'
+import { countOf } from '../shared/counts'
 import { ensureCorrectionTables, SOURCE_PLAN } from './correctionLog'
 import { ruleById } from '../shared/cleanupRules'
 import type { AuditCategory, PlanDone, PlanDoneItem, PlanReport } from '../shared/types'
@@ -54,7 +56,7 @@ export function friendlyDate(s: string): string | null {
 }
 
 /** A planned item the checks no longer flag, as the plan lists it. */
-export interface Unflagged { report: PlanReport | 'tags'; check: string; id: string; title: string; thumbUrl?: string; flickrUrl?: string; category?: AuditCategory; replacement?: string }
+export interface Unflagged { report: PlanReport | 'tags'; check: string; id: string; ids?: string[]; album?: true; title: string; thumbUrl?: string; flickrUrl?: string; category?: AuditCategory; replacement?: string }
 
 /** The Done group: fixes and departures since the last Clear done, then items no longer flagged. Newest first. */
 export function doneItems(db: Database.Database, unflagged: Unflagged[], now: number = Date.now()): PlanDoneItem[] {
@@ -62,7 +64,11 @@ export function doneItems(db: Database.Database, unflagged: Unflagged[], now: nu
   ensureCorrectionTables(db)
   const photoMeta = db.prepare('SELECT thumb_url FROM photo_meta WHERE photo_id = ?')
   const thumbOf = (id: string): string => { try { return (photoMeta.get(id) as { thumb_url: string } | undefined)?.thumb_url ?? '' } catch { return '' } }
+  // An album's cover and its page on Flickr, as a photo has (#637)
+  const albumRow = (id: string): { title: string; thumb_url: string } | undefined => { try { return db.prepare('SELECT title, thumb_url FROM album WHERE id = ?').get(id) as { title: string; thumb_url: string } | undefined } catch { return undefined } }
+  const owner = ownerNsid() ?? 'me'
   const items: PlanDoneItem[] = []
+  const together = new Map<string, { item: PlanDoneItem; n: number }>()   // photos added to one album, or taken out of one, are one line
   const fixes = db.prepare('SELECT at, check_id, item_key, label, before, after FROM health_fix WHERE planned = 1 AND at > ? ORDER BY at DESC, id DESC').all(since) as
     { at: number; check_id: string; item_key: string; label: string | null; before: string | null; after: string | null }[]
   const seen = new Set<string>()
@@ -71,13 +77,25 @@ export function doneItems(db: Database.Database, unflagged: Unflagged[], now: nu
     if (seen.has(key)) continue
     seen.add(key)
     const [report] = f.check_id.split(':')
-    const photoId = report === 'photos' || f.check_id === 'albums:noAlbum' ? f.item_key : f.check_id === 'albums:misfit' ? f.item_key.split('|')[0] : ''
+    const fit = f.check_id === 'albums:misfit' || f.check_id === 'albums:missing', ofPhoto = fit && f.item_key.includes('|')   // May be missing was noted album by album before 3.48, and an album that's gone still is
+    const albumId = ofPhoto ? f.item_key.split('|')[1] : fit ? f.item_key : report === 'albums' && f.check_id !== 'albums:noAlbum' ? f.item_key : ''
+    if (ofPhoto && (f.after === ADDED || f.after === TAKEN_OUT)) {
+      const g = `${f.check_id}|${albumId}`, was = together.get(g), n = (was?.n ?? 0) + 1, a = albumRow(albumId)
+      const item: PlanDoneItem = was?.item ?? { key: `${g}|photos`, kind: 'fixed', report: 'albums', checkName: ruleById(f.check_id)?.name ?? f.check_id, title: a?.title.trim() || (f.before ?? '').replace(/^(in|suggested for) /, '') || '(no title)', detail: '', at: f.at, album: true, thumbUrl: a?.thumb_url ?? '', flickrUrl: a ? `https://www.flickr.com/photos/${owner}/albums/${albumId}` : '' }
+      item.detail = `${countOf(n, 'photo')} ${f.after === ADDED ? 'added' : 'taken out'}`
+      if (!was) items.push(item)
+      together.set(g, { item, n })
+      continue
+    }
+    const photoId = report === 'photos' || f.check_id === 'albums:noAlbum' ? f.item_key : ofPhoto ? f.item_key.split('|')[0] : ''
     const gone = f.after === GONE
+    const cover = albumId && !photoId && !gone ? albumRow(albumId) : undefined
     items.push({
       key, kind: gone ? 'gone' : 'fixed', report: report as PlanReport, checkName: ruleById(f.check_id)?.name ?? f.check_id,
       title: (f.label ?? '').trim() || '(no title)',
       detail: gone ? 'Deleted from Flickr' : fixedDetail(f.check_id, f.before, f.after),
-      at: f.at, thumbUrl: photoId && !gone ? thumbOf(photoId) : '', flickrUrl: photoId && !gone ? `https://www.flickr.com/photo.gne?id=${photoId}` : ''
+      at: f.at, ...(photoId ? {} : { album: true as const }), thumbUrl: photoId && !gone ? thumbOf(photoId) : cover?.thumb_url ?? '',
+      flickrUrl: photoId && !gone ? `https://www.flickr.com/photo.gne?id=${photoId}` : cover ? `https://www.flickr.com/photos/${owner}/albums/${albumId}` : ''
     })
   }
   const tagFixes = db.prepare('SELECT at, check_id, tag_name, display, used FROM tag_correction WHERE source = ? AND at > ? ORDER BY at DESC, id DESC').all(SOURCE_PLAN, since) as
@@ -91,8 +109,8 @@ export function doneItems(db: Database.Database, unflagged: Unflagged[], now: nu
   }
   items.sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
   for (const u of unflagged) {
-    if (seen.has(`${u.check}|${u.id}`)) continue   // already listed as fixed: one line per item (3.37 code review)
-    items.push({ key: `${u.check}|${u.id}`, kind: 'unflagged', report: u.report, checkName: ruleById(u.check)?.name ?? u.check, title: u.title.trim() || '(no title)', detail: 'No longer flagged', thumbUrl: u.thumbUrl, flickrUrl: u.flickrUrl })
+    if ((u.ids ?? [u.id]).every(id => seen.has(`${u.check}|${id}`))) continue   // already listed as fixed: one line per item (3.37 code review)
+    items.push({ key: `${u.check}|${u.id}`, kind: 'unflagged', report: u.report, checkName: ruleById(u.check)?.name ?? u.check, title: u.title.trim() || '(no title)', detail: 'No longer flagged', ...(u.album ? { album: true as const } : {}), thumbUrl: u.thumbUrl, flickrUrl: u.flickrUrl })
   }
   return items
 }

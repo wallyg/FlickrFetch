@@ -66,14 +66,11 @@ export const NOT_FLAGGED = 'No longer flagged'
 // One line (#502; Paige's rewrite, 3.37): what changed and what happens now. A planned item you fixed is listed as fixed, so this only shows when nothing
 // about the item itself changed.
 // The same, in the Plan box's Done group, where there's no Remove from plan button (Paige, 3.37 cold read)
-export const DONE_UNFLAGGED_NOTE = 'Nothing about this was fixed, but the check stopped flagging it, because a setting or another photo changed.'
-export const NOT_FLAGGED_NOTE = 'Nothing about this was fixed, but the check stopped flagging it, because a setting or another photo changed. It waits under Done in your plan until you press Clear done there, or press Remove from plan.'
+export const DONE_UNFLAGGED_NOTE = 'The check no longer finds a problem here, though nothing about it was fixed.'
+export const NOT_FLAGGED_NOTE = 'The check no longer finds a problem here, so there\'s nothing to do. Press Remove from plan to clear it.'
 
-/** One line of the checklist for a planned photo or album (#343). May not fit and May be missing name the album too. */
-export function healthJob(check: string, title: string, album = '', count = 0): string {
+/** One line of the checklist for a planned photo or album (#343). May not fit and May be missing have their own (albumFitWords.ts). */
+export function healthJob(check: string, title: string): string {
   const name = `"${cutLong(title.trim() || '(no title)')}"`
-  if (check === 'albums:misfit') return `Check whether ${name} belongs in the album "${album}"`
-  if (check === 'albums:missing' && count === 0) return `Look for photos to add to the album ${name}`   // parked, and nothing is suggested for it now
-  if (check === 'albums:missing') return `Add the ${count.toLocaleString('en-US')} suggested photo${count === 1 ? '' : 's'} to the album ${name}, if they belong`
   return (JOBS[check] ?? ((n: string) => `Fix ${n}`))(name)
 }

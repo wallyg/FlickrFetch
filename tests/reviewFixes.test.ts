@@ -64,14 +64,14 @@ test('1: once its own title is put right it drops off, even though the check had
 
 test('1: a May not fit or May be missing item in your plan is still listed and counted when it is no longer suggested', () => {
   albumSet({ id: '2|a1', condition: 'misfit', status: 'plan' })
-  albumSet({ id: 'a1', condition: 'missing', status: 'plan' })
+  albumSet({ id: '', ids: ['8|a1'], condition: 'missing', status: 'plan' })   // a photo that is not in the album
   const row = (c: string): number => albumSummary().rows.find(r => r.condition === c)!.plan
   assert.deepEqual([row('misfit'), row('missing')], [1, 1])
-  assert.deepEqual(albumList({ condition: 'misfit', status: 'plan', offset: 0, limit: 10 }).rows.map(r => r.id), ['2|a1'])
+  assert.deepEqual(albumList({ condition: 'misfit', status: 'plan', offset: 0, limit: 10 }).rows.map(r => r.keys), [['2|a1']])
   const missing = albumList({ condition: 'missing', status: 'plan', offset: 0, limit: 10 }).rows
-  assert.deepEqual(missing.map(r => [r.id, r.count]), [['a1', 0]])
-  observe(getDb()!, [{ check: 'albums:misfit', keys: [] }, { check: 'albums:missing', keys: [], suggested: new Map() }])
-  observe(getDb()!, [{ check: 'albums:misfit', keys: [] }, { check: 'albums:missing', keys: [], suggested: new Map() }])
+  assert.deepEqual(missing.map(r => [r.album?.id, r.keys, r.unflagged]), [['a1', ['8|a1'], true]])
+  observe(getDb()!, [{ check: 'albums:misfit', keys: [] }, { check: 'albums:missing', keys: [] }])
+  observe(getDb()!, [{ check: 'albums:misfit', keys: [] }, { check: 'albums:missing', keys: [] }])
   assert.deepEqual([row('misfit'), row('missing')], [1, 1])
   set("DELETE FROM album_photo WHERE album_id = 'a1' AND photo_id = '2'")
   observe(getDb()!, [{ check: 'albums:misfit', keys: [] }])

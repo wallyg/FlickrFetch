@@ -199,7 +199,7 @@ test('every tag finding can be parked on the plan, a missing-tag row included', 
   const panel = src('src/renderer/components/AuditPanel.tsx')
   const missingRow = panel.slice(panel.indexOf('function MissingRow'), panel.indexOf('export default function AuditPanel'))
   assert.match(missingRow, /<RowActions status=\{f\.status\} onStatus=\{next => onChange\(f, next\)\}/)
-  assert.match(src('src/renderer/components/RowActions.tsx'), /onStatus\('plan'\)\}>Add to plan/)
+  assert.match(src('src/renderer/components/RowActions.tsx'), /planLabel = 'Add to plan'[\s\S]*onStatus\('plan'\)\}>\{planLabel\}/)
 })
 
 test('every photo viewer of your own photos carries the tag menu: the pop-over viewer passes a tag click', () => {

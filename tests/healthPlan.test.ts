@@ -121,17 +121,17 @@ test('something no longer flagged because a neighbor or a rule changed is not re
 test('every photo and album check has its own checklist wording and records a thing that has gone', () => {
   const facts = { t: 'x', d: 0, f: 0, n: 1, loc: '', taken: '', u: 0, c: 1, col: 0, albums: '', album: 'A', in: 1 }
   for (const check of [...HEALTH_CONDITIONS.map(c => `photos:${c}`), ...ALBUM_CONDITIONS.map(c => `albums:${c}`)]) {
-    assert.ok(!healthJob(check, 'x', 'A', 2).startsWith('Fix "x"'), check)
-    if (check !== 'albums:missing') assert.ok(whatChanged(check, facts, null), check)
+    if (check !== 'albums:misfit' && check !== 'albums:missing') assert.ok(!healthJob(check, 'x').startsWith('Fix "x"'), check)   // those two are worded by fitJob
+    assert.ok(whatChanged(check, facts, null), check)
   }
 })
 
-test('May be missing records the suggested photos that were added, even while others are still suggested', () => {
-  const found = (ids: string[]): Parameters<typeof observe>[1] => [{ check: 'albums:missing', keys: ['a2'], suggested: new Map([['a2', ids]]) }]
+test('May be missing records each suggested photo that was added, even while others are still suggested', () => {
+  const found = (ids: string[]): Parameters<typeof observe>[1] => [{ check: 'albums:missing', keys: ids.map(id => `${id}|a2`) }]
   observe(getDb()!, found(['2', '3']))
   set("INSERT INTO album_photo (album_id, photo_id) VALUES ('a2', '2')")
   assert.equal(observe(getDb()!, found(['3'])), 1)
-  assert.deepEqual(record().filter(r => r[0] === '"albums:missing"').map(r => [r[2], r[3]]), [['"2 photos suggested"', '"1 of them added"']])
+  assert.deepEqual(record().filter(r => r[0] === '"albums:missing"').map(r => [r[2], r[3]]), [['"suggested for Murals"', '"added to the album"']])
   assert.equal(observe(getDb()!, found(['3'])), 0)
 })
 

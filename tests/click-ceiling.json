@@ -1,6 +1,5 @@
 {
   "src/renderer/App.tsx": 1,
-  "src/renderer/components/AlbumsPanel.tsx": 2,
   "src/renderer/components/CameraRoll.tsx": 3,
   "src/renderer/components/DashboardCards.tsx": 5,
   "src/renderer/components/DateViewParts.tsx": 2,

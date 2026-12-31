@@ -23,6 +23,8 @@ const PAGE = 30
 interface Props {
   status: PlanStatus
   search: string
+  album?: string          // only groups with a photo in this album (#516)
+  nothing?: React.ReactNode   // what an empty list says while an album narrows it
   sort: DuplicateSort
   selected: Set<string>
   setSelected: React.Dispatch<React.SetStateAction<Set<string>>>
@@ -55,8 +57,8 @@ function gapText(s: number): string {
 }
 const sameTitle = (a: string, b: string): boolean => a.trim().toLowerCase() === b.trim().toLowerCase()
 
-export default function DuplicatesList({ status, search, sort, selected, setSelected, refreshKey, planTick, onTicked, onChanged }: Props): React.JSX.Element {
-  const listRef = useToTop([status, search, sort].join('|'))
+export default function DuplicatesList({ status, search, album, nothing, sort, selected, setSelected, refreshKey, planTick, onTicked, onChanged }: Props): React.JSX.Element {
+  const listRef = useToTop([status, search, album ?? '', sort].join('|'))
   const [groups, setGroups] = useState<DuplicateGroup[]>([])
   const [total, setTotal] = useState(0)
   const [photoTotal, setPhotoTotal] = useState(0)
@@ -71,7 +73,7 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
   const load = useCallback(async (offset: number, stale: () => boolean): Promise<void> => {
     if (offset === 0) { setLoading(true); setFailed(false) }
     try {
-      const page = await window.flickrAPI.getDuplicateGroups({ status, search: typed, sort, offset, limit: PAGE })
+      const page = await window.flickrAPI.getDuplicateGroups({ status, search: typed, album, sort, offset, limit: PAGE })
       if (stale()) return
       setGroups(prev => (offset === 0 ? page.groups : [...prev, ...page.groups]))
       setTotal(page.total); setPhotoTotal(page.photos)
@@ -80,7 +82,7 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
     } finally {
       if (!stale()) setLoading(false)
     }
-  }, [status, typed, sort])
+  }, [status, typed, album, sort])
 
   useEffect(() => {
     let dead = false
@@ -114,6 +116,7 @@ export default function DuplicatesList({ status, search, sort, selected, setSele
 
   if (loading && groups.length === 0) return <div style={styles.muted}>Checking for duplicates…</div>
   if (failed) return <div style={styles.muted}>Couldn't load this. <button style={styles.link} onClick={() => setAttempt(n => n + 1)}>Try again</button></div>
+  if (groups.length === 0 && nothing && !search) return <>{nothing}</>
   if (groups.length === 0) return status === 'open' && !search ? <EmptyList clear title="No possible duplicates left to review">{ALL_CLEAR_LINE}</EmptyList>
     : <EmptyList>{search ? 'Nothing on this list matches the filter.' : status === 'plan' ? 'Nothing from this check is in your plan.' : status === 'open' ? 'No possible duplicates left to review.' : 'Nothing marked fine yet.'}</EmptyList>
 

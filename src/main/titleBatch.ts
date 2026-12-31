@@ -446,8 +446,8 @@ export function registerTitleBatchIpc(getWindow: () => BrowserWindow | null): vo
       const q = (asked ?? null) as Partial<HealthExportQuery> | null
       if (!q || typeof q !== 'object' || q.condition !== TIDY || q.status !== 'open') return { ok: false, message: NOT_SURE }
       const text = (v: unknown, max: number): boolean => v === undefined || (typeof v === 'string' && v.length <= max)
-      if (!text(q.search, 300) || !text(q.year, 4) || !text(q.reason, 20) || !reasonOk(q.reason)) return { ok: false, message: NOT_SURE }
-      return check(healthIds({ condition: TIDY, status: 'open', sort: ['newest', 'oldest', 'title', 'titleDesc'].includes(q.sort ?? '') ? q.sort : 'newest', search: q.search, year: q.year, reason: q.reason }))
+      if (!text(q.search, 300) || !text(q.year, 4) || !text(q.album, 40) || q.album === '' || !text(q.reason, 20) || !reasonOk(q.reason)) return { ok: false, message: NOT_SURE }
+      return check(healthIds({ condition: TIDY, status: 'open', sort: ['newest', 'oldest', 'title', 'titleDesc'].includes(q.sort ?? '') ? q.sort : 'newest', search: q.search, year: q.year, album: q.album, reason: q.reason }))
     } catch (err) { return failed(err) }
   })
   ipcMain.handle('titleBatch:checkSome', (_e, ids: unknown): TitlePreviewReply => {

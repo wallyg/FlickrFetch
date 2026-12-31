@@ -158,8 +158,8 @@ test('text that sends you to a setting in Tune checks writes the whole path the 
 })
 
 test('3.30 UAT: counts read right — photos vs rows on May not fit, one photo not "1 photos", and the same percent everywhere', async () => {
-  const albums = readFileSync('src/renderer/components/AlbumsPanel.tsx', 'utf8')
-  assert.match(albums, /a photo in more than one album it may not fit shows once for each/, 'May not fit says why its rows outnumber the photos the summary counts')
+  const { fitCount } = await import('../src/renderer/ui/listCount')
+  assert.match(fitCount(22, 5, 'row', 'open'), /^22 photos to review, in 5 rows$/, 'May not fit counts photos, and says how many rows they are in')
   assert.match(readFileSync('src/renderer/components/TuneChecks.tsx', 'utf8'), /counts\[r\.id\] === 1 \? unitOf\(r\.id\)\.slice\(0, -1\)/, 'Tune checks: "1 photo", "1 tag"')
   assert.match(readFileSync('src/main/tagAudit.ts', 'utf8'), /it is in the titles of \$\{ph\(hit\.photos\)\}/, 'Possible typos: "in the titles of 1 photo"')
   for (const f of ['AuditOverview', 'HealthOverview']) assert.match(readFileSync(`src/renderer/components/${f}.tsx`, 'utf8'), /const pct = percent/, `${f}: "under 0.1%", never "0%" while something is left`)

@@ -14,20 +14,22 @@ import { ALBUM_CONDITIONS } from '../../shared/healthChecks'
 import type { AlbumCondition, AlbumItem, AlbumKind, AlbumListPage, AlbumSort, AlbumSummary, MisfitReason, PlanStatus } from '../../shared/types'
 import { dash, SectionSwitch, RingParts, pctLabel, COLORS, statusFill } from './DashboardParts'
 import type { RingPart } from './DashboardParts'
-import { MissingRow, JudgedBy } from './AlbumFitRows'
+import { FitRow } from './AlbumFitRows'
+import { kindChanged } from '../../shared/albumFitWords'
+import Icon from '../ui/Icon'
 import RowActions, { type RowPlace } from './RowActions'
 import NotFlagged from './NotFlagged'
 import { useTagPeek } from './useTagPeek'
 import RuleRail, { RailHead, RailRow, ListHead, SortBox, EmptyList, ALL_CLEAR_LINE } from './RuleRail'
-import { listCount, emptyKind } from '../ui/listCount'
-import { quietBtn, primaryBtn, filterInput, selectBox, linkBtn, headingCard, faded } from '../ui/kit'
+import { listCount, fitCount, emptyKind } from '../ui/listCount'
+import { quietBtn, primaryBtn, putAsideBtn, chip as kitChip, filterInput, selectBox, linkBtn, headingCard, faded } from '../ui/kit'
 import { asButton } from '../ui/a11y'
 import BatchEditButton from './BatchEditButton'
 import BackToTop from '../ui/BackToTop'
 import LoadFailed from './LoadFailed'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedValue } from '../ui/useDebounce'
-import { useFineReasons, reasonLine } from '../ui/useFineReasons'
+import { useFineReasons, reasonLine, reasonsLine } from '../ui/useFineReasons'
 
 // The Albums report in Health Check: photos that are in no album, and albums that look wrong (empty, one photo, no description,
 // same title, in no collection), worked out from the local album list. Nothing here changes Flickr.
@@ -46,6 +48,7 @@ const STATUSES: { key: PlanStatus; label: string }[] = [{ key: 'open', label: 'O
 const ALBUM_GROUP_ALBUMS: AlbumCondition[] = ['empty', 'noCollection', 'oneItem', 'noDesc', 'dupTitle']
 const ALBUM_GROUP_PHOTOS: AlbumCondition[] = ['noAlbum', 'misfit', 'missing']
 // The same names as the (i) note (Paige, 3.37)
+const NONE: ReadonlySet<string> = new Set()
 const REASONS: [MisfitReason, string][] = [['date', 'Time'], ['place', 'Distance'], ['tag', 'Subject'], ['wrong', 'Wrong place'], ['double', 'Two places']]
 const INFO = (c: AlbumCondition): { name: string; blurb: string } => {
   const r = ruleById(`albums:${c}`)
@@ -60,18 +63,26 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const [sort, setSort] = useState<AlbumSort>('newest')
   const [reason, setReason] = useState<MisfitReason | ''>('')   // May not fit: show only one kind of reason
   const [reasons, setReasons] = useState<AlbumListPage['reasons']>(undefined)
+  const [only, setOnly] = useState<{ id: string; title: string } | null>(null)   // the two fit checks: only this album's rows, from a card on Summary (#516)
+  const [note, setNote] = useState<{ text: string; undo?: () => void } | null>(null)   // what a kind change did, or a mark that wasn't saved
   const [hot, setHot] = useState<number | null>(null)
   const [search, setSearch] = useState('')
   const typed = useDebouncedValue(search, search ? DEBOUNCE.typing : 0)   // typing waits a moment so every key does not search; clearing the box is at once
   const [rows, setRows] = useState<AlbumItem[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())   // rows ticked: for the plan, and for the batch editor on photo rows
-  useEffect(() => { setSelected(new Set()) }, [condition, status, search, reason])   // ticks stay through a new sort (#487)
+  useEffect(() => { setSelected(new Set()) }, [condition, status, search, reason, only])   // ticks stay through a new sort (#487)
   const lastTick = useRef<string | null>(null)
-  const fineWhy = useFineReasons(`albums:${condition}`, rows.map(r => r.id), status === 'fine')   // UX review 24
+  const fineWhy = useFineReasons(`albums:${condition}`, rows.flatMap(r => r.keys ?? [r.id]), status === 'fine')   // UX review 24
+  const isFit = condition === 'misfit' || condition === 'missing'
   useEffect(() => { setReason('') }, [condition, status])
+  useEffect(() => { setNote(null) }, [condition, status, only])
   const misfitLines = useMemo((): ReasonLine[] => reasons ? [{ value: '', label: 'All', count: reasons.all }, ...REASONS.map(([k, label]) => ({ value: k, label, count: reasons[k] }))] : [], [reasons])
-  const photoIdOf = (item: AlbumItem): string => item.id.split('|')[0]
+  // Photos unchecked inside a row: every button leaves them out, the row's own and the bar's (#589). By row; a row forgets them when its photos change
+  const [offOf, setOffOf] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map())
+  const checkedKeys = (item: AlbumItem): string[] => { const off = offOf.get(item.id); return (item.keys ?? []).filter(k => !off?.has(k)) }
+  const photosOf = (item: AlbumItem): string[] => item.keys?.map(k => k.split('|')[0]) ?? [item.id]
   const [total, setTotal] = useState(0)
+  const [photos, setPhotos] = useState(0)   // the two fit checks: how many photos the rows hold
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
@@ -90,14 +101,20 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     if (next) setCondition(next)
   }, [condition, stateOf])
 
-  const listRef = useToTop([condition, status, typed, sort, reason].join('|'))
+  const listKey = [condition, status, typed, sort, reason, only?.id ?? ''].join('|')
+  const listRef = useToTop(listKey)
+  const loaded = useRef({ key: '', count: 0 })   // how much of this list is loaded, so reading it again keeps your place
+  useEffect(() => { loaded.current.count = rows.length }, [rows])
   const loadRows = useCallback(async (offset: number): Promise<void> => {
     const req = ++requestRef.current
     if (offset === 0) setLoading(true)
     setFailed(false)
+    const limit = offset === 0 && loaded.current.key === listKey ? Math.min(500, Math.max(PAGE, loaded.current.count)) : PAGE
     try {
-      const page = await window.flickrAPI.listAlbumItems({ condition, status, search: typed, sort, reason: condition === 'misfit' && reason ? reason : undefined, offset, limit: PAGE })
+      const page = await window.flickrAPI.listAlbumItems({ condition, status, search: typed, sort, reason: condition === 'misfit' && reason ? reason : undefined, albumId: isFit ? only?.id : undefined, offset, limit })
       if (req !== requestRef.current) return
+      loaded.current.key = listKey
+      setPhotos(page.photos ?? 0)
       setRows(prev => (offset === 0 ? page.rows : [...prev, ...page.rows]))
       setTotal(page.total)
       if (page.reasons) setReasons(page.reasons)
@@ -106,7 +123,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
       if (req !== requestRef.current) return
       setFailed(true); setLoading(false)
     }
-  }, [condition, status, typed, sort, reason])
+  }, [condition, status, typed, sort, reason, only])
 
   // Back from Summary to the same list, nothing changed: what's loaded stays, and so does your place (#679, 3.39 code review)
   const listsFor = useRef<{ load: unknown; refreshKey: unknown } | null>(null)
@@ -118,13 +135,52 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   }, [loadRows, refreshKey, section, summary?.hasData])
 
   // What an album is organised by decides how its photos are judged; the choice is kept on this computer
-  const changeKind = async (albumId: string, kind: AlbumKind | 'auto'): Promise<void> => {
-    await window.flickrAPI.setAlbumKind({ albumId, kind })
-    await Promise.all([loadRows(0), loadSummary()])
+  // The keyboard, when a pressed button left with its row: the row now in its place, or the count line's box when none is left. A mouse keeps none of this
+  const usingKeys = (): boolean => !!document.activeElement?.matches(':focus-visible')
+  const keepKeys = (at: number): void => { requestAnimationFrame(() => {
+    if (document.activeElement && document.activeElement !== document.body) return
+    const left = listRef.current?.querySelectorAll<HTMLElement>('[data-fit-row] [data-f="pick"]')
+    const el = left?.length ? left[Math.min(at, left.length - 1)] : filterRef.current
+    el?.focus({ preventScroll: true }); if (left?.length) el?.scrollIntoView({ block: 'nearest' })
+  }) }
+  const changeKind = async (item: AlbumItem, kind: AlbumKind | 'auto'): Promise<void> => {
+    const at = rows.indexOf(item), keyboard = usingKeys()
+    const { albumId } = item, before = item.kindGuessed ? 'auto' as const : item.kind as AlbumKind, title = item.album?.title ?? ''
+    try {
+      const { left: gone, kind: now } = await window.flickrAPI.setAlbumKind({ albumId, kind }), left = gone[condition as 'misfit' | 'missing']
+      setNote({ text: kindChanged(title, now, status === 'open' ? left : 0), undo: () => void (async () => {
+        try { await window.flickrAPI.setAlbumKind({ albumId, kind: before }); setNote(null) } catch { setNote({ text: 'Couldn’t undo that. Try again.' }) }
+        await afterMark()
+      })() })
+    } catch { setNote({ text: 'Couldn’t change how this album is judged. Try again.' }) }
+    await afterMark()
+    if (keyboard) keepKeys(at)
+  }
+  const afterMark = async (): Promise<void> => { forgetOverview(); await Promise.all([loadRows(0), loadSummary()]); planChanged('albums') }
+  // Said when a mark wasn't saved: the row is still there, and nothing else would tell you (Clara, 3.48)
+  const notSaved = (next: PlanStatus, was: PlanStatus, many: boolean): void => {
+    const it = many ? 'them' : 'it'
+    setNote({ text: `Couldn’t ${next === 'plan' ? `add ${it} to your plan` : next === 'fine' ? `mark ${it} fine` : was === 'plan' ? `take ${it} off your plan` : 'undo that'}. Try again.` })
+  }
+  // The two fit checks mark photos, not rows: the checked ones of the row that was pressed (#589)
+  const markPhotos = async (item: AlbumItem, keys: string[], next: PlanStatus): Promise<void> => {
+    const set = (status: PlanStatus): Promise<void> => window.flickrAPI.setAlbumStatus({ id: '', ids: keys, condition, status })
+    const at = rows.indexOf(item), keyboard = usingKeys()
+    setNote(null)
+    try { await set(next) } catch { notSaved(next, item.status, keys.length > 1); return }
+    setSelected(prev => { if (!prev.has(item.id)) return prev; const rest = new Set(prev); rest.delete(item.id); return rest })   // what stays on the row is what you left out, so it isn't selected any more
+    if (next === 'fine') {
+      const label = keys.length === 1 && item.keys?.length === 1 && item.isPhoto ? item.title || '(no title)' : keys.length === 1 ? `1 photo ${condition === 'misfit' ? 'in' : 'for'} ${item.album?.title || '(no title)'}` : ''
+      askFineReason({ checkId: `albums:${condition}`, key: keys[0], keys, label, later: () => void markPhotos(item, keys, 'plan'),
+        undo: () => void set(item.status).catch(() => notSaved('open', 'fine', false)).then(afterMark) })
+    }
+    await afterMark()
+    if (keyboard) keepKeys(at)
   }
 
   const mark = async (item: AlbumItem, next: PlanStatus): Promise<void> => {
-    await window.flickrAPI.setAlbumStatus({ id: item.id, condition, status: next })
+    setNote(null)
+    try { await window.flickrAPI.setAlbumStatus({ id: item.id, condition, status: next }) } catch { notSaved(next, item.status, false); return }
     if (next === 'fine') askFineReason({ checkId: `albums:${condition}`, key: item.id, label: item.title || '(no title)', later: () => void mark(item, 'plan'),
       undo: () => void (async () => { await window.flickrAPI.setAlbumStatus({ id: item.id, condition, status: 'open' }); if (item.status === 'plan') await window.flickrAPI.setAlbumStatus({ id: item.id, condition, status: 'plan' }); await Promise.all([loadRows(0), loadSummary()]) })() })
     setRows(prev => prev.filter(r => r.id !== item.id))
@@ -136,14 +192,16 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   }
   // Everything ticked goes into the plan, or comes out of it
   const planTicked = async (next: 'open' | 'plan'): Promise<void> => {
-    await window.flickrAPI.setPlanItems({ report: 'albums', condition, ids: [...selected], status: next })
+    const ids = isFit ? rows.filter(r => selected.has(r.id)).flatMap(checkedKeys) : [...selected]
+    setNote(null)
+    try { await window.flickrAPI.setPlanItems({ report: 'albums', condition, ids, status: next }) } catch { notSaved(next, status, ids.length > 1); return }
     forgetOverview()
     setSelected(new Set())
     await Promise.all([loadRows(0), loadSummary()])
     planChanged('albums')
   }
   const ticksPlan = status === 'open' ? { label: 'Add to plan', run: () => void planTicked('plan') } : status === 'plan' ? { label: 'Remove from plan', run: () => void planTicked('open') } : undefined
-  const tick = (id: string, on: boolean): void => setSelected(prev => { const next = new Set(prev); if (on) next.add(id); else next.delete(id); return next })
+  const tick = (id: string, on: boolean, shift: boolean): void => { const last = lastTick.current; setSelected(prev => tickRows(prev, rows.map(r => r.id), id, on, shift, last)); lastTick.current = id }
   usePlanChanged(['box'], () => { void loadSummary(); if (section === 'lists') void loadRows(0); else listsFor.current = null })   // read again on the way back
 
   if (summary && !summary.hasData) {
@@ -158,33 +216,38 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
 
   const albumHere = (item: AlbumItem): RowPlace[] => {
     const a = item.album
-    return a ? [{ line: 'The album in FlickrFetch', button: 'Open album in FlickrFetch', inApp: true, go: () => onOpenAlbum(a.id, a.title, a.photos) }] : []
+    return a ? [{ line: isFit ? 'Open album in FlickrFetch' : 'The album in FlickrFetch', button: 'Open album in FlickrFetch', inApp: true, go: () => onOpenAlbum(a.id, a.title, a.photos) }] : []
   }
   // Where each row is fixed, and the other places to look: a photo goes to Flickr's organizer, an album to its own page
   const rowPlaces = (item: AlbumItem): { fix: RowPlace; places: RowPlace[] } => {
     const page = (line: string, button: string, url: string, title?: string): RowPlace => ({ line, button, title, external: true, go: () => window.flickrAPI.openExternal(url) })
     if (!item.isPhoto) return { fix: page('The album on Flickr', 'Open on Flickr', item.flickrUrl), places: albumHere(item) }
-    const photoHere: RowPlace = { line: 'The photo in FlickrFetch', button: 'Open photo in FlickrFetch', inApp: true, go: () => { const ids = [...new Set(rows.map(photoIdOf))]; showList(ids, ids.indexOf(photoIdOf(item)), INFO(condition).name, () => window.flickrAPI.openExternal(item.flickrUrl)) } }
-    const places = [photoHere, ...albumHere(item), page('The photo on Flickr', condition === 'misfit' ? 'Open photo' : 'Open on Flickr', item.flickrUrl)]
-    if (condition === 'misfit') places.push(page('The album on Flickr', 'Open album', item.albumUrl, "Opens the album's page on Flickr. Click Edit there to change the album or take the photo out."))
-    return { fix: { line: "In Flickr's organizer", button: "Open in Flickr's organizer", key: item.id, ids: async () => [photoIdOf(item)] }, places }
+    const photoHere: RowPlace = { line: 'The photo in FlickrFetch', button: 'Open photo in FlickrFetch', inApp: true, go: () => { const ids = [...new Set(rows.flatMap(photosOf))]; showList(ids, ids.indexOf(photosOf(item)[0]), INFO(condition).name, () => window.flickrAPI.openExternal(item.flickrUrl)) } }
+    const places = [photoHere, ...albumHere(item), page('The photo on Flickr', 'Open on Flickr', item.flickrUrl)]
+    return { fix: { line: "In Flickr's organizer", button: "Open in Flickr's organizer", key: item.id, ids: async () => [item.id] }, places }
+  }
+  // The two fit checks: the photo, when the row is one, and its album; each here and on Flickr
+  const fitPlaces = (item: AlbumItem): RowPlace[] => {
+    const alone = condition === 'misfit' && item.keys?.length === 1
+    const page = (line: string, url: string, title?: string): RowPlace => ({ line, button: line, title, external: true, go: () => window.flickrAPI.openExternal(url) })
+    return [
+      ...(alone ? [{ line: 'Open photo in FlickrFetch', button: 'Open photo in FlickrFetch', inApp: true, go: () => { const ids = [...new Set(rows.flatMap(photosOf))]; showList(ids, ids.indexOf(photosOf(item)[0]), INFO(condition).name, () => window.flickrAPI.openExternal(item.flickrUrl)) } }] : []),
+      ...albumHere(item), ...(alone ? [page('Open photo on Flickr', item.flickrUrl)] : []),
+      page('Open album on Flickr', item.albumUrl, condition === 'misfit' ? "Opens the album's page on Flickr. Press Edit there to change the album or take the photo out." : undefined)
+    ]
   }
 
   const row = summary?.rows.find(r => r.condition === condition)
   const switcher = <SectionSwitch section={section} onChange={setSection} />
-  const open = (c: AlbumCondition): void => { setCondition(c); setStatus('open'); setSearch(''); setSection('lists') }
+  const open = (c: AlbumCondition): void => { setCondition(c); setStatus('open'); setSearch(''); setOnly(null); setSection('lists') }
   const countOf = (c: AlbumCondition): number => { const r = summary?.rows.find(x => x.condition === c); return r ? r.open + r.plan : 0 }   // the summary: everything still to fix, planned or not
-  // The summary and the rail count photos for the two fit checks (a photo flagged twice counts once); the list has one row per album or per photo in an album
-  // May not fit lists a photo once for each album it may not fit, so its rows can outnumber the photos the summary counts (UAT 3.30)
+  // The two fit checks count photos everywhere, each once, and say how many rows or albums hold them (#490)
   const countLine = (): string => {
     // A reason picked in the menu is named, as on the other lists (3.37 UAT)
     const chosen = condition === 'misfit' && reason && total > 0 ? ` · Reason: ${reasonChosen(misfitLines, reason)}` : ''
-    const plain = listCount(total, rows[0]?.isPhoto ? 'photo' : 'album', status) + chosen
-    const photos = summary?.rows.find(x => x.condition === 'misfit')?.photos
-    if (condition !== 'misfit' || status !== 'open' || search || reason || photos === undefined || photos >= total) return plain
-    return `${listCount(photos, 'photo', 'open')} (${total.toLocaleString('en-US')} rows: a photo in more than one album it may not fit shows once for each)`
+    return (isFit ? fitCount(photos, total, condition === 'misfit' ? 'row' : 'album', status) : listCount(total, rows[0]?.isPhoto ? 'photo' : 'album', status)) + chosen
   }
-  const countShown = (c: AlbumCondition): number => { const r = summary?.rows.find(x => x.condition === c); return (c === 'misfit' || c === 'missing') && r?.photos !== undefined ? r.photos : r?.open ?? 0 }   // the rail: what is open, outside the plan
+  const countShown = (c: AlbumCondition): number => { const r = summary?.rows.find(x => x.condition === c); return r?.open ?? 0 }   // the rail: what is open, outside the plan
   const unitOf = (c: AlbumCondition): string => (c === 'noAlbum' || c === 'misfit' || c === 'missing' ? 'photos' : 'albums')
 
   return (
@@ -211,7 +274,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                 const live = grp.checks.filter(c => stateOf(`albums:${c}`) !== 'off').sort((x, y) => (stateOf(`albums:${x}`) === 'on' ? 0 : 1) - (stateOf(`albums:${y}`) === 'on' ? 0 : 1))
                 const valueOf = (c: AlbumCondition): string => {
                   const r = summary.rows.find(x => x.condition === c)
-                  if ((c === 'misfit' || c === 'missing') && r?.allPhotos !== undefined) return `${r.allPhotos.toLocaleString()} photos, in ${(r.allAlbums ?? 0).toLocaleString()} album${r.allAlbums === 1 ? '' : 's'}`
+                  if ((c === 'misfit' || c === 'missing') && r?.allPhotos !== undefined) return `${countWith(r.allPhotos, 'photo')}, in ${countWith(r.allAlbums ?? 0, 'album')}`
                   return `${countOf(c).toLocaleString()} ${unitOf(c) === 'photos' ? (countOf(c) === 1 ? 'photo' : 'photos') : (countOf(c) === 1 ? 'album' : 'albums')}`
                 }
                 return (
@@ -239,9 +302,9 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
               })}
               {([['Albums with the most Issues', summary.issues], ['Albums with the most Warnings', summary.warnings]] as const).map(([title, list]) => list.length === 0 ? null : (
                 <div key={title} style={{ ...dash.card, marginTop: 12 }}>
-                  <h3 style={dash.cardTitle}>{title} <span style={dash.hint}>(click one to see its photos)</span></h3>
+                  <h3 style={dash.cardTitle}>{title} <span style={dash.hint}>(press one to see its photos)</span></h3>
                   {list.map(b => (
-                    <div key={`${b.condition}|${b.albumId}`} style={dash.item} {...asButton(() => { setCondition(b.condition); setStatus('open'); setSearch(b.title); setSection('lists') })}>
+                    <div key={`${b.condition}|${b.albumId}`} style={dash.item} {...asButton(() => { setCondition(b.condition); setStatus('open'); setSearch(''); setOnly({ id: b.albumId, title: b.title }); setSection('lists') })}>
                       <span>{b.title || '(no title)'}<span style={dash.pill}>{b.condition === 'missing' ? 'may be missing' : 'may not fit'}</span></span>
                       <span style={dash.muted}>{b.photos.toLocaleString()} photo{b.photos === 1 ? '' : 's'}</span>
                     </div>
@@ -262,7 +325,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                 groups={[{ title: 'Your albums', ids: ALBUM_GROUP_ALBUMS.map(c => `albums:${c}`) }, { title: 'Photos and their albums', ids: ALBUM_GROUP_PHOTOS.map(c => `albums:${c}`) }]}
                 stateOf={stateOf}
                 selectedId={`albums:${condition}`}
-                onSelect={id => { setCondition(id.slice(7) as AlbumCondition); setStatus('open') }}
+                onSelect={id => { const c = id.slice(7) as AlbumCondition; setCondition(c); setStatus('open'); if (c !== 'misfit' && c !== 'missing') setOnly(null) }}
                 offText="Every album check is switched off (Tune checks)."
               />
             </div>
@@ -270,7 +333,7 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
               <RailHead first>Show</RailHead>
               {STATUSES.map(st => <RailRow key={st.key} selected={status === st.key} label={st.label} count={row ? row[st.key] : 0} onSelect={() => setStatus(st.key)} />)}
               <RailHead>This list</RailHead>
-              <button style={{ ...quietBtn, width: '100%' }} title="Save the rows shown as a spreadsheet" onClick={async () => { setSaved(await window.flickrAPI.saveAlbumCsv({ condition, status, search, sort, ...(condition === 'misfit' && reason ? { reason } : {}) })) }}>Export this list</button>
+              <button style={{ ...quietBtn, width: '100%' }} title="Save the rows shown as a spreadsheet" onClick={async () => { setSaved(await window.flickrAPI.saveAlbumCsv({ condition, status, search, sort, ...(condition === 'misfit' && reason ? { reason } : {}), ...(isFit && only ? { albumId: only.id } : {}) })) }}>Export this list</button>
               {condition === 'noAlbum' && (
                 <div style={{ marginTop: 6 }}>
                   <BatchEditButton key={`${status}|${search}`} style={{ ...quietBtn, width: '100%' }}
@@ -282,35 +345,37 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           </div>
 
           <div style={styles.main}>
-            <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />} sort={<span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>{condition === 'misfit' && reasons && (
+            {isFit && only && <div style={styles.statusRow}><button style={styles.statusChip} title="Show every album again" onClick={() => setOnly(null)}>In {only.title || '(no title)'} <Icon name="close" /></button></div>}
+            <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160, flex: '1 1 216px', maxWidth: 240 }} placeholder={isFit ? 'Filter by title or album…' : 'Filter by title…'} value={search} onChange={e => setSearch(e.target.value)} aria-label={isFit ? 'Filter by title or album' : 'Filter by title'} />} sort={<span style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>{condition === 'misfit' && reasons && (
               <ReasonMenu value={reason} onChange={v => setReason(v as MisfitReason | '')} lines={misfitLines}
-                note="Each count is the number of rows on this list flagged for that reason. A row flagged for two reasons counts under each." />
+                note="Each count is the number of photos on this list with that reason. A photo with two reasons counts under each." />
             )}<SortBox<AlbumSort> value={sort} onChange={setSort} options={[
               { value: 'newest', label: condition === 'noAlbum' ? 'Newest taken first' : 'Newest first' },
               { value: 'oldest', label: condition === 'noAlbum' ? 'Oldest taken first' : 'Oldest first' },
               { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} /></span>} tip={logicOf(`albums:${condition}`)} count={loading && rows.length === 0 ? '' : countLine()}
-              selectAll={{ ticked: selected.size, shown: rows.length, onAll: () => setSelected(new Set(rows.map(r => r.id))), onNone: () => setSelected(new Set()) }}>{INFO(condition).blurb}</ListHead>
+              selectAll={{ ticked: isFit ? rows.filter(r => selected.has(r.id) && checkedKeys(r).length > 0).length : selected.size, shown: rows.length, onAll: () => setSelected(new Set(rows.map(r => r.id))), onNone: () => setSelected(new Set()) }}>{INFO(condition).blurb}</ListHead>
 
+            {note && <div role="status" style={styles.note}><span>{note.text}</span>{note.undo && <button style={putAsideBtn} onClick={note.undo}>Undo</button>}</div>}
             <div ref={listRef} style={styles.list}>
               {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
                 : loading && rows.length === 0 ? <div style={styles.muted}>Checking your albums…</div>
+                : rows.length === 0 && isFit && only && !search && !reason && status === 'open' ? <EmptyList clear title={`Nothing to review in ${only.title || '(no title)'}`}><button style={quietBtn} onClick={() => setOnly(null)}>Show all albums</button></EmptyList>
                 : rows.length === 0 ? ((k => k === 'clear' ? <EmptyList clear title="Nothing left to review">{ALL_CLEAR_LINE}</EmptyList>
-                : <EmptyList>{k === 'filtered' ? filteredLine({ search, reason: !!(condition === 'misfit' && reason) }) : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!(condition === 'misfit' && reason))))
-                : rows.map(item => condition === 'missing' ? (
-                  <MissingRow key={item.id} item={item} ticked={selected.has(item.id)} onTick={on => tick(item.id, on)} onStatus={next => void mark(item, next)} onKind={kind => void changeKind(item.albumId, kind)} here={albumHere(item)} />
+                : <EmptyList>{k === 'filtered' ? filteredLine({ search, reason: !!(condition === 'misfit' && reason), album: isFit ? only?.title : undefined }) : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!(condition === 'misfit' && reason) || !!(isFit && only))))
+                : rows.map(item => isFit && item.keys ? (
+                  <FitRow key={item.id} item={item} check={condition === 'missing' ? 'missing' : 'misfit'} ticked={selected.has(item.id)} onTick={(on, shift) => tick(item.id, on, shift)} off={offOf.get(item.id) ?? NONE} onOff={keys => setOffOf(prev => new Map(prev).set(item.id, keys))}
+                    onMark={(keys, next) => void markPhotos(item, keys, next)} onKind={kind => void changeKind(item, kind)} places={fitPlaces(item)} reason={status === 'fine' ? reasonsLine(item.keys.map(k => fineWhy[k])) : null} />
                 ) : (
                   <div key={item.id} style={{ ...styles.card, ...(selected.has(item.id) ? styles.cardOn : {}) }}>
                     <input type="checkbox" style={styles.tick} checked={selected.has(item.id)} aria-label={`Select ${item.title || (item.isPhoto ? 'this photo' : 'this album')}`}
-                      onClick={e => { const on = e.currentTarget.checked, shift = e.shiftKey, last = lastTick.current; setSelected(prev => tickRows(prev, rows.map(r => r.id), item.id, on, shift, last)); lastTick.current = item.id }} onChange={() => undefined} />
+                      onClick={e => tick(item.id, e.currentTarget.checked, e.shiftKey)} onChange={() => undefined} />
                     {item.thumbUrl ? <img src={item.thumbUrl} alt="" loading="lazy" style={{ ...styles.thumb, ...faded(item.status) }} /> : <div style={{ ...styles.thumb, ...faded(item.status) }} />}
                     <div style={styles.cardBody}>
                       <div style={faded(item.status)}>
                       <div style={styles.title}>{item.title || '(no title)'}</div>
                       <div style={styles.muted}>{item.detail}</div>
-                      {item.why && <div style={{ ...styles.muted, marginTop: 2 }}>{item.why}</div>}
                       {status === 'fine' && reasonLine(fineWhy[item.id]) && <div style={{ ...styles.muted, marginTop: 2 }}>{reasonLine(fineWhy[item.id])}</div>}
                       {item.unflagged && <NotFlagged />}
-                      <JudgedBy item={item} onChange={kind => void changeKind(item.albumId, kind)} />
                       </div>
                       <div style={styles.actions}>
                         <RowActions status={item.status} onStatus={next => void mark(item, next)} unflagged={item.unflagged} {...rowPlaces(item)} />
@@ -320,8 +385,8 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                 ))}
               {failed && rows.length > 0 && <LoadFailed what="more" onRetry={() => void loadRows(rows.length)} />}
               {rows.length < total && <button style={styles.moreBtn} onClick={() => void loadRows(rows.length)}>Show more ({(total - rows.length).toLocaleString()} left)</button>}
-              {(() => { const photoIds = (): string[] => [...new Set([...selected].map(k => k.split('|')[0]))]; const ofPhotos = condition === 'noAlbum' || condition === 'misfit'
-                return <SelectBar count={selected.size} unit={rows[0]?.isPhoto ? 'photo' : 'album'} photos={ofPhotos ? photoIds().length : undefined} shown={rows.length} ids={ofPhotos ? photoIds : undefined} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(rows.map(r => r.id)))} /> })()}
+              {(() => { const photoIds = (): string[] => [...new Set(rows.filter(r => selected.has(r.id)).flatMap(r => (r.keys ? checkedKeys(r).map(k => k.split('|')[0]) : [r.id])))]; const ofPhotos = condition === 'noAlbum' || isFit
+                return <SelectBar count={ofPhotos ? photoIds().length : selected.size} unit={ofPhotos ? 'photo' : 'album'} shown={ofPhotos ? new Set(rows.flatMap(photosOf)).size : rows.length} ids={ofPhotos ? photoIds : undefined} plan={ticksPlan} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(rows.map(r => r.id)))} /> })()}
             </div>
             <BackToTop />
           </div>
@@ -340,6 +405,9 @@ const styles: Record<string, React.CSSProperties> = {
   railCol: { width: 230, flexShrink: 0, alignSelf: 'flex-start', maxHeight: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 },
   rail: { flexShrink: 0, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderRadius: 8, padding: 6 },
   main: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', minHeight: 0 },
+  statusRow: { display: 'flex', marginBottom: 6, flexShrink: 0 },
+  statusChip: { ...kitChip },
+  note: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', flexShrink: 0, marginBottom: 8, padding: '8px 12px', borderRadius: 8, background: 'var(--ff-info-bg)', border: '1px solid var(--ff-info-line)', fontSize: 13, color: 'var(--ff-text)' },
   list: { flex: 1, minHeight: 0, overflowY: 'auto', paddingRight: 4 },
   card: { display: 'flex', gap: 12, background: 'var(--ff-surface)', border: '1px solid var(--ff-border)', borderRadius: 8, padding: 8, marginBottom: 8 },
   cardOn: { background: 'var(--ff-tint)' },   // a ticked row has the soft pink selected look (#487)

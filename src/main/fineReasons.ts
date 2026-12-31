@@ -36,11 +36,23 @@ function fineDb(): Database.Database {
 
 export function setFineReason(req: FineReasonRequest): void {
   const reason = String(req.reason ?? '').trim().slice(0, 120)
-  if (!reason || typeof req.checkId !== 'string' || typeof req.key !== 'string') return
-  fineDb().prepare(`
+  const keys = (Array.isArray(req.keys) && req.keys.length ? req.keys : [req.key]).filter(k => typeof k === 'string')
+  if (!reason || typeof req.checkId !== 'string' || !keys.length) return
+  const put = fineDb().prepare(`
     INSERT INTO fine_reason (check_id, item_key, label, reason, note, updated_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(check_id, item_key) DO UPDATE SET label = excluded.label, reason = excluded.reason, note = excluded.note, updated_at = excluded.updated_at
-  `).run(req.checkId, req.key, String(req.label ?? '').slice(0, 300), reason, req.note ? String(req.note).trim().slice(0, 500) : null, Date.now())
+  `)
+  fineDb().transaction(() => { for (const k of keys) put.run(req.checkId, k, String(req.label ?? '').slice(0, 300), reason, req.note ? String(req.note).trim().slice(0, 500) : null, Date.now()) })()
+}
+
+/** A mark that was one thing became several (May be missing, once per album and now per photo, #589): its reason goes with each. */
+export function moveFineReason(checkId: string, key: string, keys: string[]): void {
+  try {
+    const db = fineDb()
+    const copy = db.prepare('INSERT OR IGNORE INTO fine_reason (check_id, item_key, label, reason, note, updated_at) SELECT check_id, ?, label, reason, note, updated_at FROM fine_reason WHERE check_id = ? AND item_key = ?')
+    for (const k of keys) copy.run(k, checkId, key)
+    clearFineReason(checkId, key)
+  } catch { /* the reason is only a note */ }
 }
 
 // Undo on a "fine" mark takes its reason away with it

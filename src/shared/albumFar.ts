@@ -9,6 +9,7 @@
 //   - Its group is the photo and the album's photos within "far" of it. In a place album (one spot: a neighborhood, a park) it is also listed
 //     when it is more than 300 km off and its group is under 10% of the album. In any other album (a trip, a subject, people) it is also listed
 //     when its group is under 2% of the album, so a second city stays quiet and a handful at an airport does not.
+//   - In a place album a batch of strays is listed too, however many are together, as long as all the strays make up 10% of the album or less (#506).
 
 export const FAR_MIN_PHOTOS = 5
 export const FAR_TIMES = 10
@@ -17,6 +18,19 @@ export const FAR_ALONE_BELOW = 3
 export const FAR_ALWAYS_KM = 300
 export const PLACE_GROUP_UNDER = 0.10
 export const OTHER_GROUP_UNDER = 0.02
+
+// Strays in a place album: this many times the usual distance from its middle and at least this far out, when they are only this share of the album. The map lists
+// them, and May not fit its album sets them aside before it measures the album, so they can't stretch it and hide themselves (#506). A neighborhood
+// album's usual distance is small and a whole state's is big, so what counts as a stray follows the album (Dana's trials, 3.48).
+export const STRAY_KM = 25
+export const STRAY_SHARE = 0.10
+/** How far out the strays of a place album begin. Infinity when it has none, or too many to be strays. `sorted`: every photo's distance from the middle, nearest first. */
+export function strayEdge(sorted: number[]): number {
+  if (!sorted.length) return Infinity
+  const edge = Math.max(FAR_TIMES * sorted[Math.floor(sorted.length / 2)], STRAY_KM)
+  const out = sorted.filter(d => d > edge).length
+  return out > 0 && out <= STRAY_SHARE * sorted.length ? edge : Infinity
+}
 
 export interface Spot { id: string; lat: number; lon: number }
 export interface FarResult { far: { id: string; km: number }[]; farKm: number; middle: { lat: number; lon: number } | null }
@@ -42,9 +56,11 @@ export function farFromRest(located: Spot[], kind: 'date' | 'place' | 'tag' | 'a
   const dist = located.map(s => km(middle, s))
   const farKm = Math.max(FAR_TIMES * median(dist), FAR_MIN_KM)
   const far: { id: string; km: number }[] = []
+  const stray = kind === 'place' ? strayEdge([...dist].sort((a, b) => a - b)) : Infinity
   located.forEach((s, i) => {
     const d = dist[i]
     if (d <= farKm) return
+    if (d > stray) { far.push({ id: s.id, km: d }); return }
     // Count neighbors only as far as the answer needs: 3 for "alone", or the group share that decides (code review, 3.31: counting them all
     // stalled big albums). A place-album photo within 300 km is decided by the alone test alone
     const groupUnder = kind === 'place' ? (d > FAR_ALWAYS_KM ? PLACE_GROUP_UNDER : 0) : OTHER_GROUP_UNDER

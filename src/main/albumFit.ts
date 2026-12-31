@@ -1,14 +1,18 @@
 import type Database from 'better-sqlite3'
 import { albumsDb } from './albumDb'
 import { onDatabaseChange } from './database'
-import { clearFineReason } from './fineReasons'
-import { setPlanned } from './fixRecord'
+import { clearFineReason, moveFineReason } from './fineReasons'
+import { setPlanned, suggestedBefore } from './fixRecord'
 import { ownerNsid } from './owner'
 import { foldAccents } from '../shared/tags'
 import { loadSettings } from './settings'
 import { allAtOnce, eachLink, type Steps } from './steps'
 import { checkTime } from './checkTime'
-import type { AlbumExportQuery, AlbumFitPhoto, AlbumFitSettings, AlbumFitStats, AlbumItem, AlbumKind, AlbumKindRow, AlbumListPage, AlbumSetRequest, PlanStatus } from '../shared/types'
+import { strayEdge } from '../shared/albumFar'
+import { searchFold } from '../shared/straighten'
+import { countOf } from '../shared/counts'
+import { alreadyThere, dayText, fitJob, judgedText, milesText, named, shortDays, takenText, whyMissing, whyNotFit } from '../shared/albumFitWords'
+import type { FitCsvRow, MisfitReason, AlbumExportQuery, AlbumFitPhoto, AlbumFitSettings, AlbumFitStats, AlbumItem, AlbumKind, AlbumKindLeft, AlbumKindRow, AlbumListPage, AlbumSetRequest, PlanStatus } from '../shared/types'
 
 // Album fit (3.8): which photos may not belong in their album, and which albums may be missing photos. Worked out on this computer from the
 // library list and the album list (dates, places, tags). Suggestions only: nothing here changes Flickr.
@@ -57,6 +61,9 @@ const NAME_STOPWORDS = new Set(['the', 'and', 'around', 'album', 'photos', 'trip
 const AWAY_KM = 50              // an album centred this far from where most of the library was taken counts as away from home
 const FAR_FACTOR = 3            // a photo is far from its album when it is this many album-radiuses from the centre
 const TITLE_OFTEN_SHARE = 0.25  // a title place that goes with this album at least this often is never called a misfile
+const OWN_PLACE_SHARE = 0.25    // a place this share of an album's own titles name is part of that album, not a different place (#595)
+const SERIES_MIN = 3            // an album's kind is guessed from its series when at least this many others in it are judged...
+const SERIES_SHARE = 0.6        // ...and this share of them go by the same kind (#494)
 const VOUCH_FAR_KM = 25         // a photo this far (and 10 times the album's "far" distance) from its album is flagged even when nearby photos are in the album
 
 export interface Info { date: string; ts: number | null; lat: number | null; lon: number | null; title: string; thumb: string }   // ts: seconds since 1970 (null without a date)
@@ -67,9 +74,18 @@ export interface Profile {
   lo: string; hi: string; span: number; loc: Loc | null; defining: number[]
   visits: { from: string; to: string }[]; isolated: Set<string> | null   // isolated: dates of photos on their own (null: judge by the album's overall window)
   family: number[]; strong: number[]
+  series?: { name: string; agree: number; of: number }   // the app's pick came from the other albums with the same start to their name
 }
-export interface Misfit { photoId: string; albumId: string; why: string; types: ('date' | 'place' | 'tag' | 'wrong' | 'double')[] }
-export interface Missing { albumId: string; photoIds: string[]; why: string; both: number }
+// Why a photo may not fit, as facts: photos of one album with the same types, better album and evidence are one row, so the words are made for the row (#491)
+export interface Misfit {
+  photoId: string; albumId: string; types: MisfitReason[]
+  km?: number          // place: how far from the middle of the album
+  noPlace?: true       // date: it has no location, so it can't be told from a later visit
+  other?: string       // wrong, double: the album it fits better
+  how?: 'title' | 'near'; start?: string   // what points there: its title (and how that starts), or the photos taken beside it
+}
+export interface Hint { title: boolean; near: boolean; named: boolean }   // what suggests a photo: its title, the photos beside it; named: a word of the album's name is in its title or tags
+export interface Missing { albumId: string; photoIds: string[]; hints: Map<string, Hint>; tags: string[]; words: string[] }
 export interface Fit { titledPercent: number; titlesOn: boolean; profiles: Map<string, Profile>; infos: Map<string, Info>; tagNames: Map<number, string>; nameOf: (ids: number[]) => string[]; misfits: Misfit[]; missing: Missing[] }
 
 let cache: { key: string; fit: Fit } | null = null
@@ -84,14 +100,8 @@ const km = (aLat: number, aLon: number, bLat: number, bLon: number): number => {
 }
 const days = (a: string, b: string): number => Math.round((Date.parse(b) - Date.parse(a)) / 86400000)
 const addDays = (iso: string, n: number): string => new Date(Date.parse(iso) + n * 86400000).toISOString().slice(0, 10)
-// A date as words; a date that can't be read (an unknown month, such as 2016-00-00) is shown as it is, never as "Invalid Date"
-const dateWords = (iso: string, opts: Intl.DateTimeFormatOptions): string => { const d = new Date(`${iso.slice(0, 10)}T12:00:00Z`); return Number.isNaN(d.getTime()) ? iso.slice(0, 10) : d.toLocaleDateString('en-US', { ...opts, timeZone: 'UTC' }) }
-const month = (iso: string): string => dateWords(iso, { month: 'short', year: 'numeric' })
-// "Jan 27, 2024": the date on a photo's row, read once there so the reason below it doesn't repeat it
-export const dayText = (iso: string): string => dateWords(iso, { month: 'short', day: 'numeric', year: 'numeric' })
 const median = (xs: number[]): number => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)] }
 const pct = <T,>(sorted: T[], p: number): T => sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]
-const list = (xs: string[]): string => (xs.length <= 1 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`)
 
 // The distinctive words of an album's name (accents and case ignored): "Wimbledon" and "london" in "London: Wimbledon and Around"
 const nameWords = (title: string): string[] =>
@@ -140,6 +150,29 @@ function siblingNames(a: string, b: string): boolean {
   return pa === pb && !(ra.startsWith(rb) || rb.startsWith(ra))
 }
 
+// What the other albums of the same series go by: the series is the album's name before its colon
+function seriesPicks(profiles: Map<string, Profile>): Map<string, { kind: AlbumKind; name: string; agree: number; of: number }> {
+  const bySeries = new Map<string, Profile[]>()
+  for (const p of profiles.values()) {
+    const t = plain(p.title), at = t.indexOf(':')
+    const name = at > 0 ? t.slice(0, at).trim() : ''
+    if (name) bySeries.set(name, [...(bySeries.get(name) ?? []), p])
+  }
+  const out = new Map<string, { kind: AlbumKind; name: string; agree: number; of: number }>()
+  for (const all of bySeries.values()) {
+    if (all.length <= SERIES_MIN) continue
+    const votes = new Map<AlbumKind, number>()
+    for (const p of all) if (p.eligible && p.kind !== 'anything') votes.set(p.kind, (votes.get(p.kind) ?? 0) + 1)
+    for (const p of all) {
+      const mine = p.eligible && p.kind !== 'anything' ? p.kind : null
+      let kind: AlbumKind | null = null, agree = 0, of = 0
+      for (const [k, v] of votes) { const c = v - (k === mine ? 1 : 0); of += c; if (c > agree) { kind = k; agree = c } }
+      if (kind && of >= SERIES_MIN && agree / of >= SERIES_SHARE) out.set(p.id, { kind, name: p.title.split(/[:\uFF1A]/)[0].trim(), agree, of })
+    }
+  }
+  return out
+}
+
 // Whether the title rules are in use: not switched off, and enough titles start with a place
 export function titleRulesOn(infos: Map<string, Info>, level: Level): boolean {
   if (level.titleMode === 0) return false
@@ -174,7 +207,10 @@ function profileOf(id: string, title: string, thumb: string, created: number | n
   if (located.length >= 0.8 * known.length) {
     const cLat = median(located.map(i => i.lat as number)), cLon = median(located.map(i => i.lon as number))
     const d = located.map(i => km(cLat, cLon, i.lat as number, i.lon as number)).sort((a, b) => a - b)
-    const p95 = pct(d, 0.95)
+    const place = chosen ? chosen === 'place' : pct(d, 0.8) <= PLACE_SPREAD_KM
+    // A place album's strays are set aside before it is measured, or enough of them stretch it until they look at home (#506)
+    const edge = place ? strayEdge(d) : Infinity
+    const p95 = pct(d.filter(x => x <= edge), 0.95)
     loc = { lat: cLat, lon: cLon, rad: Math.max(p95 * 1.5, 0.3), far: Math.max(p95 * level.farTimes, p95 + level.farAdd, 0.3), p80: pct(d, 0.8) }
   }
 
@@ -222,6 +258,16 @@ export function* fitSteps(db: Database.Database, level: Level): Steps<Fit> {
   for (const a of db.prepare('SELECT id, title, thumb_url, date_create FROM album').all() as { id: string; title: string; thumb_url: string; date_create: number | null }[]) {
     yield
     profiles.set(a.id, profileOf(a.id, a.title, a.thumb_url, a.date_create, memberOf.get(a.id) ?? [], infos, tags, libCount, infos.size, level, chosen.get(a.id)))
+  }
+
+  // An album in a series ("Lakeport: Harbor", "Lakeport: Old Mill") goes by what the others in it go by, when enough of them agree (#494).
+  // Your own choice for an album always stays; it also counts as a vote for the others
+  const picks = seriesPicks(profiles)
+  for (const [id, s] of picks) {
+    const p = profiles.get(id)!
+    yield
+    const again = chosen.has(id) || (p.eligible && p.pick === s.kind) ? p : profileOf(id, p.title, p.thumb, p.created, p.members, infos, tags, libCount, infos.size, level, s.kind)
+    if (again.eligible) profiles.set(id, { ...again, pick: s.kind, guessed: p.guessed, ...(again.pick === s.kind && again === p ? {} : { series: { name: s.name, agree: s.agree, of: s.of } }) })
   }
 
   // Where most of the library was taken (the middle of all geotagged photos): an album centred far from it is an "away" album
@@ -291,11 +337,21 @@ export function* fitSteps(db: Database.Database, level: Level): Steps<Fit> {
     for (const [a, v] of votes) if (v > c) { best = a; c = v }
     if (best && c / ids.length >= level.titleShare) titleHome.set(k, best)
   }
+  // How often an album's own "City - Neighborhood" titles name one place
+  const ownPlaces = new Map<string, Map<string, number>>()
+  const ownShare = (prof: Profile, key: string): number => {
+    let m = ownPlaces.get(prof.id)
+    if (!m) {
+      m = new Map([['', 0]]); ownPlaces.set(prof.id, m)
+      for (const id of prof.members) { const p = placeOf(id); if (p?.length === 2) { const k = p.join('|'); m.set(k, (m.get(k) ?? 0) + 1); m.set('', m.get('')! + 1) } }
+    }
+    return (m.get(key) ?? 0) / (m.get('') || 1)
+  }
+  const inArea = (p: Profile, i: Info): boolean => !!p.loc && i.lat !== null && i.lon !== null && km(p.loc.lat, p.loc.lon, i.lat, i.lon) <= p.loc.rad
   // A photo filed in the wrong place's album (#180), or in two albums for different places (#181). Only between place albums whose areas
   // do not overlap (or that are sibling districts by name), never when one lies inside the other, and the title wins: if it supports this
   // album, nothing overrules it. Only a neighbourhood-level title ("City - Neighbourhood") is specific enough to call a misfile.
-  const mins = Math.round(level.nearSeconds / 60)
-  const judgeWrong = (prof: Profile, pid: string, info: Info): { type: 'wrong' | 'double'; text: string } | null => {
+  const judgeWrong = (prof: Profile, pid: string, info: Info): { type: 'wrong' | 'double'; other: string; how: 'title' | 'near'; start?: string } | null => {
     if (!(level.wrongOn || level.doubleOn) || !placeAlbums.has(prof.id)) return null
     const place = placeOf(pid)
     const key = place ? place.join('|') : ''
@@ -303,7 +359,7 @@ export function* fitSteps(db: Database.Database, level: Level): Steps<Fit> {
     if (detailed && titleHome.get(key) === prof.id) return null
     if (detailed && (titleVotes.get(key)?.get(prof.id) ?? 0) / (groups.get(key)?.length ?? 1) >= TITLE_OFTEN_SHARE) return null   // this title often goes with this album
     let other = detailed ? titleHome.get(key) : undefined
-    let how = other ? `Its title starts "${info.title.split(/[:\uFF1A|]/)[0].trim()}", and most photos with that start are in "${profiles.get(other)?.title ?? ''}".` : ''
+    const byTitle = !!other
     if (!other) {
       const ns = nearby.get(pid) ?? []
       if (ns.length >= level.nearMin && ns.filter(n => isIn(n, prof.id)).length / ns.length <= 0.1) {
@@ -311,16 +367,19 @@ export function* fitSteps(db: Database.Database, level: Level): Steps<Fit> {
         for (const n of ns) for (const a of photoAlbums.get(n) ?? []) if (a !== prof.id) votes.set(a, (votes.get(a) ?? 0) + 1)
         let best = '', c = 0
         for (const [a, v] of votes) if (v > c) { best = a; c = v }
-        if (best && c / ns.length >= 0.9) { other = best; how = `The photos taken within ${mins} minutes beside it are in "${profiles.get(best)?.title ?? ''}".` }
+        if (best && c / ns.length >= 0.9) other = best
       }
     }
     if (!other || !placeAlbums.has(other)) return null
     const b = profiles.get(other)
     if (!b || nestedAreas(prof, b) || !(apartAreas(prof, b) || siblingNames(prof.title, b.title))) return null
-    if (isIn(pid, other)) return level.doubleOn ? { type: 'double', text: `${how} It is in both "${prof.title}" and "${b.title}", albums for different places, so one of them may be wrong.` } : null
-    return level.wrongOn ? { type: 'wrong', text: `${how} "${prof.title}" is a different place, so it may be filed in the wrong album.` } : null
+    const both = isIn(pid, other)
+    // Areas that touch or overlap (neighborhoods, a landmark inside a district) prove nothing by themselves (#595). The photo's own title has to point to the
+    // other album, that place can't be one this album's own titles often name, and a photo inside both areas may well belong in both
+    if (!apartAreas(prof, b) && (!byTitle || ownShare(prof, key) >= OWN_PLACE_SHARE || (both && inArea(prof, info) && inArea(b, info)))) return null
+    if (!(both ? level.doubleOn : level.wrongOn)) return null
+    return { type: both ? 'double' : 'wrong', other, how: byTitle ? 'title' : 'near', ...(byTitle ? { start: info.title.split(/[:\uFF1A|]/)[0].trim() } : {}) }
   }
-  const visitText = (prof: Profile): string => list(prof.visits.slice(0, 3).map(v => (month(v.from) === month(v.to) ? month(v.from) : `${month(v.from)} to ${month(v.to)}`)))
 
   for (const prof of profiles.values()) {
     if (!prof.eligible || prof.kind === 'anything') continue
@@ -338,35 +397,33 @@ export function* fitSteps(db: Database.Database, level: Level): Steps<Fit> {
     for (const pid of prof.members) {
       const info = infos.get(pid)
       if (!info) continue
-      const why: string[] = []
       const types: Misfit['types'] = []
+      let noPlace = false, away: number | undefined
       // A later visit to a place that is away from home, taken inside the album's own area, is just the album growing
-      const returnVisit = !!(awayAlbum && prof.loc && info.lat !== null && info.lon !== null && km(prof.loc.lat, prof.loc.lon, info.lat, info.lon) <= prof.loc.rad)
+      const returnVisit = !!(awayAlbum && inArea(prof, info))
       const stray = !!info.date && (prof.isolated ? prof.isolated.has(info.date) : info.date < fromD || info.date > toD)
       if (prof.kind === 'date' && stray && !returnVisit) {
         types.push('date')
-        // A photo with no geotag cannot be shown to be a later visit to the same place, so it is flagged and says why
-        why.push(`Most of this album is from ${visitText(prof)}.${awayAlbum && (info.lat === null || info.lon === null) ? ' This photo has no geotag, so it cannot be told apart from a later visit to the same place; add a location to clear it.' : ''}`)
+        // A photo with no location can't be shown to be a later visit to the same place, so it is flagged and the row says why
+        noPlace = awayAlbum && (info.lat === null || info.lon === null)
       }
       if ((prof.kind === 'date' || prof.kind === 'place') && prof.loc && info.lat !== null && info.lon !== null) {
         const d = km(prof.loc.lat, prof.loc.lon, info.lat, info.lon)
-        if (d > prof.loc.far) types.push('place')
-        if (d > prof.loc.far) why.push(`${d >= 10 ? Math.round(d).toLocaleString('en-US') : d.toFixed(1)} km from the middle of this album, whose own photos are within ${(prof.loc.rad / 1.5).toFixed(1)} km.`)
+        if (d > prof.loc.far) { types.push('place'); away = d }
       }
       if (tagJudged && lacking.has(pid)) types.push('tag')
-      if (tagJudged && lacking.has(pid)) why.push(`None of this album's usual tags (${nameOf(tagSet.slice(0, 3)).join(', ')}).`)
       // Photos taken right beside this one are mostly in this album: they vouch for it. Unless it is far outside the album's area,
       // which would let a whole outing filed in the wrong album clear itself.
-      if (why.length && level.vouch > 0) {
+      if (types.length && level.vouch > 0) {
         const ns = nearby.get(pid)
         if (ns && ns.length >= level.nearMin && ns.filter(n => memberSet.has(n)).length / ns.length >= level.vouch) {
           const far = !!prof.loc && info.lat !== null && info.lon !== null && km(prof.loc.lat, prof.loc.lon, info.lat, info.lon) > Math.max(10 * prof.loc.far, VOUCH_FAR_KM)
-          if (!far) { why.length = 0; types.length = 0 }
+          if (!far) { types.length = 0; noPlace = false; away = undefined }
         }
       }
       const wrong = judgeWrong(prof, pid, info)
-      if (wrong) { why.push(wrong.text); types.push(wrong.type) }
-      if (why.length) misfits.push({ photoId: pid, albumId: prof.id, why: why.join(' '), types })
+      if (wrong) types.push(wrong.type)
+      if (types.length) misfits.push({ photoId: pid, albumId: prof.id, types, ...(away === undefined ? {} : { km: away }), ...(noPlace ? { noPlace: true as const } : {}), ...(wrong ? { other: wrong.other, how: wrong.how, ...(wrong.start ? { start: wrong.start } : {}) } : {}) })
     }
   }
 
@@ -407,8 +464,7 @@ export function* fitSteps(db: Database.Database, level: Level): Steps<Fit> {
       const title = foldAccents(info.title.toLowerCase())
       return words.some(w => title.includes(w) || (tags.get(pid) ?? []).some(t => foldedTag(t).includes(w)))
     }
-    const found: string[] = []
-    let byTitle = 0, byNear = 0, both = 0, named = 0
+    const found = new Map<string, Hint>()
     for (const [pid, h] of hits) {
       if (level.bothOnly && !(h.title && h.near)) continue
       const info = infos.get(pid)
@@ -425,18 +481,9 @@ export function* fitSteps(db: Database.Database, level: Level): Steps<Fit> {
       // 3. The tags nearly every photo in the album has (for a subject album, any one of its subject tags)
       const mine = tags.get(pid) ?? []
       if (usual.length && !(prof.kind === 'tag' ? usual.some(t => mine.includes(t)) : usual.every(t => mine.includes(t)))) continue
-      found.push(pid)
-      if (h.title) byTitle++
-      if (h.near) byNear++
-      if (h.title && h.near) both++
-      if (words.length && mentions(pid, info)) named++
+      found.set(pid, { ...h, named: words.length > 0 && mentions(pid, info) })
     }
-    if (found.length === 0) continue
-    const n = (x: number): string => x.toLocaleString('en-US')
-    const how = [byTitle ? `${n(byTitle)} by the place their title starts with` : '', byNear ? `${n(byNear)} by photos taken within ${Math.round(level.nearSeconds / 60)} minutes nearby` : ''].filter(Boolean)
-    const tagText = usual.length ? ` They carry ${list(nameOf(usual.slice(0, 3)))}.` : ''
-    const hint = words.length ? ` ${n(named)} of ${n(found.length)} also mention ${words.slice(0, 3).join(' or ')}.` : ''
-    missing.push({ albumId, photoIds: found, why: `${list(how)}${both ? `; ${n(both)} by both` : ''}.${tagText}${hint}`.replace(/^./, c => c.toUpperCase()), both })
+    if (found.size) missing.push({ albumId, photoIds: [...found.keys()], hints: found, tags: nameOf(usual.slice(0, 3)), words: words.slice(0, 3) })
   }
   return { titledPercent: Math.round(titledShare * 100), titlesOn, profiles, infos, tagNames, nameOf, misfits, missing }
 }
@@ -465,20 +512,46 @@ export function albumKindFor(albumId: string): AlbumKind {
   } catch { return 'anything' }
 }
 
-const markedKeys = (db: Database.Database, condition: string, status: 'fine' | 'plan'): Set<string> =>
-  new Set((db.prepare('SELECT key FROM album_fit_state WHERE condition = ? AND status = ?').all(condition, status) as { key: string }[]).map(r => r.key))
-const fineKeys = (db: Database.Database, condition: string): Set<string> => markedKeys(db, condition, 'fine')
-const planKeys = (db: Database.Database, condition: string): Set<string> => markedKeys(db, condition, 'plan')
+const markedKeys = (db: Database.Database, condition: FitCheck, status: 'fine' | 'plan'): Set<string> => {
+  if (condition === 'missing') splitOldMarks(db)
+  return new Set((db.prepare('SELECT key FROM album_fit_state WHERE condition = ? AND status = ?').all(condition, status) as { key: string }[]).map(r => r.key).filter(k => k.includes('|')))   // an album's old mark, still waiting to be split, is no photo's
+}
+type FitCheck = 'misfit' | 'missing'
+/** A mark is about one photo in one album. */
+const keyOf = (photoId: string, albumId: string): string => `${photoId}|${albumId}`
+const photoOf = (key: string): string => key.slice(0, key.indexOf('|'))
+const albumOf = (key: string): string => key.slice(key.indexOf('|') + 1)
 
-/** What the two fit checks find, less those marked fine: what the fix record watches (#344). */
-export function fitFlagged(): { misfits: { key: string; photoId: string; albumId: string; albumTitle: string }[]; missing: { albumId: string; albumTitle: string; photoIds: string[] }[] } {
+// Until 3.48 a mark on May be missing was for the whole album, so a photo suggested later never showed (#589). Each old mark becomes one for each photo
+// suggested now (for a planned album with none left, the photos it was planned with), so new photos can be suggested. A backup from before may bring some back
+function splitOldMarks(db: Database.Database): void {
+  const old = db.prepare("SELECT key, status, updated_at AS at FROM album_fit_state WHERE condition = 'missing' AND instr(key, '|') = 0").all() as { key: string; status: string; at: number }[]
+  if (!old.length) return
+  const f = fit()
+  if (!f.profiles.size) return   // no albums read yet: wait for them
+  // Restored from a backup without places: nothing can be suggested by place until Rebuild from scratch, so the marks wait for it (Vera, 3.48)
+  if (db.prepare('SELECT 1 FROM photo_meta WHERE has_location = 1 AND latitude IS NULL LIMIT 1').get()) return
+  const now = new Map(f.missing.map(m => [m.albumId, m.photoIds]))
+  const add = db.prepare("INSERT OR IGNORE INTO album_fit_state (key, condition, status, updated_at) VALUES (?, 'missing', ?, ?)")
+  const drop = db.prepare("DELETE FROM album_fit_state WHERE key = ? AND condition = 'missing'")
+  db.transaction(() => {
+    for (const o of old) {
+      const keys = (now.get(o.key) ?? (o.status === 'plan' ? suggestedBefore(db, o.key) : [])).map(id => keyOf(id, o.key))
+      for (const key of keys) add.run(key, o.status, o.at)
+      if (o.status === 'fine') moveFineReason('albums:missing', o.key, keys)
+      drop.run(o.key)
+    }
+  })()
+}
+
+/** What the two fit checks find, less those marked fine: what the fix record watches (#344). One key for each photo in each album. */
+export function fitFlagged(): Record<FitCheck, string[]> {
   const db = albumsDb()
   const f = fit()
-  const mf = fineKeys(db, 'misfit'), ms = fineKeys(db, 'missing')
-  const titleOf = (id: string): string => f.profiles.get(id)?.title ?? ''
+  const mf = markedKeys(db, 'misfit', 'fine'), ms = markedKeys(db, 'missing', 'fine')
   return {
-    misfits: f.misfits.filter(m => !mf.has(`${m.photoId}|${m.albumId}`)).map(m => ({ key: `${m.photoId}|${m.albumId}`, photoId: m.photoId, albumId: m.albumId, albumTitle: titleOf(m.albumId) })),
-    missing: f.missing.filter(m => !ms.has(m.albumId)).map(m => ({ albumId: m.albumId, albumTitle: titleOf(m.albumId), photoIds: m.photoIds }))
+    misfit: f.misfits.map(m => keyOf(m.photoId, m.albumId)).filter(k => !mf.has(k)),
+    missing: f.missing.flatMap(m => m.photoIds.map(p => keyOf(p, m.albumId))).filter(k => !ms.has(k))
   }
 }
 
@@ -486,183 +559,224 @@ export function fitFlagged(): { misfits: { key: string; photoId: string; albumId
 export function fitStats(): AlbumFitStats {
   const f = fit()
   const db = albumsDb()
-  const mfMarked = fineKeys(db, 'misfit'), msMarked = fineKeys(db, 'missing')
+  const mfMarked = markedKeys(db, 'misfit', 'fine'), msMarked = markedKeys(db, 'missing', 'fine')
   const judged = [...f.profiles.values()].filter(p => p.eligible)
   const byKind: Record<AlbumKind, number> = { date: 0, place: 0, tag: 0, anything: 0 }
   for (const p of judged) byKind[p.kind]++
   const byReason = { date: 0, place: 0, tag: 0, wrong: 0, double: 0 }
-  for (const m of f.misfits) for (const t of m.types) byReason[t]++
+  // Each photo once for a reason, in however many albums it has it: the Reason menu's numbers (#490)
+  for (const t of Object.keys(byReason) as (keyof typeof byReason)[]) byReason[t] = new Set(f.misfits.filter(m => m.types.includes(t)).map(m => m.photoId)).size
+  let both = 0
+  for (const m of f.missing) for (const h of m.hints.values()) if (h.title && h.near) both++
   return {
     judged: judged.length, byKind,
     misfitPhotos: new Set(f.misfits.map(m => m.photoId)).size, misfitAlbums: new Set(f.misfits.map(m => m.albumId)).size, byReason,
-    missingAlbums: f.missing.length, missingPhotos: f.missing.reduce((n, m) => n + m.photoIds.length, 0), missingBoth: f.missing.reduce((n, m) => n + m.both, 0),
-    misfitMarked: mfMarked.size, misfitMarkedStill: f.misfits.filter(m => mfMarked.has(`${m.photoId}|${m.albumId}`)).length,
-    missingMarked: msMarked.size, missingMarkedStill: f.missing.filter(m => msMarked.has(m.albumId)).length,
+    missingAlbums: f.missing.length, missingPhotos: new Set(f.missing.flatMap(m => m.photoIds)).size, missingBoth: both,
+    misfitMarked: mfMarked.size, misfitMarkedStill: f.misfits.filter(m => mfMarked.has(keyOf(m.photoId, m.albumId))).length,
+    missingMarked: msMarked.size, missingMarkedStill: f.missing.reduce((n, m) => n + m.photoIds.filter(p => msMarked.has(keyOf(p, m.albumId))).length, 0),
     titledPercent: f.titledPercent, titlesOn: f.titlesOn
   }
 }
 
-// What is still open in the two fit checks: the distinct photos and albums (a photo can fit two albums badly, so rows and photos differ),
-// and for each album how many photos are flagged
-export function fitOpen(): {
-  misfitPhotos: Set<string>; missingPhotos: Set<string>; misfitAlbums: Set<string>; missingAlbums: Set<string>
-  byAlbum: { condition: 'misfit' | 'missing'; albumId: string; title: string; photos: number }[]
-} {
+// What is still to fix in the two fit checks, planned or not: the distinct photos, and for each album how many are waiting on the open list
+export function fitOpen(): { misfitPhotos: Set<string>; missingPhotos: Set<string>; byAlbum: { condition: FitCheck; albumId: string; title: string; photos: number }[] } {
   const db = albumsDb()
   const f = fit()
-  const mf = fineKeys(db, 'misfit'), ms = fineKeys(db, 'missing')
-  const openMisfits = f.misfits.filter(m => !mf.has(`${m.photoId}|${m.albumId}`))
-  const openMissing = f.missing.filter(m => !ms.has(m.albumId))
-  const per = new Map<string, Set<string>>()
-  for (const m of openMisfits) { if (!per.has(m.albumId)) per.set(m.albumId, new Set()); per.get(m.albumId)!.add(m.photoId) }
-  const titleOf = (id: string): string => f.profiles.get(id)?.title ?? ''
-  return {
-    misfitPhotos: new Set(openMisfits.map(m => m.photoId)), misfitAlbums: new Set(openMisfits.map(m => m.albumId)),
-    missingPhotos: new Set(openMissing.flatMap(m => m.photoIds)), missingAlbums: new Set(openMissing.map(m => m.albumId)),
-    byAlbum: [
-      ...[...per].map(([albumId, s]) => ({ condition: 'misfit' as const, albumId, title: titleOf(albumId), photos: s.size })),
-      ...openMissing.map(m => ({ condition: 'missing' as const, albumId: m.albumId, title: titleOf(m.albumId), photos: m.photoIds.length }))
-    ]
-  }
+  const flagged = fitFlagged()
+  const byAlbum = (['misfit', 'missing'] as const).flatMap(condition => {
+    const planned = markedKeys(db, condition, 'plan'), per = new Map<string, number>()
+    for (const k of flagged[condition]) if (!planned.has(k)) per.set(albumOf(k), (per.get(albumOf(k)) ?? 0) + 1)
+    return [...per].map(([albumId, photos]) => ({ condition, albumId, title: f.profiles.get(albumId)?.title ?? '', photos }))
+  })
+  return { misfitPhotos: new Set(flagged.misfit.map(photoOf)), missingPhotos: new Set(flagged.missing.map(photoOf)), byAlbum }
 }
 
-export interface FitCount { open: number; fine: number; plan: number; photos: number; albums: number; allPhotos: number; allAlbums: number }
-// open, photos and albums are what is left outside your plan; allPhotos and allAlbums include the plan, since it is still to fix
-export function fitCounts(): { misfit: FitCount; missing: FitCount } {
+export interface FitCount { open: number; fine: number; plan: number; allPhotos: number; allAlbums: number }
+// Photos everywhere, each counted once (#490). allPhotos and allAlbums include the plan, since it is still to fix
+export function fitCounts(): Record<FitCheck, FitCount> {
   const db = albumsDb()
   const f = fit()
-  const mf = fineKeys(db, 'misfit'), ms = fineKeys(db, 'missing'), mp = planKeys(db, 'misfit'), sp = planKeys(db, 'missing')
-  const mfFine = f.misfits.filter(m => mf.has(`${m.photoId}|${m.albumId}`)).length
-  const msFine = f.missing.filter(m => ms.has(m.albumId)).length
-  // Your plan counts what you parked, found or not, as long as the photo and album are still there
-  const mfPlan = [...mp].filter(k => { const [photo, album] = k.split('|'); return f.infos.has(photo) && f.profiles.has(album) }).length
-  const msPlan = [...sp].filter(album => f.profiles.has(album)).length
-  const openM = f.misfits.filter(m => !mf.has(`${m.photoId}|${m.albumId}`) && !mp.has(`${m.photoId}|${m.albumId}`))
-  const openS = f.missing.filter(m => !ms.has(m.albumId) && !sp.has(m.albumId))
-  const o = fitOpen()
-  return {
-    misfit: { open: openM.length, fine: mfFine, plan: mfPlan, photos: new Set(openM.map(m => m.photoId)).size, albums: new Set(openM.map(m => m.albumId)).size, allPhotos: o.misfitPhotos.size, allAlbums: o.misfitAlbums.size },
-    missing: { open: openS.length, fine: msFine, plan: msPlan, photos: new Set(openS.flatMap(m => m.photoIds)).size, albums: openS.length, allPhotos: o.missingPhotos.size, allAlbums: o.missingAlbums.size }
+  const flagged = fitFlagged()
+  const photos = (keys: string[]): number => new Set(keys.map(photoOf)).size
+  const count = (condition: FitCheck, all: string[]): FitCount => {
+    const fine = markedKeys(db, condition, 'fine'), planned = markedKeys(db, condition, 'plan')
+    return {
+      open: photos(flagged[condition].filter(k => !planned.has(k))), fine: photos(all.filter(k => fine.has(k))),
+      // Your plan counts what you parked, found or not, as long as the photo and album are still there
+      plan: photos([...planned].filter(k => f.infos.has(photoOf(k)) && f.profiles.has(albumOf(k)))),
+      allPhotos: photos(flagged[condition]), allAlbums: new Set(flagged[condition].map(albumOf)).size
+    }
   }
+  return { misfit: count('misfit', f.misfits.map(m => keyOf(m.photoId, m.albumId))), missing: count('missing', f.missing.flatMap(m => m.photoIds.map(p => keyOf(p, m.albumId)))) }
 }
-
 
 const albumUrl = (owner: string | null, id: string): string => `https://www.flickr.com/photos/${owner ?? 'me'}/albums/${id}`
 const photoUrl = (owner: string | null, id: string): string => (owner ? `https://www.flickr.com/photos/${owner}/${id}` : `https://www.flickr.com/photo.gne?id=${id}`)
 
-export function fitQuery(q: AlbumExportQuery, limit: number, offset: number): AlbumListPage {
+// Photos of one album with the same problem and the same better album are one row (#491)
+const groupKey = (m: Misfit): string => [m.albumId, [...m.types].sort().join('+'), m.noPlace ? 'noplace' : '', m.other ?? '', m.how ?? '', m.start ? plain(m.start) : ''].join('|')
+
+/** The rows of one of the two lists, before a filter or a sort. A photo in your plan that the check no longer finds is on a row of its own (`unflagged`). */
+function fitRows(condition: FitCheck, status: PlanStatus, single = false): (AlbumItem & { from: string; to: string; made: number; types: MisfitReason[] })[] {
   const db = albumsDb()
   const f = fit()
   const owner = ownerNsid()
-  const search = (q.search ?? '').trim().toLowerCase()
-  const fine = fineKeys(db, q.condition), planned = planKeys(db, q.condition)
-  const sort = q.sort ?? 'newest'
-  const listOf = (key: string): PlanStatus => (fine.has(key) ? 'fine' : planned.has(key) ? 'plan' : 'open')
-  const kindOf = (id: string): { kind: AlbumKind; kindGuessed: boolean } => { const p = f.profiles.get(id); return { kind: p?.kind ?? 'anything', kindGuessed: p?.guessed ?? true } }
-  type Row = AlbumItem & { sortDate: string; sortTitle: string }
-  let rows: Row[]
-  let reasons: AlbumListPage['reasons']
-  const albums = db.prepare('SELECT id, description, photo_count FROM album').all() as { id: string; description: string; photo_count: number }[]
-  const descriptions = new Map(albums.map(r => [r.id, r.description.trim()]))
-  const sizes = new Map(albums.map(r => [r.id, r.photo_count]))
-  const albumOf = (id: string, title: string): { id: string; title: string; photos: number } => ({ id, title, photos: sizes.get(id) ?? 0 })
-
-  // In plan lists what you parked, whether or not it is still suggested
-  const parked = (found: Set<string>): string[] => (q.status === 'plan' ? [...planned].filter(k => !fine.has(k) && !found.has(k)) : [])
-
-  if (q.condition === 'misfit') {
-    const pool = f.misfits.filter(m => listOf(`${m.photoId}|${m.albumId}`) === q.status)
-    const loose = parked(new Set(f.misfits.map(m => `${m.photoId}|${m.albumId}`))).flatMap((key): Row[] => {
-      const [photoId, albumId] = key.split('|')
-      const info = f.infos.get(photoId), prof = f.profiles.get(albumId)
-      if (!info || !prof) return []
-      return [{
-        id: key, title: info.title, thumbUrl: info.thumb, isPhoto: true, status: q.status, unflagged: true,
-        detail: `In “${prof.title}”${info.date ? ` · Taken ${dayText(info.date)}` : ''}`, why: '', flickrUrl: photoUrl(owner, photoId),
-        albumId, albumUrl: albumUrl(owner, albumId), album: albumOf(albumId, prof.title), ...kindOf(albumId), sortDate: info.date, sortTitle: info.title.toLowerCase()
-      }]
+  const level = levelFromSettings()
+  const fine = markedKeys(db, condition, 'fine'), planned = markedKeys(db, condition, 'plan')
+  const statusOf = (key: string): PlanStatus => (fine.has(key) ? 'fine' : planned.has(key) ? 'plan' : 'open')
+  const albums = new Map((db.prepare('SELECT id, description, photo_count FROM album').all() as { id: string; description: string; photo_count: number }[]).map(r => [r.id, r]))
+  type Row = ReturnType<typeof fitRows>[number]
+  const rows: Row[] = []
+  const add = (id: string, albumId: string, photoIds: string[], more: Partial<Row> & { whys: string[]; also?: number }): void => {
+    const prof = f.profiles.get(albumId)!, one = photoIds.length === 1, missing = condition === 'missing'
+    // The order of the photos in an open row: by date taken, those without a date last
+    const ids = [...photoIds].sort((a, b) => { const x = f.infos.get(a)!.date || '9', y = f.infos.get(b)!.date || '9'; return x < y ? -1 : x > y ? 1 : 0 })
+    const first = f.infos.get(ids[0])!, dates = ids.map(i => f.infos.get(i)!.date).filter(Boolean)
+    const { whys, also = 0, ...rest } = more
+    const asPhoto = single || (one && !missing)
+    const waits = also ? `${also.toLocaleString('en-US')}${missing ? '' : ' more'} in your plan` : ''
+    const said = missing && !single ? (rest.unflagged ? countOf(ids.length, 'photo') : status === 'fine' ? `${countOf(ids.length, 'photo')} you said ${one ? 'doesn\'t' : 'don\'t'} belong here` : `${countOf(ids.length, 'photo')} may belong here`) : takenText(dates)
+    rows.push({
+      id, title: asPhoto ? first.title : missing ? prof.title : `${countOf(ids.length, 'photo')} in ${named(prof.title)}`, thumbUrl: missing && !single ? prof.thumb : first.thumb,
+      isPhoto: !missing, status, detail: [said, waits].filter(Boolean).join(' · '), why: whys.join('\n'), flickrUrl: asPhoto ? photoUrl(owner, ids[0]) : albumUrl(owner, albumId),
+      albumId, albumUrl: albumUrl(owner, albumId), album: { id: albumId, title: prof.title, photos: albums.get(albumId)?.photo_count ?? 0 },
+      kind: prof.kind, kindGuessed: prof.guessed, judged: judgedText(prof.title, { kind: prof.kind, guessed: prof.guessed, visits: prof.visits.length, series: prof.series }),
+      ...(missing ? { description: albums.get(albumId)?.description.trim() ?? '' } : {}),
+      count: ids.length, keys: ids.map(p => keyOf(p, albumId)), from: dates[0] ?? '', to: dates[dates.length - 1] ?? '', made: prof.created ?? 0, types: [], ...rest
     })
-    reasons = { all: pool.length, date: 0, place: 0, tag: 0, wrong: 0, double: 0 }
-    reasons.all += loose.length
-    for (const m of pool) for (const t of new Set(m.types)) reasons[t]++
-    rows = (q.reason ? pool.filter(m => m.types.includes(q.reason!)) : pool).map((m): Row => {
-      const info = f.infos.get(m.photoId)!, prof = f.profiles.get(m.albumId)!
-      return {
-        id: `${m.photoId}|${m.albumId}`, title: info.title, thumbUrl: info.thumb, isPhoto: true, status: q.status,
-        detail: `In “${prof.title}”${info.date ? ` · Taken ${dayText(info.date)}` : ''}`, why: m.why, flickrUrl: photoUrl(owner, m.photoId),
-        albumId: m.albumId, albumUrl: albumUrl(owner, m.albumId), album: albumOf(m.albumId, prof.title), ...kindOf(m.albumId), sortDate: info.date, sortTitle: info.title.toLowerCase()
-      }
-    })
-    if (!q.reason) rows = rows.concat(loose)
-    if (search) rows = rows.filter(r => r.title.toLowerCase().includes(search) || r.detail.toLowerCase().includes(search))
-  } else {
-    rows = f.missing.filter(m => listOf(m.albumId) === q.status).map((m): Row => {
-      const prof = f.profiles.get(m.albumId)!
-      return {
-        id: m.albumId, title: prof.title, thumbUrl: prof.thumb, isPhoto: false, status: q.status,
-        detail: `${m.photoIds.length.toLocaleString('en-US')} photo${m.photoIds.length === 1 ? '' : 's'} may belong here`, why: m.why,
-        flickrUrl: albumUrl(owner, m.albumId), albumId: m.albumId, albumUrl: albumUrl(owner, m.albumId), album: albumOf(m.albumId, prof.title), ...kindOf(m.albumId), description: descriptions.get(m.albumId) ?? '', count: m.photoIds.length,
-        sortDate: String(prof.created ?? 0).padStart(12, '0'), sortTitle: prof.title.toLowerCase()
-      }
-    })
-    rows = rows.concat(parked(new Set(f.missing.map(m => m.albumId))).flatMap((id): Row[] => {
-      const prof = f.profiles.get(id)
-      if (!prof) return []
-      return [{
-        id, title: prof.title, thumbUrl: prof.thumb, isPhoto: false, status: q.status, unflagged: true, detail: 'No photos are suggested for it now', why: '',
-        flickrUrl: albumUrl(owner, id), albumId: id, albumUrl: albumUrl(owner, id), album: albumOf(id, prof.title), ...kindOf(id), description: descriptions.get(id) ?? '', count: 0,
-        sortDate: String(prof.created ?? 0).padStart(12, '0'), sortTitle: prof.title.toLowerCase()
-      }]
-    }))
-    if (search) rows = rows.filter(r => r.title.toLowerCase().includes(search))
   }
-  if (sort === 'title') rows.sort((a, b) => (a.sortTitle < b.sortTitle ? -1 : 1))
-  else if (sort === 'titleDesc') rows.sort((a, b) => (a.sortTitle < b.sortTitle ? 1 : -1))
-  else { const dir = sort === 'oldest' ? 1 : -1; rows.sort((a, b) => (a.sortDate < b.sortDate ? -dir : a.sortDate > b.sortDate ? dir : 0)) }
-  return { total: rows.length, rows: rows.slice(offset, offset + limit).map(({ sortDate: _d, sortTitle: _t, ...r }) => r), ...(reasons ? { reasons } : {}) }
+  const found = new Set<string>()
+  if (condition === 'misfit') {
+    const groups = new Map<string, Misfit[]>(), also = new Map<string, number>()
+    for (const m of f.misfits) {
+      const key = keyOf(m.photoId, m.albumId), s = statusOf(key), g = single ? key : groupKey(m)
+      found.add(key)
+      if (s === status) { const l = groups.get(g); if (l) l.push(m); else groups.set(g, [m]) }
+      else if (s === 'plan' && status === 'open') also.set(g, (also.get(g) ?? 0) + 1)
+    }
+    for (const [g, list] of groups) {
+      const m = list[0], prof = f.profiles.get(m.albumId)!, other = m.other ? f.profiles.get(m.other) : undefined
+      const already = m.types.includes('double')
+      add(g, m.albumId, list.map(x => x.photoId), {
+        types: m.types, also: also.get(g),
+        whys: whyNotFit({ count: list.length, types: m.types, visits: prof.visits, noPlace: !!m.noPlace, km: list.flatMap(x => (x.km === undefined ? [] : [x.km])), within: (prof.loc?.rad ?? 0) / 1.5,
+          tags: f.nameOf((prof.family.length ? prof.family : prof.defining).slice(0, 3)), how: m.how, start: m.start, other: other?.title }),
+        ...(other ? { better: { title: other.title, already, note: already ? alreadyThere(list.length, prof.title) : '' } } : {})
+      })
+    }
+  } else {
+    for (const m of f.missing) {
+      const all = m.photoIds.map(p => keyOf(p, m.albumId))
+      for (const k of all) found.add(k)
+      const mine = m.photoIds.filter((_, i) => statusOf(all[i]) === status)
+      const also = status === 'open' ? all.filter(k => statusOf(k) === 'plan').length : 0
+      for (const ids of single ? mine.map(p => [p]) : mine.length ? [mine] : []) {
+        const h = ids.map(p => m.hints.get(p)!), n = (is: (x: Hint) => boolean): number => h.filter(is).length
+        add(single ? keyOf(ids[0], m.albumId) : m.albumId, m.albumId, ids, { also: single ? 0 : also, whys: whyMissing({ count: ids.length, title: n(x => x.title), near: n(x => x.near), both: n(x => x.title && x.near),
+          subject: f.profiles.get(m.albumId)!.kind === 'tag', tags: m.tags, words: m.words, named: n(x => x.named), minutes: Math.round(level.nearSeconds / 60) }) })
+      }
+    }
+  }
+  // In plan lists what you parked, whether or not the check still finds it
+  if (status === 'plan') {
+    const loose = new Map<string, string[]>()
+    for (const k of planned) if (!fine.has(k) && !found.has(k) && f.infos.has(photoOf(k)) && f.profiles.has(albumOf(k))) { const g = single ? k : albumOf(k); loose.set(g, [...(loose.get(g) ?? []), photoOf(k)]) }
+    for (const [g, ids] of loose) add(`${g}|loose`, single ? albumOf(g) : g, ids, { whys: [], unflagged: true })
+  }
+  return rows
 }
 
-// The photos suggested for one album, for the batch editor
-export function fitPhotos(albumId: string): AlbumFitPhoto[] {
+export function fitQuery(q: AlbumExportQuery, limit: number, offset: number): AlbumListPage {
+  const check = q.condition as FitCheck
+  let rows = fitRows(check, q.status)
+  if (q.albumId) rows = rows.filter(r => r.albumId === q.albumId)
+  const photos = (list: typeof rows): number => new Set(list.flatMap(r => (r.keys ?? []).map(photoOf))).size
+  const reasons = check === 'misfit' ? { all: photos(rows), ...Object.fromEntries((['date', 'place', 'tag', 'wrong', 'double'] as const).map(t => [t, photos(rows.filter(r => r.types.includes(t)))])) } as Record<'all' | MisfitReason, number> : undefined
+  if (q.reason && check === 'misfit') rows = rows.filter(r => r.types.includes(q.reason!))
+  const search = searchFold((q.search ?? '').trim())
+  if (search) { const f = fit(); rows = rows.filter(r => searchFold(r.album?.title ?? '').includes(search) || (r.keys ?? []).some(k => searchFold(f.infos.get(photoOf(k))?.title ?? '').includes(search))) }
+  const sort = q.sort ?? 'newest'
+  const name = new Map(rows.map(r => [r, searchFold(check === 'missing' || (r.count ?? 1) > 1 ? r.album?.title ?? '' : r.title)]))
+  const when = (r: typeof rows[number], newest: boolean): string => (check === 'missing' ? String(r.made).padStart(12, '0') : newest ? r.to : r.from || '9')   // photos without a date go last
+  const order = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
+  if (sort === 'title') rows.sort((a, b) => order(name.get(a)!, name.get(b)!))
+  else if (sort === 'titleDesc') rows.sort((a, b) => order(name.get(b)!, name.get(a)!))
+  else rows.sort((a, b) => (sort === 'oldest' ? order(when(a, false), when(b, false)) : order(when(b, true), when(a, true))))
+  return { total: rows.length, photos: photos(rows), rows: rows.slice(offset, offset + limit).map(({ from: _f, to: _t, made: _m, types: _y, ...r }) => r), ...(reasons ? { reasons } : {}) }
+}
+
+/** The same list for a spreadsheet: a line for each photo, with its reason and better album. */
+export function fitCsv(q: AlbumExportQuery): FitCsvRow[] {
+  const all = new Set(fitQuery(q, 1_000_000, 0).rows.flatMap(r => r.keys ?? []))
+  const byKey = new Map(fitRows(q.condition as FitCheck, q.status, true).map(r => [r.keys![0], r]))
+  return [...all].flatMap(k => { const r = byKey.get(k); return r ? [{ title: r.title, album: r.album?.title ?? '', detail: r.detail, why: r.why.split('\n').join(' '), better: r.better?.title ?? '', url: r.flickrUrl }] : [] })
+}
+
+/** One line for each photo of a planned row, for the checklist and the spreadsheet; and the row's own line. */
+export function fitPlanLines(condition: FitCheck, r: AlbumItem): { job: string; photos: { title: string; job: string; url: string }[] } {
+  const f = fit(), owner = ownerNsid(), album = r.album?.title ?? ''
+  const photos = (r.keys ?? []).map(k => { const title = named(f.infos.get(photoOf(k))?.title ?? ''); return { title, job: fitJob(condition, 1, title, album, r.better), url: photoUrl(owner, photoOf(k)) } })
+  return { job: fitJob(condition, photos.length, photos[0]?.title ?? '', album, r.better), photos }
+}
+
+/** The photos of a row, for its strip and the viewer: `note` is what the row is about, how far off or when it was taken. Keys that aren't in the library are left out. */
+export function fitPhotos(keys: string[]): AlbumFitPhoto[] {
   const f = fit()
   const owner = ownerNsid()
-  const m = f.missing.find(x => x.albumId === albumId)
-  if (!m) return []
-  return m.photoIds.map(pid => { const info = f.infos.get(pid); return { photoId: pid, title: info?.title ?? '', thumbUrl: info?.thumb ?? '', flickrUrl: photoUrl(owner, pid) } })
+  const far = new Map(f.misfits.flatMap(m => (m.km === undefined ? [] : [[keyOf(m.photoId, m.albumId), m.km] as const])))
+  // May not fit: the row already gives its dates, so they're kept short under each photo. May be missing doesn't, so there they're whole
+  const flagged = new Set(f.misfits.map(m => keyOf(m.photoId, m.albumId)))
+  const dayNote = keys.every(k => flagged.has(k)) ? shortDays(keys.map(k => f.infos.get(photoOf(k))?.date ?? '')) : dayText
+  // One distance for all of them is already in the row's Why line
+  const miles = keys.map(k => far.get(k)), oneFar = keys.length > 1 && miles.every(d => d !== undefined) && new Set(miles.map(d => milesText(d!))).size === 1
+  return keys.flatMap(k => {
+    const info = f.infos.get(photoOf(k)), d = far.get(k)
+    return info ? [{ photoId: photoOf(k), title: info.title, thumbUrl: info.thumb, flickrUrl: photoUrl(owner, photoOf(k)), note: oneFar ? undefined : d !== undefined ? milesText(d) : info.date ? dayNote(info.date) : 'No date' }] : []
+  })
 }
 
 // Every album with the kind the app picked and the kind in use, for the album settings list
 export function fitKinds(): AlbumKindRow[] {
   const f = fit()
-  const s = (n: number, one: string, many: string): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`
+  const word: Record<AlbumKind, string> = { date: 'date', place: 'place', tag: 'subject', anything: '' }
   const why = (p: Profile): string => {
-    if (p.pick === 'date') return `its photos sit in ${s(p.visits.length, 'visit', 'visits')}`
-    if (p.pick === 'place') return `most photos are within ${Math.max(1, Math.round(p.loc?.p80 ?? 1))} km of its middle`
-    if (p.pick === 'tag') return `a clear subject tag: ${f.nameOf(p.strong.slice(0, 3)).join(', ')}`   // reads the names it has not met yet
-    return p.eligible ? 'no clear pattern' : `fewer than ${MIN_MEMBERS} photos`
+    if (p.series) return p.series.agree === p.series.of ? `The ${p.series.of} other ${p.series.name} albums it checks all go by ${word[p.pick]}.` : `${p.series.agree} of the ${p.series.of} other ${p.series.name} albums it checks go by ${word[p.pick]}.`
+    if (p.pick === 'date') return p.visits.length === 1 ? 'Its photos were taken in one visit, a run of days close together.' : `Its photos were taken in ${p.visits.length} visits, each a run of days close together.`
+    if (p.pick === 'place') return `Most photos are within ${milesText(p.loc?.p80 ?? 1)} of its middle.`
+    if (p.pick === 'tag') { const t = f.nameOf(p.strong.slice(0, 1))[0]; return `At least half its photos have the tag ${t ?? ''}.` }   // reads the names it has not met yet
+    if (p.eligible) return 'Its photos don\'t share a date, a place or a subject.'
+    return p.members.length < MIN_MEMBERS ? `It has fewer than ${MIN_MEMBERS} photos.` : 'Its photos have no dates.'
   }
   return [...f.profiles.values()]
     .map(p => ({ albumId: p.id, title: p.title, photos: p.members.length, kind: p.kind, pick: p.pick, overridden: !p.guessed, why: why(p) }))
     .sort((a, b) => a.title.toLowerCase() < b.title.toLowerCase() ? -1 : 1)
 }
 
-export function fitPhotoIds(albumId: string): string[] {
-  return fit().missing.find(m => m.albumId === albumId)?.photoIds ?? []
+export function fitSet(req: AlbumSetRequest): void {
+  const db = albumsDb()
+  const keys = (req.ids ?? [req.id]).filter(k => typeof k === 'string' && /^[^|]+\|[^|]+$/.test(k))
+  const drop = db.prepare('DELETE FROM album_fit_state WHERE key = ? AND condition = ?')
+  const put = db.prepare(`INSERT INTO album_fit_state (key, condition, status, updated_at) VALUES (?, ?, ?, ?)
+    ON CONFLICT(key, condition) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`)
+  db.transaction(() => {
+    for (const key of keys) {
+      if (req.status !== 'fine') clearFineReason(`albums:${req.condition}`, key)   // a reason is only about a fine mark: it goes with it, to Open or back to your plan
+      if (req.status === 'open') drop.run(key, req.condition)
+      else put.run(key, req.condition, req.status, Date.now())
+    }
+    setPlanned(`albums:${req.condition}`, keys, req.status === 'plan')
+  })()
 }
 
-export function fitSetFine(req: AlbumSetRequest): void {
+/** 'auto' goes back to the guess. Says how many photos of this album left each open list (fewer than none: joined it). */
+export function fitSetKind(albumId: string, kind: AlbumKind | 'auto'): AlbumKindLeft {
   const db = albumsDb()
-  if (req.status === 'open') { db.prepare('DELETE FROM album_fit_state WHERE key = ? AND condition = ?').run(req.id, req.condition); clearFineReason(`albums:${req.condition}`, req.id) }
-  else db.prepare(`INSERT INTO album_fit_state (key, condition, status, updated_at) VALUES (?, ?, ?, ?)
-    ON CONFLICT(key, condition) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at`).run(req.id, req.condition, req.status, Date.now())
-  setPlanned(`albums:${req.condition}`, [req.id], req.status === 'plan')
-}
-
-// 'auto' goes back to the guess
-export function fitSetKind(albumId: string, kind: AlbumKind | 'auto'): void {
-  const db = albumsDb()
+  const open = (): Record<FitCheck, number> => { const o = fitOpen().byAlbum.filter(b => b.albumId === albumId), n = (c: FitCheck): number => o.find(b => b.condition === c)?.photos ?? 0; return { misfit: n('misfit'), missing: n('missing') } }
+  const was = open()
   if (kind === 'auto') db.prepare('DELETE FROM album_kind WHERE album_id = ?').run(albumId)
   else db.prepare('INSERT INTO album_kind (album_id, kind) VALUES (?, ?) ON CONFLICT(album_id) DO UPDATE SET kind = excluded.kind').run(albumId, kind)
   kindVersion++
   cache = null
+  const now = open()
+  return { kind: fit().profiles.get(albumId)?.kind ?? (kind === 'auto' ? 'anything' : kind), left: { misfit: was.misfit - now.misfit, missing: was.missing - now.missing } }
 }

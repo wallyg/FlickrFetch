@@ -26,11 +26,11 @@ before(() => {
   db.prepare("INSERT OR REPLACE INTO tag_index_meta (key, value) VALUES ('has_albums_37', '1')").run()
 })
 
-test('a photo flagged in two albums is two rows but one photo', () => {
+test('a photo flagged in two albums is two rows but one photo, and the photo is what is counted (#490)', () => {
   const row = albumSummary().rows.find(r => r.condition === 'misfit')!
-  assert.equal(row.open, 2)        // the stray photo in album A and in album B
-  assert.equal(row.photos, 1)      // one photo
-  assert.equal(row.albums, 2)
+  assert.equal(row.open, 1)        // the stray photo, once, although it is in album A and in album B
+  const list = fitQuery({ condition: 'misfit', status: 'open', sort: 'newest' }, 50, 0)
+  assert.deepEqual([list.total, list.photos], [2, 1])
 })
 
 test('the two groups count each album or photo once, Issues before Warnings', () => {
@@ -46,11 +46,11 @@ test('the two groups count each album or photo once, Issues before Warnings', ()
 test('the Reason menu counts each kind and filters the list', () => {
   const q = { condition: 'misfit' as const, status: 'open' as const, sort: 'newest' as const }
   const all = fitQuery(q, 50, 0)
-  assert.equal(all.total, 2); assert.equal(all.reasons!.all, 2); assert.equal(all.reasons!.place, 2)
+  assert.equal(all.total, 2); assert.equal(all.reasons!.all, 1); assert.equal(all.reasons!.place, 1)     // rows, then photos
   const place = fitQuery({ ...q, reason: 'place' }, 50, 0)
   assert.equal(place.total, 2)
   const tag = fitQuery({ ...q, reason: 'tag' }, 50, 0)
-  assert.equal(tag.total, 0); assert.equal(tag.reasons!.all, 2)     // the menu still shows the full counts
+  assert.equal(tag.total, 0); assert.equal(tag.reasons!.all, 1)     // the menu still shows the full counts
 })
 
 test('photo cards come back in the order asked, with a blank card for an unknown photo', () => {

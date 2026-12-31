@@ -11,7 +11,8 @@ before(() => { openDatabase('review330@N00') })
 test('3.30 review: Undo of a fine mark clears it first, then puts an In plan row back in the plan', () => {
   for (const file of ['AuditPanel', 'HealthPanel', 'AlbumsPanel', 'DuplicatesList']) {
     const src = readFileSync(`src/renderer/components/${file}.tsx`, 'utf8')
-    const undo = src.slice(src.indexOf('undo: () =>'), src.indexOf('undo: () =>') + 600)
+    const from = file === 'AlbumsPanel' ? src.indexOf('const mark = ') : 0   // its fit checks save photos: the reason goes there in one step (albumFit.test.ts)
+    const undo = src.slice(src.indexOf('undo: () =>', from), src.indexOf('undo: () =>', from) + 600)
     assert.match(undo, /status: 'open' \}\);? if \([a-z]+\.status === 'plan'\) await/, `${file}: open first, then plan, so twins and reasons are cleared`)
     assert.doesNotMatch(undo, /status === 'plan' \? 'plan' : 'open'/, `${file}: no straight jump back to plan`)
   }

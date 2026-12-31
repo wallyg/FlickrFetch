@@ -14,4 +14,8 @@ export function useFineReasons(checkId: string, keys: string[], on: boolean): Re
 }
 
 /** The muted line under a Marked fine row. */
+export const reasonsLine = (reasons: (string | undefined)[]): string | null => {
+  const all = [...new Set(reasons.filter((r): r is string => !!r).map(r => r.replace(/[.\s]+$/, '')))]
+  return all.length > 1 ? `Your reasons: ${all.join(' · ')}` : reasonLine(all[0])
+}
 export const reasonLine = (reason: string | undefined): string | null => (reason ? `Your reason: ${reason.replace(/[.\s]+$/, '')}` : null)

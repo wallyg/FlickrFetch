@@ -33,6 +33,13 @@ interface Props {
 const CONFIRM_OVER = 5   // removing a bigger group than this asks once more
 const n = (count: number, unit: string): string => `${count.toLocaleString()} ${unit}${count === 1 ? '' : 's'}`
 
+// A photo or an album's cover; an album with no cover, a photo that's gone from Flickr, or a tag has its icon instead of a blank square (#637)
+function PlanPicture({ url, album, tag }: { url?: string; album?: boolean; tag?: boolean }): React.JSX.Element {
+  const [broken, setBroken] = useState(false)
+  if (url && !broken) return <img src={url} alt="" loading="lazy" style={styles.thumb} onError={() => setBroken(true)} />
+  return <span aria-hidden style={{ ...styles.thumb, ...styles.noThumb }}><Icon name={album ? 'album' : tag ? 'tag' : 'photo'} size={18} /></span>
+}
+
 export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): React.JSX.Element | null {
   const [open, setOpen] = useState(false)
   const [tags, setTags] = useState<AuditPlanRow[]>([])
@@ -99,7 +106,7 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
 
   const changed = async (): Promise<void> => { forgetOverview(); await load(); planChanged('box') }
   const removeTag = async (p: AuditPlanRow): Promise<void> => { await window.flickrAPI.setAuditStatus({ tag: p.tag, category: p.category, status: 'open' }); await changed() }
-  const removeItem = async (g: HealthPlanGroup, id: string): Promise<void> => { await window.flickrAPI.setPlanItems({ report: g.report, condition: g.condition, ids: [id], status: 'open' }); await changed() }
+  const removeItem = async (g: HealthPlanGroup, item: HealthPlanItem): Promise<void> => { await window.flickrAPI.setPlanItems({ report: g.report, condition: g.condition, ids: item.ids ?? [item.id], status: 'open' }); await changed() }
   const removeGroup = async (g: HealthPlanGroup): Promise<void> => {
     const key = `${g.report}:${g.condition}`
     if (g.count > CONFIRM_OVER && asking !== key) { setAsking(key); return }
@@ -172,15 +179,16 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
           <div style={styles.kids}>
             {g.items.map(item => (
               <div key={item.id} style={styles.kid}>
-                {item.thumbUrl ? <img src={item.thumbUrl} alt="" loading="lazy" style={styles.thumb} /> : <span style={styles.thumb} />}
-                <span style={styles.kidText} title={item.title}>{cutLong(item.title)}</span>
-                {g.condition === 'missing' && <BatchEditButton inline key={item.id} style={styles.fixBtn} label="Open the photos in Flickr's organizer" getIds={() => window.flickrAPI.getAlbumFitPhotoIds(item.id)} />}
+                <PlanPicture url={item.thumbUrl} album={item.album} />
+                {/* May not fit and May be missing say what to do, for the photos you picked, and open just those (#589) */}
+                <span style={item.ids ? styles.kidJob : styles.kidText} title={item.title}>{item.ids ? item.title : cutLong(item.title)}</span>
+                {item.ids && !(g.organizer && g.lines === 1) && <BatchEditButton inline key={item.ids.join('|')} style={styles.fixBtn} label={item.ids.length === 1 ? "Open in Flickr's organizer" : `Open ${item.ids.length.toLocaleString()} in Flickr's organizer`} getIds={async () => item.ids!.map(k => k.split('|')[0])} />}
                 {g.report === 'photos' && textFieldOf(g.condition) && <button style={styles.link} aria-label={`Edit ${item.title}`} onClick={() => { setOpen(false); setTextCard(textStart(g, item)) }}>Edit</button>}
-                <button style={styles.link} onClick={() => window.flickrAPI.openExternal(item.flickrUrl)}>Open on Flickr <Icon name="external" /></button>
-                <button style={styles.link} aria-label={`Remove ${item.title} from plan`} onClick={() => void removeItem(g, item.id)}>Remove</button>
+                {!item.ids && <button style={styles.link} onClick={() => window.flickrAPI.openExternal(item.flickrUrl)}>Open on Flickr <Icon name="external" /></button>}
+                <button style={styles.link} aria-label={`Remove ${item.title} from plan`} onClick={() => void removeItem(g, item)}>Remove</button>
               </div>
             ))}
-            {g.count > g.items.length && <div style={styles.muted}>Showing {g.items.length} of {g.count.toLocaleString()}. The In plan list under {g.report === 'photos' ? 'Photos' : 'Albums'} has them all.</div>}
+            {g.lines > g.items.length && <div style={styles.muted}>Showing {g.items.length} of {g.lines.toLocaleString()}. The In plan list under {g.report === 'photos' ? 'Photos' : 'Albums'} has them all.</div>}
           </div>
         )}
       </div>
@@ -211,11 +219,11 @@ export default function PlanBox({ active, refreshKey, onViewPhotos }: Props): Re
         <div style={styles.kids}>
           <div style={styles.muted}>Fixed, deleted from Flickr, or no longer flagged. Clear done removes them all from your plan.</div>
           {done.items.map(d => (
-            // Fixed columns, the same on every row: mark · picture (an album has a blank square) · title over what happened · kind · link.
+            // Fixed columns, the same on every row: mark · picture (an icon for a tag, or an album with no cover) · title over what happened · kind · link.
             // Nothing wraps into the next column (3.37 UAT: long reasons pushed Open on Flickr onto a line of its own)
             <div key={d.key} style={styles.doneRow}>
               <span aria-hidden style={{ ...styles.doneMark, ...(d.kind === 'unflagged' ? styles.doneMarkQuiet : {}) }}><Icon name={d.kind === 'unflagged' ? 'minus' : 'check'} /></span>
-              {d.thumbUrl ? <img src={d.thumbUrl} alt="" loading="lazy" style={styles.thumb} /> : <span style={styles.thumb} />}
+              <PlanPicture url={d.thumbUrl} album={d.album} tag={d.report === 'tags'} />
               <span style={styles.doneText}>
                 <span style={styles.oneLine} title={d.title}>{d.title}</span>
                 <span style={styles.doneDetail} title={d.kind === 'unflagged' ? DONE_UNFLAGGED_NOTE : undefined}>{d.detail}</span>   {/* may wrap, so a date is never cut short (3.37 UAT) */}
@@ -330,6 +338,8 @@ const styles: Record<string, React.CSSProperties> = {
   kid: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 13, color: 'var(--ff-text)' },
   thumb: { width: 32, height: 32, borderRadius: 4, objectFit: 'cover', background: 'var(--ff-border)', flex: 'none' },
   kidText: { flex: '1 1 180px', minWidth: 0, overflowWrap: 'anywhere' },
+  kidJob: { flex: '1 1 200px', minWidth: 0, overflowWrap: 'anywhere' },
+  noThumb: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ff-text-secondary)' },
   doneMark: { flex: 'none', display: 'inline-flex', color: 'var(--ff-success-ink, var(--ff-text))' },
   doneMarkQuiet: { color: 'var(--ff-text-muted)' },
   doneDetail: { color: 'var(--ff-text-secondary)', fontSize: 12 },

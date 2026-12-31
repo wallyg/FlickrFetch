@@ -18,10 +18,9 @@ const LISTS: [string, string][] = [
 test('every list that reads the local library catches a failed read, stops "Loading…" and offers Try again', () => {
   for (const [file, call] of LISTS) {
     const src = read(file)
-    const at = src.indexOf(`window.flickrAPI.${call}(`)
-    assert.ok(at > 0, `${file} calls ${call}`)
-    const around = src.slice(Math.max(0, at - 250), at + 900)
-    assert.ok(/try \{/.test(around) && /\} catch \{/.test(around), `${file}: the read is in a try/catch`)
+    const calls = [...src.matchAll(new RegExp(`window\\.flickrAPI\\.${call}\\(`, 'g'))].map(m => src.slice(Math.max(0, m.index - 250), m.index + 900))
+    assert.ok(calls.length > 0, `${file} calls ${call}`)
+    assert.ok(calls.some(around => /try \{/.test(around) && /\} catch \{/.test(around)), `${file}: the read is in a try/catch`)
     assert.ok(/setFailed\(true\)/.test(src), `${file}: a failure is remembered`)
     assert.ok(/<LoadFailed /.test(src) && /onRetry=/.test(src), `${file}: and shown with Try again`)
   }

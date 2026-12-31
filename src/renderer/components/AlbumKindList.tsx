@@ -1,15 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { countOf } from '../../shared/counts'
+import { KIND_CHOICE } from '../../shared/albumFitWords'
+import { searchFold } from '../../shared/straighten'
 import type { AlbumKind, AlbumKindRow } from '../../shared/types'
 import { filterInput, selectCompact } from '../ui/kit'
 import Icon from '../ui/Icon'
 
 // Settings > Album Checks (part of Health Check). What an album is about decides how May not fit and May be missing judge its photos:
-// Date (trips and events), Place (one area), Subject (a clear tag) or Anything (leave it alone). The app picks one for every album;
+// Date (a trip or event), Place (one area), Subject (a shared tag) or Don't check. The app picks one for every album;
 // a choice here replaces the pick for that album only, and Reset goes back to the app's pick as it is now (the pick is worked out again
 // from the album every time; only your choices are kept, on this computer). A small icon says where each choice came from (#260).
 
-const LABEL: Record<AlbumKind, string> = { date: 'Date', place: 'Place', tag: 'Subject (tag)', anything: 'Anything (leave alone)' }
+const PICK: Record<AlbumKind, string> = { date: 'pick date', place: 'pick place', tag: 'pick subject', anything: 'not check it' }
 const PAGE = 60
 
 export default function AlbumKindList(): React.JSX.Element {
@@ -18,6 +20,7 @@ export default function AlbumKindList(): React.JSX.Element {
   const [search, setSearch] = useState('')
   const [changedOnly, setChangedOnly] = useState(false)
   const [shown, setShown] = useState(PAGE)
+  const [notSaved, setNotSaved] = useState('')
 
   const load = useCallback(() => {
     setFailed(false)
@@ -26,14 +29,15 @@ export default function AlbumKindList(): React.JSX.Element {
   useEffect(load, [load])
 
   const set = async (albumId: string, kind: AlbumKind | 'auto'): Promise<void> => {
-    await window.flickrAPI.setAlbumKind({ albumId, kind })
+    setNotSaved('')
+    try { await window.flickrAPI.setAlbumKind({ albumId, kind }) } catch { setNotSaved(albumId) }
     load()
   }
 
   const changed = useMemo(() => (rows ?? []).filter(r => r.overridden).length, [rows])
   const list = useMemo(() => {
-    const q = search.trim().toLowerCase()
-    return (rows ?? []).filter(r => (!changedOnly || r.overridden) && (!q || r.title.toLowerCase().includes(q)))
+    const q = searchFold(search.trim())
+    return (rows ?? []).filter(r => (!changedOnly || r.overridden) && (!q || searchFold(r.title).includes(q)))
   }, [rows, search, changedOnly])
   useEffect(() => { setShown(PAGE) }, [search, changedOnly])
 
@@ -55,15 +59,14 @@ export default function AlbumKindList(): React.JSX.Element {
               <div style={{ minWidth: 0 }}>
                 <div style={styles.title}>{r.title || '(no title)'} <span style={styles.count}>{r.photos.toLocaleString()} photo{r.photos === 1 ? '' : 's'}</span></div>
                 <div style={styles.muted}>
-                  {r.overridden && r.kind !== r.pick
-                    ? <>The app would now pick {LABEL[r.pick].replace(' (leave alone)', ', leave alone').toLowerCase()}, because {r.why}.</>
-                    : <>The app picks {LABEL[r.pick].replace(' (leave alone)', ', leave alone').toLowerCase()}, because {r.why}.</>}
+                  {r.overridden ? `You chose this. The app would ${PICK[r.pick]}${r.kind === r.pick ? ' too' : ''}. ` : ''}{r.why}
                 </div>
+                {notSaved === r.albumId && <div role="alert" style={styles.problem}>Couldn't save that. Try again.</div>}
               </div>
               <div style={styles.choice}>
                 <span style={styles.origin} title={r.overridden ? 'You chose this' : "The app's pick"} aria-label={r.overridden ? 'You chose this' : "The app's pick"}><Icon name={r.overridden ? 'person' : 'computer'} size={16} /></span>
                 <select style={styles.select} value={r.kind} aria-label={`How ${r.title || 'this album'} is judged`} onChange={e => void set(r.albumId, e.target.value as AlbumKind)}>
-                  {(['date', 'place', 'tag', 'anything'] as AlbumKind[]).map(k => <option key={k} value={k}>{LABEL[k]}</option>)}
+                  {(['date', 'place', 'tag', 'anything'] as AlbumKind[]).map(k => <option key={k} value={k}>{KIND_CHOICE[k]}</option>)}
                 </select>
                 <span style={styles.resetSlot}>{r.overridden && <button style={styles.link} onClick={() => void set(r.albumId, 'auto')}>Reset</button>}</span>
               </div>
@@ -79,6 +82,7 @@ export default function AlbumKindList(): React.JSX.Element {
 const styles: Record<string, React.CSSProperties> = {
   box: { display: 'flex', flexDirection: 'column', gap: 8 },
   muted: { fontSize: 12, color: 'var(--ff-text-secondary)' },
+  problem: { fontSize: 12, color: 'var(--ff-error-ink)' },
   bar: { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' },
   check: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ff-text)', cursor: 'pointer' },
   row: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '6px 0', borderTop: '1px solid var(--ff-warm)' },

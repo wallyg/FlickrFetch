@@ -20,6 +20,7 @@ import { ruleById, logicOf } from '../../shared/cleanupRules'
 import SelectBar, { tickRows } from './SelectBar'
 import { planChanged, usePlanChanged } from '../ui/planBus'
 import DuplicatesList from './DuplicatesList'
+import type { PickedAlbum } from './AlbumBox'
 import { askFineReason } from '../ui/fineReason'
 import ReasonMenu, { reasonLines, reasonChosen, filteredLine } from '../ui/ReasonMenu'
 import { useFindShortcut } from '../hooks/useFindShortcut'
@@ -84,6 +85,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const [section, setSection] = useState<'overview' | 'lists'>('overview')
   const [condition, setCondition] = useState<HealthCondition>('title')
   const [year, setYear] = useState('')   // set by clicking a cluster on the overview
+  const [album, setAlbum] = useState<PickedAlbum | null>(null)   // only this album's photos, on every check, until you press its × (#516)
+  const [albumSummary, setAlbumSummary] = useState<HealthSummary | null>(null)   // the left column's counts for that album
   const [search, setSearch] = useState('')
   const typed = useDebouncedValue(search, search ? DEBOUNCE.typing : 0)   // typing waits a moment so every key does not search; clearing the box is at once
   const [status, setStatus] = useState<PlanStatus>('open')
@@ -94,7 +97,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const [dupSort, setDupSort] = useState<DuplicateSort>('gap')   // Possible duplicates is ordered its own way
   const [rows, setRows] = useState<HealthPhoto[]>([])
   const [selected, setSelected] = useState<Set<string>>(new Set())   // photos ticked for the batch editor
-  useEffect(() => { setSelected(new Set()) }, [condition, status, search, reason, year])   // ticks clear when the list changes, and stay through a new sort (#487)
+  useEffect(() => { setSelected(new Set()) }, [condition, status, search, reason, year, album])   // ticks clear when the list changes, and stay through a new sort (#487)
   const lastTick = useRef<string | null>(null)
   const fineWhy = useFineReasons(`photos:${condition}`, rows.map(r => r.photoId), status === 'fine')   // UX review 24
   const [total, setTotal] = useState(0)
@@ -114,7 +117,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const [kept, setKept] = useState<Map<string, Held<HealthPhoto>>>(new Map())
   const keptRef = useRef(kept)
   const keep = (next: Map<string, Held<HealthPhoto>>): void => { keptRef.current = next; setKept(next) }
-  const listKey = [condition, status, year, typed, sort, reason, section].join('|')
+  const listKey = [condition, status, year, album?.id ?? '', typed, sort, reason, section].join('|')
   const [emptied, setEmptied] = useState(false)   // rows left this list here since it was opened: then an empty one isn't a search that found nothing (#751)
   useEffect(() => { keep(new Map()); setAdded({}); setEmptied(false) }, [listKey])
   const loaded = useRef({ key: '', count: 0 })   // how much of this list is loaded, so reading it again keeps your place
@@ -134,7 +137,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   // Pages that hold only photos the walk already has are read past, until new ones turn up or the list ends.
   const moreForAddTags = async (have: ReadonlySet<string>): Promise<HealthPhoto[]> => {
     for (let offset = Math.max(0, rowsRef.current.length - Object.keys(addedRef.current).length); ; offset += PAGE) {
-      const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined, offset, limit: PAGE })
+      const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, album: album?.id, reason: REASON_MENU[condition] && reason ? reason : undefined, offset, limit: PAGE })
       const more = appended(rowsRef.current, page.rows)
       if (more.length > rowsRef.current.length) { rowsRef.current = more; setRows(more) }
       const fresh = page.rows.filter(r => !have.has(r.photoId))
@@ -144,7 +147,28 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   useEffect(() => { loaded.current.count = rows.length }, [rows])
   useFindShortcut(!!toolbarLeft && section === 'lists', filterRef)   // Cmd+F while this list is showing goes to the Filter box
 
-  const loadSummary = useCallback(async () => { try { setSummary(await window.flickrAPI.getHealthSummary()) } catch { /* the counts stay as they were */ } }, [])
+  const summaryAsk = useRef(0)   // only the latest answer counts, or one album's numbers could show beside another's list
+  const loadSummary = useCallback(async () => {
+    const mine = ++summaryAsk.current
+    try {
+      const [all, one] = await Promise.all([window.flickrAPI.getHealthSummary(), album ? window.flickrAPI.getHealthSummary(album.id) : null])
+      if (mine !== summaryAsk.current) return
+      setSummary(all); setAlbumSummary(one)
+    } catch { /* the counts stay as they were */ }
+  }, [album])
+  // An album opened from Summary: on the check that was pressed, or the first with something to review in it
+  const openAlbum = async (a: PickedAlbum, c?: HealthCondition): Promise<void> => {
+    let first = c
+    if (!first) {
+      const s = await window.flickrAPI.getHealthSummary(a.id).catch(() => null)
+      const order = PHOTO_GROUPS.flatMap(g => g.ids).filter(id => stateOf(id) !== 'off').map(id => id.slice(7) as HealthCondition)
+      const has = (x: HealthCondition): boolean => (s?.rows.find(r => r.condition === x)?.open ?? 0) > 0
+      first = order.find(x => stateOf(`photos:${x}`) === 'on' && has(x)) ?? order.find(has)
+    }
+    setAlbumSummary(null); setAlbum(a); setYear(''); setSearch(''); setReason(''); setStatus('open')
+    if (first) setCondition(first)
+    setSection('lists')
+  }
   useEffect(() => { void loadSummary() }, [loadSummary, refreshKey])
 
   // If the chosen check gets switched off, move to one that is still on
@@ -161,7 +185,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     const off = stateOf(`photos:${openRequest.condition}`) === 'off'
     setOffAsked(off ? openRequest.condition : null)
     if (!off) setCondition(openRequest.condition)
-    setStatus('open'); setYear(off ? '' : openRequest.year ?? ''); setSection('lists')
+    setStatus('open'); setYear(off ? '' : openRequest.year ?? ''); setAlbum(null); setSection('lists')
   }, [openRequest?.nonce])
   useEffect(() => {   // turned on: show the list that was asked for
     if (offAsked && stateOf(`photos:${offAsked}`) !== 'off') { setCondition(offAsked); setOffAsked(null) }
@@ -172,16 +196,16 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   refreshRef.current = refreshKey
   const editsLeft = useRef(false)   // a tag edit was running, paused or waiting when the list was last read (#741)
   const [readFor, setReadFor] = useState(refreshKey)   // the library update the list on screen was last read after (#741)
-  const listRef = useToTop([condition, status, year, typed, sort, reason].join('|'))
+  const listRef = useToTop([condition, status, year, album?.id ?? '', typed, sort, reason].join('|'))
   const loadRows = useCallback(async (offset: number): Promise<void> => {
     if (condition === 'duplicates') { setRows([]); setTotal(0); setLoading(false); return }   // groups are read by DuplicatesList
     const req = ++requestRef.current, after = refreshRef.current
     if (offset === 0) setLoading(true)
     setFailed(false)
-    const key = [condition, status, year, typed, sort, reason].join('|')
+    const key = [condition, status, year, album?.id ?? '', typed, sort, reason].join('|')
     const limit = offset === 0 && loaded.current.key === key ? Math.min(500, Math.max(PAGE, loaded.current.count)) : PAGE
     try {
-      const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined, offset, limit })
+      const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, album: album?.id, reason: REASON_MENU[condition] && reason ? reason : undefined, offset, limit })
       const left = offset === 0 && Object.keys(addedRef.current).length > 0 && await window.flickrAPI.getEditLine()
         .then(l => !!l && (l.now?.kind === 'tags' || inQueue(l).some(w => w.kind === 'tags'))).catch(() => false)
       if (req !== requestRef.current) return
@@ -196,7 +220,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
       if (req !== requestRef.current) return
       setFailed(true); setLoading(false)
     }
-  }, [condition, status, year, typed, sort, reason])
+  }, [condition, status, year, album?.id, typed, sort, reason])
   // A tag said to be fine to be public: its photos leave the list at once, with a line saying how many and an Undo (#373)
   // The pressed row stays where it is with the note and Undo, and the list keeps how far it was opened (Clara C5); the others it clears leave
   const publicOk = async (p: HealthPhoto, what: string, set: (ok: boolean) => Promise<void>): Promise<void> => {
@@ -204,7 +228,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     const at = shownRef.current.findIndex(r => r.photoId === p.photoId)
     if (at >= 0) keep(new Map(keptRef.current).set(p.photoId, { row: p, at }))
     await set(true)
-    const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined, offset: 0, limit: 1 })   // the same filters as the list, so the count is right (code review)
+    const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, album: album?.id, reason: REASON_MENU[condition] && reason ? reason : undefined, offset: 0, limit: 1 })   // the same filters as the list, so the count is right (code review)
     setPublicNote({ what, left: Math.max(0, before - page.total), takeBack: () => set(false), photoId: p.photoId })
     await Promise.all([loadRows(0), loadSummary()])
   }
@@ -301,7 +325,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   const fixGoing = !!fixes && GOING.includes(fixes.state), wasGoing = useRef(fixGoing)
   useEffect(() => { if (wasGoing.current && !fixGoing) { forgetOverview(); void loadRows(0); void loadSummary(); planChanged('photos') } wasGoing.current = fixGoing }, [fixGoing])
   const canFixAll = condition === 'titleSpacing' && status === 'open'
-  const fixAll = (): void => setFixing({ load: () => window.flickrAPI.checkAllTitles({ condition, status, search: typed, sort, year: year || undefined, reason: reason || undefined }) })
+  const fixAll = (): void => setFixing({ load: () => window.flickrAPI.checkAllTitles({ condition, status, search: typed, sort, year: year || undefined, album: album?.id, reason: reason || undefined }) })
   const fixTicked = (): void => { const ids = [...selected]; setFixing({ load: () => window.flickrAPI.checkTitles(ids) }) }
   // One misspelling in many titles (#594): from a row, every title that has it; from the bar at the bottom, only the ones ticked. A row saved since is left out
   const canFixWord = condition === 'titleSpelling' && status !== 'fine'
@@ -357,7 +381,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
         const removed = leftList.current
         const offset = rowsRef.current.length
         if (offset >= totalRef.current) return null
-        const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined, offset, limit: PAGE })
+        const page = await window.flickrAPI.listHealthPhotos({ condition, status, search: typed, sort, year: year || undefined, album: album?.id, reason: REASON_MENU[condition] && reason ? reason : undefined, offset, limit: PAGE })
         if (leftList.current !== removed) { list = withSaved(rowsRef.current, keptRef.current); continue }
         const more = appended(rowsRef.current, page.rows)
         if (more.length === rowsRef.current.length) return null
@@ -397,7 +421,9 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     return list
   }
 
-  const row = summary?.rows.find(r => r.condition === condition)
+  const counts = album ? albumSummary : summary
+  const row = counts?.rows.find(r => r.condition === condition)
+  const noneInAlbum = <EmptyList clear title={`Nothing to review in ${album?.title || '(no title)'}`}><button style={styles.secondaryBtn} onClick={() => setAlbum(null)}>Show all albums</button></EmptyList>
   const fineLabel = condition === 'titleSpelling' ? 'This spelling is fine' : undefined
 
   const sectionSwitch = <SectionSwitch section={section} onChange={setSection} />
@@ -423,7 +449,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
       {toolbarLeft ? createPortal(sectionSwitch, toolbarLeft) : <div style={dash.switchRow}>{sectionSwitch}</div>}
 
       {section === 'overview' && (
-        <HealthOverview refreshKey={refreshKey} onOpenList={(c, y) => { setCondition(c); setStatus('open'); setYear(y ?? ''); setSection('lists') }} />
+        <HealthOverview refreshKey={refreshKey} onOpenList={(c, y) => { setCondition(c); setStatus('open'); setYear(y ?? ''); setAlbum(null); setSection('lists') }} onOpenAlbum={(a, c) => void openAlbum(a, c)} />
       )}
       {/* The lists stay built while Summary shows, only hidden, so going back to Lists keeps your place and scroll (#679) */}
       <div style={section === 'overview' ? { display: 'none' } : { display: 'contents' }}>
@@ -431,7 +457,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
         <div style={styles.railCol}>
         <div style={styles.rail}>
           <RuleRail
-            rules={CONDITIONS.map(c => ({ id: `photos:${c}`, name: INFO(c).name, count: summary?.rows.find(x => x.condition === c)?.open ?? 0, pending: !!needsRebuild && !!ruleById(`photos:${c}`)?.needsRebuild }))}
+            rules={CONDITIONS.map(c => ({ id: `photos:${c}`, name: INFO(c).name, count: counts?.rows.find(x => x.condition === c)?.open ?? 0, pending: !!needsRebuild && !!ruleById(`photos:${c}`)?.needsRebuild }))}
             stateOf={stateOf}
             selectedId={`photos:${condition}`}
             onSelect={id => { setCondition(id.slice(7) as HealthCondition); setStatus('open'); setYear('') }}
@@ -444,10 +470,10 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           <RailHead first>Show</RailHead>
           {STATUSES.map(st => <RailRow key={st.key} selected={status === st.key} label={st.label} count={year && st.key === status ? total : row ? row[st.key] : 0} onSelect={() => setStatus(st.key)} />)}
           <RailHead>This list</RailHead>
-          <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save the rows shown as a spreadsheet" onClick={async () => { setSaved(await window.flickrAPI.saveHealthCsv({ condition, status, search, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined })) }}>Export this list</button>
+          <button style={{ ...styles.secondaryBtn, width: '100%' }} title="Save the rows shown as a spreadsheet" onClick={async () => { setSaved(await window.flickrAPI.saveHealthCsv({ condition, status, search, sort, year: year || undefined, album: album?.id, reason: REASON_MENU[condition] && reason ? reason : undefined })) }}>Export this list</button>
           <div style={{ marginTop: 6 }}>
-            <BatchEditButton key={`${condition}|${status}|${search}|${year}`} style={{ ...styles.secondaryBtn, width: '100%' }}
-              getIds={() => window.flickrAPI.getHealthPhotoIds({ condition, status, search, sort, year: year || undefined, reason: REASON_MENU[condition] && reason ? reason : undefined })} />
+            <BatchEditButton key={`${condition}|${status}|${search}|${year}|${album?.id ?? ''}`} style={{ ...styles.secondaryBtn, width: '100%' }}
+              getIds={() => window.flickrAPI.getHealthPhotoIds({ condition, status, search, sort, year: year || undefined, album: album?.id, reason: REASON_MENU[condition] && reason ? reason : undefined })} />
           </div>
           {saved && <div style={{ ...styles.muted, padding: '6px 8px 2px' }}>Saved to {saved.split('/').pop()} <button style={styles.linkBtn} onClick={() => window.flickrAPI.showInFinder(saved)}>Show in Finder</button></div>}
         </div>
@@ -461,6 +487,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             </div>
           )}
           {year && <div style={styles.statusRow}><button style={styles.statusChip} title="Show every year again" onClick={() => setYear('')}>Taken in {year} <Icon name="close" /></button></div>}
+          {album && <div style={styles.statusRow}><button style={styles.statusChip} title="Show every album again" onClick={() => setAlbum(null)}>In {album.title || '(no title)'} <Icon name="close" /></button></div>}
           <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />} sort={REASON_MENU[condition] && reasons ? (
             <span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
               <ReasonMenu value={reason} onChange={setReason} lines={reasonMenuLines} />
@@ -474,18 +501,19 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' },
             { value: 'title', label: 'Title A to Z' }, { value: 'titleDesc', label: 'Title Z to A' }]} />} tip={logicOf(`photos:${condition}`)} count={condition === 'duplicates' || (loading && shown.length === 0) ? '' : `${listCount(total, 'photo', status)}${reason && total > 0 ? ` · Reason: ${reasonChosen(reasonMenuLines, reason)}` : ''}`}
             selectAll={condition === 'duplicates' ? undefined : { ticked: selected.size, shown: shown.length, onAll: () => setSelected(new Set(shown.map(r => r.photoId))), onNone: () => setSelected(new Set()) }}
-            action={condition === 'titleSpacing' || condition === 'titleSpelling' ? <>{canFixAll && total > 0 && <FixAllButton total={total} queued={search || year || reason ? shown.filter(p => inLine[p.photoId]?.includes('spacing')).length : queuedIn.get('spacing') ?? 0} onPress={fixAll} />}<RecentChanges /></> : undefined}>{INFO(condition).blurb}</ListHead>
+            action={condition === 'titleSpacing' || condition === 'titleSpelling' ? <>{canFixAll && total > 0 && <FixAllButton total={total} queued={search || year || album || reason ? shown.filter(p => inLine[p.photoId]?.includes('spacing')).length : queuedIn.get('spacing') ?? 0} onPress={fixAll} />}<RecentChanges /></> : undefined}>{INFO(condition).blurb}</ListHead>
 
           {condition === 'titleSpelling' && status === 'fine' && onTuneCheck && <div style={{ marginBottom: 8 }}><button style={styles.linkBtn} onClick={() => onTuneCheck('photos:titleSpelling', 'accepted')}>See every spelling you said is fine</button></div>}
-          {condition === 'duplicates' && <DuplicatesList status={status} search={search} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
+          {condition === 'duplicates' && <DuplicatesList status={status} search={search} album={album?.id} nothing={album && status === 'open' ? noneInAlbum : undefined} sort={dupSort} selected={selected} setSelected={setSelected} refreshKey={refreshKey} planTick={planTick} onTicked={ticksPlan} onChanged={() => { void loadSummary(); planChanged('photos') }} />}
           {condition !== 'duplicates' && <div ref={listRef} style={styles.list}>
             {failed && shown.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
               : loading && shown.length === 0 ? <div style={styles.muted}>Checking your photos…</div>
               : shown.length === 0 ? (condition === 'titleSpelling' && summary?.spelling === 'unavailable' ? <EmptyList>Couldn't reach your Mac's spell checker, so this list isn't complete. It tries again in a few minutes.</EmptyList>
                 : condition === 'titleSpelling' && summary?.spelling === 'checking' ? <EmptyList>Still checking spelling. The list fills in when it's done.</EmptyList>
                 : needsRebuild && ruleById(`photos:${condition}`)?.needsRebuild ? <EmptyList>This check needs a Rebuild before it can find anything. Press Rebuild in the notice at the top.</EmptyList>
+                : album && status === 'open' && !search && !(REASON_MENU[condition] && reason) ? noneInAlbum
                 : (k => k === 'clear' ? <EmptyList clear title="Nothing left to review">{ALL_CLEAR_LINE}</EmptyList>
-                : <EmptyList>{k === 'filtered' ? filteredLine({ search, year, reason: !!(REASON_MENU[condition] && reason), emptied }) : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!year || !!(REASON_MENU[condition] && reason))))
+                : <EmptyList>{k === 'filtered' ? filteredLine({ search, year, album: album?.title, reason: !!(REASON_MENU[condition] && reason), emptied }) : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!year || !!album || !!(REASON_MENU[condition] && reason))))
               : shown.map(p => {
                 // Saved here since you came to this list (#337): the row says so and offers Undo, instead of what the check said about the old text
                 const held = kept.has(p.photoId)

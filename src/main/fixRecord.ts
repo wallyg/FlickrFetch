@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import { getDb } from './database'
 import { ruleById } from '../shared/cleanupRules'
 import { logError } from './logSafe'
+import { PLACE_LEFT_OUT } from '../shared/placeText'
 
 // The record of fixed photo and album findings (#344), the photo and album side of the tag record (correctionLog.ts): "This one is fine" shows where
 // a check was wrong, and this shows where it was right and what you did. It keeps what each flagged item looked like, and after the next scan notes
@@ -11,6 +12,7 @@ import { logError } from './logSafe'
 export const HOW_PLAN = 'plan item'
 export const HOW_OUTSIDE = 'outside your plan'
 const GONE = 'no longer in your library'
+export const ADDED = 'added to the album', TAKEN_OUT = 'taken out of the album'
 
 type Facts = Record<string, string | number | string[]>
 export interface Looked { label: string; facts: Facts }
@@ -19,7 +21,7 @@ export function ensureFixTables(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS health_seen (
       check_id TEXT NOT NULL,        -- 'photos:title', 'albums:noDesc' ...
-      item_key TEXT NOT NULL,        -- a photo id, an album id, or "photo|album" for May not fit
+      item_key TEXT NOT NULL,        -- a photo id, an album id, or "photo|album" for May not fit and May be missing
       label TEXT NOT NULL,
       facts TEXT NOT NULL,           -- the details the check is about, as they were
       planned INTEGER NOT NULL DEFAULT 0,
@@ -68,12 +70,12 @@ export function reader(db: Database.Database): (check: string, key: string) => L
     q('SELECT title, description, photo_count, in_collection FROM album WHERE id = ?').get(id) as ReturnType<typeof album>
   return (check: string, key: string): Looked | null => {
     const [report, condition] = check.split(':')
-    if (condition === 'misfit') {
+    if (condition === 'misfit' || condition === 'missing') {
       const [photoId, albumId] = key.split('|')
       const p = photo(photoId), a = album(albumId)
       if (!p || !a) return null
       const inside = q('SELECT 1 FROM album_photo WHERE album_id = ? AND photo_id = ?').get(albumId, photoId) ? 1 : 0
-      return { label: `${named(p.title)} (in ${named(a.title)})`, facts: { album: named(a.title), in: inside } }
+      return { label: `${named(p.title)} (${condition === 'misfit' ? 'in' : 'for'} ${named(a.title)})`, facts: { album: named(a.title), in: inside } }
     }
     if (report === 'photos' || condition === 'noAlbum') {
       const p = photo(key)
@@ -83,12 +85,11 @@ export function reader(db: Database.Database): (check: string, key: string) => L
         return { label: named(p.title), facts: { albums: names.join(', ') } }
       }
       const tags = (q('SELECT COUNT(*) AS n FROM tag_photo WHERE photo_id = ?').get(key) as { n: number }).n
-      const place = p.has_location || p.geo_accuracy > 0 ? `${p.latitude ?? 0}, ${p.longitude ?? 0} (accuracy ${p.geo_accuracy})` : ''
+      const place = p.has_location || p.geo_accuracy > 0 ? (p.latitude === null || p.longitude === null ? PLACE_LEFT_OUT : `${p.latitude}, ${p.longitude} (accuracy ${p.geo_accuracy})`) : ''
       return { label: named(p.title), facts: { t: p.title, d: p.has_description, f: p.desc_flags, n: tags, loc: place, taken: p.date_taken, u: p.date_unknown, priv: p.privacy } }
     }
     const a = album(key)
     if (!a) return null
-    if (condition === 'missing') return { label: named(a.title), facts: { ids: [] } }
     return { label: named(a.title), facts: { t: a.title, d: short(a.description.trim()), c: a.photo_count, col: a.in_collection } }
   }
 }
@@ -101,7 +102,11 @@ export function whatChanged(check: string, was: Facts, now: Facts | null): { bef
   const differs = (...keys: string[]): boolean => !!now && keys.some(k => String(was[k]) !== String(now[k]))
   if (condition === 'misfit') {
     if (!now) return { before: `in ${was.album}`, after: GONE }
-    return was.in === 1 && now.in === 0 ? { before: `in ${was.album}`, after: 'taken out of the album' } : null
+    return was.in === 1 && now.in === 0 ? { before: `in ${was.album}`, after: TAKEN_OUT } : null
+  }
+  if (condition === 'missing') {
+    if (!now) return { before: `suggested for ${was.album}`, after: GONE }
+    return was.in === 0 && now.in === 1 ? { before: `suggested for ${was.album}`, after: ADDED } : null
   }
   if (condition === 'noAlbum') {
     if (!now) return { before: 'in no album', after: GONE }
@@ -128,14 +133,34 @@ export function whatChanged(check: string, was: Facts, now: Facts | null): { bef
   if (condition === 'mayBePrivate') return typeof now.priv === 'number' && now.priv !== 0 ? { before: 'public', after: 'not public' } : null
   if (condition.startsWith('tags')) return differs('n') ? { before: count(was.n, 'tag'), after: count(now.n, 'tag') } : null
   if (condition.startsWith('loc')) {
-    if (differs('loc')) return { before: String(was.loc) || 'no location', after: String(now.loc) || 'location removed' }
+    // Restored from a backup without places: the place was only left out, so getting it back is not a fix. One added or removed still is (Vera, 3.48)
+    const unknown = was.loc === PLACE_LEFT_OUT || now.loc === PLACE_LEFT_OUT
+    if (unknown && !was.loc) return { before: 'no location', after: 'location added' }
+    if (unknown && !now.loc) return { before: PLACE_LEFT_OUT, after: 'location removed' }
+    if (!unknown && differs('loc')) return { before: String(was.loc) || 'no location', after: String(now.loc) || 'location removed' }
     return condition === 'locTitle' && differs('t') ? { before: named(String(was.t)), after: `title changed to ${named(String(now.t))}` } : null
   }
   // the date checks and Possible duplicates are about the date taken
   return differs('taken', 'u') ? { before: String(was.taken) || 'no date', after: String(now.taken) || 'no date' } : null
 }
 
-export interface Found { check: string; keys: string[]; suggested?: Map<string, string[]> }   // suggested: May be missing, the photos offered for each album
+export interface Found { check: string; keys: string[] }
+
+/** What May be missing had suggested for an album when it was watched album by album (before 3.48). */
+export function suggestedBefore(db: Database.Database, albumId: string): string[] {
+  try {
+    const r = db.prepare("SELECT facts FROM health_seen WHERE check_id = 'albums:missing' AND item_key = ?").get(albumId) as { facts: string } | undefined
+    const ids = r ? (JSON.parse(r.facts) as Facts).ids : []
+    return Array.isArray(ids) ? ids : []
+  } catch { return [] }
+}
+type Seen = { key: string; label: string; facts: string; planned: number }
+// What was noted album by album before 3.48, as one note for each photo, so photos added since still count as fixed (#589)
+const perPhoto = (check: string, rows: Seen[]): Seen[] => check !== 'albums:missing' ? rows : rows.flatMap(r => {
+  if (r.key.includes('|')) return [r]
+  const ids = (JSON.parse(r.facts) as Facts).ids
+  return Array.isArray(ids) ? ids.map(id => ({ key: `${id}|${r.key}`, label: r.label, facts: JSON.stringify({ album: r.label, in: 0 }), planned: r.planned })) : []
+})
 
 /**
  * Notes which findings have been fixed since last time, takes them off the plan, and remembers what is flagged now.
@@ -148,27 +173,25 @@ export function observe(db: Database.Database, found: Found[], now: number = Dat
   const earlier = db.prepare('SELECT item_key AS key, label, facts, planned FROM health_seen WHERE check_id = ?')
   const forget = db.prepare('DELETE FROM health_seen WHERE check_id = ?')
   const keep = db.prepare('INSERT OR REPLACE INTO health_seen (check_id, item_key, label, facts, planned) VALUES (?, ?, ?, ?, ?)')
-  const inAlbum = db.prepare('SELECT 1 FROM album_photo WHERE album_id = ? AND photo_id = ?')
+  const inLibrary = db.prepare('SELECT 1 FROM photo_meta WHERE photo_id = ?')
   let logged = 0
   db.transaction(() => {
-    for (const { check, keys, suggested } of found) {
+    for (const { check, keys } of found) {
       const current = new Set(keys)
       const planned = new Set(plannedKeys(db, check))
+      const fit = check === 'albums:misfit' || check === 'albums:missing', albumsGone = new Map<string, { name: string; parked: number }>()
       const done = new Set<string>()      // planned, no longer found, and its own details changed (or it is gone): that is the fix
-      const kept = new Map<string, { label: string; facts: string }>()   // planned and no longer found, though nothing about it changed: it stays on your plan
-      for (const was of earlier.all(check) as { key: string; label: string; facts: string; planned: number }[]) {
+      for (const was of perPhoto(check, earlier.all(check) as Seen[])) {
         const parked = was.planned === 1 || planned.has(was.key) ? 1 : 0
         const facts = JSON.parse(was.facts) as Facts
-        let change: { before: string; after: string } | null = null
-        if (check === 'albums:missing') {
-          // Suggestions: what counts is how many of the suggested photos are in the album now, even while others are still suggested
-          const ids = (facts.ids as string[]) ?? []
-          const added = ids.filter(id => inAlbum.get(was.key, id)).length
-          if (added) change = { before: `${count(ids.length, 'photo')} suggested`, after: `${added.toLocaleString('en-US')} of them added` }
-        } else if (!current.has(was.key)) change = whatChanged(check, facts, look(check, was.key)?.facts ?? null)
-        if (change) { insert.run(now, check, was.key, was.label, change.before, change.after, parked); logged++ }
-        if (planned.has(was.key) && !current.has(was.key)) { if (change) done.add(was.key); else kept.set(was.key, was) }
+        const change = current.has(was.key) ? null : whatChanged(check, facts, look(check, was.key)?.facts ?? null)
+        const [photoId, albumId] = was.key.split('|')
+        // The album was deleted, not its photos: noted once, for the album
+        if (fit && change?.after === GONE && inLibrary.get(photoId)) albumsGone.set(albumId, { name: String(facts.album ?? ''), parked: Math.max(parked, albumsGone.get(albumId)?.parked ?? 0) })
+        else if (change) { insert.run(now, check, was.key, was.label, change.before, change.after, parked); logged++ }
+        if (change && planned.has(was.key)) done.add(was.key)
       }
+      for (const [id, a] of albumsGone) { insert.run(now, check, id, named(a.name), named(a.name), GONE, a.parked); logged++ }
       // A planned item leaves the plan only when it was fixed or is gone. A check can stop finding it for other reasons (a setting, a rule, a
       // neighboring photo), and then it stays where you put it.
       const s = stateTable(check)
@@ -178,13 +201,13 @@ export function observe(db: Database.Database, found: Found[], now: number = Dat
       forget.run(check)
       for (const key of current) {
         const l = look(check, key)
-        if (l) keep.run(check, key, l.label, JSON.stringify(suggested ? { ids: suggested.get(key) ?? [] } : l.facts), planned.has(key) ? 1 : 0)
+        if (l) keep.run(check, key, l.label, JSON.stringify(l.facts), planned.has(key) ? 1 : 0)
       }
       // Still on the plan though not found: keep watching it, so a fix made later is noticed
       for (const key of planned) {
         if (current.has(key) || done.has(key)) continue
         const l = look(check, key)
-        if (l) keep.run(check, key, l.label, check === 'albums:missing' ? kept.get(key)?.facts ?? JSON.stringify({ ids: [] }) : JSON.stringify(l.facts), 1)
+        if (l) keep.run(check, key, l.label, JSON.stringify(l.facts), 1)
       }
     }
   })()
@@ -200,7 +223,7 @@ export function setPlanned(check: string, keys: string[], on: boolean): void {
   const add = db.prepare('INSERT OR IGNORE INTO health_seen (check_id, item_key, label, facts, planned) VALUES (?, ?, ?, ?, 1)')
   let look: ReturnType<typeof reader> | null = null
   for (const key of keys) {
-    if (update.run(on ? 1 : 0, check, key).changes || !on || check === 'albums:missing') continue
+    if (update.run(on ? 1 : 0, check, key).changes || !on) continue
     try { look ??= reader(db); const l = look(check, key); if (l) add.run(check, key, l.label, JSON.stringify(l.facts)) } catch { /* no library list yet: nothing to compare with later */ }
   }
 }
@@ -220,7 +243,7 @@ export function fixCount(db: Database.Database): number {
 }
 export function goneCount(db: Database.Database): number {
   ensureFixTables(db)
-  return (db.prepare('SELECT COUNT(DISTINCT item_key) AS n FROM health_fix WHERE after = ?').get(GONE) as { n: number }).n
+  return (db.prepare("SELECT COUNT(DISTINCT CASE WHEN instr(item_key, '|') > 0 THEN substr(item_key, 1, instr(item_key, '|') - 1) ELSE item_key END) AS n FROM health_fix WHERE after = ?").get(GONE) as { n: number }).n
 }
 
 /** The rows for the spreadsheet, in the same columns as the tag record: date, check, item, before, after, how, photos, check id. */
@@ -228,6 +251,6 @@ export function fixRows(db: Database.Database, cell: (s: string) => string): str
   ensureFixTables(db)
   const rows = db.prepare('SELECT at, check_id, item_key, label, before, after, planned FROM health_fix ORDER BY at DESC, id DESC').all() as { at: number; check_id: string; item_key: string; label: string | null; before: string | null; after: string | null; planned: number }[]
   const goneSeen = new Set<string>()   // one row per photo or album that left, however many checks had flagged it (#517)
-  return rows.filter(r => r.after !== GONE || (!goneSeen.has(r.item_key) && !!goneSeen.add(r.item_key)))
+  return rows.filter(r => r.after !== GONE || (!goneSeen.has(r.item_key.split('|')[0]) && !!goneSeen.add(r.item_key.split('|')[0])))
     .map(r => [new Date(r.at).toISOString().slice(0, 10), cell(ruleById(r.check_id)?.name ?? r.check_id), cell(r.label ?? ''), cell(r.before ?? ''), cell(r.after ?? ''), cell(r.after === GONE ? HOW_GONE : r.planned ? HOW_PLAN : HOW_OUTSIDE), '', cell(r.check_id)])
 }

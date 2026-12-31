@@ -22,5 +22,5 @@ before(() => {
 test('the reason for a subject album names its tag', () => {
   const row = fitKinds().find(r => r.albumId === 'S')!
   assert.equal(row.pick, 'tag')
-  assert.equal(row.why, 'a clear subject tag: arena')
+  assert.equal(row.why, 'At least half its photos have the tag arena.')
 })

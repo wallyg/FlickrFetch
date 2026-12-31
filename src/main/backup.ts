@@ -4,6 +4,7 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmS
 import { dirname, join, basename } from 'path'
 import { isNsid } from '../shared/nsid'
 import { RESTORED } from '../shared/tagEdit'
+import { PLACE_LEFT_OUT } from '../shared/placeText'
 
 // Back up your FlickrFetch data, and restore it here or on another Mac (#578, decided 15 Dec with Clara and Vera).
 //   What goes in: the library list (photo locations only when asked), Health Check marks and reasons, spelling words, the edit history, the
@@ -35,7 +36,14 @@ export const BACKUP_TABLES = [
 const PICTURE_LINK_COLUMNS = new Set(['thumb_url', 'thumbnail_url', 'url_q', 'url_m'])
 const COORDINATE_COLUMNS = new Set(['latitude', 'longitude'])
 // The fix log writes a place as "lat, lon (accuracy n)" in its text: left out with locations off
-const COORDINATE_TEXT = /-?\d{1,3}\.\d{2,},\s*-?\d{1,3}\.\d{2,}/g
+const COORDINATE_TEXT = /-?\d{1,3}\.\d{2,},\s*-?\d{1,3}\.\d{2,}|-?\d[\d.e-]*,\s*-?\d[\d.e-]*(?= \(accuracy)/g
+/** Health Check's note of what a flagged photo looked like, without where it was taken (Vera, 3.48). The rest of the note is kept. */
+export function noteWithoutPlace(facts: string): string {
+  try {
+    const f = JSON.parse(facts) as Record<string, unknown>
+    return f && typeof f === 'object' && f.loc ? JSON.stringify({ ...f, loc: PLACE_LEFT_OUT }) : facts
+  } catch { return '{}' }   // unreadable: nothing in it can be told apart, so none of it goes in
+}
 
 /** The plain-text files of My audits that hold what the owner wrote by hand. Scripts and the generated page never go in. */
 export const AUDIT_FILES = ['audits.txt', 'place-rules.txt', 'albums.txt', 'ignores.txt', 'album-far-reviewed.csv', 'audit-history.csv']
@@ -86,7 +94,8 @@ export async function writeBackup(db: Database.Database, target: string, info: B
           const c = cols[i]
           if (PICTURE_LINK_COLUMNS.has(c)) return ''
           if (!info.withLocation && t === 'photo_meta' && COORDINATE_COLUMNS.has(c)) return null
-          if (!info.withLocation && (t === 'health_fix' || t === 'health_fix_state') && typeof v === 'string') return v.replace(COORDINATE_TEXT, '(place left out)')
+          if (!info.withLocation && (t === 'health_fix' || t === 'health_fix_state') && typeof v === 'string') return v.replace(COORDINATE_TEXT, PLACE_LEFT_OUT)
+          if (!info.withLocation && t === 'health_seen' && c === 'facts') return noteWithoutPlace(String(v))
           return typeof v === 'bigint' ? Number(v) : Buffer.isBuffer(v) ? null : v
         })
         chunk.push(JSON.stringify(clean))

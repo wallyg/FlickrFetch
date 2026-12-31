@@ -59,7 +59,7 @@ test('a place row\'s photo strip is read again after its tag is confirmed, so Ad
 })
 
 test('"N photos left this list" counts with the same year and reason filters as the list', () => {
-  assert.match(src('src/renderer/components/HealthPanel.tsx'), /listHealthPhotos\(\{ condition, status, search: typed, sort, year: year \|\| undefined, reason: REASON_MENU\[condition\] && reason \? reason : undefined, offset: 0, limit: 1 \}\)/)
+  assert.match(src('src/renderer/components/HealthPanel.tsx'), /listHealthPhotos\(\{ condition, status, search: typed, sort, year: year \|\| undefined, album: album\?\.id, reason: REASON_MENU\[condition\] && reason \? reason : undefined, offset: 0, limit: 1 \}\)/)
 })
 
 test('opening a new check\'s list takes its New label away even before the saved labels have loaded', () => {

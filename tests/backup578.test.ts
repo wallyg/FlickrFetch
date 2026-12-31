@@ -7,6 +7,8 @@ import { tmpdir } from 'node:os'
 import { memoryDb, addPhotos, addTag, addAlbum } from './helpers'
 import { writeBackup, readBackup, restoreTables, settingsToRestore, restoreAuditFiles, summarize, AUDIT_FILES, BACKUP_FORMAT } from '../src/main/backup'
 import { keptTables } from '../src/main/keptPeople'
+import { ensureFixTables, observe } from '../src/main/fixRecord'
+import { PLACE_LEFT_OUT } from '../src/shared/placeText'
 
 // #578 Back up and restore your FlickrFetch data (decided 15 Dec with Clara and Vera)
 const ME = '12345678@N00'
@@ -141,4 +143,45 @@ test('guard: text that sends people to the library list button names it Library 
   const stale = /(click|press|choose) (the )?Updated\b|the Updated (button|menu)|Updated menu/i
   const hits = files.filter(f => stale.test(readFileSync(f, 'utf8'))).map(f => f.slice(root.length + 1))
   assert.deepEqual(hits, [])
+})
+
+test('3.48 security: Health Check\'s notes go into a backup without where a photo was taken, unless places were asked for', async () => {
+  const d = dir(), f = join(d, 'b.ffbackup'), withPlaces = join(d, 'p.ffbackup')
+  const db = memoryDb(); ensureFixTables(db); keptTables(db)
+  // Short numbers and a tiny one too: a pattern looking for two decimals missed those
+  addPhotos(db, [{ id: '1', title: 'Old Mill 12.5, 3.25', lat: 40.71234, lon: -74.00567, accuracy: 16 }, { id: '2', title: 'Pier', lat: 41.5, lon: -73, accuracy: 11, privacy: 4 }, { id: '3', title: 'Hill', lat: 0.0000005, lon: 77.125, accuracy: 3 }, { id: '4', title: 'Gate' }])
+  observe(db, [{ check: 'photos:title', keys: ['1', '2', '3', '4'] }, { check: 'photos:locWrong', keys: ['1', '2'] }], 1000)
+  const log = db.prepare("INSERT INTO health_fix (at, check_id, item_key, label, before, after, planned) VALUES (1, 'photos:locWrong', ?, 'x', ?, ?, 0)")
+  log.run('8', '42.5, -71 (accuracy 16)', '43, -70.5 (accuracy 11)')
+  await writeBackup(db, f, info(false))
+  const raw = gunzipSync(readFileSync(f)).toString('utf8')
+  for (const place of ['40.71234', '74.00567', '41.5', '-73', '5e-7', '77.125', '42.5', '-71', '-70.5']) assert.ok(!raw.includes(place), `${place} is left out`)
+  assert.ok(!/[0-9], ?-?[0-9.]+ \(accuracy/.test(raw), 'no place written out anywhere')
+  const seen = readBackup(f).tables.health_seen
+  const facts = seen.rows.map(r => JSON.parse(String(r[seen.columns.indexOf('facts')])) as Record<string, unknown>)
+  assert.equal(facts.length, 6)
+  assert.equal(facts.filter(x => x.loc === PLACE_LEFT_OUT).length, 5)
+  assert.equal(facts.filter(x => x.loc === '').length, 1, 'a photo with no place still says so')
+  assert.ok(facts.some(x => x.t === 'Old Mill 12.5, 3.25'), 'the rest of the note is as it was')
+  await writeBackup(db, withPlaces, info(true))
+  assert.ok(gunzipSync(readFileSync(withPlaces)).toString('utf8').includes('40.71234, -74.00567 (accuracy 16)'), 'kept when asked for')
+})
+
+test('3.48 security: places coming back after a restore are not counted as fixes, but one added or removed is', async () => {
+  const d = dir(), f = join(d, 'b.ffbackup')
+  const at = { lat: 40.71234, lon: -74.00567, accuracy: 16 }
+  const db = memoryDb(); ensureFixTables(db); keptTables(db)
+  addPhotos(db, [{ id: '1', title: 'Old Mill', ...at }, { id: '2', title: 'Pier', ...at }, { id: '3', title: 'Gate' }])
+  observe(db, [{ check: 'photos:locWrong', keys: ['1', '2'] }, { check: 'photos:location', keys: ['3'] }], 1000)
+  await writeBackup(db, f, info(false))
+  const target = memoryDb(); ensureFixTables(target); keptTables(target)
+  restoreTables(target, readBackup(f), ME)
+  const none = [{ check: 'photos:locWrong', keys: [] }, { check: 'photos:location', keys: [] }]
+  assert.equal(observe(target, [{ check: 'photos:locWrong', keys: ['1', '2'] }, { check: 'photos:location', keys: ['3'] }], 2000), 0)
+  // The library is read again: 1 is where it was, 2 has lost its place, 3 has been given one
+  addPhotos(target, [{ id: '1', title: 'Old Mill', ...at }, { id: '2', title: 'Pier' }, { id: '3', title: 'Gate', ...at }])
+  assert.equal(observe(target, none, 3000), 2)
+  assert.deepEqual(target.prepare('SELECT item_key, before, after FROM health_fix ORDER BY item_key').all(), [
+    { item_key: '2', before: PLACE_LEFT_OUT, after: 'location removed' },
+    { item_key: '3', before: 'no location', after: '40.71234, -74.00567 (accuracy 16)' }])
 })

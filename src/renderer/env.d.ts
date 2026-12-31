@@ -1,4 +1,4 @@
-import type { MatchCount, MatchList, PhotoPick, PickFilters, PickItem, RenameOffer, RenameReply, SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, QueuedEdit, TagEditQueue, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
+import type { MatchCount, MatchList, PhotoPick, PickFilters, PickItem, RenameOffer, RenameReply, SaveOriginalsRequest, SaveWindowState, AlreadyDownloaded, DownloadScope, DownloadEstimate, VideoSummary, VideoDetailRow, VideoAlbumRow, VideoReadProgress, DateExtra, AuditCategory, DuplicateQuery, DuplicatePage, DuplicateStats, FineReasonRequest, FineReasonSummaryRow, LocationHintStats, MissingTagStats, AlbumFitStats, AlbumFitPhoto, AlbumKindRow, MapAlbumHit, MapCacheInfo, MapCellPage, MapCellQuery, MapFilter, MapSpot, MapAlbumFar, FollowerPage, FollowerSee, MapView, MapViewQuery, AlbumKindRequest, AlbumKindLeft, AlbumExportQuery, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSummary, BackupQuery, BackupSummary, FlickrUser, PhotoPage, PhotoSize, PhotoInfo, AppSettings, AlbumPage, FlickrCollection, BatchProgress, DownloadSize, CameraExif, PhotoSearchParams, BatchLogEntry, PhotoDownloadRecord, PhotoRecordQuery, DiscoverDownloadRecord, DiscoverUser, DiscoverContact, DiscoverGroup, TagIndexStatus, TagLetterGroup, TagListQuery, TagListPage, TagScanProgress, AuditSummary, AuditListQuery, AuditListPage, AuditSetRequest, AuditPlanRow, HealthPlan, PlanItemsRequest, PlanReport, AuditExportQuery, HealthSummary, HealthListQuery, HealthListPage, HealthSetRequest, HealthExportQuery, AuditOverview, OddCountStatus, HealthOverview, LibraryStats, DayView, DayQuery, DayPhoto, DayPhotosQuery, DatePhotoIdsQuery, PrivacyScope, TimelineMonths, TimelineDays, TodaySummary, CameraRollQuery, CameraRollView, RequestStats, KeyStatus, KeyResult, EditingStatus, AppHealth, TagEditPreview, TagEditProgress, TagEditStartReply, QueuedEdit, TagEditQueue, PhotoTagsForEdit, SignInChecks, Leftovers, MyAuditsResult, PhotoText, TextChange, TextEditOpen, TextLastEdit, TextSaveResult, TextUndoResult, VideosApart, PlanDone, PlanClearToken, NeighborTags } from '../shared/types'
 
 
 // Tells TypeScript about the window.flickrAPI object injected by the preload script
@@ -77,8 +77,7 @@ declare global {
       getAlbumPhotoIds: (query: AlbumExportQuery) => Promise<string[]>
       setAlbumStatus: (req: AlbumSetRequest) => Promise<void>
       getAlbumFitStats: () => Promise<AlbumFitStats>
-      getAlbumFitPhotoIds: (albumId: string) => Promise<string[]>
-      getAlbumFitPhotos: (albumId: string) => Promise<AlbumFitPhoto[]>
+      getAlbumFitPhotos: (keys: string[]) => Promise<AlbumFitPhoto[]>
       getAlbumKinds: () => Promise<AlbumKindRow[]>
       getMapView: (query: MapViewQuery) => Promise<MapView>
       getMapCell: (query: MapCellQuery) => Promise<MapCellPage>
@@ -88,7 +87,7 @@ declare global {
       getMapCacheInfo: () => Promise<MapCacheInfo>
       clearMapCache: () => Promise<void>
       getMapTile: (z: number, x: number, y: number) => Promise<Uint8Array | null | 'dropped'>
-      setAlbumKind: (req: AlbumKindRequest) => Promise<void>
+      setAlbumKind: (req: AlbumKindRequest) => Promise<AlbumKindLeft>
       saveAlbumCsv: (query: AlbumExportQuery) => Promise<string | null>
       getBackupSummary: () => Promise<BackupSummary>
       listBackupPhotos: (query: BackupQuery) => Promise<HealthListPage>
@@ -127,7 +126,7 @@ declare global {
       onChecksReady: (cb: () => void) => () => void
       getSpellLanguages: () => Promise<{ available: string[]; chosen: string[] }>
       onOddCountProgress: (cb: (s: { running: boolean }) => void) => () => void
-      getHealthSummary: () => Promise<HealthSummary>
+      getHealthSummary: (album?: string) => Promise<HealthSummary>
       getHealthOverview: () => Promise<HealthOverview>
       getLibraryStats: () => Promise<LibraryStats>
       saveDashboardPdf: () => Promise<string | null>   // saves the Health Check dashboard as a PDF (the person picks where); null when cancelled

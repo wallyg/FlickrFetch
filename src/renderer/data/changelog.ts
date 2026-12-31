@@ -7,6 +7,23 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.48',
+    date: 'December 2026',
+    highlights: [
+      'Photos with the same problem are on one row — May not fit its album now puts them together, such as 12 photos in one album that were all taken far away. Each row says why, and which album is a better fit if there is one. Your place in the list stays when you mark something',
+      'The buttons act on the photos you check — press Show the photos and uncheck any you want to leave out. Open in Flickr\'s organizer, Add to plan and These are fine then use only the checked photos',
+      'These don\'t belong — on May be missing from an album, you can turn down only the photos that don\'t belong. Before, the whole album was marked fine, so it never suggested anything again. Albums you marked fine before can now suggest new photos',
+      'Finds batches of photos in the wrong place — a group of photos far from the rest of an album used to go unnoticed when they were all together. May not fit its album and the album map now show them, so you may see more photos there',
+      'Fewer false alarms for nearby albums — when two albums cover areas that overlap, a photo is flagged only if its own title names the other place',
+      'Albums in a series are judged the same way — if most of your "New York: …" albums go by place, the others do too. A choice you made yourself never changes. To change one, press Change under a row\'s photos, or go to Settings › Album Checks. "Anything (leave alone)" is now called "Don\'t check"',
+      'See one album\'s problems — Health Check › Photos › Summary shows albums that stand out, and you can find any other album there. Every photo check then shows only that album, until you press × beside its name',
+      'Counts are in photos — May not fit its album and May be missing from an album count each photo once, everywhere',
+      'Your plan says what to do — each line for an album is a step, such as "Move 12 photos from one album to another", and opens those photos in Flickr\'s organizer',
+      'Find an album without its accents — typing "cafe" finds "Café". In the album box on Map, On This Day and Timeline, you can also use the arrow keys and Return',
+      'Fixed — backups could include where some photos were taken, even with "Include where my photos were taken" turned off. This affected photos Health Check had flagged. Backups you saved before this version may still show those places. Before sharing one, save a new backup with that option off, and share the new one instead'
+    ]
+  },
+  {
     version: '3.47',
     date: 'December 2026',
     highlights: [

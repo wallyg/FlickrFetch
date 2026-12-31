@@ -4,6 +4,7 @@ import { albumsDb } from './albumDb'
 import { dbGeneration, onDatabaseChange } from './database'
 import { boundsOf, worldPixel, wrapLon, type LonLatBox } from '../shared/mapGeo'
 import { cleanTag } from '../shared/tags'
+import { searchFold } from '../shared/straighten'
 import type { AlbumKind, MapAccuracy, MapAlbumFar, MapAlbumHit, MapCellPage, MapCellQuery, MapCluster, MapFilter, MapSpot, MapView, MapViewQuery } from '../shared/types'
 import { farFromRest } from '../shared/albumFar'
 import { countryAt } from './libraryStats'
@@ -269,9 +270,9 @@ export function albumMediaCounts(db: Database.Database, albumId: string): { phot
 /** Albums whose title contains what was typed (the ones that start with it first), for the album box. */
 export function findAlbums(db: Database.Database, text: string): MapAlbumHit[] {
   const t = typeof text === 'string' ? text.trim().slice(0, 80) : ''
-  const esc = t.replace(/[\\%_]/g, m => '\\' + m)
-  const rows = db.prepare("SELECT id, title, photo_count FROM album WHERE title LIKE ? ESCAPE '\\' ORDER BY (title LIKE ? ESCAPE '\\') DESC, photo_count DESC, title LIMIT 12")
-    .all(`%${esc}%`, `${esc}%`) as { id: string; title: string; photo_count: number }[]
+  const esc = searchFold(t).replace(/[\\%_]/g, m => '\\' + m)   // capitals and accents don't matter, as in the other search boxes (3.48)
+  const rows = db.prepare("SELECT id, title, photo_count FROM album WHERE ff_fold(title) LIKE ? ESCAPE '\\' ORDER BY (ff_fold(title) = ?) DESC, (ff_fold(title) LIKE ? ESCAPE '\\') DESC, photo_count DESC, title LIMIT 12")
+    .all(`%${esc}%`, searchFold(t), `${esc}%`) as { id: string; title: string; photo_count: number }[]
   return rows.map(r => ({ id: r.id, title: r.title, count: r.photo_count }))
 }
 

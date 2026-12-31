@@ -19,6 +19,7 @@ export interface RowPlace {
   external?: boolean              // go leaves for the browser (the organizer always does)
   inApp?: boolean                 // it opens here, in FlickrFetch: always the first line under Open (#346)
   title?: string
+  rule?: boolean                  // a setting, not a place: last under Open, below a line
   key?: string                    // changes when the photos it would open change, so its note starts afresh
 }
 
@@ -32,6 +33,11 @@ interface Props {
   places?: RowPlace[]             // the other places, under Open
   menu?: React.ReactNode          // a ready-made Open menu (a tag's), instead of places
   fineLabel?: string              // "Not duplicates"
+  planLabel?: string              // "Add 5 to plan": the buttons act on the checked photos (#589)
+  unplanLabel?: string
+  undoLabel?: string
+  leadOnFine?: boolean            // the photos can be looked at on a row marked fine too
+  none?: string                   // nothing is checked: said in place of every button that would act on it
   planTitle?: string
   done?: React.ReactNode          // the change was just saved from here (#337): this, the button to change it again and the places to look
   unflagged?: boolean             // in your plan, but the check no longer flags it (#363)
@@ -44,13 +50,13 @@ function PlaceButton({ place, style }: { place: RowPlace; style: React.CSSProper
 
 const menuItem = (p: RowPlace): MoreItem => p.ids
   ? { key: p.line, label: p.line, onClick: () => undefined, node: <BatchEditButton key={p.key} style={styles.menuBtn} label={p.line} getIds={p.ids} /> }
-  : { key: p.line, label: p.line, external: p.external, title: p.title, onClick: () => p.go?.() }
+  : { key: p.line, label: p.line, external: p.external, title: p.title, rule: p.rule, onClick: () => p.go?.() }
 
 // Under Open: FlickrFetch first, then Flickr's pages, then Flickr's organizer, as a tag's menu has them
-const rank = (p: RowPlace): number => (p.inApp ? 0 : p.ids ? 2 : 1)
+const rank = (p: RowPlace): number => (p.rule ? 3 : p.inApp ? 0 : p.ids ? 2 : 1)
 const inOrder = (list: RowPlace[]): RowPlace[] => [...list].sort((a, b) => rank(a) - rank(b))
 
-export default function RowActions({ status, onStatus, lead, fix, edit, noFix, places = [], menu, fineLabel = 'This one is fine', planTitle, done, unflagged }: Props): React.JSX.Element {
+export default function RowActions({ status, onStatus, lead, fix, edit, noFix, places = [], menu, fineLabel = 'This one is fine', planLabel = 'Add to plan', unplanLabel = 'Remove from plan', undoLabel = 'Undo', leadOnFine, none, planTitle, done, unflagged }: Props): React.JSX.Element {
   if (done) return (
     <div style={styles.row}>
       {done}
@@ -62,7 +68,8 @@ export default function RowActions({ status, onStatus, lead, fix, edit, noFix, p
     const all = inOrder(fix ? [fix, ...places] : places)
     return (
       <div style={styles.row}>
-        <button style={quietBtn} onClick={() => onStatus('open')}>Undo</button>
+        {leadOnFine && lead}
+        {none ? <span style={styles.muted}>{none}</span> : <button style={quietBtn} onClick={() => onStatus('open')}>{undoLabel}</button>}
         {menu ?? (places.length === 0
           ? all.map(p => <PlaceButton key={p.line} place={p} style={quietBtn} />)
           : <MoreMenu label="Open" items={all.map(menuItem)} />)}
@@ -77,11 +84,18 @@ export default function RowActions({ status, onStatus, lead, fix, edit, noFix, p
   )
   const rest = <>
     {status === 'open'
-      ? <button style={quietBtn} title={planTitle} onClick={() => onStatus('plan')}>Add to plan</button>
-      : <button style={quietBtn} onClick={() => onStatus('open')}>Remove from plan</button>}
+      ? <button style={quietBtn} title={planTitle} onClick={() => onStatus('plan')}>{planLabel}</button>
+      : <button style={quietBtn} onClick={() => onStatus('open')}>{unplanLabel}</button>}
     <button style={quietBtn} onClick={() => onStatus('fine')}>{fineLabel}</button>
     {menu ?? (places.length > 0 && <MoreMenu label="Open" items={inOrder(places).map(menuItem)} />)}
   </>
+  if (none) return (
+    <div style={styles.row}>
+      {lead}
+      <span role="status" style={styles.muted}>{none}</span>
+      {menu ?? (places.length > 0 && <MoreMenu label="Open" items={inOrder(places).map(menuItem)} />)}
+    </div>
+  )
   // Two ways to edit make five buttons, so in a narrow window they break into two tidy lines: the edits, then the rest (Clara M4)
   if (edit) return <div style={styles.row}><div style={styles.row}>{lead}{edit}</div><div style={styles.row}>{rest}</div></div>
   return (

@@ -46,10 +46,10 @@ test('the box says how the edit stands', () => {
 })
 
 test('every list in Health Check goes back to its first row when what it shows changes, not on an update', () => {
-  const keys: Record<string, string> = { HealthPanel: 'condition, status, year, typed, sort, reason', AuditPanel: 'category, status, sortNow, typed, reason', AlbumsPanel: 'condition, status, typed, sort, reason', BackupPanel: 'list, typed, sort', DuplicatesList: 'status, search, sort' }
+  const keys: Record<string, string> = { HealthPanel: "condition, status, year, album?.id ?? '', typed, sort, reason", AuditPanel: 'category, status, sortNow, typed, reason', AlbumsPanel: "condition, status, typed, sort, reason, only?.id ?? ''", BackupPanel: 'list, typed, sort', DuplicatesList: "status, search, album ?? '', sort" }
   for (const [f, key] of Object.entries(keys)) {
     const s = src(`renderer/components/${f}.tsx`)
-    assert.ok(s.includes(`const listRef = useToTop([${key}].join('|'))`), f); assert.match(s, /<div ref=\{listRef\} style=\{styles\.list\}>/, f)
+    assert.ok(s.includes(`= [${key}].join('|')\n`) && s.includes('const listRef = useToTop(listKey)') || s.includes(`const listRef = useToTop([${key}].join('|'))`), f); assert.match(s, /<div ref=\{listRef\} style=\{styles\.list\}>/, f)
   }
   assert.match(src('renderer/hooks/useToTop.ts'), /if \(last\.current === key\) return/)
 })

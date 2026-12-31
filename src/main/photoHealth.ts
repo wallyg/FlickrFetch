@@ -127,21 +127,21 @@ const dupReal = (): string => `length(p.date_taken) >= 19 AND substr(p.date_take
 const dupGroupsSql = (): string => `(SELECT p.date_taken FROM photo_meta p WHERE ${dupReal()} GROUP BY p.date_taken HAVING COUNT(*) > 1 AND MAX(p.date_upload) - MIN(p.date_upload) >= ${dupGapSeconds()})`
 
 interface DupRow { taken: string; n: number; gap: number; fine: number; plan: number; photos?: string[] }   // photos: planned ones the check no longer groups
-function dupGroupRows(db: Database.Database, search: string): DupRow[] {
+function dupGroupRows(db: Database.Database, search: string, album = ''): DupRow[] {   // album: only groups with a photo in it (#516)
   const pattern = search ? `%${searchFold(search).replace(/[\\%_]/g, m => '\\' + m)}%` : null
   const sql = `SELECT p.date_taken AS taken, COUNT(*) AS n, MAX(p.date_upload) - MIN(p.date_upload) AS gap,
-      SUM(CASE WHEN s.status = 'fine' THEN 1 ELSE 0 END) AS fine, SUM(CASE WHEN s.status = 'plan' THEN 1 ELSE 0 END) AS plan${pattern ? ", MAX(CASE WHEN ff_fold(p.title) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END) AS hit" : ''}
+      SUM(CASE WHEN s.status = 'fine' THEN 1 ELSE 0 END) AS fine, SUM(CASE WHEN s.status = 'plan' THEN 1 ELSE 0 END) AS plan${pattern ? ", MAX(CASE WHEN ff_fold(p.title) LIKE ? ESCAPE '\\' THEN 1 ELSE 0 END) AS hit" : ''}${album ? `, MAX(CASE WHEN ${IN_ALBUM} THEN 1 ELSE 0 END) AS here` : ''}
     FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = 'duplicates'
-    WHERE ${dupReal()} GROUP BY p.date_taken HAVING COUNT(*) > 1 AND gap >= ${dupGapSeconds()}${pattern ? ' AND hit = 1' : ''}`
-  return (pattern ? db.prepare(sql).all(pattern) : db.prepare(sql).all()) as DupRow[]
+    WHERE ${dupReal()} GROUP BY p.date_taken HAVING COUNT(*) > 1 AND gap >= ${dupGapSeconds()}${pattern ? ' AND hit = 1' : ''}${album ? ' AND here = 1' : ''}`
+  return db.prepare(sql).all(...(pattern ? [pattern] : []), ...(album ? [album] : [])) as DupRow[]
 }
 
 /** Planned photos that are in no group the check finds now, by date taken. */
-function ungroupedPlanned(db: Database.Database, search: string): DupRow[] {
+function ungroupedPlanned(db: Database.Database, search: string, album = ''): DupRow[] {
   const pattern = search ? `%${searchFold(search).replace(/[\\%_]/g, m => '\\' + m)}%` : null
   const rows = db.prepare(`SELECT p.photo_id AS id, p.date_taken AS taken FROM photo_health_state s JOIN photo_meta p ON p.photo_id = s.photo_id
-    WHERE s.condition = 'duplicates' AND s.status = 'plan' AND NOT COALESCE((${dupReal()}) AND p.date_taken IN ${dupGroupsSql()}, 0)${pattern ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}`)
-    .all(...(pattern ? [pattern] : [])) as { id: string; taken: string }[]
+    WHERE s.condition = 'duplicates' AND s.status = 'plan' AND NOT COALESCE((${dupReal()}) AND p.date_taken IN ${dupGroupsSql()}, 0)${pattern ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}${album ? ` AND ${IN_ALBUM}` : ''}`)
+    .all(...(pattern ? [pattern] : []), ...(album ? [album] : [])) as { id: string; taken: string }[]
   const by = new Map<string, string[]>()
   for (const r of rows) by.set(r.taken, [...(by.get(r.taken) ?? []), r.id])
   return [...by].map(([taken, ids]) => ({ taken, n: ids.length, gap: 0, fine: 0, plan: ids.length, photos: ids }))
@@ -157,8 +157,8 @@ export function duplicateGroups(q: DuplicateQuery): DuplicatePage {
   // A group is in one list: Marked fine when every photo is, else In plan when any photo is, else Open
   const listOf = (r: DupRow): string => (r.fine === r.n ? 'fine' : r.plan > 0 ? 'plan' : 'open')
   const search = (q.search ?? '').trim()
-  const rows: DupRow[] = dupGroupRows(db, search).filter(r => listOf(r) === q.status)
-  if (q.status === 'plan') rows.push(...ungroupedPlanned(db, search))
+  const rows: DupRow[] = dupGroupRows(db, search, q.album).filter(r => listOf(r) === q.status)
+  if (q.status === 'plan') rows.push(...ungroupedPlanned(db, search, q.album))
   const sort = q.sort ?? 'gap'
   rows.sort(sort === 'oldest' ? (a, b) => (a.taken < b.taken ? -1 : 1) : sort === 'newest' ? (a, b) => (a.taken < b.taken ? 1 : -1) : (a, b) => b.gap - a.gap || (a.taken < b.taken ? 1 : -1))
   const page = rows.slice(Math.max(q.offset, 0), Math.max(q.offset, 0) + Math.min(Math.max(q.limit, 1), 100))
@@ -448,11 +448,15 @@ function videosCounted(): boolean {
 }
 const NOT_VIDEO = "COALESCE(p.media, 'photo') <> 'video'"
 
-export const healthSummary = (): HealthSummary => allAtOnce(summarySteps())
-function* summarySteps(): Steps<HealthSummary> {
+const IN_ALBUM = 'p.photo_id IN (SELECT photo_id FROM album_photo WHERE album_id = ?)'   // the album filter (#516)
+
+/** How many photos each check lists; with an album, only that album's (#516). */
+export const healthSummary = (album?: string): HealthSummary => allAtOnce(summarySteps(album))
+function* summarySteps(album?: string): Steps<HealthSummary> {
   const db = healthDb()
   if (!hasData(db)) return { hasData: false, photos: 0, rows: [] }
-  const photos = (db.prepare(`SELECT COUNT(*) AS n FROM photo_meta p${videosCounted() ? '' : ` WHERE ${NOT_VIDEO}`}`).get() as { n: number }).n
+  const within = album ? ` AND ${IN_ALBUM}` : '', ids = album ? [album] : []
+  const photos = (db.prepare(`SELECT COUNT(*) AS n FROM photo_meta p WHERE ${videosCounted() ? '1 = 1' : NOT_VIDEO}${within}`).get(...ids) as { n: number }).n
   const rows: HealthSummary['rows'] = []
   for (const condition of HEALTH_CONDITIONS) {
     yield
@@ -460,9 +464,9 @@ function* summarySteps(): Steps<HealthSummary> {
     const count = (status: string): number => (db.prepare(`
       SELECT COUNT(*) AS n FROM photo_meta p
       LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ?
-      WHERE ${where} AND ${status}
-    `).get(condition) as { n: number }).n
-    const plan = (db.prepare("SELECT COUNT(*) AS n FROM photo_health_state s JOIN photo_meta p ON p.photo_id = s.photo_id WHERE s.condition = ? AND s.status = 'plan'").get(condition) as { n: number }).n
+      WHERE ${where} AND ${status}${within}
+    `).get(condition, ...ids) as { n: number }).n
+    const plan = (db.prepare("SELECT COUNT(*) AS n FROM photo_health_state s JOIN photo_meta p ON p.photo_id = s.photo_id WHERE s.condition = ? AND s.status = 'plan'" + within).get(condition, ...ids) as { n: number }).n
     const open = count('s.status IS NULL')
     yield
     rows.push({ condition, open, fine: count("s.status = 'fine'"), plan })
@@ -486,11 +490,12 @@ function listBase(db: Database.Database, q: HealthExportQuery): { base: string; 
   const search = (q.search ?? '').trim()
   // In plan lists what you parked; it leaves the plan only when an Update shows it fixed
   const which = q.status === 'plan' ? "s.status = 'plan'" : `${whereFor(db, q.condition)} AND ${q.status === 'fine' ? "s.status = 'fine'" : 's.status IS NULL'}`
-  const filter = `${which}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}${q.year ? ' AND substr(p.date_taken, 1, 4) = ?' : ''}${q.reason && REASONS[q.condition]?.[q.reason] ? ` AND ${kindOff(q) ? '0' : REASONS[q.condition]![q.reason].sql}` : ''}`
+  const filter = `${which}${search ? " AND ff_fold(p.title) LIKE ? ESCAPE '\\'" : ''}${q.year ? ' AND substr(p.date_taken, 1, 4) = ?' : ''}${q.album ? ` AND ${IN_ALBUM}` : ''}${q.reason && REASONS[q.condition]?.[q.reason] ? ` AND ${kindOff(q) ? '0' : REASONS[q.condition]![q.reason].sql}` : ''}`
   const base = `FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${filter}`
   const params: (string | number)[] = [q.condition]
   if (search) params.push(`%${searchFold(search).replace(/[\\%_]/g, m => '\\' + m)}%`)
   if (q.year) params.push(q.year)
+  if (q.album) params.push(q.album)
   return { base, params }
 }
 
@@ -620,11 +625,39 @@ export function healthSet(req: HealthSetRequest): void {
   if (spellingMark && req.status === 'fine') acceptSpelling(db, req.photoId, true)
 }
 
+// Albums that stand out (#516): an Issue at least twice as common in the album as in the whole library. The biggest share of the album comes first, or the
+// biggest albums would always win. Each check gets up to STAND_EACH places before one check with many albums fills the rest
+const STAND_PHOTOS = 20, STAND_COUNT = 10, STAND_EACH = 3, STAND_MOST = 10
+export function albumsThatStandOut(db: Database.Database, issuesOf: ReadonlyMap<string, HealthCondition[]>, totals: Record<HealthCondition, number>): HealthOverview['albums'] {
+  const albums = new Map<string, { total: number; by: Map<HealthCondition, number> }>()
+  try {
+    for (const { a, p } of db.prepare('SELECT album_id AS a, photo_id AS p FROM album_photo').iterate() as IterableIterator<{ a: string; p: string }>) {
+      const mine = issuesOf.get(p)
+      if (!mine) continue
+      let e = albums.get(a)
+      if (!e) { e = { total: 0, by: new Map() }; albums.set(a, e) }
+      e.total++
+      for (const c of mine) e.by.set(c, (e.by.get(c) ?? 0) + 1)
+    }
+  } catch { return [] }   // the albums haven't been read yet
+  const found: { condition: HealthCondition; albumId: string; count: number; total: number }[] = []
+  for (const [albumId, e] of albums) {
+    if (e.total < STAND_PHOTOS) continue
+    for (const [condition, count] of e.by) if (count >= STAND_COUNT && count / e.total >= 2 * totals[condition] / Math.max(issuesOf.size, 1)) found.push({ condition, albumId, count, total: e.total })
+  }
+  found.sort((x, y) => y.count / y.total - x.count / x.total || y.count - x.count)
+  const each = new Map<HealthCondition, number>()
+  const early = (f: { condition: HealthCondition }): boolean => { const n = (each.get(f.condition) ?? 0) + 1; each.set(f.condition, n); return n <= STAND_EACH }
+  const first = found.filter(early), picked = new Set([...first, ...found.filter(f => !first.includes(f))].slice(0, STAND_MOST)), top = found.filter(f => picked.has(f))
+  const title = db.prepare('SELECT title FROM album WHERE id = ?')
+  return top.map(f => ({ ...f, title: (title.get(f.albumId) as { title: string } | undefined)?.title ?? '' }))
+}
+
 // The numbers behind the dashboard: how complete the library is, by type, by year, and where gaps bunch up
 export function healthOverview(): HealthOverview {
   const db = healthDb()
   const none = Object.fromEntries(HEALTH_CONDITIONS.map(c => [c, 0])) as Record<HealthCondition, number>
-  if (!hasData(db)) return { hasData: false, photos: 0, complete: 0, withGap: 0, warnOnly: 0, twoOrMore: 0, onlyOne: { ...none }, byType: [], byYear: [], clusters: [] }
+  if (!hasData(db)) return { hasData: false, photos: 0, complete: 0, withGap: 0, warnOnly: 0, twoOrMore: 0, onlyOne: { ...none }, byType: [], byYear: [], clusters: [], albums: [] }
   // Checks that are Off are left out entirely; Warnings are listed but do not count towards "complete"
   const cleanupRules = loadSettings().cleanupRules
   const stateOf = (c: HealthCondition): 'off' | 'optional' | 'on' => ruleState(cleanupRules, `photos:${c}`)
@@ -640,17 +673,20 @@ export function healthOverview(): HealthOverview {
   const totals = { ...none }
   const onlyOne = { ...none }
   let withGap = 0, twoOrMore = 0, warnOnly = 0
+  const issuesOf = new Map<string, HealthCondition[]>()   // every photo counted, with its Issues: what the albums that stand out are worked out from
   for (const r of rows) {
     const y = String(r.y) || 'Unknown'
     const e = years.get(y) ?? { year: y, total: 0, anyGap: 0, both: 0, warnOnly: 0, by: { ...none } }
     e.total++
     let issues = 0, warns = 0
     let only: HealthCondition | null = null
+    const mine: HealthCondition[] = []
     conds.forEach((c, i) => {
       if (r[`c${i}`] !== 1 || fine.has(`${r.id}|${c}`)) return
       totals[c]++; e.by[c]++
-      if (stateOf(c) === 'on') { issues++; only = issues === 1 ? c : null } else warns++
+      if (stateOf(c) === 'on') { issues++; mine.push(c); only = issues === 1 ? c : null } else warns++
     })
+    issuesOf.set(String(r.id), mine)
     // A photo counts once, as an Issue, if it has any Issue gap; warnOnly holds those with only warnings
     if (issues > 0) { e.anyGap++; withGap++; if (warns > 0) e.both++ } else if (warns > 0) { e.warnOnly++; warnOnly++ }
     if (issues > 1) twoOrMore++
@@ -675,7 +711,7 @@ export function healthOverview(): HealthOverview {
   return {
     hasData: true, photos, complete: photos - withGap, withGap, warnOnly, twoOrMore, onlyOne,
     byType: conds.map(condition => ({ condition, state: stateOf(condition) as 'optional' | 'on', open: totals[condition] })),
-    byYear, clusters: clusters.slice(0, 10)
+    byYear, clusters: clusters.slice(0, 10), albums: albumsThatStandOut(db, issuesOf, totals)
   }
 }
 
@@ -685,7 +721,7 @@ export function healthCsvRows(q: HealthExportQuery): string[][] {
 
 export function registerHealthIpc(getWindow: () => BrowserWindow | null): void {
   const soon = (): Promise<void> => spellingSoon(() => getWindow()?.webContents.send('health:spelling'))
-  ipcMain.handle('health:summary', async () => { await soon(); noteHealthFixes(); const db = getDb(); return (await inSteps(summarySteps(), () => getDb() !== db))?.value ?? { hasData: false, photos: 0, rows: [] } })
+  ipcMain.handle('health:summary', async (_event, album: unknown) => { await soon(); noteHealthFixes(); const db = getDb(); return (await inSteps(summarySteps(typeof album === 'string' && album ? album : undefined), () => getDb() !== db))?.value ?? { hasData: false, photos: 0, rows: [] } })
   ipcMain.handle('health:hintStats', () => hintStats(healthDb()))
   // May not be meant to be public: a tag you say is fine to be public, taken back, and the list of them (#373)
   ipcMain.handle('health:publicOk', (_event, tag: unknown, ok: unknown) => {
