@@ -436,7 +436,7 @@ export default function PhotoGrid({ onPhotoSelect, selectMode, selectedIds, onTo
     const el = gridContainerRef.current
     if (!el) return
     const obs = new ResizeObserver(([entry]) => {
-      setContainerWidth(Math.round(entry.contentRect.width))
+      if (entry.contentRect.width > 0) setContainerWidth(Math.round(entry.contentRect.width))   // 0 while another screen shows: the rows stay, so your place does too
     })
     obs.observe(el)
     return () => obs.disconnect()

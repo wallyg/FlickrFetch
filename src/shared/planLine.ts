@@ -58,7 +58,8 @@ const JOBS: Record<string, (name: string) => string> = {
   'albums:oneItem': n => `Add to or delete the album ${n}`,
   'albums:noDesc': n => `Add a description to the album ${n}`,
   'albums:noCollection': n => `Put the album ${n} in a collection`,
-  'albums:dupTitle': n => `Rename the album ${n}`
+  'albums:dupTitle': n => `Rename the album ${n}`,
+  'albums:names': n => `Tidy the name of the album ${n}`
 }
 
 // Said of anything in your plan that its check no longer flags: it waits under Done in the Plan box until you press Clear done (3.37, #620)

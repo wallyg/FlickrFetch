@@ -70,7 +70,7 @@ test('#473: Download history keeps how many videos were not saved yet', () => {
 
 test('#480: Refresh sits at the far right on Photostream, Albums and Collections', () => {
   const albums = src('src/renderer/components/AlbumList.tsx')
-  assert.ok(albums.indexOf("<Icon name=\"refresh\" />") > albums.indexOf('<GridIcon size={v} />'), 'Albums: after the view buttons')
+  assert.ok(albums.lastIndexOf('{refreshBtn}') > albums.indexOf('<GridIcon size={v} />'), 'Albums: after the view buttons')
   const cols = src('src/renderer/components/CollectionList.tsx')
   assert.match(cols, /\}, \[reloadKey\]\)/, 'Collections loads again when Refresh is pressed')
   assert.match(cols, /\{refreshBtn\}\n\s*<\/div>/, 'Collections: the last thing in its toolbar')

@@ -40,7 +40,7 @@ function tables(db: Database.Database): void {
 }
 
 // The spell checker's answers hold for the languages they were given in: choosing other languages (Tune checks, #406) asks again
-function sameLanguages(db: Database.Database): void {
+export function sameLanguages(db: Database.Database): void {
   const key = spellKey()
   const was = (db.prepare("SELECT value FROM spell_meta WHERE key = 'title_languages'").get() as { value: string } | undefined)?.value
   if (was === key) return
@@ -93,7 +93,7 @@ function flaggedIn(s: State, title: string): string[] {
 const tagNames = (db: Database.Database): string[] => {
   try { return (db.prepare("SELECT COALESCE(NULLIF(display, ''), name) AS d FROM tag_names WHERE photo_count > 0").all() as { d: string }[]).map(r => r.d) } catch { return [] }
 }
-const titleCounts = (db: Database.Database): { title: string; n: number }[] => db.prepare("SELECT title, COUNT(*) AS n FROM photo_meta WHERE title <> '' GROUP BY title").all() as { title: string; n: number }[]
+export const titleCounts = (db: Database.Database): { title: string; n: number }[] => db.prepare("SELECT title, COUNT(*) AS n FROM photo_meta WHERE title <> '' GROUP BY title").all() as { title: string; n: number }[]
 
 /** The words flagged for the library as it is now. Works from what the spell checker has already answered: it never waits. */
 export function spellingNow(db: Database.Database): State {
@@ -129,6 +129,13 @@ export const spellingKnown = (db: Database.Database): boolean => spellingNow(db)
 /** Whether the spell checker could not be asked about the library as it is now. */
 export const spellingFailed = (db: Database.Database): boolean => { const s = spellingNow(db); return s.pending.length > 0 && failed?.stamp === s.stamp }
 
+/** Asks the Mac about these words and keeps its answers. */
+export async function askWords(db: Database.Database, words: string[]): Promise<void> {
+  const answers = await askSpellChecker(words)
+  const keep = db.prepare('INSERT OR REPLACE INTO title_spelling_word (word, known) VALUES (?, ?)')
+  db.transaction(() => { for (const w of words) keep.run(w, answers.get(w) ? 1 : 0) })()
+}
+
 /** Puts any new words to the spell checker. Never throws: after a failure it waits a few minutes, or for a new scan, before asking again. */
 export async function askAboutTitles(db: Database.Database): Promise<void> {
   const s = spellingNow(db)
@@ -136,10 +143,7 @@ export async function askAboutTitles(db: Database.Database): Promise<void> {
   if (failed && failed.stamp === s.stamp && Date.now() - failed.at < RETRY_MS) return
   asking ??= (async () => {
     try {
-      const words = [...s.pending]
-      const answers = await askSpellChecker(words)
-      const keep = db.prepare('INSERT OR REPLACE INTO title_spelling_word (word, known) VALUES (?, ?)')
-      db.transaction(() => { for (const w of words) keep.run(w, answers.get(w) ? 1 : 0) })()
+      await askWords(db, [...s.pending])
       failed = null
       const settled = state === s ? await inSteps(settleSteps(db, s, titleCounts(db)), () => on !== db || state !== s) : null
       if (settled) { Object.assign(s, settled.value); syncAccepted(db, s) }
@@ -369,7 +373,7 @@ export function unacceptTitleWord(db: Database.Database, key: string): void {
   for (const id of syncAccepted(db, s)) clearFineReason('photos:titleSpelling', id)
 }
 
-const acceptedWords = (db: Database.Database): Set<string> => new Set((db.prepare('SELECT word FROM title_spelling_ok').all() as { word: string }[]).map(r => r.word))
+export const acceptedWords = (db: Database.Database): Set<string> => new Set((db.prepare('SELECT word FROM title_spelling_ok').all() as { word: string }[]).map(r => r.word))
 
 // A photo is Marked fine exactly when every flagged word in its title is an accepted spelling. This puts the marks in line, new photos included.
 // Returns the photos that lost the mark.

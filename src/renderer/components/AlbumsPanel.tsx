@@ -19,6 +19,8 @@ import { kindChanged } from '../../shared/albumFitWords'
 import Icon from '../ui/Icon'
 import RowActions, { type RowPlace } from './RowActions'
 import NotFlagged from './NotFlagged'
+import SuggestedChange from './SuggestedChange'
+import { StrayTitle } from './MarkedTitle'
 import { useTagPeek } from './useTagPeek'
 import RuleRail, { RailHead, RailRow, ListHead, SortBox, EmptyList, ALL_CLEAR_LINE } from './RuleRail'
 import { listCount, fitCount, emptyKind } from '../ui/listCount'
@@ -40,12 +42,13 @@ interface Props {
   onFullRescan: () => void // the albums are read as part of a Rebuild
   toolbarLeft?: HTMLElement | null   // where the Summary | Lists switch goes (the Health Check toolbar)
   stateOf: (id: string) => CleanupRuleState   // Off / Warning / Issue for each check
+  openRequest?: { condition: 'misfit' | 'missing'; album: { id: string; title: string }; nonce: number } | null   // Photos asking for one album's rows (#819)
 }
 
 const PAGE = 100
 const STATUSES: { key: PlanStatus; label: string }[] = [{ key: 'open', label: 'Open' }, { key: 'plan', label: 'In plan' }, { key: 'fine', label: 'Marked fine' }]
 // The checks in the two groups of the summary and the rail
-const ALBUM_GROUP_ALBUMS: AlbumCondition[] = ['empty', 'noCollection', 'oneItem', 'noDesc', 'dupTitle']
+const ALBUM_GROUP_ALBUMS: AlbumCondition[] = ['names', 'empty', 'noCollection', 'oneItem', 'noDesc', 'dupTitle']
 const ALBUM_GROUP_PHOTOS: AlbumCondition[] = ['noAlbum', 'misfit', 'missing']
 // The same names as the (i) note (Paige, 3.37)
 const NONE: ReadonlySet<string> = new Set()
@@ -55,7 +58,7 @@ const INFO = (c: AlbumCondition): { name: string; blurb: string } => {
   return { name: r?.name ?? c, blurb: r?.blurb ?? '' }
 }
 
-export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, stateOf, onOpenAlbum }: Props): React.JSX.Element {
+export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, stateOf, onOpenAlbum, openRequest }: Props): React.JSX.Element {
   const [summary, setSummary] = useState<AlbumSummary | null>(null)
   const [section, setSection] = useState<'overview' | 'lists'>('overview')
   const [condition, setCondition] = useState<AlbumCondition>('noAlbum')
@@ -93,6 +96,11 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
 
   const loadSummary = useCallback(async () => { try { setSummary(await window.flickrAPI.getAlbumSummary()) } catch { /* the counts stay as they were */ } }, [])
   useEffect(() => { void loadSummary() }, [loadSummary, refreshKey])
+
+  useEffect(() => {
+    if (!openRequest) return
+    setCondition(openRequest.condition); setStatus('open'); setSearch(''); setOnly(openRequest.album); setSection('lists')
+  }, [openRequest?.nonce])
 
   // If the chosen check gets switched off, move to one that is still on
   useEffect(() => {
@@ -202,7 +210,15 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
   }
   const ticksPlan = status === 'open' ? { label: 'Add to plan', run: () => void planTicked('plan') } : status === 'plan' ? { label: 'Remove from plan', run: () => void planTicked('open') } : undefined
   const tick = (id: string, on: boolean, shift: boolean): void => { const last = lastTick.current; setSelected(prev => tickRows(prev, rows.map(r => r.id), id, on, shift, last)); lastTick.current = id }
+  // The Mac's spell checker answered after the counts had been given
+  const spelled = useRef((): void => undefined)
+  spelled.current = () => { forgetOverview(); void loadSummary(); if (condition === 'names') { if (section === 'lists') void loadRows(0); else listsFor.current = null } }
+  useEffect(() => window.flickrAPI.onSpellingChecked(() => spelled.current()), [])
   usePlanChanged(['box'], () => { void loadSummary(); if (section === 'lists') void loadRows(0); else listsFor.current = null })   // read again on the way back
+
+  // Names with an extra space are listed without the spell checker, so a list with rows in it says this too
+  const spellingNote = condition !== 'names' || status !== 'open' || !summary?.spelling ? null
+    : summary.spelling === 'checking' ? 'Still checking spelling. The list fills in when it’s done.' : 'Couldn’t reach your Mac’s spell checker, so this list isn’t complete. It tries again in a few minutes.'
 
   if (summary && !summary.hasData) {
     return (
@@ -356,10 +372,12 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
               selectAll={{ ticked: isFit ? rows.filter(r => selected.has(r.id) && checkedKeys(r).length > 0).length : selected.size, shown: rows.length, onAll: () => setSelected(new Set(rows.map(r => r.id))), onNone: () => setSelected(new Set()) }}>{INFO(condition).blurb}</ListHead>
 
             {note && <div role="status" style={styles.note}><span>{note.text}</span>{note.undo && <button style={putAsideBtn} onClick={note.undo}>Undo</button>}</div>}
+            {rows.length > 0 && spellingNote && <div role="status" style={{ ...styles.muted, padding: '0 0 8px' }}>{spellingNote}</div>}
             <div ref={listRef} style={styles.list}>
               {failed && rows.length === 0 ? <LoadFailed what="this list" onRetry={() => void loadRows(0)} />
                 : loading && rows.length === 0 ? <div style={styles.muted}>Checking your albums…</div>
                 : rows.length === 0 && isFit && only && !search && !reason && status === 'open' ? <EmptyList clear title={`Nothing to review in ${only.title || '(no title)'}`}><button style={quietBtn} onClick={() => setOnly(null)}>Show all albums</button></EmptyList>
+                : rows.length === 0 && spellingNote ? <EmptyList>{spellingNote}</EmptyList>
                 : rows.length === 0 ? ((k => k === 'clear' ? <EmptyList clear title="Nothing left to review">{ALL_CLEAR_LINE}</EmptyList>
                 : <EmptyList>{k === 'filtered' ? filteredLine({ search, reason: !!(condition === 'misfit' && reason), album: isFit ? only?.title : undefined }) : k === 'plan' ? 'Nothing from this check is in your plan.' : 'Nothing marked fine yet.'}</EmptyList>)(emptyKind(status, !!search || !!(condition === 'misfit' && reason) || !!(isFit && only))))
                 : rows.map(item => isFit && item.keys ? (
@@ -372,8 +390,9 @@ export default function AlbumsPanel({ refreshKey, onFullRescan, toolbarLeft, sta
                     {item.thumbUrl ? <img src={item.thumbUrl} alt="" loading="lazy" style={{ ...styles.thumb, ...faded(item.status) }} /> : <div style={{ ...styles.thumb, ...faded(item.status) }} />}
                     <div style={styles.cardBody}>
                       <div style={faded(item.status)}>
-                      <div style={styles.title}>{item.title || '(no title)'}</div>
+                      <div style={styles.title}>{item.stray ? <StrayTitle title={item.title} /> : item.title || '(no title)'}</div>
                       <div style={styles.muted}>{item.detail}</div>
+                      {item.shouldRead && <div style={{ marginTop: 2 }}><SuggestedChange from={item.title.trim()} to={item.shouldRead} /><div style={styles.muted}>{item.why}</div></div>}
                       {status === 'fine' && reasonLine(fineWhy[item.id]) && <div style={{ ...styles.muted, marginTop: 2 }}>{reasonLine(fineWhy[item.id])}</div>}
                       {item.unflagged && <NotFlagged />}
                       </div>

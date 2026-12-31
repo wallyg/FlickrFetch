@@ -773,6 +773,25 @@ export function* freshTagChecks(db: Database.Database, times: { last_scan_at: st
   return () => { baseCache = base; placeCache = place; missingCache = missing; if (pieces) keepBroken(db, stamp, pieces) }
 }
 
+let firstTime: Promise<void> | null = null
+/** The first time the tag lists are asked for since FlickrFetch opened, they are worked out a little at a time as well (3.49): done in one go they held up
+ *  every other answer for several seconds, and with them the whole of Health Check. If anything they depend on changes meanwhile, the ordinary way notices. */
+export function tagChecksReady(): Promise<void> {
+  const db = auditDb(), stamp = indexStamp(db)
+  if (baseCache || stamp === null) return Promise.resolve()
+  return firstTime ??= (async () => {
+    const keys = checkKeys(db, checkTime(db, 'albums_scanned_at'))
+    const work = function* (): Steps<() => void> {
+      const base = yield* baseSteps(db, stamp, keys, runonsAnswered(db))
+      const place = { stamp, key: keys.place, result: yield* placeSteps(db) }
+      const missing = { stamp, key: keys.missing, result: yield* missingSteps(db, place.result.owned) }
+      return () => { baseCache = base; placeCache = place; missingCache = missing }
+    }
+    const done = await inSteps(work(), () => getDb() !== db || !!baseCache || indexStamp(db) !== stamp)
+    if (done && getDb() === db && !baseCache) done.value()
+  })().catch(err => logError('The tag checks could not be worked out in steps', err)).finally(() => { firstTime = null })
+}
+
 function currentFindings(db: Database.Database): Finding[] | null {
   const stamp = indexStamp(db)
   if (stamp === null) return null
@@ -1406,10 +1425,10 @@ export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
   countWindow = getWindow
   onScanFinished(() => counter.afterUpdate())
   onScanFinished(() => { const db = auditDb(), stamp = indexStamp(db); if (stamp !== null) brokenNames(db, stamp) })   // ready before Health Check is opened (#690)
-  ipcMain.handle('audit:summary', () => auditSummary())
+  ipcMain.handle('audit:summary', async () => { await tagChecksReady(); return auditSummary() })
   ipcMain.handle('audit:separateTags', () => separateTags())
-  ipcMain.handle('audit:overview', () => overviewSlowly())
-  ipcMain.handle('audit:list', (_event, q: AuditListQuery) => auditList(q))
+  ipcMain.handle('audit:overview', async () => { await tagChecksReady(); return overviewSlowly() })
+  ipcMain.handle('audit:list', async (_event, q: AuditListQuery) => { await tagChecksReady(); return auditList(q) })
   // Only a mark the app has, on a check it has (Vera, 3.40 H4)
   ipcMain.handle('audit:set', (_event, req: AuditSetRequest) => {
     const ok = typeof req?.tag === 'string' && req.tag.length <= 2000 && AUDIT_CATEGORIES.includes(req.category) && ['open', 'plan', 'fine'].includes(req.status)
@@ -1427,7 +1446,7 @@ export function registerAuditIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('audit:oddStart', () => counter.ensure())   // a counted list was opened
   ipcMain.handle('audit:oddStop', () => counter.stop())
   ipcMain.handle('audit:oddSeen', (_e, scope?: unknown) => counter.seen(countScope(scope)))
-  ipcMain.handle('audit:plan', () => auditPlan())
+  ipcMain.handle('audit:plan', async () => { await tagChecksReady(); return auditPlan() })
   ipcMain.handle('audit:saveListCsv', (_event, q: AuditExportQuery) => saveCsvFile(getWindow, `tag-audit-${q.category}-${q.status}.csv`, LIST_CSV_HEADER, listCsvRows(q)))
 }
 

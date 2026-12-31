@@ -4,6 +4,8 @@ import type { BrowserWindow } from 'electron'
 import type Database from 'better-sqlite3'
 import { albumsDb } from './albumDb'
 import { clearFineReason } from './fineReasons'
+import { albumNameSlip, albumNameTest, albumNamesFailed, albumNamesKnown, askAboutAlbumNames, slipWhy } from './albumNames'
+import { spellingSoon } from './photoHealth'
 import { setPlanned, noteHealthFixes } from './fixRecord'
 import { fitCounts, fitCsv, fitKinds, fitOpen, fitPhotos, fitQuery, fitSet, fitSetKind, fitStats } from './albumFit'
 import { loadSettings } from './settings'
@@ -14,7 +16,7 @@ import { csvCell, saveCsvFile } from './csv'
 import { foldAccents } from '../shared/tags'
 import { ALBUM_CONDITIONS } from '../shared/healthChecks'
 import type {
-  AlbumCondition, AlbumExportQuery, AlbumItem, AlbumKindRequest, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSort, AlbumSummary, AlbumBiggest, PlanStatus
+  AlbumCondition, AlbumExportQuery, AlbumItem, AlbumLookup, AlbumKindRequest, AlbumListPage, AlbumListQuery, AlbumSetRequest, AlbumSort, AlbumSummary, AlbumBiggest, PlanStatus
 } from '../shared/types'
 
 // Album checks (3.7): albums and photos that look wrong, from the local album list the scan keeps. Read-only; nothing here changes Flickr.
@@ -23,13 +25,14 @@ import type {
 const NO_ALBUM = 'noAlbum' as const
 
 // The SQL test for each album check, on an album row aliased a
-const ALBUM_WHERE: Record<Exclude<AlbumCondition, 'noAlbum' | 'misfit' | 'missing'>, string> = {
+const ALBUM_WHERE: Record<Exclude<AlbumCondition, 'noAlbum' | 'names' | 'misfit' | 'missing'>, string> = {
   empty: 'a.photo_count = 0',
   oneItem: 'a.photo_count = 1',
   noDesc: "trim(a.description) = ''",
   noCollection: 'a.in_collection = 0',
   dupTitle: "lower(trim(a.title)) IN (SELECT lower(trim(title)) FROM album GROUP BY lower(trim(title)) HAVING COUNT(*) > 1)"
 }
+const albumWhere = (db: Database.Database, c: Exclude<AlbumCondition, 'noAlbum' | 'misfit' | 'missing'>): string => (c === 'names' ? albumNameTest(db) : ALBUM_WHERE[c])
 const PHOTO_WHERE = 'p.photo_id NOT IN (SELECT photo_id FROM album_photo)'
 
 const ALBUM_ORDER: Record<AlbumSort, string> = {
@@ -63,7 +66,7 @@ export function albumSummary(): AlbumSummary {
       return { condition, open: one(`SELECT COUNT(*) AS n ${base} AND s.status IS NULL`, condition), fine: one(`SELECT COUNT(*) AS n ${base} AND s.status = 'fine'`, condition),
         plan: one("SELECT COUNT(*) AS n FROM photo_health_state s JOIN photo_meta p ON p.photo_id = s.photo_id WHERE s.condition = ? AND s.status = 'plan'", condition) }
     }
-    const base = `FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${ALBUM_WHERE[condition]}`
+    const base = `FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${albumWhere(db, condition)}`
     return { condition, open: one(`SELECT COUNT(*) AS n ${base} AND s.status IS NULL`, condition), fine: one(`SELECT COUNT(*) AS n ${base} AND s.status = 'fine'`, condition),
       plan: one("SELECT COUNT(*) AS n FROM album_health_state s JOIN album a ON a.id = s.album_id WHERE s.condition = ? AND s.status = 'plan'", condition) }
   })
@@ -85,10 +88,10 @@ export function albumSummary(): AlbumSummary {
     return { issue: issue.size, warning }
   }
   const albumIds = (c: Exclude<AlbumCondition, 'noAlbum' | 'misfit' | 'missing'>): string[] =>
-    (db.prepare(`SELECT a.id AS id FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${ALBUM_WHERE[c]} AND COALESCE(s.status, '') <> 'fine'`).all(c) as { id: string }[]).map(r => r.id)
+    (db.prepare(`SELECT a.id AS id FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${albumWhere(db, c)} AND COALESCE(s.status, '') <> 'fine'`).all(c) as { id: string }[]).map(r => r.id)
   const noAlbumIds = (db.prepare(`SELECT p.photo_id AS id FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${PHOTO_WHERE} AND COALESCE(s.status, '') <> 'fine'`).all(NO_ALBUM) as { id: string }[]).map(r => r.id)
   const open = fitOpen()
-  const ofAlbums = split((['empty', 'noCollection', 'oneItem', 'noDesc', 'dupTitle'] as const).map(c => ({ state: stateOf(c), ids: albumIds(c) })))
+  const ofAlbums = split((['names', 'empty', 'noCollection', 'oneItem', 'noDesc', 'dupTitle'] as const).map(c => ({ state: stateOf(c), ids: albumIds(c) })))
   const ofPhotos = split([
     { state: stateOf('noAlbum'), ids: noAlbumIds }, { state: stateOf('misfit'), ids: open.misfitPhotos }, { state: stateOf('missing'), ids: open.missingPhotos }
   ])
@@ -98,7 +101,8 @@ export function albumSummary(): AlbumSummary {
   return {
     hasData: true, albums, photos, scannedAt: scanned ? Number(scanned) : null, rows,
     groups: { albums: { total: albums, ...ofAlbums }, photos: { total: photos, ...ofPhotos } },
-    issues: biggest('on'), warnings: biggest('optional')
+    issues: biggest('on'), warnings: biggest('optional'),
+    ...(stateOf('names') === 'off' || albumNamesKnown(db) ? {} : { spelling: albumNamesFailed(db) ? 'unavailable' as const : 'checking' as const })
   }
 }
 
@@ -137,11 +141,13 @@ function query(q: AlbumExportQuery, limit: number, offset: number): AlbumListPag
     }
   }
 
-  const base = `FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${found(ALBUM_WHERE[q.condition])} AND ${statusSql}${search ? " AND ff_fold(a.title) LIKE ? ESCAPE '\\'" : ''}`
+  const where = albumWhere(db, q.condition)
+  const settled = q.condition !== 'names' || albumNamesKnown(db)   // a name not put to the spell checker yet isn't one that was fixed: it stays a to-do
+  const base = `FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${found(where)} AND ${statusSql}${search ? " AND ff_fold(a.title) LIKE ? ESCAPE '\\'" : ''}`
   const params: string[] = [q.condition, ...(search ? [like] : [])]
   const total = (db.prepare(`SELECT COUNT(*) AS n ${base}`).get(...params) as { n: number }).n
   const raw = db.prepare(`SELECT a.id, a.title, a.thumb_url, a.photo_count, a.date_create,
-      (SELECT COUNT(*) FROM album b WHERE lower(trim(b.title)) = lower(trim(a.title))) AS same, s.status${judged(ALBUM_WHERE[q.condition])} ${base} ORDER BY ${ALBUM_ORDER[sort]} LIMIT ? OFFSET ?`).all(...params, limit, offset) as AlbumRow[]
+      (SELECT COUNT(*) FROM album b WHERE lower(trim(b.title)) = lower(trim(a.title))) AS same, s.status${judged(where)} ${base} ORDER BY ${ALBUM_ORDER[sort]} LIMIT ? OFFSET ?`).all(...params, limit, offset) as AlbumRow[]
   return {
     total,
     rows: raw.map((r): AlbumItem => {
@@ -150,10 +156,12 @@ function query(q: AlbumExportQuery, limit: number, offset: number): AlbumListPag
       if (q.condition === 'noCollection' && !r.unflagged) parts.push('not in a collection')
       if (q.condition === 'noDesc' && !r.unflagged) parts.push('no description')
       if (q.condition === 'dupTitle' && !r.unflagged) parts.push(`${r.same} albums share this title`)
+      const slip = q.condition === 'names' ? albumNameSlip(r.id) : undefined
       return {
-        id: r.id, title: r.title || '(no title)', thumbUrl: r.thumb_url, isPhoto: false, detail: parts.join(' · '), why: '', albumId: '', albumUrl: '', kind: '', kindGuessed: false,
+        ...(slip ? { why: slipWhy(slip), shouldRead: slip.shouldRead, stray: !!slip.stray } : { why: '' }),
+        id: r.id, title: r.title || '(no title)', thumbUrl: r.thumb_url, isPhoto: false, detail: parts.join(' · '), albumId: '', albumUrl: '', kind: '', kindGuessed: false,
         flickrUrl: owner ? `https://www.flickr.com/photos/${owner}/albums/${r.id}` : `https://www.flickr.com/photos/me/albums/${r.id}`,
-        status: asStatus(r.status), ...mark(r.unflagged), album: { id: r.id, title: r.title || '(no title)', photos: r.photo_count }
+        status: asStatus(r.status), ...mark(settled ? r.unflagged : 0), album: { id: r.id, title: r.title || '(no title)', photos: r.photo_count }
       }
     })
   }
@@ -166,7 +174,7 @@ export function albumFlagged(condition: Exclude<AlbumCondition, 'misfit' | 'miss
   const db = albumsDb()
   const sql = condition === NO_ALBUM
     ? `SELECT p.photo_id AS id FROM photo_meta p LEFT JOIN photo_health_state s ON s.photo_id = p.photo_id AND s.condition = ? WHERE ${PHOTO_WHERE} AND COALESCE(s.status, '') <> 'fine'`
-    : `SELECT a.id AS id FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${ALBUM_WHERE[condition]} AND COALESCE(s.status, '') <> 'fine'`
+    : `SELECT a.id AS id FROM album a LEFT JOIN album_health_state s ON s.album_id = a.id AND s.condition = ? WHERE ${albumWhere(db, condition)} AND COALESCE(s.status, '') <> 'fine'`
   return (db.prepare(sql).all(condition) as { id: string }[]).map(r => r.id)
 }
 
@@ -203,13 +211,35 @@ export function albumSet(req: AlbumSetRequest): void {
   setPlanned(`albums:${req.condition}`, [req.id], req.status === 'plan')
 }
 
-function csvRows(q: AlbumExportQuery): string[][] {
+export function albumsCsvRows(q: AlbumExportQuery): string[][] {
   if (q.condition === 'misfit' || q.condition === 'missing') return fitCsv(q).map(r => [r.title || '(no title)', r.album, r.detail, r.why, r.better, r.url].map(csvCell))
-  return query(q, 1_000_000, 0).rows.map(r => [csvCell(r.title || '(no title)'), r.detail, csvCell(r.flickrUrl)])
+  return query(q, 1_000_000, 0).rows.map(r => [csvCell(r.title || '(no title)'), r.shouldRead ? csvCell(`Should be “${r.shouldRead}”. ${r.why}`) : csvCell(r.detail), csvCell(r.flickrUrl)])
+}
+
+/** See what's flagged, from an album's own page (#819): the window sends the album's number only, and the name and counts come from the library. */
+export function lookUpAlbum(id: unknown): AlbumLookup {
+  const db = albumsDb()
+  const none: AlbumLookup = { id: '', title: '', known: false, read: hasData(db), misfit: 0, missing: 0 }
+  if (typeof id !== 'string' || !/^\d{1,25}$/.test(id)) return none
+  const album = db.prepare('SELECT title FROM album WHERE id = ?').get(id) as { title: string } | undefined
+  if (!album) return { ...none, id }
+  const photos = (c: 'misfit' | 'missing'): number => mine.find(b => b.condition === c)?.photos ?? 0
+  const mine = fitOpen().byAlbum.filter(b => b.albumId === id)
+  return { id, title: album.title, known: true, read: true, misfit: photos('misfit'), missing: photos('missing') }
+}
+
+/** Puts any new words of your album names to the spell checker, unless the check is off. */
+async function albumNamesReady(): Promise<void> {
+  if (ruleState(loadSettings().cleanupRules, 'albums:names') === 'off') return
+  const db = albumsDb()
+  if (hasData(db)) await askAboutAlbumNames(db)
 }
 
 export function registerAlbumsIpc(getWindow: () => BrowserWindow | null): void {
-  ipcMain.handle('albums:summary', () => { noteHealthFixes(); return albumSummary() })
+  // Counts come whole when the spell checker answers soon; if it's slow they are read again once it has (#492)
+  const namesSoon = (): Promise<void> => spellingSoon(() => getWindow()?.webContents.send('health:spelling'), undefined, albumNamesReady)
+  ipcMain.handle('albums:summary', async () => { await namesSoon(); noteHealthFixes(); return albumSummary() })
+  ipcMain.handle('albums:lookUp', (_event, id: unknown) => lookUpAlbum(id))
   ipcMain.handle('albums:list', (_event, q: AlbumListQuery) => albumList(q))
   ipcMain.handle('albums:ids', (_event, q: AlbumExportQuery) => albumPhotoIds(q))
   ipcMain.handle('albums:set', (_event, req: AlbumSetRequest) => albumSet(req))
@@ -222,5 +252,5 @@ export function registerAlbumsIpc(getWindow: () => BrowserWindow | null): void {
     throw new Error('Not a kind of album')
   })
   ipcMain.handle('albums:saveCsv', (_event, q: AlbumExportQuery) =>
-    saveCsvFile(getWindow, `albums-${q.condition}-${q.status}.csv`, q.condition === 'misfit' || q.condition === 'missing' ? ['Title', 'Album', 'Details', 'Why', 'Better fit', 'Flickr page'] : ['Title', 'Details', 'Flickr page'], csvRows(q)))
+    saveCsvFile(getWindow, `albums-${q.condition}-${q.status}.csv`, q.condition === 'misfit' || q.condition === 'missing' ? ['Title', 'Album', 'Details', 'Why', 'Better fit', 'Flickr page'] : ['Title', 'Details', 'Flickr page'], albumsCsvRows(q)))
 }

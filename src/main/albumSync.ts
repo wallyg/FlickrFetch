@@ -56,17 +56,31 @@ interface AlbumInfo { id: string; title: string; description: string; count: num
 const text = (v: unknown): string =>
   typeof v === 'string' ? v : v && typeof v === 'object' && '_content' in v ? String((v as { _content: unknown })._content ?? '') : ''
 
-async function readAlbumList(call: FlickrCall, nsid: string): Promise<AlbumInfo[]> {
-  const out: AlbumInfo[] = []
+/**
+ * Every album on Flickr, in Flickr's order, and whether that really is all of them (#824). Complete only when Flickr gives the same total on
+ * every page, no page comes back empty early, no album comes twice, and the number of albums is that total. Anything that removes albums, or
+ * their marks, must go by `complete`: a page that came back short would otherwise look like albums deleted on Flickr.
+ */
+export async function readAlbumList(call: FlickrCall, nsid: string): Promise<{ albums: AlbumInfo[]; complete: boolean }> {
+  const found = new Map<string, AlbumInfo>()
   let page = 1
   let pages = 1
+  let total: number | null = null
+  let sound = true
   while (page <= pages) {
     const data = await call('flickr.photosets.getList', { user_id: nsid, per_page: 500, page })
-    const sets = data.photosets as { pages?: number | string; photoset?: Record<string, unknown>[] } | undefined
-    pages = Number(sets?.pages ?? 1) || 1
-    for (const s of sets?.photoset ?? []) {
-      out.push({
-        id: String(s.id), title: text(s.title), description: text(s.description),
+    const sets = data.photosets as { pages?: number | string; total?: number | string; photoset?: Record<string, unknown>[] } | undefined
+    const said = sets?.total === undefined || !/^\d+$/.test(String(sets.total)) ? null : Number(sets.total)
+    if (said === null || (total !== null && said !== total)) sound = false
+    total = said
+    pages = Math.max(pages, Number(sets?.pages ?? 1) || 1)
+    const list = sets?.photoset ?? []
+    if (page > 1 && list.length === 0) sound = false
+    for (const s of list) {
+      const id = String(s.id)
+      if (!/^\d+$/.test(id) || found.has(id)) { sound = false; continue }
+      found.set(id, {
+        id, title: text(s.title), description: text(s.description),
         count: (Number(s.photos) || 0) + (Number(s.videos) || 0),
         created: Number(s.date_create) || null, updated: Number(s.date_update) || null,
         thumb: s.server && s.primary && s.secret ? `https://live.staticflickr.com/${s.server}/${s.primary}_${s.secret}_q.jpg` : ''
@@ -74,7 +88,7 @@ async function readAlbumList(call: FlickrCall, nsid: string): Promise<AlbumInfo[
     }
     page++
   }
-  return out
+  return { albums: [...found.values()], complete: sound && found.size === total }
 }
 
 // Which albums sit in a collection, anywhere in the tree. `any` is false when there are no collections at all.
@@ -113,10 +127,11 @@ export interface AlbumSyncOptions {
   progress: (done: number, total: number) => void
 }
 
-// Returns false when it was cancelled part way (what was read so far is kept)
-export async function syncAlbums(db: Database.Database, call: FlickrCall, opts: AlbumSyncOptions): Promise<boolean> {
+// 'stopped' when it was cancelled part way (what was read so far is kept). 'partial' when Flickr's album list came back incomplete: the albums
+// that came are saved, and none are removed (#824).
+export async function syncAlbums(db: Database.Database, call: FlickrCall, opts: AlbumSyncOptions): Promise<'whole' | 'partial' | 'stopped'> {
   db.exec(ALBUMS_DDL)
-  const albums = await readAlbumList(call, opts.nsid)
+  const { albums, complete } = await readAlbumList(call, opts.nsid)
   const collected = await readCollected(call, opts.nsid)
   const stored = new Map((db.prepare('SELECT id, photo_count, date_update FROM album').all() as { id: string; photo_count: number; date_update: number | null }[]).map(r => [r.id, r]))
   const toRead = new Set(albums.filter(a => {
@@ -141,13 +156,14 @@ export async function syncAlbums(db: Database.Database, call: FlickrCall, opts: 
   let done = 0
   for (const a of albums) {
     if (!toRead.has(a.id)) continue
-    if (opts.cancelled()) return false
+    if (opts.cancelled()) return 'stopped'
     const ids = await readAlbumPhotoIds(call, opts.nsid, a.id)
     db.transaction(() => { clearLinks.run(a.id); for (const id of ids) insertLink.run(a.id, id); saveInfo(a) })()
     done++
     opts.progress(done, toRead.size)
   }
 
+  if (!complete) return 'partial'
   // Albums that are gone from Flickr
   const live = new Set(albums.map(a => a.id))
   db.transaction(() => {
@@ -160,5 +176,5 @@ export async function syncAlbums(db: Database.Database, call: FlickrCall, opts: 
       db.prepare('DELETE FROM album_fit_state WHERE key = ? OR key LIKE ?').run(id, `%|${id}`)   // marks fine for a May belong album, or a photo in it
     }
   })()
-  return true
+  return 'whole'
 }

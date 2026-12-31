@@ -1,4 +1,4 @@
-import { chipLabel, toolbarBtn } from '../ui/kit'
+import { chipLabel, quietBtn, toolbarBtn } from '../ui/kit'
 import React, { useState, useEffect, useMemo, useRef } from 'react'
 import { updateLibrary } from '../ui/libraryUpdate'
 import Icon from '../ui/Icon'
@@ -6,8 +6,7 @@ import { useFindShortcut } from '../hooks/useFindShortcut'
 import type { FlickrCollection } from '../../shared/types'
 import BackToTop from '../ui/BackToTop'
 import { NameSearch } from './PhotoGridShared'
-
-type SearchOperator = 'contains' | 'starts' | 'ends' | 'exact'
+import { matchNames, type NameSearchOp } from '../../shared/albumOrder'
 
 interface CollectionListProps {
   onCollectionSelect: (collection: FlickrCollection) => void
@@ -22,7 +21,7 @@ export default function CollectionList({ onCollectionSelect, active = true, refr
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
-  const [searchOperator, setSearchOperator] = useState<SearchOperator>('contains')
+  const [searchOperator, setSearchOperator] = useState<NameSearchOp>('contains')
 
   // Refresh (#480): the list loads once, so collections made or changed on Flickr since need a way in without restarting. The list stays on
   // screen while the new one loads; a failed refresh keeps it and says so.
@@ -51,17 +50,7 @@ export default function CollectionList({ onCollectionSelect, active = true, refr
     </button>
   )
 
-  const filteredCollections = useMemo(() => {
-    if (!searchQuery.trim()) return collections
-    const q = searchQuery.trim().toLowerCase()
-    return collections.filter(col => {
-      const t = col.title.toLowerCase()
-      if (searchOperator === 'starts') return t.startsWith(q)
-      if (searchOperator === 'ends') return t.endsWith(q)
-      if (searchOperator === 'exact') return t === q
-      return t.includes(q)
-    })
-  }, [collections, searchQuery, searchOperator])
+  const filteredCollections = useMemo(() => matchNames(collections, searchQuery, searchOperator), [collections, searchQuery, searchOperator])
 
   if (loading) {
     return <div style={styles.center}><p style={styles.message}>Loading collections…</p></div>
@@ -92,8 +81,9 @@ export default function CollectionList({ onCollectionSelect, active = true, refr
 
       <div style={styles.scroll}>
         {filteredCollections.length === 0 && searchQuery ? (
-          <div style={styles.center}>
-            <p style={styles.message}>No collections match "{searchQuery}".</p>
+          <div style={{ padding: '48px 24px', textAlign: 'center' }}>
+            <p style={{ ...styles.message, margin: '0 0 12px' }}>No collections match "{searchQuery}".</p>
+            <button style={quietBtn} onClick={() => setSearchQuery('')}>Clear search</button>
           </div>
         ) : (
           <div style={styles.grid}>

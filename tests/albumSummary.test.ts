@@ -36,8 +36,8 @@ test('a photo flagged in two albums is two rows but one photo, and the photo is 
 test('the two groups count each album or photo once, Issues before Warnings', () => {
   const s = albumSummary()
   assert.equal(s.groups.albums.total, 3)
-  assert.equal(s.groups.albums.issue, 1)       // the empty album (an Issue by default)
-  assert.equal(s.groups.albums.warning, 2)     // the two others have no description or collection, but each counts once
+  assert.equal(s.groups.albums.issue, 0)       // no album check is an Issue unless you say so (Empty albums starts off, #619)
+  assert.equal(s.groups.albums.warning, 3)     // no description or collection, but each album counts once
   assert.equal(s.groups.photos.total, 203)
   assert.equal(s.groups.photos.issue, 2)       // the two photos in no album
   assert.equal(s.groups.photos.warning, 1)     // the stray photo, once, although two albums flag it

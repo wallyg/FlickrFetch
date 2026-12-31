@@ -8,6 +8,7 @@ import HealthOverview from './HealthOverview'
 import { dash, SectionSwitch } from './DashboardParts'
 import RuleRail, { RailHead, RailRow, ListHead, SortBox, EmptyList, ALL_CLEAR_LINE } from './RuleRail'
 import { listCount, emptyKind } from '../ui/listCount'
+import { countOf } from '../../shared/counts'
 import { forgetOverview } from './LibraryOverview'
 import { quietBtn, primaryBtn, selectedOn, filterInput, linkBtn, chip as kitChip, chipLabel, headingCard, faded } from '../ui/kit'
 import BatchEditButton from './BatchEditButton'
@@ -59,6 +60,9 @@ interface HealthPanelProps {
   needsRebuild?: boolean   // the library list was built before 3.6, so some checks cannot count yet
   onShowOnMap?: (lat: number, lon: number) => void   // opens the app's own Map on a suggested place
   onTuneCheck?: (id: string, part?: string) => void   // opens Settings on one check in Tune checks (#515)
+  albumRequest?: { id: string; nonce: number } | null   // an album's own page asking what's flagged in it (#819)
+  onUpdate?: () => void   // updates the library, for an album that isn't in it yet
+  onSeeFit?: (condition: 'misfit' | 'missing', album: PickedAlbum, byKey: boolean) => void   // opens Albums on one album's photos that may not fit, or may be missing
   onTurnOn?: (id: string, state: CleanupRuleState) => void   // switches a check back on, when a link asked for one that is off
 }
 
@@ -80,7 +84,7 @@ const INFO = (c: HealthCondition): { name: string; blurb: string } => {
 }
 const CONDITIONS = HEALTH_CONDITIONS
 
-export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, stateOf, openRequest, needsRebuild, onShowOnMap, onTurnOn, onTuneCheck }: HealthPanelProps): React.JSX.Element {
+export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, stateOf, openRequest, needsRebuild, onShowOnMap, onTurnOn, onTuneCheck, albumRequest, onUpdate, onSeeFit }: HealthPanelProps): React.JSX.Element {
   const [summary, setSummary] = useState<HealthSummary | null>(null)
   const [section, setSection] = useState<'overview' | 'lists'>('overview')
   const [condition, setCondition] = useState<HealthCondition>('title')
@@ -165,11 +169,40 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
       const has = (x: HealthCondition): boolean => (s?.rows.find(r => r.condition === x)?.open ?? 0) > 0
       first = order.find(x => stateOf(`photos:${x}`) === 'on' && has(x)) ?? order.find(has)
     }
-    setAlbumSummary(null); setAlbum(a); setYear(''); setSearch(''); setReason(''); setStatus('open')
+    setNotHere(null); setAlbumSummary(null); setAlbum(a); setYear(''); setSearch(''); setReason(''); setStatus('open')
     if (first) setCondition(first)
     setSection('lists')
   }
   useEffect(() => { void loadSummary() }, [loadSummary, refreshKey])
+  // See what's flagged, from an album's page (#819). One made since the last update isn't in the library: that is said, never "Nothing to review", and it
+  // opens by itself once an update has brought it in
+  const [notHere, setNotHere] = useState<{ id: string; why: 'new' | 'unread' | 'failed' } | null>(null)
+  const albumAsk = useRef(0)
+  const [finding, setFinding] = useState(!!albumRequest)   // until that album is open, not the whole library's list, which would show for a moment and change
+  const lookUp = async (id: string): Promise<void> => {
+    const mine = ++albumAsk.current
+    const a = await window.flickrAPI.lookUpAlbum(id).catch(() => null)
+    if (mine !== albumAsk.current) return
+    setOffAsked(null)
+    if (a?.known) { await openAlbum({ id: a.id, title: a.title }); if (mine === albumAsk.current) setFinding(false); return }
+    setNotHere({ id, why: !a ? 'failed' : a.read ? 'new' : 'unread' }); setAlbum(null); setSection('lists'); setFinding(false)
+  }
+  useEffect(() => {
+    if (!albumRequest) return
+    setFinding(true)
+    setRows([]); setTotal(0); setLoading(true)
+    void lookUp(albumRequest.id)
+  }, [albumRequest?.nonce])
+  useEffect(() => { if (notHere) void lookUp(notHere.id) }, [refreshKey])
+  // The album's own problems are on Albums, so a line here says how many and leads there
+  const [ownFit, setOwnFit] = useState<{ id: string; misfit: number; missing: number } | null>(null)
+  useEffect(() => {
+    if (!album) { setOwnFit(null); return }
+    if (!toolbarLeft) return   // read again each time Photos comes back: See them leads to Albums, where those photos get marked
+    let alive = true
+    void window.flickrAPI.lookUpAlbum(album.id).then(a => { if (alive) setOwnFit(a) }, () => { if (alive) setOwnFit(null) })
+    return () => { alive = false }
+  }, [album, refreshKey, !!toolbarLeft])
 
   // If the chosen check gets switched off, move to one that is still on
   useEffect(() => {
@@ -185,7 +218,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
     const off = stateOf(`photos:${openRequest.condition}`) === 'off'
     setOffAsked(off ? openRequest.condition : null)
     if (!off) setCondition(openRequest.condition)
-    setStatus('open'); setYear(off ? '' : openRequest.year ?? ''); setAlbum(null); setSection('lists')
+    setStatus('open'); setYear(off ? '' : openRequest.year ?? ''); setAlbum(null); setNotHere(null); setSection('lists')
   }, [openRequest?.nonce])
   useEffect(() => {   // turned on: show the list that was asked for
     if (offAsked && stateOf(`photos:${offAsked}`) !== 'off') { setCondition(offAsked); setOffAsked(null) }
@@ -238,8 +271,8 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
 
   useEffect(() => {
     if (summary && !summary.hasData) return
-    void loadRows(0)
-  }, [loadRows, refreshKey, summary?.hasData])
+    if (!finding) void loadRows(0)
+  }, [loadRows, refreshKey, summary?.hasData, finding])
 
   const mark = async (p: HealthPhoto, next: PlanStatus): Promise<void> => {
     await window.flickrAPI.setHealthStatus({ photoId: p.photoId, condition, status: next })
@@ -423,7 +456,11 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
 
   const counts = album ? albumSummary : summary
   const row = counts?.rows.find(r => r.condition === condition)
-  const noneInAlbum = <EmptyList clear title={`Nothing to review in ${album?.title || '(no title)'}`}><button style={styles.secondaryBtn} onClick={() => setAlbum(null)}>Show all albums</button></EmptyList>
+  // This list is empty, but another one may not be: then it says only that
+  const elsewhere = !!album && (!!albumSummary?.rows.some(r => r.open > 0 && stateOf(`photos:${r.condition}`) !== 'off')
+    || (ownFit?.id === album.id && (['misfit', 'missing'] as const).some(c => ownFit[c] > 0 && stateOf(`albums:${c}`) !== 'off')))
+  const inName = album?.title || '(no title)'
+  const noneInAlbum = <EmptyList clear title={elsewhere ? `No photos in ${inName} have this problem` : `Nothing to review in ${inName}`}>{elsewhere && <p style={{ margin: '0 0 12px' }}>Other checks did find something in this album.</p>}<button style={styles.secondaryBtn} onClick={() => setAlbum(null)}>Show all albums</button></EmptyList>
   const fineLabel = condition === 'titleSpelling' ? 'This spelling is fine' : undefined
 
   const sectionSwitch = <SectionSwitch section={section} onChange={setSection} />
@@ -448,11 +485,12 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
       {fixing === 'progress' ? <EditQueueBox onClose={() => setFixing(null)} /> : fixing && <TitleCheckCard load={fixing.load} onClose={() => setFixing(null)} onStarted={() => { setSelected(new Set()); setFixing('progress') }} onFine={wordFine} />}
       {toolbarLeft ? createPortal(sectionSwitch, toolbarLeft) : <div style={dash.switchRow}>{sectionSwitch}</div>}
 
-      {section === 'overview' && (
-        <HealthOverview refreshKey={refreshKey} onOpenList={(c, y) => { setCondition(c); setStatus('open'); setYear(y ?? ''); setAlbum(null); setSection('lists') }} onOpenAlbum={(a, c) => void openAlbum(a, c)} />
+      {finding && <div style={{ ...styles.muted, padding: 24, textAlign: 'center' }}>Loading…</div>}
+      {section === 'overview' && !finding && (
+        <HealthOverview refreshKey={refreshKey} onOpenList={(c, y) => { setCondition(c); setStatus('open'); setYear(y ?? ''); setAlbum(null); setNotHere(null); setSection('lists') }} onOpenAlbum={(a, c) => void openAlbum(a, c)} />
       )}
       {/* The lists stay built while Summary shows, only hidden, so going back to Lists keeps your place and scroll (#679) */}
-      <div style={section === 'overview' ? { display: 'none' } : { display: 'contents' }}>
+      <div style={section === 'overview' || finding ? { display: 'none' } : { display: 'contents' }}>
       <div style={styles.body}>
         <div style={styles.railCol}>
         <div style={styles.rail}>
@@ -460,7 +498,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             rules={CONDITIONS.map(c => ({ id: `photos:${c}`, name: INFO(c).name, count: counts?.rows.find(x => x.condition === c)?.open ?? 0, pending: !!needsRebuild && !!ruleById(`photos:${c}`)?.needsRebuild }))}
             stateOf={stateOf}
             selectedId={`photos:${condition}`}
-            onSelect={id => { setCondition(id.slice(7) as HealthCondition); setStatus('open'); setYear('') }}
+            onSelect={id => { setCondition(id.slice(7) as HealthCondition); setStatus('open'); setYear(''); setNotHere(null) }}
             offText="Every photo check is switched off (Tune checks)."
             groups={PHOTO_GROUPS}
           />
@@ -480,6 +518,15 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
         </div>
 
         <div style={styles.main}>
+          {notHere ? (
+            <EmptyList title={{ new: 'This album isn’t in your library yet', unread: 'Your albums haven’t been read yet', failed: 'Couldn’t look up this album' }[notHere.why]}>
+              {{ new: 'It was probably made since your last update. Press Update, and any problems in it will show here.', unread: 'A Rebuild reads every album once, along with your photos. It takes a few minutes.', failed: 'FlickrFetch couldn’t read its list of your albums. Press Try again.' }[notHere.why]}
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginTop: 12 }}>
+                <button style={styles.secondaryBtn} onClick={{ new: onUpdate, unread: onFullRescan, failed: () => void lookUp(notHere.id) }[notHere.why]}>{{ new: 'Update', unread: 'Rebuild', failed: 'Try again' }[notHere.why]}</button>
+                <button style={styles.secondaryBtn} onClick={() => setNotHere(null)}>Show all albums</button>
+              </div>
+            </EmptyList>
+          ) : <>
           {offAsked && stateOf(`photos:${offAsked}`) === 'off' && (
             <div role="status" style={{ ...styles.muted, padding: '0 0 12px' }}>
               The “{INFO(offAsked).name}” check is switched off, so its list isn't shown.{' '}
@@ -488,8 +535,13 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
           )}
           {year && <div style={styles.statusRow}><button style={styles.statusChip} title="Show every year again" onClick={() => setYear('')}>Taken in {year} <Icon name="close" /></button></div>}
           {album && <div style={styles.statusRow}><button style={styles.statusChip} title="Show every album again" onClick={() => setAlbum(null)}>In {album.title || '(no title)'} <Icon name="close" /></button></div>}
+          {album && ownFit?.id === album.id && (['misfit', 'missing'] as const).filter(c => ownFit[c] > 0 && stateOf(`albums:${c}`) !== 'off').map(c => (
+            <p key={c} style={{ ...styles.muted, margin: '0 0 6px' }}>
+              {countOf(ownFit[c], 'photo')} {c === 'misfit' ? 'may not fit this album' : 'may be missing from this album'}. <button style={styles.linkBtn} onClick={e => onSeeFit?.(c, album, e.detail === 0)}>See {ownFit[c] === 1 ? 'it' : 'them'}</button>
+            </p>
+          ))}
           <ListHead filter={<input ref={filterRef} style={{ ...filterInput, width: 240, minWidth: 160 }} placeholder="Filter by title…" value={search} onChange={e => setSearch(e.target.value)} aria-label="Filter by title" />} sort={REASON_MENU[condition] && reasons ? (
-            <span style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            <span style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 12px', alignItems: 'center', maxWidth: '100%' }}>   {/* a narrow window puts Sort under Reason, not past the edge (Tess, 3.49) */}
               <ReasonMenu value={reason} onChange={setReason} lines={reasonMenuLines} />
               <SortBox<HealthSort> value={sort} onChange={setSort} options={[
                 { value: 'newest', label: 'Newest taken first' }, { value: 'oldest', label: 'Oldest taken first' },
@@ -573,6 +625,7 @@ export default function HealthPanel({ refreshKey, onFullRescan, toolbarLeft, sta
             <SelectBar count={selected.size} shown={shown.length} ids={() => [...selected]} plan={ticksPlan} fix={barFix()} onClear={() => setSelected(new Set())} onSelectAll={() => setSelected(new Set(shown.map(r => r.photoId)))} />
           </div>}
           <BackToTop />
+          </>}
         </div>
       </div>
       </div>

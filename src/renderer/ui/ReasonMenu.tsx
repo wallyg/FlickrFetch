@@ -67,6 +67,6 @@ export function filteredLine(f: { search?: string; year?: string | number; reaso
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  box: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ff-text-secondary)' },
-  select: { ...selectBox },
+  box: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--ff-text-secondary)', maxWidth: '100%', minWidth: 0 },
+  select: { ...selectBox, minWidth: 0, flex: '0 1 auto' },
 }

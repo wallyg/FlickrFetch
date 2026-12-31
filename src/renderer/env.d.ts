@@ -65,6 +65,7 @@ declare global {
       confirmPlaceTag: (place: string, tag: string | null) => Promise<void>
       getPlaceTags: () => Promise<{ place: string; name: string; tag: string }[]>
       openBatchEditor: (ids: string[], part: number) => Promise<{ parts: number; count: number }>
+      lookUpAlbum: (id: string) => Promise<import('../shared/types').AlbumLookup>
       getAlbumSummary: () => Promise<AlbumSummary>
       freshVideoThumb: (id: string, url: string) => Promise<void>
       listKept: () => Promise<import('../shared/types').KeptPerson[]>

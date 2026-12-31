@@ -1,6 +1,7 @@
 import { SR_ONLY } from '../ui/StatusDot'
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { countOf } from '../../shared/counts'
+import { followList } from '../../shared/viewerList'
 import ErrorBoundary from '../ui/ErrorBoundary'
 import Dialog from '../ui/Dialog'
 import ScreenTop from '../ui/ScreenTop'
@@ -146,6 +147,18 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   const openMap = (a: Omit<MapArrival, 'nonce'>, back: { label: string; view: MainView }): void => { setMapArrival({ ...a, nonce: Date.now() }); setMapVisited(true); setMapBack(back); setView('map') }
   const showOnMap = (lat: number, lon: number): void => openMap({ from: 'Health Check', filter: {}, mark: { lat, lon } }, { label: 'Health Check', view: 'cleanup' })
   useEffect(() => { if (view !== 'map') setMapBack(null) }, [view])
+  // See what's flagged in this album, from its own page (#819): Health Check opens on the album, with a way back that works as the Map's does
+  const [albumCheck, setAlbumCheck] = useState<{ id: string; nonce: number } | null>(null)
+  const [cleanupBack, setCleanupBack] = useState<{ label: string; focus?: boolean; onClick: (byKey: boolean) => void } | null>(null)
+  const flaggedLink = useRef<HTMLButtonElement | null>(null)
+  const [flaggedFocus, setFlaggedFocus] = useState(0)   // back by the keyboard: it returns to the link it left from
+  useEffect(() => { if (flaggedFocus) flaggedLink.current?.focus({ preventScroll: true }) }, [flaggedFocus])
+  const showFlagged = (a: { id: string; title: string }, byKey: boolean): void => {
+    setAlbumCheck({ id: a.id, nonce: Date.now() })
+    setCleanupBack({ label: a.title || 'the album', focus: byKey, onClick: k => { setView('album-detail'); if (k) setFlaggedFocus(n => n + 1) } })
+    setCleanupVisited(true); setView('cleanup')
+  }
+  useEffect(() => { if (view !== 'cleanup') setCleanupBack(null) }, [view])
   // A finished download that came down smaller than the Original: open Health Check > Backup > Saved smaller than the original (#126)
   const [backupRequest, setBackupRequest] = useState<{ list: 'smaller' | 'videos'; nonce: number } | null>(null)
   const showSmaller = (): void => { setBackupRequest({ list: 'smaller', nonce: Date.now() }); setCleanupVisited(true); setView('cleanup') }
@@ -232,7 +245,9 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   // Photostream select state
   const [photostreamSelectMode, setPhotostreamSelectMode] = useState(false)
   const [removeHint, setRemoveHint] = useState<string | null>(null)   // opened by Remove this tag from some photos…: the select bar says what to do next (Clara C4)
-  const [loadedAlbumPhotos, setLoadedAlbumPhotos] = useState<FlickrPhoto[]>([])
+  const [albumPhotos, setAlbumPhotos] = useState<FlickrPhoto[]>([])   // the open album's photos as the viewer steps through them: the ones on screen, in the order on screen (#823)
+  const albumLoadMore = useRef<(() => Promise<void>) | null>(null)
+  const [albumFinding, setAlbumFinding] = useState(false)   // a filter is on and more of the album is still loading, so more matches may come (#385)
   const [loadedPhotostreamPhotos, setLoadedPhotostreamPhotos] = useState<FlickrPhoto[]>([])
   const [pendingDownload, setPendingDownload] = useState<PendingDownload | null>(null)
   const [settingsKey, setSettingsKey] = useState(0)
@@ -318,7 +333,6 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     }
     setLoadedPhotostreamPhotos(list)
   }
-  const [showAlbumOverflow, setShowAlbumOverflow] = useState(false)
   const [showResetConfirm, setShowResetConfirm] = useState(false)
   const [showSignOutConfirm, setShowSignOutConfirm] = useState<false | 'choose' | 'remove'>(false)   // the Sign out box, or its remove-data step (#538)
   const [dataBox, setDataBox] = useState<null | 'backup' | 'restore'>(null)   // Back up or Restore your FlickrFetch data (#578)
@@ -345,15 +359,25 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   // The queue changed while the next download was still reading its list: only the queue is redrawn
   useEffect(() => window.flickrAPI.onBatchQueue(q => setBatchProgress(prev => (prev ? { ...prev, ...q } : prev))), [])
 
+  // The album behind an open photo changed: more photos loaded, or the order settled. The viewer follows it, staying on the same photo (followList)
+  useEffect(() => {
+    if (photoDetailIndex === null || photoDetailSource !== 'album' || detailSnapshot) return
+    const next = followList(albumFilteredPhotos, albumPhotos, photoDetailIndex)
+    if (!next) return
+    setAlbumPhotos(next.list)
+    setPhotoDetailIndex(next.index)
+  }, [albumFilteredPhotos])   // eslint-disable-line react-hooks/exhaustive-deps
+
   // Auto-advance when new photos arrive after fetch-more was triggered at end of list
   useEffect(() => {
-    if (!waitingToAdvanceRef.current || photoDetailIndex === null) return
-    const photos = photoDetailSource === 'photostream' ? loadedPhotostreamPhotos : loadedAlbumPhotos
+    if (photoDetailIndex === null) { waitingToAdvanceRef.current = false; return }   // closed: a Next that never found another photo must not move the next one opened
+    if (!waitingToAdvanceRef.current) return
+    const photos = photoDetailSource === 'photostream' ? loadedPhotostreamPhotos : albumPhotos
     if (photoDetailIndex < photos.length - 1) {
       waitingToAdvanceRef.current = false
       setPhotoDetailIndex(prev => (prev !== null ? prev + 1 : prev))
     }
-  }, [loadedPhotostreamPhotos, loadedAlbumPhotos, photoDetailIndex, photoDetailSource])
+  }, [loadedPhotostreamPhotos, albumPhotos, photoDetailIndex, photoDetailSource])
 
   useEffect(() => {
     const unsubscribe = window.flickrAPI.onShowAbout((data) => setAboutVersion(data.version))
@@ -560,7 +584,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   }
 
   // A title changed here (#337) goes into the photos the viewer steps through, so a download after it takes the new name
-  useTextNews(n => { setLoadedPhotostreamPhotos(prev => retitled(prev, n)); setLoadedAlbumPhotos(prev => retitled(prev, n)) })
+  useTextNews(n => { setLoadedPhotostreamPhotos(prev => retitled(prev, n)); setAlbumPhotos(prev => retitled(prev, n)) })
 
   const handlePhotostreamPhotoSelect = useCallback((photo: FlickrPhoto): void => {
     const idx = loadedPhotostreamPhotos.findIndex(p => p.id === photo.id)
@@ -573,14 +597,15 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   }, [loadedPhotostreamPhotos, view])
 
   const handleAlbumPhotoSelect = useCallback((photo: FlickrPhoto): void => {
-    const idx = loadedAlbumPhotos.findIndex(p => p.id === photo.id)
+    const idx = albumFilteredPhotos.findIndex(p => p.id === photo.id)
     if (idx === -1) return
+    setAlbumPhotos(albumFilteredPhotos)
     setPhotoDetailIndex(idx)
     setDetailSnapshot(null)
     setPhotoDetailSource('album')
     setPhotoDetailReturnView(view)
     setView('photo-detail')
-  }, [loadedAlbumPhotos, view])
+  }, [albumFilteredPhotos, view])
 
   const handleClosePhotoDetail = useCallback((): void => {
     setView(photoDetailReturnView)
@@ -589,6 +614,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   }, [photoDetailReturnView])
 
   const handlePrevPhoto = useCallback((): void => {
+    waitingToAdvanceRef.current = false
     if (photoDetailIndex === null || photoDetailIndex <= 0) return
     setPhotoDetailIndex(photoDetailIndex - 1)
   }, [photoDetailIndex])
@@ -608,19 +634,13 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
     } else {
       if (!selectedAlbum || !albumPageInfo || albumPageInfo.page >= albumPageInfo.pages) return
       setFetchingMoreDetail(true)
-      try {
-        const result = await window.flickrAPI.getAlbumPhotos(selectedAlbum.id, albumPageInfo.page + 1)
-        setLoadedAlbumPhotos(prev => [...prev, ...result.photos])
-        setAlbumPageInfo({ page: result.page, pages: result.pages })
-      } catch (_e) { /* silently ignore */ } finally {
-        setFetchingMoreDetail(false)
-      }
+      try { await albumLoadMore.current?.() } finally { setFetchingMoreDetail(false) }   // the album itself loads them, so its order and filters hold here too
     }
   }, [fetchingMoreDetail, detailSnapshot, photoDetailSource, photostreamPageInfo, albumPageInfo, photostreamSort, photostreamSearch, selectedAlbum])
 
   const handleNextPhoto = useCallback((): void => {
     if (photoDetailIndex === null) return
-    const photos = detailSnapshot?.photos ?? (photoDetailSource === 'photostream' ? loadedPhotostreamPhotos : loadedAlbumPhotos)
+    const photos = detailSnapshot?.photos ?? (photoDetailSource === 'photostream' ? loadedPhotostreamPhotos : albumPhotos)
     if (photoDetailIndex < photos.length - 1) {
       setPhotoDetailIndex(photoDetailIndex + 1)
       if (photoDetailIndex >= photos.length - 4) fetchMoreForDetail()
@@ -628,7 +648,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
       waitingToAdvanceRef.current = true
       fetchMoreForDetail()
     }
-  }, [photoDetailIndex, photoDetailSource, loadedPhotostreamPhotos, loadedAlbumPhotos, fetchMoreForDetail, detailSnapshot])
+  }, [photoDetailIndex, photoDetailSource, loadedPhotostreamPhotos, albumPhotos, fetchMoreForDetail, detailSnapshot])
 
   // A tag clicked in the photo detail panel: inside an album it filters that album, otherwise it
   // searches the whole photostream. Commas would split one tag into two in Flickr's search.
@@ -717,8 +737,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
   }
 
   const handleSetSelect = (set: FlickrSet): void => {
-    setLoadedAlbumPhotos([])
-    setSelectedAlbum({ id: set.id, title: set.title, description: set.description, photoCount: 0, videoCount: 0, coverPhotoUrl: '' })
+    setAlbumPhotos([])
+    setSelectedAlbum({ id: set.id, title: set.title, description: set.description, photoCount: set.photoCount ?? 0, videoCount: set.videoCount ?? 0, coverPhotoUrl: '' })
     setAlbumDetailOrigin('collections')
     setView('album-detail')
   }
@@ -730,7 +750,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
 
   const handleBackFromAlbumDetail = (): void => {
     exitAlbumSelect()
-    setLoadedAlbumPhotos([])
+    setAlbumPhotos([])
     setSelectedAlbum(null)
     if (albumDetailOrigin === 'collections') {
       setView('collection-detail')
@@ -752,7 +772,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
 
   const currentCollection = collectionPath[collectionPath.length - 1] ?? null
 
-  const detailPhotos = detailSnapshot?.photos ?? (photoDetailSource === 'photostream' ? loadedPhotostreamPhotos : loadedAlbumPhotos)
+  const detailPhotos = detailSnapshot?.photos ?? (photoDetailSource === 'photostream' ? loadedPhotostreamPhotos : albumPhotos)
   const detailPhoto = photoDetailIndex !== null ? (detailPhotos[photoDetailIndex] ?? null) : null
   const detailPageInfo = photoDetailSource === 'photostream' ? photostreamPageInfo : albumPageInfo
   const detailHasMore = !detailSnapshot && detailPageInfo !== null && detailPageInfo.page < detailPageInfo.pages
@@ -965,6 +985,7 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
           {!albumSelectMode && selectedAlbum.photoCount + selectedAlbum.videoCount > 0 && (
             <span style={styles.albumCount}>
               {[selectedAlbum.photoCount > 0 ? countOf(selectedAlbum.photoCount, 'photo') : '', selectedAlbum.videoCount > 0 ? countOf(selectedAlbum.videoCount, 'video') : ''].filter(Boolean).join(' · ')}
+              {' · '}<button ref={flaggedLink} style={linkBtn} title="Opens Health Check, which looks for things to fix, with only this album's photos" onClick={e => showFlagged(selectedAlbum, e.detail === 0)}>See what’s flagged</button>
             </span>
           )}
           <div style={styles.albumActions}>   {/* the buttons wrap as one group: Download album leads the second line in a narrow window (Clara, 3.31 UAT) */}
@@ -973,11 +994,11 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               {albumExtraFilters ? (
                 <button
                   style={{ ...styles.selectButton, border: '1px solid var(--ff-pink)', color: 'var(--ff-pink-action)' }}
-                  disabled={albumFilteredPhotos.length === 0}
-                  title={"Filters are on, so only the photos shown below are downloaded.\n\nClear the filters to download the whole album."}
+                  disabled={albumFinding || albumFilteredPhotos.length === 0}
+                  title={albumFinding ? 'The rest of the album is still loading. This turns on when every match has been found.' : "Filters are on, so only the photos shown below are downloaded.\n\nClear the filters to download the whole album."}
                   onClick={() => startShownDownload(albumFilteredPhotos, `"${selectedAlbum.title}"`, selectedAlbum.title)}
                 >
-                  {`Download ${albumFilteredPhotos.length.toLocaleString()} shown`}
+                  {albumFinding ? 'Finding all matches…' : `Download ${albumFilteredPhotos.length.toLocaleString()} shown`}
                 </button>
               ) : (
                 <SmartDownloadButton
@@ -1035,22 +1056,17 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               >
                 <Icon name="pin" size={albumIconsOnly ? 20 : undefined} />{albumIconsOnly ? '' : ' Show on the Map'}
               </button>
-              <div style={{ position: 'relative' }}>
-                <button style={styles.overflowBtn} onClick={() => setShowAlbumOverflow(o => !o)} title="More actions">⋯</button>
-                {showAlbumOverflow && (
-                  <>
-                    <div style={{ position: 'fixed', inset: 0, zIndex: 'calc(var(--ff-z-menu) - 1)' }} onClick={() => setShowAlbumOverflow(false)} />
-                    <div style={styles.overflowMenu}>
-                      <button
-                        style={styles.overflowMenuItemDestructive}
-                        onClick={() => { setShowAlbumOverflow(false); setResetError(null); setShowResetConfirm(true) }}
-                      >
-                        Clear download records
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
+              <MoreMenu trigger="dots" outlined ariaLabel="More actions for this album" items={[
+                // Same line as the Photostream's (#385): only while a filter is on, and off until every match is found, so none are left out
+                ...(albumExtraFilters || albumMediaFilter !== 'all' || albumPrivacyFilter !== 'all' ? [{
+                  key: 'organizer', label: '', onClick: () => undefined,
+                  node: <BatchEditButton style={{ ...styles.menuLine, padding: '6px 8px' }}
+                    label={albumFinding ? 'Finding all matches…' : `Open ${albumFilteredPhotos.length.toLocaleString()} shown in Flickr's organizer`}
+                    off={albumFinding ? 'The rest of the album is still loading. This turns on when every match has been found.' : albumFilteredPhotos.length === 0 ? 'No photos match these filters.' : undefined}
+                    getIds={async () => albumFilteredPhotos.map(p => p.id)} />
+                }] : []),
+                { key: 'records', label: 'Clear download records…', onClick: () => { setResetError(null); setShowResetConfirm(true) } }
+              ]} />
             </>
           )}
           </div>
@@ -1187,12 +1203,14 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               onOpenSettings={() => openSettings('health')}
               onShowOnMap={showOnMap}
               onOpenRange={(from, to, opts) => openDateRange(from, to, opts ?? {}, 'cleanup')}
-              onOpenAlbum={(id, title, items) => { exitPhotostreamSelect(); exitAlbumSelect(); setAlbumFreshOpen(n => n + 1); setLoadedAlbumPhotos([]); setSelectedAlbum({ id, title, description: '', photoCount: items, videoCount: 0, coverPhotoUrl: '' }); setAlbumDetailOrigin('cleanup'); setAlbumsVisited(true); setView('album-detail')
+              onOpenAlbum={(id, title, items) => { exitPhotostreamSelect(); exitAlbumSelect(); setAlbumFreshOpen(n => n + 1); setAlbumPhotos([]); setSelectedAlbum({ id, title, description: '', photoCount: items, videoCount: 0, coverPhotoUrl: '' }); setAlbumDetailOrigin('cleanup'); setAlbumsVisited(true); setView('album-detail')
                 // Health Check knows only the total; count the videos apart so the header doesn't call them photos (3.31 walk)
                 void window.flickrAPI.getAlbumMediaCounts(id).then(c => { if (c.photos + c.videos > 0) setSelectedAlbum(a => (a && a.id === id ? { ...a, photoCount: c.photos, videoCount: c.videos } : a)) }).catch(() => undefined) }}
               onGoTab={v => { if (v === 'albums') { setAlbumsVisited(true); setSelectedAlbum(null); setView('albums') } else { setTagsVisited(true); setView('tags') } }}
               backupRequest={backupRequest}
               tagCheckRequest={tagCheckRequest}
+              albumRequest={albumCheck}
+              backTo={cleanupBack}
               onDownload={startDateDownload}
               onViewPhotos={(tags, mode) => {
                 exitPhotostreamSelect()
@@ -1217,6 +1235,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
         {currentCollection && (
           <div style={view === 'collection-detail' ? styles.tabPane : styles.tabPaneHidden}>
             <CollectionDetail
+              key={currentCollection.id}
+              active={appMode === 'you' && view === 'collection-detail'}
               collection={currentCollection}
               onCollectionSelect={handleCollectionSelect}
               onSetSelect={handleSetSelect}
@@ -1235,7 +1255,8 @@ export default function MainPage({ user, onSignOut }: MainPageProps): React.JSX.
               selectedIds={albumSel.ids}
               onToggleSelect={albumSel.toggle}
               onAskedChange={setAlbumAsked}
-              onPhotosLoaded={setLoadedAlbumPhotos}
+              loadMoreRef={albumLoadMore}
+              onFinding={setAlbumFinding}
               onPageInfo={(page, pages) => setAlbumPageInfo({ page, pages })}
               // An album the library doesn't list yet (made since the last Update) still gets a count, so Download album turns on (#544, code review)
               onFirstPage={(total, videos) => { const id = selectedAlbum.id; if (total > 0) setSelectedAlbum(a => (a && a.id === id && a.photoCount + a.videoCount === 0 ? { ...a, photoCount: Math.max(0, total - videos), videoCount: Math.min(videos, total) } : a)) }}
@@ -1653,20 +1674,6 @@ const styles: Record<string, React.CSSProperties> = {
     inset: 0,
     overflow: 'clip',
     display: 'none'
-  },
-  overflowBtn: {
-    background: 'none', border: '1px solid var(--ff-line-strong)', borderRadius: '6px',
-    padding: '4px 8px', fontSize: '16px', color: 'var(--ff-text-secondary)', cursor: 'pointer',
-    flexShrink: 0, lineHeight: 1,
-  },
-  overflowMenu: {
-    position: 'absolute' as const, top: 'calc(100% + 4px)', right: 0,
-    background: 'var(--ff-surface)', border: '1px solid var(--ff-line-strong)', borderRadius: '8px',
-    boxShadow: '0 4px 16px var(--ff-shadow-soft)', zIndex: 'var(--ff-z-menu)', minWidth: '190px', padding: '4px',
-  },
-  overflowMenuItemDestructive: {
-    display: 'block', width: '100%', textAlign: 'left' as const, background: 'none', border: 'none',
-    padding: '8px 12px', fontSize: '13px', color: 'var(--ff-error)', cursor: 'pointer', borderRadius: '6px',
   },
   confirmTitle: { ...headingDialog, margin: '0 0 8px' },
   confirmBody: { fontSize: '13px', color: 'var(--ff-text-secondary)', lineHeight: '1.5', margin: '0 0 16px' },

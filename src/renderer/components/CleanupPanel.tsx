@@ -18,7 +18,7 @@ import { LibraryDataChip, ScanNotices, ScanProgressCard } from './TagScanParts'
 import { showCheckNext } from './TuneChecks'
 import { useTagScan } from '../hooks/useTagScan'
 import { useCleanupRules } from '../hooks/useCleanupRules'
-import { segGroup as segGroupBase, segBtn, selectedOn, quietBtn, primaryBtn as mainBtn } from '../ui/kit'
+import { segGroup as segGroupBase, segBtn, selectedOn, quietBtn, primaryBtn as mainBtn, linkBtn } from '../ui/kit'
 
 // The Cleanup tab: reports on the quality of your library. Overview is the front page; Tags finds likely tag
 // problems; Photos finds photos with missing titles, descriptions, tags or locations. Each check can be On
@@ -36,18 +36,23 @@ interface Props {
   onGoTab: (v: 'albums' | 'tags') => void                           // the dashboard: the Albums or Tags tab of My Flickr
   backupRequest?: { list: 'smaller' | 'videos'; nonce: number } | null   // a finished download asking for one Backup list
   tagCheckRequest?: { category: AuditCategory; nonce: number } | null   // another screen asking for one tag list (#617)
+  albumRequest?: { id: string; nonce: number } | null   // an album's own page asking what's flagged in it (#819)
+  backTo?: { label: string; focus?: boolean; onClick: (byKey: boolean) => void } | null   // a way back to that album, while you stay here
 }
 
 type View = 'overview' | 'tags' | 'photos' | 'albums' | 'backup'
 
-export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, onOpenSettings, onShowOnMap, onOpenRange, onOpenAlbum, onGoTab, backupRequest, tagCheckRequest }: Props): React.JSX.Element {
+export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, onOpenSettings, onShowOnMap, onOpenRange, onOpenAlbum, onGoTab, backupRequest, tagCheckRequest, albumRequest, backTo }: Props): React.JSX.Element {
   const scan = useTagScan()
   const rules = useCleanupRules(settingsKey)
-  const [view, setView] = useState<View>('overview')
+  const [view, setView] = useState<View>(albumRequest ? 'photos' : 'overview')   // from an album's page, straight to Photos: Overview reads every report first (#819)
   // A report stays open once visited (just hidden), so it keeps its place: Summary or Lists, the chosen list, the scroll
-  const [seen, setSeen] = useState({ tags: false, photos: false, albums: false, backup: false })
+  const [seen, setSeen] = useState({ tags: false, photos: !!albumRequest, albums: false, backup: false })
   const goTo = (v: View): void => { setView(v); if (v !== 'overview') setSeen(s => ({ ...s, [v]: true })) }
   useEffect(() => { if (tagCheckRequest) { setTagReq(tagCheckRequest); goTo('tags') } }, [tagCheckRequest?.nonce])
+  useEffect(() => { if (albumRequest) goTo('photos') }, [albumRequest?.nonce])
+  // One album's photos in May not fit or May be missing, from the line above Photos when that album is on (#819)
+  const [fitReq, setFitReq] = useState<{ condition: 'misfit' | 'missing'; album: { id: string; title: string }; nonce: number } | null>(null)
   // The front page opens one list in a report: a counter makes each request new
   const [tagReq, setTagReq] = useState<{ category: AuditCategory; nonce: number } | null>(null)
   const [photoReq, setPhotoReq] = useState<{ condition: HealthCondition; year?: string; nonce: number } | null>(null)
@@ -91,10 +96,16 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
     return () => ro.disconnect()
   }, [scan.status !== null])
 
-  if (!scan.status) return <div style={styles.center}><span style={styles.muted}>Loading…</span></div>
+  // The way back stays whatever Health Check has to show. Opened by the keyboard, it starts there, as the link that was pressed is out of sight
+  const backLink = useRef<HTMLButtonElement | null>(null)
+  useEffect(() => { if (backTo?.focus) backLink.current?.focus({ preventScroll: true }) }, [backTo])
+  // A long name is cut short, so pointing at it shows it whole. On the words, not the button: arriving by the keyboard would cover the tabs with it
+  const back = backTo && <div style={styles.back}><button ref={backLink} style={styles.backLink} onClick={e => backTo.onClick(e.detail === 0)}><span title={`Back to ${backTo.label}`}><Icon name="arrowLeft" /> Back to {backTo.label}</span></button></div>
+
+  if (!scan.status) return <div style={styles.screen}>{back}<div style={styles.center}><span style={styles.muted}>Loading…</span></div></div>
   if (!scan.status.hasIndex) {
     return (
-      <div style={styles.center}>
+      <div style={styles.screen}>{back}<div style={styles.center}>
         <EmptyState
           title="Build your library list first"
           body={"Health Check looks through a list of your photos and tags that FlickrFetch keeps on this computer. It takes a few minutes the first time."}
@@ -103,7 +114,7 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
           <button style={quietBtn} onClick={() => window.dispatchEvent(new Event(OPEN_RESTORE))} title="On a new Mac, bring back a backup of your FlickrFetch data">Restore from a backup…</button>
           {scan.scanError && <div style={styles.error}>{scan.scanError}</div>}
         </EmptyState>
-      </div>
+      </div></div>
     )
   }
 
@@ -130,7 +141,8 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
   // While a scan runs the progress card is shown and the reports are only hidden, not removed, so each one
   // keeps its place (Summary or Lists, the chosen list, the scroll) for when the scan is over
   return (
-    <>
+    <div style={styles.screen}>
+    {back}
     {scan.scanning && <ScanProgressCard progress={scan.progress} />}
     <div ref={wrapRef} style={{ ...styles.wrap, ...(scan.scanning ? { display: 'none' } : {}) }}>
       <div ref={rowRef} style={styles.toolbar}>
@@ -171,12 +183,12 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
       )}
       {seen.photos && (
         <div style={view === 'photos' ? styles.pane : styles.paneHidden}>
-          <HealthPanel refreshKey={refreshKey} onFullRescan={rebuild} toolbarLeft={view === 'photos' ? leftSlot : null} stateOf={rules.stateOf} onTurnOn={(id, state) => void rules.setState(id, state)} openRequest={photoReq} needsRebuild={scan.status.hasIndex && !scan.status.hasCatalogV3} onShowOnMap={onShowOnMap} onTuneCheck={(id, part) => { showCheckNext(id, part); onOpenSettings() }} />
+          <HealthPanel refreshKey={refreshKey} onFullRescan={rebuild} toolbarLeft={view === 'photos' ? leftSlot : null} stateOf={rules.stateOf} onTurnOn={(id, state) => void rules.setState(id, state)} openRequest={photoReq} albumRequest={albumRequest} onUpdate={() => void scan.startScan('refresh')} onSeeFit={(condition, album, byKey) => { setFitReq({ condition, album, nonce: Date.now() }); goTo('albums'); if (byKey) backLink.current?.focus({ preventScroll: true }) }} needsRebuild={scan.status.hasIndex && !scan.status.hasCatalogV3} onShowOnMap={onShowOnMap} onTuneCheck={(id, part) => { showCheckNext(id, part); onOpenSettings() }} />
         </div>
       )}
       {seen.albums && (
         <div style={view === 'albums' ? styles.pane : styles.paneHidden}>
-          <AlbumsPanel refreshKey={refreshKey} onOpenAlbum={onOpenAlbum} onFullRescan={rebuild} toolbarLeft={view === 'albums' ? leftSlot : null} stateOf={rules.stateOf} />
+          <AlbumsPanel refreshKey={refreshKey} onOpenAlbum={onOpenAlbum} onFullRescan={rebuild} toolbarLeft={view === 'albums' ? leftSlot : null} stateOf={rules.stateOf} openRequest={fitReq} />
         </div>
       )}
       {seen.backup && (
@@ -185,12 +197,15 @@ export default function CleanupPanel({ onViewPhotos, onDownload, settingsKey, on
         </div>
       )}
     </div>
-    </>
+    </div>
   )
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  wrap: { display: 'flex', flexDirection: 'column', height: '100%', backgroundColor: 'var(--ff-cream)', overflow: 'hidden' },
+  screen: { display: 'flex', flexDirection: 'column', height: '100%', backgroundColor: 'var(--ff-cream)', overflow: 'hidden' },
+  wrap: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, overflow: 'hidden' },
+  back: { padding: '8px 24px 0', minWidth: 0 },
+  backLink: { ...linkBtn, fontSize: 13, maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   center: { height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--ff-cream)' },
   pane: { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 },
   paneHidden: { display: 'none' },

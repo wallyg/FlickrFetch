@@ -59,7 +59,7 @@ test('the album page opens the Map with only this album, and the Map lists the f
   // 3.31 UAT: its own button beside Select photos, not hidden in ⋯ (which keeps only Clear download records)
   const header = page.slice(page.indexOf("view === 'album-detail' && selectedAlbum && ("), page.indexOf('Clear download records'))
   assert.ok(header.indexOf('Show on the Map') > header.indexOf('setAlbumSelectMode(true)'), 'Show on the Map comes after Select photos, which pairs with Download album')
-  assert.ok(header.indexOf('Show on the Map') < header.indexOf('setShowAlbumOverflow(o => !o)'), 'and not inside the ⋯ menu')
+  assert.ok(header.indexOf('Show on the Map') < header.indexOf('More actions for this album'), 'and not inside the ⋯ menu')
   assert.match(page, /openMap\(\{ from: selectedAlbum\.title \|\| 'the album', filter: \{ albumIds: \[selectedAlbum\.id\] \}/)
   assert.match(map, /const farAlbum = albums\.length === 1 \? albums\[0\]\.id : null/)
   assert.match(map, /<b>Far from the rest \(\{n\(far\.farCount\)\}\)<\/b>/)

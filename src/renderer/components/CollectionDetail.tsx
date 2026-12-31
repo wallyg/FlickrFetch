@@ -1,17 +1,22 @@
-import { chipLabel } from '../ui/kit'
-import React, { useState } from 'react'
+import { chipLabel, quietBtn } from '../ui/kit'
+import React, { useMemo, useRef, useState } from 'react'
 import type { FlickrCollection, FlickrSet } from '../../shared/types'
-import { GridIcon, ListIcon, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize, sharedStyles } from './PhotoGridShared'
+import { GridIcon, ListIcon, NameSearch, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize, sharedStyles } from './PhotoGridShared'
 import BackToTop from '../ui/BackToTop'
 import EmptyState from './EmptyState'
+import AlbumSortSelect, { useAlbumSort } from './AlbumSortSelect'
+import { useFindShortcut } from '../hooks/useFindShortcut'
+import { countOf } from '../../shared/counts'
+import { albumItems, canSort, matchNames, sortAlbums, ALBUM_SORTS, type NameSearchOp } from '../../shared/albumOrder'
 
 interface CollectionDetailProps {
   collection: FlickrCollection
   onCollectionSelect: (collection: FlickrCollection) => void
   onSetSelect: (set: FlickrSet) => void
+  active?: boolean   // this screen is showing (Cmd+F then goes to its search box)
 }
 
-export default function CollectionDetail({ collection, onCollectionSelect, onSetSelect }: CollectionDetailProps): React.JSX.Element {
+export default function CollectionDetail({ collection, onCollectionSelect, onSetSelect, active = true }: CollectionDetailProps): React.JSX.Element {
   const hasSubCollections = collection.collections.length > 0
   const hasSets = collection.sets.length > 0
   const [viewMode, setViewMode] = useState<AlbumViewMode>(loadAlbumViewMode)
@@ -20,6 +25,17 @@ export default function CollectionDetail({ collection, onCollectionSelect, onSet
     setViewMode(mode)
     saveAlbumViewMode(mode)
   }
+
+  // The same search, count and Sort as on Albums (#822). The search looks at this collection's own albums.
+  const [query, setQuery] = useState('')
+  const [op, setOp] = useState<NameSearchOp>('contains')
+  const [sort, setSort] = useAlbumSort()
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  const many = collection.sets.length > 1
+  useFindShortcut(active && many, searchRef)
+  // An order that needs the counts or dates falls back to Flickr's when they didn't load with the collections
+  const order = canSort(collection.sets, ALBUM_SORTS.find(s => s.id === sort)?.needs) ? sort : 'flickr'
+  const shown = useMemo(() => sortAlbums(matchNames(collection.sets, query, op), order), [collection.sets, query, op, order])
 
   if (!hasSubCollections && !hasSets) {
     return <div style={styles.center}><EmptyState title="This collection is empty" body="Albums added to it on Flickr will show up here." /></div>
@@ -42,6 +58,9 @@ export default function CollectionDetail({ collection, onCollectionSelect, onSet
         <section>
           <div style={styles.albumsHeader}>
             {hasSubCollections && <p style={{ ...styles.sectionLabel, margin: 0 }}>Albums</p>}
+            {many && <NameSearch value={query} onChange={setQuery} op={op} onOp={setOp} placeholder="Search albums…" label="Search albums in this collection" inputRef={searchRef} />}
+            <div style={styles.tools}>
+            <span style={styles.count} role="status">{query.trim() ? `${shown.length.toLocaleString()} of ${countOf(collection.sets.length, 'album')}` : countOf(collection.sets.length, 'album')}</span>
             <div style={styles.sizerGroup}>
               <button
                 style={{ ...styles.densityBtn, ...(viewMode === 'list' ? sharedStyles.densityBtnActive : {}) }}
@@ -63,16 +82,20 @@ export default function CollectionDetail({ collection, onCollectionSelect, onSet
                 </button>
               ))}
             </div>
+            <AlbumSortSelect sort={order} onSort={setSort} albums={collection.sets} />
+            </div>
           </div>
-          {viewMode === 'list' ? (
+          {shown.length === 0 ? (
+            <EmptyState title={`No albums match "${query.trim()}"`} body="Only the albums in this collection are searched."><button style={quietBtn} onClick={() => setQuery('')}>Clear search</button></EmptyState>
+          ) : viewMode === 'list' ? (
             <div style={styles.albumList}>
-              {collection.sets.map((set) => (
+              {shown.map((set) => (
                 <AlbumRow key={set.id} set={set} onClick={() => onSetSelect(set)} />
               ))}
             </div>
           ) : (
             <div style={{ ...styles.albumGrid, gridTemplateColumns: viewMode === 'small' ? 'repeat(auto-fill, minmax(130px, 1fr))' : viewMode === 'large' ? 'repeat(auto-fill, minmax(240px, 1fr))' : 'repeat(auto-fill, minmax(180px, 1fr))' }}>
-              {collection.sets.map((set) => (
+              {shown.map((set) => (
                 <AlbumGridCard key={set.id} set={set} gridSize={viewMode as GridSize} onClick={() => onSetSelect(set)} />
               ))}
             </div>
@@ -140,6 +163,7 @@ function AlbumGridCard({ set, gridSize, onClick }: { set: FlickrSet; gridSize: G
       </div>
       <div style={styles.albumCardInfo}>
         <span style={styles.albumCardTitle}>{set.title}</span>
+        {set.photoCount !== undefined && <span style={styles.count}>{albumItems(set)}</span>}
       </div>
     </button>
   )
@@ -161,6 +185,7 @@ function AlbumRow({ set, onClick }: { set: FlickrSet; onClick: () => void }): Re
         }
       </div>
       <span style={styles.albumRowTitle}>{set.title}</span>
+      {set.photoCount !== undefined && <span style={styles.count}>{albumItems(set)}</span>}
       <span style={styles.albumRowChevron}>›</span>
     </button>
   )
@@ -247,16 +272,18 @@ const styles: Record<string, React.CSSProperties> = {
     flexWrap: 'wrap' as const
   },
   chip: { ...chipLabel },
+  tools: { display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center', gap: '8px', marginLeft: 'auto', maxWidth: '100%' },
+  count: { fontSize: '12px', color: 'var(--ff-text-secondary)' },
   albumsHeader: {
     display: 'flex',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: '8px',
     marginBottom: '12px',
   },
   sizerGroup: {
     display: 'flex',
     gap: '2px',
-    marginLeft: 'auto',
   },
   densityBtn: {
     background: 'none',

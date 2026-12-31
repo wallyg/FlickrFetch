@@ -236,7 +236,7 @@ export function EditQueueBox({ onClose, again, next }: { onClose: () => void; ag
           {!ended && <h3 style={styles.group}>Finished · {N(l.finished.length)}</h3>}
           <div>{l.finished.map(d => <DoneRow key={d.id} d={d} alone={ended && l.finished.length === 1} act={act} onUndo={x => setOver({ how: 'undo', d: x })} onLeft={x => setOver({ how: 'left', d: x })} />)}</div>
         </section>}
-        {undoLater && <span style={styles.hint}>You can undo {undoLater === 1 ? 'this' : 'these'} later in <button style={styles.link} onClick={() => { close(); openHistory() }}>History</button>.</span>}
+        {undoLater > 0 && <span style={styles.hint}>You can undo {undoLater === 1 ? 'this' : 'these'} later in <button style={styles.link} onClick={() => { close(); openHistory() }}>History</button>.</span>}
         {ended && !l.waiting.length && !l.finished.length && !l.dropped.length && <span>Nothing is going on. Edits you start show here.</span>}
         {message && <div style={styles.error} role="alert">{message}</div>}
       </div>

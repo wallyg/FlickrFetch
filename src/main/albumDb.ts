@@ -4,6 +4,7 @@ import { getDb } from './database'
 import { foldAccents } from '../shared/tags'
 import { PHOTO_META_DDL, addPhotoMetaColumns } from './tagIndex'
 import { ALBUMS_DDL } from './albumSync'
+import { isAlbumNameSlip } from './albumNames'
 
 // The library database with the album tables ready, shared by the album checks and album fit
 let ready: Database.Database | null = null
@@ -15,6 +16,7 @@ export function albumsDb(): Database.Database {
     addPhotoMetaColumns(db)
     db.exec(ALBUMS_DDL)
     db.function('ff_fold', { deterministic: true }, (t: unknown) => (typeof t === 'string' ? searchFold(t) : ''))
+    db.function('ff_album_name', (id: unknown) => isAlbumNameSlip(id))   // Album names to tidy (#492)
     ready = db
   }
   return db

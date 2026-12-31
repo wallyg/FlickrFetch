@@ -117,6 +117,7 @@ export function whatChanged(check: string, was: Facts, now: Facts | null): { bef
     if (condition === 'empty' || condition === 'oneItem') return differs('c') ? { before: count(was.c, 'photo'), after: count(now.c, 'photo') } : null
     if (condition === 'noDesc') return !was.d && now.d ? { before: 'no description', after: String(now.d) } : null
     if (condition === 'dupTitle') return differs('t') ? { before: named(String(was.t)), after: named(String(now.t)) } : null
+    if (condition === 'names') return !differs('t') ? null : { before: String(was.t).trim() === String(now.t).trim() ? `${named(String(was.t))}, with an extra space` : named(String(was.t)), after: named(String(now.t)) }
     if (condition === 'noCollection') return !was.col && now.col ? { before: 'in no collection', after: 'put in a collection' } : null
     return null
   }

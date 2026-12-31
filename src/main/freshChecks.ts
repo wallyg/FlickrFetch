@@ -6,6 +6,7 @@ import { freshSpelling } from './titleSpelling'
 import { freshTagChecks } from './tagAudit'
 import { freshPrivate } from './photoHealth'
 import { freshFit } from './albumFit'
+import { freshAlbumNames } from './albumNames'
 import { lookSlowly } from './healthPlan'
 import { longEditGoing } from './longEdit'
 import { logError, logLine } from './logSafe'
@@ -25,7 +26,7 @@ export const freshChecks: AfterUpdate = {
     const gone = (): boolean => mine.stop || getDb() !== db
     const work = function* (): Steps<(() => void)[]> {
       const ready: (() => void)[] = []
-      for (const part of [freshSpelling(db, times.last_scan_at), freshTagChecks(db, times, onlyWords), freshPrivate(db, times), freshFit(db, times)]) { const put = yield* part; if (put) ready.push(put); yield }
+      for (const part of [freshSpelling(db, times.last_scan_at), freshTagChecks(db, times, onlyWords), freshPrivate(db, times), freshFit(db, times), freshAlbumNames(db, times)]) { const put = yield* part; if (put) ready.push(put); yield }
       return ready
     }
     const swap = (ready: (() => void)[]): void => { releaseChecks(); done(); for (const put of ready) put() }

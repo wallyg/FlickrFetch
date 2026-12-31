@@ -5,9 +5,10 @@ import type { FlickrAlbum } from '../../shared/types'
 import { GridIcon, ListIcon, NameSearch, loadAlbumViewMode, saveAlbumViewMode, type AlbumViewMode, type GridSize, sharedStyles } from './PhotoGridShared'
 import BackToTop from '../ui/BackToTop'
 import { useFindShortcut } from '../hooks/useFindShortcut'
-import { toolbarBtn } from '../ui/kit'
-
-type AlbumSearchOperator = 'contains' | 'starts' | 'ends' | 'exact'
+import { smallBtn, toolbarBtn } from '../ui/kit'
+import { countOf } from '../../shared/counts'
+import { albumItems, matchNames, sortAlbums, type NameSearchOp } from '../../shared/albumOrder'
+import AlbumSortSelect, { useAlbumSort } from './AlbumSortSelect'
 
 const GRID_COLUMNS: Record<GridSize, string> = {
   small:  'repeat(auto-fill, minmax(130px, 1fr))',
@@ -31,100 +32,86 @@ export default function AlbumList({ onAlbumSelect, active = true, refreshSignal 
   const searchRef = useRef<HTMLInputElement | null>(null)
   useFindShortcut(active, searchRef)
   const [albums, setAlbums] = useState<FlickrAlbum[]>([])
-  const [pageInfo, setPageInfo] = useState<{ page: number; pages: number; total: number } | null>(null)
+  const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
-  const [loadingAll, setLoadingAll] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [loadingAll, setLoadingAll] = useState(false)   // the first pages are showing and the rest are on their way
+  const [notAll, setNotAll] = useState(false)   // the list on screen isn't all of them (#822): said beside it, with Try again
+  const [sort, setSort] = useAlbumSort()
   const [viewMode, setViewMode] = useState<AlbumViewMode>(loadAlbumViewMode)
   const [searchQuery, setSearchQuery] = useState('')
-  const [searchOperator, setSearchOperator] = useState<AlbumSearchOperator>('contains')
+  const [searchOperator, setSearchOperator] = useState<NameSearchOp>('contains')
   const [tooltip, setTooltip] = useState<{ title: string; x: number; y: number } | null>(null)
   // Refresh (#470): the list loads once when the app opens, so albums made on Flickr since need a way in without restarting
   const [reloadKey, setReloadKey] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
   const [refreshNote, setRefreshNote] = useState<string | null>(null)
-  useEffect(() => { if (refreshSignal > 0 && !refreshing && !loadingAll) setReloadKey(k => k + 1) }, [refreshSignal])
+  const reload = (): void => setReloadKey(k => k + 1)
+  useEffect(() => { if (refreshSignal > 0 && !refreshing && !loadingAll && !loading) reload() }, [refreshSignal])
 
   const setAndSaveViewMode = (mode: AlbumViewMode): void => {
     setViewMode(mode)
     saveAlbumViewMode(mode)
   }
 
+  const have = useRef(0)   // how many are on screen now, for the load below
+  have.current = albums.length
   useEffect(() => {
     let cancelled = false
-
     const loadAll = async (): Promise<void> => {
-      if (reloadKey > 0) { setRefreshing(true); setRefreshNote(null) }   // the list stays on screen until the new one arrives
+      // A refresh keeps the list on screen until the whole new one is here, so a failure part way never leaves less than there was (#822)
+      const keep = have.current > 0
+      if (keep) setRefreshing(true); else setLoading(true)
+      setRefreshNote(null)
+      const found = new Map<string, FlickrAlbum>()
       try {
-        const first = await window.flickrAPI.getAlbums(1)
+        let said = 0
+        for (let p = 1, pages = 1; p <= pages; p++) {
+          const next = await window.flickrAPI.getAlbums(p)
+          if (cancelled) return
+          for (const a of next.albums) if (!found.has(a.id)) found.set(a.id, a)
+          pages = next.pages
+          said = next.total
+          if (!keep) { setAlbums([...found.values()]); setTotal(said); setLoading(false); setLoadingAll(p < pages) }
+        }
+        // Fewer than Flickr says there are, without an error: the ones already here stay too
+        if (keep) { setAlbums(prev => (found.size < said ? [...found.values(), ...prev.filter(a => !found.has(a.id))] : [...found.values()])); setTotal(said) }
+        setNotAll(found.size < said)
+      } catch {
         if (cancelled) return
-        setAlbums(first.albums)
-        setRefreshing(false)
-        setError(null)
-        setPageInfo({ page: first.page, pages: first.pages, total: first.total })
-        setLoading(false)
-
-        if (first.pages > 1) {
-          setLoadingAll(true)
-          for (let p = 2; p <= first.pages; p++) {
-            if (cancelled) return
-            const next = await window.flickrAPI.getAlbums(p)
-            if (cancelled) return
-            setAlbums(prev => [...prev, ...next.albums])
-            setPageInfo({ page: next.page, pages: next.pages, total: next.total })
-          }
-          if (!cancelled) setLoadingAll(false)
-        }
-      } catch (err) {
-        if (!cancelled) {
-          if (reloadKey > 0) { setRefreshNote('Couldn\u2019t refresh the album list. Check your connection and try again.'); setRefreshing(false); setLoadingAll(false) }
-          else setError(err instanceof Error ? err.message : 'Couldn\'t load albums.')
-          setLoading(false)
-        }
+        if (keep) setRefreshNote('Couldn\u2019t refresh the album list. Check your connection and try again.')
+        else setNotAll(true)
       }
+      setLoading(false); setLoadingAll(false); setRefreshing(false)
     }
-
-    loadAll()
+    void loadAll()
     return () => { cancelled = true }
   }, [reloadKey])
 
-  const filteredAlbums = useMemo(() => {
-    if (!searchQuery.trim()) return albums
-    const q = searchQuery.trim().toLowerCase()
-    return albums.filter(a => {
-      const t = a.title.toLowerCase()
-      if (searchOperator === 'starts') return t.startsWith(q)
-      if (searchOperator === 'ends') return t.endsWith(q)
-      if (searchOperator === 'exact') return t === q
-      return t.includes(q)
-    })
-  }, [albums, searchQuery, searchOperator])
+  const waiting = loadingAll && sort !== 'flickr'   // sorted only once they're all here, or albums would jump about as they arrive (#468)
+  const shown = useMemo(() => sortAlbums(matchNames(albums, searchQuery, searchOperator), sort), [albums, searchQuery, searchOperator, sort])
 
-  if (loading) {
-    return (
-      <div style={styles.scroll}>
-        <style>{`@keyframes ff-al-shimmer { 0%,100% { opacity: 0.55; } 50% { opacity: 1; } }`}</style>
-        <div style={{ ...styles.grid, gridTemplateColumns: GRID_COLUMNS['medium'], padding: '16px' }}>
-          {Array.from({ length: 18 }, (_, i) => (
-            <div key={i} style={{ borderRadius: '8px', overflow: 'hidden', animation: `ff-al-shimmer 1.4s ease-in-out infinite`, animationDelay: `${(i % 6) * 0.08}s` }}>
-              <div style={{ height: '180px', background: 'var(--ff-border)' }} />
-              <div style={{ padding: '8px 12px', background: 'var(--ff-grey-100)' }}>
-                <div style={{ height: '12px', background: 'var(--ff-border)', borderRadius: '4px', marginBottom: '6px', width: '75%' }} />
-                <div style={{ height: '10px', background: 'var(--ff-border)', borderRadius: '4px', width: '45%' }} />
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-    )
-  }
+  const refreshBtn = (
+    <button
+      style={toolbarBtn}
+      disabled={refreshing || loadingAll}
+      title="Load your albums again from Flickr and update your library list (⌘R)"
+      onClick={() => { reload(); void updateLibrary() }}
+    >
+      <Icon name="refresh" /> {refreshing ? 'Refreshing…' : 'Refresh'}
+    </button>
+  )
 
-  if (error) {
-    return <div style={styles.center}><p style={styles.message}>{error}</p></div>
-  }
+  if (loading) return <div style={styles.scroll}><Placeholders /></div>
 
   if (albums.length === 0) {
-    return <div style={styles.center}><p style={styles.message}>You have no albums on Flickr yet.</p></div>
+    return (
+      <div style={{ ...styles.center, flexDirection: 'column', gap: 8 }}>
+        {notAll
+          ? <><p role="alert" style={styles.message}>Couldn’t load your albums. Check your connection and try again.</p><button style={toolbarBtn} onClick={reload}>Try again</button></>
+          : <><p style={styles.message}>You have no albums on Flickr yet.</p>{refreshBtn}</>}
+        {refreshNote && !notAll && <p role="alert" style={{ ...styles.message, color: 'var(--ff-error-ink)' }}>{refreshNote}</p>}
+      </div>
+    )
   }
 
   const gridSize = viewMode === 'list' ? 'medium' : viewMode
@@ -134,14 +121,13 @@ export default function AlbumList({ onAlbumSelect, active = true, refreshSignal 
       <div style={styles.toolbar}>
         <NameSearch value={searchQuery} onChange={setSearchQuery} op={searchOperator} onOp={setSearchOperator} placeholder="Search albums…" label="Search albums" inputRef={searchRef} />
         <div style={styles.rightGroup}>
-          {refreshNote && <span role="alert" style={{ ...styles.countLabel, color: 'var(--ff-error-ink)' }}>{refreshNote}</span>}
-          <span style={styles.countLabel}>
-            {searchQuery
-              ? `${filteredAlbums.length.toLocaleString()} of ${pageInfo?.total.toLocaleString() ?? albums.length} album${(pageInfo?.total ?? albums.length) !== 1 ? 's' : ''}${loadingAll ? ' · loading more…' : ''}`
-              : loadingAll
-                ? `${albums.length.toLocaleString()} of ${pageInfo?.total.toLocaleString() ?? '…'} loaded…`
-                : `${pageInfo?.total.toLocaleString() ?? albums.length} album${(pageInfo?.total ?? albums.length) !== 1 ? 's' : ''}`
-            }
+          {refreshNote && !notAll && <span role="alert" style={{ ...styles.countLabel, color: 'var(--ff-error-ink)' }}>{refreshNote}</span>}
+          {notAll && <span role="alert" style={{ ...styles.countLabel, color: 'var(--ff-error-ink)' }}>Couldn’t load all your albums.</span>}
+          {notAll && !refreshing && <button style={smallBtn} onClick={reload}>Try again</button>}
+          <span style={styles.countLabel} role="status">
+            {loadingAll || notAll
+              ? `${albums.length.toLocaleString()} of ${total.toLocaleString()} loaded${loadingAll ? '…' : ''}`
+              : searchQuery.trim() ? `${shown.length.toLocaleString()} of ${countOf(albums.length, 'album')}` : countOf(albums.length, 'album')}
           </span>
           <div style={styles.segGroupDensity}>
             <button
@@ -164,18 +150,13 @@ export default function AlbumList({ onAlbumSelect, active = true, refreshSignal 
               </button>
             ))}
           </div>
+          <AlbumSortSelect sort={sort} onSort={setSort} albums={albums} />
           {/* Refresh sits at the far right, in the same spot as on Photostream and Collections (#480) */}
-          <button
-            style={toolbarBtn}
-            disabled={refreshing || loadingAll}
-            title="Load your albums again from Flickr and update your library list (⌘R)"
-            onClick={() => { setReloadKey(k => k + 1); void updateLibrary() }}
-          >
-            <Icon name="refresh" /> {refreshing ? 'Refreshing…' : 'Refresh'}
-          </button>
+          {refreshBtn}
         </div>
       </div>
-      {filteredAlbums.length === 0 && searchQuery && (
+      {waiting && <Placeholders />}
+      {!waiting && shown.length === 0 && searchQuery && (
         <div style={{ padding: '48px 24px', textAlign: 'center' }}>
           <p style={{ color: 'var(--ff-text-secondary)', fontSize: '14px', margin: '0 0 12px' }}>No albums match "{searchQuery}".</p>
           <button style={{ background: 'none', border: '1px solid var(--ff-line-strong)', borderRadius: '6px', padding: '6px 16px', fontSize: '13px', color: 'var(--ff-text-secondary)', cursor: 'pointer' }} onClick={() => setSearchQuery('')}>
@@ -183,15 +164,15 @@ export default function AlbumList({ onAlbumSelect, active = true, refreshSignal 
           </button>
         </div>
       )}
-      {viewMode === 'list' ? (
+      {waiting ? null : viewMode === 'list' ? (
         <div style={styles.listContainer}>
-          {filteredAlbums.map((album) => (
+          {shown.map((album) => (
             <AlbumListRow key={album.id} album={album} onClick={() => onAlbumSelect(album)} />
           ))}
         </div>
       ) : (
         <div style={{ ...styles.grid, gridTemplateColumns: GRID_COLUMNS[gridSize] }}>
-          {filteredAlbums.map((album) => (
+          {shown.map((album) => (
             <button
               key={album.id}
               style={styles.card}
@@ -218,8 +199,7 @@ export default function AlbumList({ onAlbumSelect, active = true, refreshSignal 
                   onMouseLeave={() => setTooltip(null)}
                 >{album.title}</span>
                 <span style={styles.count}>
-                  {album.photoCount.toLocaleString()} photo{album.photoCount !== 1 ? 's' : ''}
-                  {album.videoCount > 0 ? ` · ${album.videoCount.toLocaleString()} video${album.videoCount !== 1 ? 's' : ''}` : ''}
+                  {albumItems(album)}
                 </span>
               </div>
             </button>
@@ -233,6 +213,26 @@ export default function AlbumList({ onAlbumSelect, active = true, refreshSignal 
       )}
       <BackToTop />
     </div>
+  )
+}
+
+// Gray cards while albums load
+function Placeholders(): React.JSX.Element {
+  return (
+    <>
+      <style>{`@keyframes ff-al-shimmer { 0%,100% { opacity: 0.55; } 50% { opacity: 1; } }`}</style>
+      <div style={{ ...styles.grid, gridTemplateColumns: GRID_COLUMNS['medium'], padding: '16px' }}>
+        {Array.from({ length: 18 }, (_, i) => (
+          <div key={i} style={{ borderRadius: '8px', overflow: 'hidden', animation: `ff-al-shimmer 1.4s ease-in-out infinite`, animationDelay: `${(i % 6) * 0.08}s` }}>
+            <div style={{ height: '180px', background: 'var(--ff-border)' }} />
+            <div style={{ padding: '8px 12px', background: 'var(--ff-grey-100)' }}>
+              <div style={{ height: '12px', background: 'var(--ff-border)', borderRadius: '4px', marginBottom: '6px', width: '75%' }} />
+              <div style={{ height: '10px', background: 'var(--ff-border)', borderRadius: '4px', width: '45%' }} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
   )
 }
 
@@ -251,8 +251,7 @@ function AlbumListRow({ album, onClick }: { album: FlickrAlbum; onClick: () => v
       <div style={styles.listInfo}>
         <span style={styles.listTitle}>{album.title}</span>
         <span style={styles.listCount}>
-          {album.photoCount.toLocaleString()} photo{album.photoCount !== 1 ? 's' : ''}
-          {album.videoCount > 0 ? ` · ${album.videoCount.toLocaleString()} video${album.videoCount !== 1 ? 's' : ''}` : ''}
+          {albumItems(album)}
         </span>
       </div>
       <span style={styles.listChevron}>›</span>
@@ -277,6 +276,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   toolbar: {
     display: 'flex',
+    flexWrap: 'wrap',   // two lines in a small window (#468)
     alignItems: 'center',
     gap: '8px',
     padding: '8px 16px 8px',
@@ -289,9 +289,11 @@ const styles: Record<string, React.CSSProperties> = {
   rightGroup: {
     marginLeft: 'auto',
     display: 'flex',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
     alignItems: 'center',
     gap: '8px',
-    flexShrink: 0,
+    maxWidth: '100%',
   },
   countLabel: {
     fontSize: '12px',

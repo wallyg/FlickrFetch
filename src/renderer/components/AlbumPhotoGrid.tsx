@@ -1,3 +1,4 @@
+import { countOf } from '../../shared/counts'
 import { localDay } from '../../shared/localDay'
 import { retitled, useTextNews } from '../ui/textBus'
 import React, { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from 'react'
@@ -41,7 +42,8 @@ interface AlbumPhotoGridProps {
   selectedIds?: ReadonlySet<string>
   onAskedChange?: (asked: string) => void   // the search and filters as one string: a change clears a Select all (#621)
   onToggleSelect?: (photo: FlickrPhoto, shiftKey: boolean) => void
-  onPhotosLoaded?: (photos: FlickrPhoto[]) => void
+  loadMoreRef?: React.MutableRefObject<(() => Promise<void>) | null>   // loads the next photos from outside: Next on the last photo shown (#823)
+  onFinding?: (finding: boolean) => void   // a filter is on and the rest of the album is still being looked through (#385)
   onPageInfo?: (page: number, pages: number) => void
   onFirstPage?: (total: number, videos: number) => void   // the album's count from Flickr, and the videos on its first page (#544)
   onFilteredPhotosChange?: (photos: FlickrPhoto[]) => void
@@ -57,7 +59,7 @@ interface AlbumPhotoGridProps {
   handledTagRequest?: React.MutableRefObject<number>
 }
 
-export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive, onPhotoSelect, selectMode, selectedIds, onToggleSelect, onPhotosLoaded, onPageInfo, onFirstPage, onAskedChange, onFilteredPhotosChange, onMediaFilterChange, onPrivacyFilterChange, onExtraFiltersChange, tagFilterRequest, onSearchWholePhotostream, handledTagRequest }: AlbumPhotoGridProps): React.JSX.Element {
+export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive, onPhotoSelect, selectMode, selectedIds, onToggleSelect, loadMoreRef, onFinding, onPageInfo, onFirstPage, onAskedChange, onFilteredPhotosChange, onMediaFilterChange, onPrivacyFilterChange, onExtraFiltersChange, tagFilterRequest, onSearchWholePhotostream, handledTagRequest }: AlbumPhotoGridProps): React.JSX.Element {
   const [photos, setPhotos] = useState<FlickrPhoto[]>([])
   useTextNews(n => setPhotos(prev => retitled(prev, n)))   // a title changed here shows at once (#337)
   const [pageInfo, setPageInfo] = useState<Pick<PhotoPage, 'page' | 'pages' | 'total'> | null>(null)
@@ -119,7 +121,6 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
         if (req !== albumReq.current) return
         setPhotos(oncePerPhoto(data.photos))
         setPageInfo({ page: data.page, pages: data.pages, total: data.total })
-        onPhotosLoaded?.(data.photos)
         onPageInfo?.(data.page, data.pages)
         onFirstPage?.(data.total, data.photos.filter(p => p.media === 'video').length)
       })
@@ -128,18 +129,14 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
   }, [loadPage, openTry])
 
   const handleLoadMore = useCallback(async (): Promise<void> => {
-    if (!pageInfo || pageInfo.page >= pageInfo.pages) return
+    if (!pageInfo || pageInfo.page >= pageInfo.pages || loadingMore) return
     const req = albumReq.current
     setLoadingMore(true)
     setMoreError(null)
     try {
       const data = await loadPage(pageInfo.page + 1)
       if (req !== albumReq.current) return
-      setPhotos(prev => {
-        const updated = oncePerPhoto(prev, data.photos)
-        onPhotosLoaded?.(updated)
-        return updated
-      })
+      setPhotos(prev => oncePerPhoto(prev, data.photos))
       setPageInfo({ page: data.page, pages: data.pages, total: data.total })
       onPageInfo?.(data.page, data.pages)
     } catch (err) {
@@ -147,7 +144,8 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
     } finally {
       if (req === albumReq.current) setLoadingMore(false)
     }
-  }, [pageInfo, loadPage, onPhotosLoaded, onPageInfo])
+  }, [pageInfo, loadPage, loadingMore, onPageInfo])
+  useEffect(() => { if (loadMoreRef) loadMoreRef.current = handleLoadMore }, [loadMoreRef, handleLoadMore])
 
   const applyTitleSearch = (): void => {
     setActiveTitleQuery(titleQuery)
@@ -212,7 +210,13 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
     setActiveDateMin(''); setActiveDateMax('')
   }
 
+  // Any order but the album's own needs every photo: the oldest one may not have loaded yet (#822). The rest load first, and the photos stay in the
+  // album's order until they're here. If loading stops, the ones that are here are sorted, and the line above them says so.
+  const hasMore = pageInfo ? pageInfo.page < pageInfo.pages : false
+  const sortWaits = sort !== 'album-order' && hasMore && !moreError
+  const order: SortOrder = sortWaits ? 'album-order' : sort
   const sortedPhotos = useMemo(() => {
+    const sort = order
     if (sort === 'album-order') return photos
     return [...photos].sort((a, b) => {
       if (sort === 'date-asc' || sort === 'date-desc') {
@@ -224,7 +228,7 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
       const pb = parseInt(b.datePosted || '0')
       return sort === 'oldest-posted' ? pa - pb : pb - pa
     })
-  }, [photos, sort])
+  }, [photos, order])
 
   // Downloaded marks, refreshed whenever the records change (#471, #474)
   const downloadRecords = useDownloadMarks(photos)
@@ -269,13 +273,13 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
   useEffect(() => { onPrivacyFilterChange?.(privacyFilter) }, [privacyFilter, onPrivacyFilterChange])
 
 
-  // Auto-load remaining pages when any filter is active (albums are finite — no page cap)
+  // Auto-load remaining pages when any filter is active, or an order that needs them all (albums are finite — no page cap)
   useEffect(() => {
-    const filterActive = mediaFilter !== 'all' || privacyFilter !== 'all' || downloadFilter !== 'all' || licenseFilter !== 'all' || !!activeTitleQuery || !!activeTagQuery || !!activeDateMin || !!activeDateMax
+    const filterActive = sort !== 'album-order' || mediaFilter !== 'all' || privacyFilter !== 'all' || downloadFilter !== 'all' || licenseFilter !== 'all' || !!activeTitleQuery || !!activeTagQuery || !!activeDateMin || !!activeDateMax
     if (filterActive && photos.length > 0 && pageInfo && pageInfo.page < pageInfo.pages && !loadingMore && !loading && !moreError) {
       handleLoadMore()
     }
-  }, [mediaFilter, privacyFilter, downloadFilter, licenseFilter, activeTitleQuery, activeTagQuery, activeDateMin, activeDateMax, photos.length, pageInfo?.page, pageInfo?.pages, loadingMore, loading, moreError, handleLoadMore])
+  }, [sort, mediaFilter, privacyFilter, downloadFilter, licenseFilter, activeTitleQuery, activeTagQuery, activeDateMin, activeDateMax, photos.length, pageInfo?.page, pageInfo?.pages, loadingMore, loading, moreError, handleLoadMore])
 
   useLayoutEffect(() => {
     if (loading) return
@@ -289,7 +293,7 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
     const el = gridContainerRef.current
     if (!el) return
     const obs = new ResizeObserver(([entry]) => {
-      setContainerWidth(Math.round(entry.contentRect.width))
+      if (entry.contentRect.width > 0) setContainerWidth(Math.round(entry.contentRect.width))   // 0 while another screen shows: the rows stay, so your place does too
     })
     obs.observe(el)
     return () => obs.disconnect()
@@ -305,7 +309,11 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
   const extraFiltersActive = downloadFilter !== 'all' || licenseFilter !== 'all' || !!activeTitleQuery || !!activeTagQuery || !!activeDateMin || !!activeDateMax
   useEffect(() => { onExtraFiltersChange?.(extraFiltersActive) }, [extraFiltersActive, onExtraFiltersChange])
   const showDateInputs = dateMode === 'since' || dateMode === 'between'
-  const hasMore = pageInfo ? pageInfo.page < pageInfo.pages : false
+  const finding = hasAnyFilter && hasMore && !moreError
+  useEffect(() => { onFinding?.(finding) }, [finding, onFinding])
+  const sortLine = sort === 'album-order' || !hasMore ? null
+    : sortWaits ? `Loading the rest to sort them… ${photos.length.toLocaleString()} of ${pageInfo?.total.toLocaleString() ?? '?'}`
+      : `Couldn’t load the rest, so only ${photos.length.toLocaleString()} of ${countOf(pageInfo?.total ?? photos.length, 'photo')} are sorted.`
 
   if (loading) return <div style={styles.centered}><p style={styles.mutedText}>Loading photos…</p></div>
   if (error) return <div style={styles.centered}><p style={styles.mutedText}>{error}</p><button style={styles.clearFiltersBtn} onClick={() => setOpenTry(n => n + 1)}>Try again</button></div>
@@ -471,7 +479,7 @@ export default function AlbumPhotoGrid({ albumId, onTagFilterChange, findActive,
               )}
               {hasAnyFilter && <button style={styles.clearFiltersLink} onClick={clearAllFilters}>Clear all</button>}
               {photos.length > 0 && <span style={styles.countRight} role="status">
-                {hasAnyFilter
+                {sortLine ? <>{hasAnyFilter ? `${filteredPhotos.length.toLocaleString()} matching · ` : ''}{sortLine}{!sortWaits && <> <button style={styles.clearFiltersLink} onClick={() => void handleLoadMore()}>Try again</button></>}</> : hasAnyFilter
                   ? `${filteredPhotos.length.toLocaleString()} matching · ${photos.length.toLocaleString()} of ${pageInfo?.total.toLocaleString() ?? '?'} photos loaded${hasMore ? (loadingMore ? ' · loading…' : ' · Load more at the bottom') : ''}`
                   : `${photos.length.toLocaleString()} of ${pageInfo?.total.toLocaleString() ?? '?'} photos loaded${hasMore ? ' · Load more at the bottom' : ''}`
                 }

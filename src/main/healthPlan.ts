@@ -9,12 +9,15 @@ import { countOf } from '../shared/counts'
 import { healthAll, healthIds, healthSet, photoFlagged, titleSpellingKnown } from './photoHealth'
 import { albumAll, albumFlagged, albumPhotoIds, albumSet } from './albumChecks'
 import { fitFlagged, fitPlanLines } from './albumFit'
-import { planCsvRows, planText, auditPlan, auditSet } from './tagAudit'
+import { planCsvRows, planText, auditPlan, auditSet, tagChecksReady } from './tagAudit'
 import { planDone, clearDone, undoClearDone, doneItems, type ClearToken, type Unflagged } from './planDone'
 import { markedKeys, noteHealthFixes, observe, plannedKeys, setHealthLooker, type Found } from './fixRecord'
 import { scanRunning } from './tagIndex'
+import { albumNamesKnownSteps } from './albumNames'
+import { loadSettings } from './settings'
+import { albumsDb } from './albumDb'
 import { HEALTH_CONDITIONS, ALBUM_CONDITIONS } from '../shared/healthChecks'
-import { ruleById } from '../shared/cleanupRules'
+import { ruleById, ruleState } from '../shared/cleanupRules'
 import { healthJob, NOT_FLAGGED } from '../shared/planLine'
 import type { AlbumCondition, AlbumItem, AuditCategory, HealthCondition, HealthPhoto, HealthPlan, HealthPlanGroup, HealthPlanItem, PlanDone, PlanItemsRequest, PlanReport } from '../shared/types'
 
@@ -22,7 +25,7 @@ import type { AlbumCondition, AlbumItem, AuditCategory, HealthCondition, HealthP
 // Nothing here changes Flickr.
 
 const SHOWN = 20   // how many of a group's items the Plan box lists when it is opened
-const ALBUM_ONLY: readonly string[] = ['empty', 'oneItem', 'noDesc', 'noCollection', 'dupTitle']
+const ALBUM_ONLY: readonly string[] = ['empty', 'oneItem', 'noDesc', 'noCollection', 'dupTitle', 'names']
 
 const meta = (key: string): string => (getDb()?.prepare('SELECT value FROM tag_index_meta WHERE key = ?').get(key) as { value: string } | undefined)?.value ?? ''
 
@@ -47,12 +50,14 @@ function* lookSteps(busy: boolean): Steps<number> {
   const db = getDb()
   if (!db || busy) return 0
   let stamp: string
-  let spelling: boolean
+  let spelling: boolean, names: boolean
   try {
     if (meta('has_photo_meta') !== '1') return 0
     // Misspelled title is only compared once every word has been put to the spell checker: half a list would look like a lot of fixes
     spelling = titleSpellingKnown()
-    stamp = `${checkTime(db, 'last_scan_at')}|${checkTime(db, 'albums_scanned_at')}|${spelling ? 'spelled' : ''}`
+    // The same for album names (#492), and not at all while that check is off, unless your plan still has some
+    names = meta('has_albums_37') === '1' && (ruleState(loadSettings().cleanupRules, 'albums:names') !== 'off' || plannedKeys(db, 'albums:names').length > 0) && (yield* albumNamesKnownSteps(albumsDb()))
+    stamp = `${checkTime(db, 'last_scan_at')}|${checkTime(db, 'albums_scanned_at')}|${spelling ? 'spelled' : ''}${names ? '|names' : ''}`
   } catch { return 0 }   // no library list yet
   db.exec('CREATE TABLE IF NOT EXISTS health_fix_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
   const last = (db.prepare("SELECT value FROM health_fix_state WHERE key = 'stamp'").get() as { value: string } | undefined)?.value
@@ -60,7 +65,7 @@ function* lookSteps(busy: boolean): Steps<number> {
   const found: Found[] = []
   for (const c of HEALTH_CONDITIONS) { if (c === 'titleSpelling' && !spelling) continue; yield; found.push({ check: `photos:${c}`, keys: photoFlagged(c) }) }
   if (meta('has_albums_37') === '1') {
-    for (const c of ALBUM_CONDITIONS) if (c !== 'misfit' && c !== 'missing') { yield; found.push({ check: `albums:${c}`, keys: albumFlagged(c) }) }
+    for (const c of ALBUM_CONDITIONS) if (c !== 'misfit' && c !== 'missing' && (c !== 'names' || names)) { yield; found.push({ check: `albums:${c}`, keys: albumFlagged(c) }) }
     yield
     const fit = fitFlagged()
     found.push({ check: 'albums:misfit', keys: fit.misfit })
@@ -230,7 +235,7 @@ export function fullPlanCsvRows(): string[][] {
 
 export function registerPlanIpc(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('plan:get', () => healthPlan())
-  ipcMain.handle('plan:done', () => planDoneGroup())
+  ipcMain.handle('plan:done', async () => { await tagChecksReady(); return planDoneGroup() })
   ipcMain.handle('plan:clearDone', () => clearPlanDone())
   ipcMain.handle('plan:undoClear', (_event, token: ClearToken) => undoPlanClear(token))
   ipcMain.handle('plan:set', (_event, req: PlanItemsRequest) => planItems(req))

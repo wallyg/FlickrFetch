@@ -207,7 +207,7 @@ test('Health Check keeps each list built while Summary shows, so going back to L
   for (const f of ['AuditPanel', 'HealthPanel', 'AlbumsPanel', 'BackupPanel']) {
     const s = src(`renderer/components/${f}.tsx`)
     assert.doesNotMatch(s, /\{section === 'overview' \? \(/, `${f}: Summary must not replace the list`)
-    assert.match(s, /<div style=\{section === 'overview' \? \{ display: 'none' \} : \{ display: 'contents' \}\}>/, f)
+    assert.match(s, /<div style=\{section === 'overview' (?:\|\| finding )?\? \{ display: 'none' \} : \{ display: 'contents' \}\}>/, f)
   }
 })
 

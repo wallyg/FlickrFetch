@@ -14,5 +14,5 @@
   "src/renderer/components/PhotoGridShared.tsx": 2,
   "src/renderer/components/SettingsModal.tsx": 2,
   "src/renderer/pages/LoginPage.tsx": 2,
-  "src/renderer/pages/MainPage.tsx": 4
+  "src/renderer/pages/MainPage.tsx": 3
 }

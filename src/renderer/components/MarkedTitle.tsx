@@ -25,6 +25,13 @@ export function RespelledTitle({ title, words }: { title: string; words: readonl
   return <span style={{ whiteSpace: 'pre-wrap' }}>{out}{title.slice(at)}</span>
 }
 
+/** An album name with the space at its start or end marked, so it can be seen (#492). */
+export function StrayTitle({ title }: { title: string }): React.JSX.Element {
+  const [, start, text, end] = /^(\s*)([\s\S]*?)(\s*)$/.exec(title) ?? [, '', title, '']
+  const mark = (t: string | undefined): React.ReactNode => (t ? <mark style={was} title="extra space" aria-label="extra space">{t}</mark> : null)
+  return <span style={{ whiteSpace: 'pre-wrap' }}>{mark(start)}{text}{mark(end)}</span>
+}
+
 /** number: the file number at the end, with its dash. words: places of whole words a fix changes (changedWords), for the old title in the edit card. */
 export default function MarkedTitle({ title, kinds = TIDY_KINDS, number, words = [] }: { title: string; kinds?: readonly TidyKind[]; number?: string; words?: readonly { at: number; end: number }[] }): React.JSX.Element {
   const end = number && title.trimEnd().endsWith(number) ? title.trimEnd().length - number.length : title.length

@@ -32,6 +32,8 @@ export interface Suspect {
   suggestion: string   // the word it looks like, as it is usually typed
   longer?: string      // a common word that starts with it: likelier when it ends the title, where a long title gets cut off (Hollyw)
   repeat?: boolean     // in 3 or more titles, so the same slip many times over
+  used?: number        // only when a few words were asked about: how many titles have the suggestion, and the longer word
+  longerUsed?: number
 }
 
 /** One letter typed for another (Kinkaku, Ginkaku): often two real names, so a suggestion like that is less certain. */
@@ -59,8 +61,8 @@ const series = (title: string): string => title.toLowerCase().replace(/[^\p{L}\p
 
 /** The suspected typos in a set of titles. Each title counts once, however many photos carry it. */
 export function suspectWords(titles: Iterable<string>): Suspect[] { const work = suspectWordSteps(titles); for (;;) { const s = work.next(); if (s.done) return s.value } }
-/** The same, a little at a time (#746). */
-export function* suspectWordSteps(titles: Iterable<string>): Generator<void, Suspect[], void> {
+/** The same, a little at a time (#746). only: just these words, by key, though every title is still counted (#492). */
+export function* suspectWordSteps(titles: Iterable<string>, only?: ReadonlySet<string>): Generator<void, Suspect[], void> {
   let done = 0
   const seen = new Map<string, number>()
   const typed = new Map<string, Map<string, number>>()
@@ -91,6 +93,7 @@ export function* suspectWordSteps(titles: Iterable<string>): Generator<void, Sus
   const out: Suspect[] = []
   for (const [key, titlesWith] of seen) {
     if (++done % 1000 === 0) yield
+    if (only && !only.has(key)) continue
     // How many times you really wrote it: its titles, or for a short numbered series the series
     const n = titlesWith <= RARE_TITLES ? titlesWith : titlesWith <= SERIES_TITLES ? apart.get(key)!.size : titlesWith
     const repeat = n > RARE_TITLES, need = repeat ? REPEAT_TIMES * titlesWith : TIMES_AS_COMMON * n   // how many titles the right word has to be in
@@ -106,7 +109,7 @@ export function* suspectWordSteps(titles: Iterable<string>): Generator<void, Sus
     if (!best) continue
     let longer = ''
     for (const [other, m] of common) if (m >= need && other.length > key.length && other.startsWith(key) && stem(other) !== stem(key) && (!longer || m > seen.get(longer)!)) longer = other
-    out.push({ key, word: usual(key), suggestion: usual(best), ...(longer && longer !== best ? { longer: usual(longer) } : {}), ...(repeat ? { repeat: true } : {}) })
+    out.push({ key, word: usual(key), suggestion: usual(best), ...(longer && longer !== best ? { longer: usual(longer) } : {}), ...(repeat ? { repeat: true } : {}), ...(only ? { used: seen.get(best), longerUsed: seen.get(longer) } : {}) })
   }
   return out
 }

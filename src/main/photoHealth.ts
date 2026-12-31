@@ -420,8 +420,8 @@ export async function titleSpellingReady(): Promise<void> {
 const SPELLING_WAIT_MS = 2500   // usually about a second
 
 /** Waits a moment for the spell checker, so counts come whole. If it takes longer, the counts are given without it and `late` is called when it is done: nothing else waits on it. */
-export async function spellingSoon(late: () => void, waitMs: number = SPELLING_WAIT_MS): Promise<void> {
-  const asked = titleSpellingReady().catch(err => { logError('Failed to check title spelling', err) })
+export async function spellingSoon(late: () => void, waitMs: number = SPELLING_WAIT_MS, ask: () => Promise<void> = titleSpellingReady): Promise<void> {
+  const asked = ask().catch(err => { logError('Failed to check title spelling', err) })
   let timer: ReturnType<typeof setTimeout> | undefined
   const slow = await Promise.race([asked.then(() => false), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(true), waitMs) })])
   clearTimeout(timer)

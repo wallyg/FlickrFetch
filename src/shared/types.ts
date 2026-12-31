@@ -280,6 +280,7 @@ export interface FlickrAlbum {
   photoCount: number
   videoCount: number
   coverPhotoUrl: string
+  created?: number   // when the album was made, in seconds
 }
 
 export interface AlbumPage {
@@ -294,6 +295,9 @@ export interface FlickrSet {
   title: string
   description: string
   coverPhotoUrl?: string
+  photoCount?: number   // these three are missing when the album list couldn't be read with the collections
+  videoCount?: number
+  created?: number
 }
 
 export interface FlickrCollection {
@@ -405,6 +409,7 @@ export interface TagIndexStatus {
   hasCatalog: boolean             // true when the scan also saved each photo's privacy and location (3.5), for On This Day and the Timeline
   hasCatalogV3: boolean           // true when it also saved the media type, upload date and description flags (3.6)
   hasAlbums: boolean              // true when the albums and which photo is in which album have been read (3.7)
+  albumsPartial?: boolean         // true when Flickr's album list came back incomplete at the last update, so none were removed (#824)
   hasPhotoMeta: boolean           // true when the scan also saved titles, descriptions, locations and thumbnails
   historyToday?: { changed: number; gone: number; new: number } | null   // library history for today (#579): changed elsewhere, left, new
   autoUpdate?: 'open' | 'daily' | 'off'   // when the list updates on its own (Settings)
@@ -612,11 +617,14 @@ export interface DuplicateSettings { gapMinutes: number }   // how far apart (in
 export interface DuplicateStats { groups: number; photos: number }
 
 // ── Album checks (3.7) ──────────────────────────────────────────────────────
-export type AlbumCondition = 'noAlbum' | 'empty' | 'noCollection' | 'oneItem' | 'noDesc' | 'dupTitle' | 'misfit' | 'missing'
+export type AlbumCondition = 'noAlbum' | 'empty' | 'noCollection' | 'oneItem' | 'noDesc' | 'dupTitle' | 'names' | 'misfit' | 'missing'
 // What an album is organised by, which decides how photos are judged against it (3.8). 'anything' is left alone.
 export type AlbumKind = 'date' | 'place' | 'tag' | 'anything'
 // photos and albums: for May not fit and May be missing, the DISTINCT photos and the albums involved (open is the number of rows in the list)
 // open, photos and albums leave out what is in your plan (plan counts those rows); allPhotos and allAlbums include it, for the pages that show everything still to fix
+/** One album looked up by its number (#819). known: false when the library doesn't have it yet, read: false when no album has been read at all.
+ *  misfit, missing: photos the two fit checks still list for it. */
+export interface AlbumLookup { id: string; title: string; known: boolean; read: boolean; misfit: number; missing: number }
 export interface AlbumSummaryRow { condition: AlbumCondition; open: number; fine: number; plan: number; allPhotos?: number; allAlbums?: number }   // allPhotos, allAlbums: the two fit checks, planned ones included
 export interface AlbumGroupCount { total: number; issue: number; warning: number }   // of the whole: how many have an Issue, how many only a Warning
 export interface AlbumBiggest { condition: 'misfit' | 'missing'; albumId: string; title: string; photos: number }
@@ -629,6 +637,7 @@ export interface AlbumSummary {
   groups: { albums: AlbumGroupCount; photos: AlbumGroupCount }   // Your albums, and Photos and their albums
   issues: AlbumBiggest[]       // the albums with the most photos flagged by a check set to Issue (at most 5)
   warnings: AlbumBiggest[]     // the same for a check set to Warning
+  spelling?: 'checking' | 'unavailable'   // Album names to tidy isn't the whole list yet, or can't be
 }
 export type AlbumSort = 'newest' | 'oldest' | 'title' | 'titleDesc'
 export type MisfitReason = 'date' | 'place' | 'tag' | 'wrong' | 'double'
@@ -648,6 +657,8 @@ export interface AlbumItem {
   judged?: string        // "Lakeport: Harbor is judged by place (the app's pick…)."
   album?: { id: string; title: string; photos: number }   // the album this row is about, so it can be opened in FlickrFetch (#346)
   unflagged?: boolean    // in your plan, though the check no longer flags it
+  shouldRead?: string    // Album names to tidy (#492): the name put right, and whether it starts or ends with a space
+  stray?: boolean
 }
 export interface AlbumListPage { rows: AlbumItem[]; total: number; photos?: number; reasons?: Record<'all' | MisfitReason, number> }   // photos: the two fit checks, how many photos the rows hold, each counted once. reasons: May not fit only, how many photos each reason has (before the reason filter)
 export interface AlbumFitPhoto { photoId: string; title: string; thumbUrl: string; flickrUrl: string; note?: string; privacy?: number; dateTaken?: string; media?: 'photo' | 'video' }   // privacy (0 public, 1 friends, 2 family, 3 both, 4 private) and dateTaken are given when the list knows them, so the viewer can show them; media is given when the list knows it, so a video opens with its play button (#323)

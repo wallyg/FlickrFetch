@@ -15,7 +15,7 @@ import { lookForFixes, lookSlowly } from '../src/main/healthPlan'
 import { noteText } from '../src/main/textEdit'
 import { freshChecks } from '../src/main/freshChecks'
 import { getTagIndexStatus, onUpdateEnd, photosLeft, scanRunning, startTagScan, stopTagScan, updateAfterTitles } from '../src/main/tagIndex'
-import { addTarget, auditList, auditPhotoIds, auditSet, auditSummary, overviewSlowly } from '../src/main/tagAudit'
+import { addTarget, auditList, auditPhotoIds, auditSet, auditSummary, overviewSlowly, tagChecksReady } from '../src/main/tagAudit'
 import { setSpellRunner } from '../src/main/spellChecker'
 import { registerLongEdit } from '../src/main/longEdit'
 import { addAlbum, addPhotos, addTag, libraryTables } from './helpers'
@@ -282,4 +282,23 @@ test('Update pressed during the short update never starts the whole one while ti
       assert.ok(asked.includes('flickr.photosets.getList'), 'the whole one ran when the titles were done')
     }
   } finally { answers.afterMs = 0; registerLongEdit('titles', () => false) }
+})
+
+// 3.49: the first look at Health Check after opening FlickrFetch held everything else up for several seconds
+test('the first time the tag lists are asked for they are worked out a little at a time too, with the same answer, and once however many ask', async () => {
+  const same = (): string => JSON.stringify([auditSummary().byType, typos()])
+  const want = same()
+  closeDatabase(); openDatabase(`fresh${n}@N00`); pace.slice = 0; pace.rest = 1
+  let others = 0; const beat = setInterval(() => { others++ }, 1)
+  const asks = [tagChecksReady(), tagChecksReady()]
+  assert.equal(asks[0], asks[1], 'one piece of work for everyone waiting')
+  await Promise.all(asks); clearInterval(beat)
+  assert.ok(others > 3, `other answers got through while it worked: ${others}`)
+  assert.equal(same(), want)
+  // Another account opened meanwhile: nothing worked out for this one is kept
+  closeDatabase(); openDatabase(`fresh${n}@N00`)
+  const old = tagChecksReady(); await sleep(3); openDatabase('someone-else@N00'); libraryTables(db()); await old
+  assert.deepEqual(typos(), [])
+  const main = readFileSync(join(process.cwd(), 'src/main/tagAudit.ts'), 'utf-8')
+  for (const c of ['summary', 'overview', 'list', 'plan']) assert.match(main, new RegExp(`handle\\('audit:${c}', async \\([^)]*\\) => \\{ await tagChecksReady\\(\\)`), c)
 })

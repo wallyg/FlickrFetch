@@ -175,6 +175,9 @@ export function ScanNotices({ status, scanError, onRebuild }: { status: TagIndex
           <button style={styles.linkBtn} onClick={hideUpgradeNotice} title="Hide this until you next open FlickrFetch">Not now</button>
         </div>
       )}
+      {status.albumsPartial && !scanError && (
+        <div style={styles.notice} role="status">Flickr sent only part of your album list at the last update, so FlickrFetch kept the albums it already had. Some you deleted on Flickr may still show here. Press Update to try again.</div>
+      )}
       {scanError && <div style={{ ...styles.notice, color: 'var(--ff-error)' }}>{scanError}</div>}
     </>
   )

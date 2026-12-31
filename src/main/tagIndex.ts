@@ -577,11 +577,18 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
     nsid: tokenData.nsid, mode: 'full', cancelled: () => cancelRequested,
     progress: (done, albums) => send({ mode: 'full', phase: 'albums', page: done, pages: albums, photos: done, total: albums })
   })
-  if (!albumsRead) { send({ mode: 'full', phase: 'cancelled', page: pages, pages, photos: photosDone, total }); return }
+  if (albumsRead === 'stopped') { send({ mode: 'full', phase: 'cancelled', page: pages, pages, photos: photosDone, total }); return }
   setMeta(db, 'has_albums_37', 1)
+  noteAlbumList(db, albumsRead)
   setMeta(db, 'albums_scanned_at', Date.now())
   finishHistory(db, history, total)
   send({ mode: 'full', phase: 'done', page: pages, pages, photos: photosDone, total })
+}
+
+// Flickr's album list came back incomplete, so albums deleted on Flickr may still be in the library (#824): kept until a whole list has been read
+function noteAlbumList(db: Database.Database, read: 'whole' | 'partial'): void {
+  setMeta(db, 'albums_partial', read === 'partial' ? 1 : 0)
+  if (read === 'partial') logLine('Album list from Flickr was incomplete: no albums were removed')
 }
 
 // A stopwatch: each call gives the milliseconds since the one before
@@ -652,7 +659,7 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
   if (!skipAlbums && metaNumber(db, 'has_albums_37') === 1) {   // skipped after a tag edit: an edit changes no album
     try {
       const read = await syncAlbums(db, (m, p) => flickrCall(tokenData, m, p), { nsid: tokenData.nsid, mode: 'refresh', cancelled: () => cancelRequested, progress: () => undefined })
-      if (read) setMeta(db, 'albums_scanned_at', Date.now())
+      if (read !== 'stopped') { noteAlbumList(db, read); setMeta(db, 'albums_scanned_at', Date.now()) }
     } catch (err) { logError(`Album update failed`, err) }
   }
   const tAlbums = lap()
@@ -847,6 +854,7 @@ export function getTagIndexStatus(): TagIndexStatus {
     hasCatalog: metaNumber(db, 'has_catalog_v2') === 1,
     hasCatalogV3: metaNumber(db, 'has_scan_36') === 1,
     hasAlbums: metaNumber(db, 'has_albums_37') === 1,
+    ...(metaNumber(db, 'albums_partial') === 1 ? { albumsPartial: true } : {}),
     historyToday: (() => { try { return historyToday(db) } catch { return null } })(),   // the Updated panel's one line (#579)
     autoUpdate: autoUpdateMode()   // so the panel can say whether the list updates on its own
   }

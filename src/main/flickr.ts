@@ -563,7 +563,8 @@ export async function getAlbums(tokenData: FlickrTokenData, page: number = 1): P
       description,
       photoCount: Number(s.photos),
       videoCount: Number(s.videos ?? 0),
-      coverPhotoUrl
+      coverPhotoUrl,
+      ...(Number(s.date_create) ? { created: Number(s.date_create) } : {})
     }
   })
 
@@ -715,7 +716,7 @@ function collectCovers(col: FlickrCollection, coverMap: Map<string, string>, lim
   return urls
 }
 
-function enrichCollectionCovers(collections: FlickrCollection[], coverMap: Map<string, string>): FlickrCollection[] {
+function enrichCollectionCovers(collections: FlickrCollection[], coverMap: Map<string, string>, albums: Map<string, FlickrAlbum>): FlickrCollection[] {
   return collections.map((col) => {
     const coverUrls = collectCovers(col, coverMap, 4)
     const firstCover = coverUrls[0] ?? ''
@@ -723,8 +724,11 @@ function enrichCollectionCovers(collections: FlickrCollection[], coverMap: Map<s
       ...col,
       iconUrl: firstCover || col.iconUrl,
       coverUrls,
-      sets: col.sets.map((s) => ({ ...s, coverPhotoUrl: coverMap.get(s.id) ?? '' })),
-      collections: enrichCollectionCovers(col.collections, coverMap)
+      sets: col.sets.map((s) => {
+        const a = albums.get(s.id)
+        return { ...s, coverPhotoUrl: coverMap.get(s.id) ?? '', ...(a ? { photoCount: a.photoCount, videoCount: a.videoCount, created: a.created } : {}) }
+      }),
+      collections: enrichCollectionCovers(col.collections, coverMap, albums)
     }
   })
 }
@@ -759,7 +763,7 @@ export async function getCollectionTree(tokenData: FlickrTokenData): Promise<Fli
       allAlbums.push(...next.albums)
     }
     const coverMap = new Map<string, string>(allAlbums.map((a) => [a.id, a.coverPhotoUrl]))
-    return enrichCollectionCovers(tree, coverMap)
+    return enrichCollectionCovers(tree, coverMap, new Map(allAlbums.map(a => [a.id, a])))
   } catch {
     return tree
   }
@@ -1134,7 +1138,7 @@ export async function getDiscoverCollectionTree(nsid: string, tokenData: FlickrT
       allAlbums.push(...next.albums)
     }
     const coverMap = new Map<string, string>(allAlbums.map((a) => [a.id, a.coverPhotoUrl]))
-    return enrichCollectionCovers(tree, coverMap)
+    return enrichCollectionCovers(tree, coverMap, new Map())   // someone else’s collections: their lists don’t show counts
   } catch {
     return tree
   }

@@ -7,6 +7,26 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.49',
+    date: 'December 2026',
+    highlights: [
+      'Sort your albums — a new menu on Albums, and inside a collection, sorts by title, number of photos or newest. It changes only the list on your screen, never the order on Flickr, and FlickrFetch remembers your choice',
+      'Search inside a collection — a collection\'s page now has a search box, says how many albums it holds, and shows how many photos are in each',
+      'Search albums and collections without typing accents — "cafe" finds "Café"',
+      'Sorting an album sorts all of it — before, only the photos loaded so far were sorted, so "newest" could start in the wrong place. Now the rest of the album loads first',
+      'See what\'s flagged in an album — press the link beside the photo count on an album\'s page. Health Check opens with only that album\'s photos, and "Back to" at the top returns you to the album',
+      'Album names to tidy — a new check in Health Check › Albums finds likely typos in your album names, and spaces at the start or end. You fix the name on Flickr',
+      'Send filtered photos to Flickr\'s organizer — filter an album, press ⋯ at the top of its page, then press the first line, such as "Open 42 shown in Flickr\'s organizer"',
+      'The Empty albums check is now off unless you turn it on — if you\'ve changed its setting before, yours stays. To turn it on, go to Settings › Health Check › Tune checks',
+      'Fixed — Next and Previous on a photo from an album now follow the order and filters on screen',
+      'Fixed — if your albums don\'t all load, Albums keeps the ones it has, says so, and gives you a Try again button',
+      'Fixed — if Flickr sends only part of your album list during an update, FlickrFetch no longer removes the missing albums, or choices you made about them such as This one is fine. It says so, and you can update again',
+      'Fixed — in Rows view, you return to the same spot in your photos after you close a photo or come back from another screen',
+      'Fixed — on a filtered album, the download button waits until every match is found, so none are left out',
+      'Fixed — the first time you open Health Check after starting FlickrFetch, the app no longer freezes for several seconds on a large library'
+    ]
+  },
+  {
     version: '3.48',
     date: 'December 2026',
     highlights: [
