@@ -23,7 +23,7 @@ const changelog: Release[] = [
       'Fixed — if Flickr sends only part of your album list during an update, FlickrFetch no longer removes the missing albums, or choices you made about them such as This one is fine. It says so, and you can update again',
       'Fixed — in Rows view, you return to the same spot in your photos after you close a photo or come back from another screen',
       'Fixed — on a filtered album, the download button waits until every match is found, so none are left out',
-      'Fixed — the first time you open Health Check after starting FlickrFetch, the app no longer freezes for several seconds on a large library'
+      'Faster — on a large library, the first time you open Health Check after starting FlickrFetch, the app pauses for less than half as long as before'
     ]
   },
   {
