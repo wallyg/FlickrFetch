@@ -41,6 +41,18 @@ Tips:
 - **If something unexpected happens** (an error, a stuck screen, a prompt you didn't expect), stop that section, screenshot it and report it. Don't work around it.
 - **Leave the app tidy:** close any window or box you opened, and finish on the screen where you started if you can.
 
+## Speed check (every installed build)
+Performance is part of testing. Time the same five things on every build, whatever the sprint changed:
+1. Health Check, first time it opens after the app starts (do this one first; if it was already opened, say so and skip it)
+2. Photostream: a search, from typing to results
+3. Albums: from pressing the tab to the full list
+4. The largest album: from opening it to every photo loaded, and choosing a different sort
+5. Tags: from pressing the tab to the list
+
+For each, give the time until it's ready and the longest the app stopped responding. Compare with the last build in `docs/uat/speed-log.md`, then add a row per item: date, version, both times. Create the file if it isn't there. Measure anything that looks slower twice more, and use the middle result.
+- ❌ if it's at least half as slow again as last time and at least half a second slower, or if a new pause of a second or more appeared.
+- Loading from Flickr depends on the connection, so give those as 👀, not ❌, unless the app itself stopped responding.
+
 ## Marking each item
 - ✅ **passed:** one line on what you saw.
 - ❌ **failed:** what you did, what you expected (quote the checklist), what happened, and the screenshot.
@@ -53,6 +65,7 @@ Judge what the checklist says, not what you'd prefer. If the checklist itself is
 Write `docs/uat/uat-<version>-tester.md`, containing:
 1. a summary line: counts of ✅ ❌ 👀 ⏭
 2. every item in checklist order, with its mark and note
-3. **Left for the owner:** a short list of the 👀 and owner's items, each with the exact step to do and what to look at
+3. **Speed:** the five times beside last build's
+4. **Left for the owner:** a short list of the 👀 and owner's items, each with the exact step to do and what to look at
 
-Reply with the summary line, the ❌ items in one line each, and the file path.
+Reply with the summary line, the ❌ items in one line each, anything that got slower, and the file path.

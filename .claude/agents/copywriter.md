@@ -33,6 +33,7 @@ If you need a fact to judge a screen and the screen doesn't say it, that is a fi
 ## House style
 - **American English** everywhere people read: app text, What's New, release notes.
 - **Plain words.** No jargon, and no developer terms (no "cache", "sync", "API", "metadata", "token").
+- **What's New and release notes** are simple, concise, informative and clear. If a claim sounds too big ("no longer", "never", "always"), flag it so someone checks it's true.
 - **Short sentences.** Name the button or control exactly as the screen shows it.
 - **One word, one meaning:** "picture" is what the Collage window makes; "photo" is a photo on Flickr.
 - **Errors say what happened and what to do next:** "Couldn't load the photos. Check your internet connection, then click Try again."
