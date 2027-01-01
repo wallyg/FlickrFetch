@@ -32,13 +32,16 @@ export function isAppRequest(details: { webContentsId?: number; webContents?: un
   return details.webContentsId === undefined && !details.webContents
 }
 
+/** What the sign-in window calls itself: the browser it is built on, then FlickrFetch and its version. */
+export const webAgent = (browser: string, version: string): string => `${browser.replace(/ (FlickrFetch|flickr-fetch|Electron)\/\S+/gi, '')} FlickrFetch/${version}`
+
 let prepared = false
 function web(): Session {
   const s = session.fromPartition(WEB_PARTITION)
   if (!prepared) {
     prepared = true
-    // Looks like a plain browser to Flickr's sign-in page, and asks for nothing (camera, location, notifications)
-    s.setUserAgent(app.userAgentFallback.replace(/ (FlickrFetch|flickr-fetch|Electron)\/\S+/gi, ''))
+    // Says it is FlickrFetch, as everything else the app sends to Flickr does (#632), and asks for nothing (camera, location, notifications)
+    s.setUserAgent(webAgent(app.userAgentFallback, app.getVersion()))
     s.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
     // Requests FlickrFetch makes itself in this sign-in (no page behind them): Flickr only, every step of a redirect included, so an original's
     // download can't be sent anywhere else. Electron doesn't report where a followed redirect ended, so this is where it is enforced.

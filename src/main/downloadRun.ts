@@ -2,12 +2,14 @@ import { basename, join } from 'path'
 import { newBook, type FileBook } from './savePlace'
 import type { DownloadOutcome } from './downloader'
 import { notNoted } from '../shared/batchSummary'
+import { apiSizes, downloadsOff } from '../shared/flickrRules'
 import type { BatchLogEntry, BatchProgress, DownloadedSize, DownloadSize, FailedPhoto, PhotoInfo, PhotoSize, VideosApart } from '../shared/types'
 
 // One download from its list of photos to its end (3.46). Albums, the Photostream, chosen photos and Discover each had their own copy of this loop;
 // now each only says what to download (a Plan), and the rest is here, so a rule about saving, recording or failing holds for all of them.
 //   - A ZIP's photos are recorded as downloaded only once the ZIP is saved (#809).
 //   - Someone else's photo never goes in the record of your own downloads.
+//   - Someone else's photo that Flickr doesn't allow downloading is left out, and counted apart: it isn't a failure, so there is nothing to try again (#632).
 //   - How it ended is given back whole, so the bar, the history and Try again all say the same thing (#350).
 
 export interface RunPhoto { id: string; title: string; seq?: number; lastUpdate?: number; thumbnailUrl?: string }
@@ -58,6 +60,7 @@ export interface RunEnd {
   skipped: number                            // already in the folder
   kept: number                               // the copy in the folder is larger, so it stayed
   unavailable: number
+  off: number                                // someone else's, and Flickr doesn't allow downloading it
   failed: (RunPhoto & { reason?: string })[]
   gone: FailedPhoto[]
   left: RunPhoto[]                           // stopped partway: the ones Try again still has to get
@@ -77,11 +80,11 @@ export function orStop<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 
 const failedNote = (p: RunPhoto & { reason?: string }): FailedPhoto => ({ id: p.id, title: p.title, reason: p.reason, ...(p.seq ? { seq: p.seq } : {}) })
-const countsOf = (e: Pick<RunEnd, 'skipped' | 'kept' | 'unavailable' | 'failed'>): Partial<BatchProgress> => ({ skippedCount: e.skipped, keptLargerCount: e.kept, skippedSizeUnavailableCount: e.unavailable, failedCount: e.failed.length })
+const countsOf = (e: Pick<RunEnd, 'skipped' | 'kept' | 'unavailable' | 'off' | 'failed'>): Partial<BatchProgress> => ({ skippedCount: e.skipped, keptLargerCount: e.kept, skippedSizeUnavailableCount: e.unavailable, noDownloadCount: e.off, failedCount: e.failed.length })
 
 export async function runPlan(plan: Plan, env: RunEnv): Promise<RunEnd> {
   const { photos } = plan, total = photos.length, zip = plan.zipName !== undefined
-  const end: RunEnd = { how: 'done', at: 0, total, saved: 0, skipped: 0, kept: 0, unavailable: 0, failed: [], gone: [], left: [], lastFile: null, zip: null, unrecorded: 0 }
+  const end: RunEnd = { how: 'done', at: 0, total, saved: 0, skipped: 0, kept: 0, unavailable: 0, off: 0, failed: [], gone: [], left: [], lastFile: null, zip: null, unrecorded: 0 }
   const show = (p: Partial<BatchProgress>): void => env.send({ current: end.at, total, albumTitle: plan.label, activeTitle: '', latestTitle: '', latestFilePath: null, status: 'running', ...countsOf(end), savedCount: end.saved, ...p })
   const canceled = (): RunEnd => ({ ...end, how: 'canceled', saved: zip ? 0 : end.saved })
   const stopped = (): boolean => env.signal.aborted
@@ -103,11 +106,11 @@ export async function runPlan(plan: Plan, env: RunEnv): Promise<RunEnd> {
       if (stopped()) return canceled()
       const photo = photos[end.at]
       show({ activeTitle: photo.title })
-      let out: DownloadOutcome, info: PhotoInfo
+      let out: DownloadOutcome | null, info: PhotoInfo
       try {
         const [sizes, about] = await orStop(env.look(photo.id), env.signal)
         info = about
-        out = await env.save(sizes, env.name(photo, info, photo.seq ?? end.at + 1), folder, info, book)
+        out = isTheirs(info) && downloadsOff(sizes, info.ownerNsid, env.me) ? null : await env.save(apiSizes(sizes, info.ownerNsid, env.me), env.name(photo, info, photo.seq ?? end.at + 1), folder, info, book)
       } catch (err) {
         if ((err as { name?: string }).name === 'AbortError' || stopped()) return canceled()
         if (env.again(err)) continue   // Flickr busy, or paused during a wait: this photo again after Resume
@@ -121,7 +124,10 @@ export async function runPlan(plan: Plan, env: RunEnv): Promise<RunEnd> {
       // From here the photo is dealt with, whatever happens: the list moves on by exactly one
       end.at++
       env.answered()
-      if (out.status === 'downloaded') {
+      if (!out) {
+        end.off++
+        show({})
+      } else if (out.status === 'downloaded') {
         end.saved++
         if (zip) packed.push({ photo, theirs: isTheirs(info), size: out.size, file: basename(out.filePath) })
         else { end.lastFile = out.filePath; record(photo, isTheirs(info), out.size, out.filePath) }
@@ -174,10 +180,10 @@ export function endProgress(plan: Plan, end: RunEnd): BatchProgress {
 export const ZIP_LOST = 'ZIP not saved · No photos were kept'
 /** The line in Download history. */
 export function endLog(plan: Plan, end: RunEnd, now = Date.now()): Omit<BatchLogEntry, 'id'> {
-  const partial = end.failed.length + end.skipped + end.kept + end.unavailable > 0, zipLost = end.how !== 'done' && plan.zipName !== undefined
+  const partial = end.failed.length + end.skipped + end.kept + end.unavailable + end.off > 0, zipLost = end.how !== 'done' && plan.zipName !== undefined
   return {
     ...(plan.videoNote?.() ?? {}), createdAt: now, source: plan.source, sourceType: plan.sourceType, total: plan.listed, downloaded: end.saved,
-    skippedCollision: end.skipped, keptLarger: end.kept, unavailable: end.unavailable, failed: end.failed.length,
+    skippedCollision: end.skipped, keptLarger: end.kept, unavailable: end.unavailable + end.off, failed: end.failed.length,
     status: end.how === 'stopped' ? 'error' : end.how !== 'done' ? 'cancelled' : partial ? 'partial' : 'complete',
     ...(end.how === 'done' ? {} : { notTried: end.total - end.at }),
     ...(end.problem || zipLost || end.unrecorded > 0 ? { problem: [end.problem, zipLost ? ZIP_LOST : '', end.unrecorded > 0 ? notNoted(end.unrecorded) : ''].filter(Boolean).join(' ') } : {}),

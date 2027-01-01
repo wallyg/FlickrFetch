@@ -533,7 +533,7 @@ function editorFor(getWindow: () => BrowserWindow | null): TagEditor {
   return new TagEditor(storeForThisAccount(), flickrSide, {
     ownerNsid: ownerNsid() ?? '',
     paceMs: PACE_MS,
-    shouldWait: () => requestLog.backgroundShouldWait(), lost: lostInRow,
+    shouldWait: () => requestLog.editingShouldWait(), lost: lostInRow,
     onProgress: p => {
       // Each photo's update carries the edit's name too, so the pill and the progress screen say what is running (3.38 UAT)
       getWindow()?.webContents.send('tagEdit:progress', { ...p, label: runLabel(p), ...(goesBack(p.runId) ? { back: true } : {}) })

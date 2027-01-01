@@ -22,7 +22,7 @@ const http = axios.create({ timeout: 30000 })
 export const flickrHttp = http   // (for the tests)
 export const requestLog = new RequestLog()
 http.interceptors.request.use(config => {
-  if (typeof config.url === 'string' && config.url.startsWith(FLICKR_API_BASE_URL)) requestLog.record(config.url)
+  if (typeof config.url === 'string' && config.url.startsWith(FLICKR_API_BASE_URL)) requestLog.record(config.url, (config as Retryable).__identity === 'edit' ? 'own' : 'shared')
   return config
 })
 
@@ -249,7 +249,7 @@ export async function ownPhotoIdsWithTag(tag: string, wanted: ReadonlySet<string
 async function postForEdit(method: string, params: Record<string, string>, tokenData: FlickrTokenData, said: Record<number, string> = {}): Promise<void> {
   const fields: Record<string, string> = { method, api_key: keyFor('edit'), ...params, format: 'json', nojsoncallback: '1' }
   for (let attempt = 0; ; attempt++) {
-    requestLog.record(`${FLICKR_API_BASE}?method=${method}`)
+    requestLog.record(`${FLICKR_API_BASE}?method=${method}`, 'own')
     try {
       const response = await axios.post(FLICKR_API_BASE, new URLSearchParams(fields).toString(), {
         timeout: 30000,
@@ -517,12 +517,19 @@ export async function getPhotoSizes(photoId: string, tokenData: FlickrTokenData)
     throw new Error(`Flickr returned an error: ${response.data.message ?? 'unknown error'}`)
   }
 
-  return (response.data.sizes.size as Record<string, string>[]).map((s) => ({
+  return parseSizes(response.data)
+}
+
+/** The sizes in Flickr's answer, and whether it says the photo may be downloaded (#632). Only a plain 0 means no: anything else, or no answer, is a yes. */
+export function parseSizes(data: { sizes: { size: Record<string, string>[]; candownload?: unknown } }): PhotoSize[] {
+  const off = data.sizes.candownload === 0 || data.sizes.candownload === '0'
+  return data.sizes.size.map((s) => ({
     label: s.label,
     width: Number(s.width),
     height: Number(s.height),
     source: s.source,
-    media: (s.media === 'video' ? 'video' : 'photo') as 'photo' | 'video'
+    media: (s.media === 'video' ? 'video' : 'photo') as 'photo' | 'video',
+    ...(off ? { noDownload: true as const } : {})
   }))
 }
 

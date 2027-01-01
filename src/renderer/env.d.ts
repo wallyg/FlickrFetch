@@ -18,8 +18,8 @@ declare global {
       restoreDataBackup: () => Promise<{ ok: true; savedCurrent: string; auditsFolder: string | null } | { error: string }>
       getPhotos: (page: number, sort?: string, search?: PhotoSearchParams) => Promise<PhotoPage>
       getSizes: (photoId: string) => Promise<PhotoSize[]>
-      getPhotoDetail: (photoId: string) => Promise<{ sizes: PhotoSize[]; info: PhotoInfo; exif: CameraExif }>
-      downloadPhoto: (photoId: string, title: string, downloadSize?: DownloadSize, track?: boolean, thumbnailUrl?: string, lastUpdate?: number) => Promise<{ filePath: string | null }>
+      getPhotoDetail: (photoId: string) => Promise<{ sizes: PhotoSize[]; info: PhotoInfo; exif: CameraExif; noDownload: boolean; theirLargest: { width: number; height: number } | null }>
+      downloadPhoto: (photoId: string, title: string, downloadSize?: DownloadSize, track?: boolean, thumbnailUrl?: string, lastUpdate?: number) => Promise<{ filePath: string | null; noDownload?: boolean }>
       onDownloadProgress: (callback: (percent: number) => void) => () => void
       showInFinder: (filePath: string) => void
       openExternal: (url: string) => void
@@ -283,7 +283,7 @@ declare global {
       discoverGetAlbumPhotos: (ownerNsid: string, albumId: string, page: number) => Promise<PhotoPage>
       discoverGetCollectionTree: (nsid: string) => Promise<FlickrCollection[]>
       discoverGetInterestingness: (page: number) => Promise<PhotoPage>
-      discoverDownloadPhoto: (photoId: string, title: string, downloadSize?: string, thumbnailUrl?: string, lastUpdate?: number, source?: string) => Promise<{ filePath: string | null }>
+      discoverDownloadPhoto: (photoId: string, title: string, downloadSize?: string, thumbnailUrl?: string, lastUpdate?: number, source?: string) => Promise<{ filePath: string | null; noDownload?: boolean }>
       startDiscoverUserBatch: (nsid: string, username: string, displayTitle: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded') => Promise<void>
       startDiscoverGroupBatch: (groupId: string, groupName: string, displayTitle: string, track?: boolean, smartMode?: 'updated' | 'never-downloaded') => Promise<void>
       startDiscoverSelectedBatch: (photos: { id: string; title: string }[], displayTitle: string, folderParts: string[], track?: boolean) => Promise<void>

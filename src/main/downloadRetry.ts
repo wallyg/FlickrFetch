@@ -32,6 +32,10 @@ export interface DownloadJob {
 }
 export type NewJob = Omit<DownloadJob, 'id'>
 
+/** A Discover download that failed before its list of photos was read, and can only hold other people's: a group's, or a person's who isn't you. */
+export const othersOnly = (job: Pick<NewJob, 'type' | 'discoverNsid'>, me: string | undefined): boolean =>
+  job.type === 'discover-group' || (job.type === 'discover-user' && job.discoverNsid !== me)
+
 const AGAIN = 'Try again: '
 export const againLabel = (label: string): string => (label.startsWith(AGAIN) ? label : `${AGAIN}${label}`)
 

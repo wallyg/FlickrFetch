@@ -4,6 +4,7 @@ import DiscoverPeople from '../components/DiscoverPeople'
 import DiscoverGroups from '../components/DiscoverGroups'
 import DiscoverExplore from '../components/DiscoverExplore'
 import FreeAccountBanner from '../components/FreeAccountBanner'
+import { FLICKR_NOTICE } from '../../shared/flickrRules'
 
 type DiscoverTab = 'people' | 'groups' | 'explore'
 
@@ -35,6 +36,8 @@ export default function DiscoverPage({ isActive, isPro }: { isActive: boolean; i
             </button>
           ))}
         </div>
+        {/* Here rather than at the foot of a page that keeps growing, so it is on every Discover screen (#632) */}
+        <span style={s.notice}>{FLICKR_NOTICE}</span>
       </div>
 
       <div style={s.content}>
@@ -68,7 +71,8 @@ const s: Record<string, React.CSSProperties> = {
     background: 'var(--ff-surface)',
     flexShrink: 0,
   },
-  tabGroup: { display: 'flex', gap: '0' },
+  tabGroup: { display: 'flex', gap: '0', flexShrink: 0 },
+  notice: { marginLeft: 'auto', paddingLeft: 16, minWidth: 0, textAlign: 'right', fontSize: 12, lineHeight: 1.3, color: 'var(--ff-text-secondary)' },
   tab: {
     ...tabMark,
     background: 'none', border: 'none', borderBottom: '2px solid transparent',

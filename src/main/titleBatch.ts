@@ -167,7 +167,7 @@ function goOn(batchId: number, way: 'run' | 'undo', getWindow: () => BrowserWind
       inHand = 1
       try { return await textSaves.run(job) } finally { inHand = 0 }
     },
-    shouldWait: () => requestLog.backgroundShouldWait(), lost: lostInRow,
+    shouldWait: () => requestLog.editingShouldWait(), lost: lostInRow,
     noted: (photoId, text) => { if (dbGeneration() === opened) noteText(d, photoId, text) },
     onChange: now => { waiting = now.waiting; send(now.last) }
   })

@@ -45,6 +45,7 @@ export function endedSummary(b: BatchProgress, withTime = false): string {
     parts.push(`${n(savedCount(b))} saved`)
     if ((b.skippedCount ?? 0) > 0) parts.push(`${n(b.skippedCount!)} already in the folder`)
     if ((b.keptLargerCount ?? 0) > 0) parts.push(`${n(b.keptLargerCount!)} left out: your copy is larger`)
+    if ((b.noDownloadCount ?? 0) > 0) parts.push(`${n(b.noDownloadCount!)} left out: Flickr doesn’t allow downloading ${b.noDownloadCount === 1 ? 'it' : 'them'}`)
     if ((b.skippedSizeUnavailableCount ?? 0) > 0) parts.push(`${n(b.skippedSizeUnavailableCount!)} not available from Flickr`)
     if ((b.failedCount ?? 0) > 0) parts.push(`${n(b.failedCount!)} failed`)
     if ((b.gonePhotos?.length ?? 0) > 0) parts.push(`${n(b.gonePhotos!.length)} no longer on Flickr`)
@@ -63,10 +64,10 @@ export function endedSummary(b: BatchProgress, withTime = false): string {
 export const notNoted = (x: number): string => `${x === 1 ? '1 photo was' : `${n(x)} photos were`} saved, but FlickrFetch couldn’t mark ${x === 1 ? 'it' : 'them'} as downloaded.`
 
 /** The Mac notification when a download finishes. */
-export function endedNote(plan: { source: string; zipName?: string }, e: { total: number; saved: number; skipped: number; kept: number; unavailable: number; failed: unknown[]; gone: unknown[] }): string {
+export function endedNote(plan: { source: string; zipName?: string }, e: { total: number; saved: number; skipped: number; kept: number; unavailable: number; off: number; failed: unknown[]; gone: unknown[] }): string {
   const photos = `${n(e.saved)} ${e.saved === 1 ? 'photo' : 'photos'} saved`, out = e.skipped + e.kept + e.unavailable
   if (plan.zipName !== undefined && e.saved > 0) return `${plan.source}: ${photos} in a ZIP${e.failed.length > 0 ? `, ${n(e.failed.length)} failed` : ''}`
-  return `${plan.source}: ${[photos, out > 0 && `${n(out)} left out`, e.gone.length > 0 && `${n(e.gone.length)} no longer on Flickr`, e.failed.length > 0 && `${n(e.failed.length)} failed`].filter(Boolean).join(', ')}`
+  return `${plan.source}: ${[photos, out > 0 && `${n(out)} left out`, e.off > 0 && `${n(e.off)} not allowed by Flickr`, e.gone.length > 0 && `${n(e.gone.length)} no longer on Flickr`, e.failed.length > 0 && `${n(e.failed.length)} failed`].filter(Boolean).join(', ')}`
 }
 
 /** Asked when a ZIP's save box is canceled, or the ZIP couldn't be saved (#809): the photos aren't thrown away until you say so. */

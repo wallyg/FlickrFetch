@@ -952,7 +952,7 @@ function oddWork(scope: CountScope = 'counted'): { rows: number; ids: string[] }
 // needs Flickr first (a tag edit, a download); a library update holds it too.
 const holds: (() => HoldReason)[] = [() => (scanRunning() ? 'update' : '')]
 export function holdCounting(why: () => HoldReason): void { holds.push(why) }
-holdCounting(() => (requestLog.backgroundShouldWait() ? 'limit' : ''))
+holdCounting(() => (requestLog.countingShouldWait() ? 'limit' : ''))
 /** Signing out: no photo is read with the account being left (Vera, 3.40 H3). */
 export const stopCounting = (): void => counter.reset()
 let countWindow: () => BrowserWindow | null = () => null

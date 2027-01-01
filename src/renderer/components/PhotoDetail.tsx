@@ -6,6 +6,7 @@ import FindBar from '../ui/FindBar'
 import type { FlickrPhoto, PhotoSize, PhotoInfo, DownloadSize, CameraExif } from '../../shared/types'
 import { descriptionToPlainText } from '../../shared/description'
 import { buildAttribution, canCopyAttribution, LICENSE_MAP } from '../../shared/licenses'
+import { noDownloadLine } from '../../shared/flickrRules'
 import DescriptionView from './DescriptionView'
 import MoreMenu from '../ui/MoreMenu'
 import BatchEditButton from './BatchEditButton'
@@ -76,6 +77,9 @@ const DOWNLOAD_SIZE_OPTIONS: { value: DownloadSize; label: string; flickrLabels:
   { value: 'small',    label: 'Small',       flickrLabels: ['Small 320', 'Small'] },
   { value: 'square',   label: 'Square',      flickrLabels: ['Large square', 'Square'] },
 ]
+
+/** Someone else's photo has no original an app can get, so the first choice says what it is. */
+const largestLabel = (size: { width: number; height: number } | null): string => (size ? `Largest size (${size.width} × ${size.height})` : 'Largest size')
 
 function getSizeOptionLabel(opt: typeof DOWNLOAD_SIZE_OPTIONS[number], sizes: PhotoSize[]): string {
   const photoSizes = sizes.filter(s => s.media === 'photo')
@@ -266,6 +270,11 @@ export default function PhotoDetail({
   const [downloadProgress, setDownloadProgress] = useState(0)
   const [savedPath, setSavedPath] = useState<string | null>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
+  const [noDownload, setNoDownload] = useState(false)   // someone else's photo, and Flickr doesn't allow downloading it (#632)
+  const [theirLargest, setTheirLargest] = useState<{ width: number; height: number } | null>(null)   // someone else's photo: the largest size Flickr gives an app
+  const downloadAreaRef = useRef<HTMLDivElement>(null)
+  const noDownloadRef = useRef<HTMLParagraphElement>(null)
+  const keepPlace = useRef(false)   // the keyboard was on a download control that the sentence is about to replace
   const [trackDownload, setTrackDownload] = useState(true)
   const [lastDownloadedAt, setLastDownloadedAt] = useState<number | null>(null)
   const [showScrollFade, setShowScrollFade] = useState(false)
@@ -289,6 +298,8 @@ export default function PhotoDetail({
     setDownloadState('idle')
     setSavedPath(null)
     setDownloadError(null)
+    setNoDownload(false)
+    setTheirLargest(null)
     setLastDownloadedAt(null)
   }
   const scrollAreaRef = useRef<HTMLDivElement>(null)
@@ -362,6 +373,16 @@ export default function PhotoDetail({
   const theirTags = (!discoverMode && info?.theirTags) || []
   const ownTags = info ? info.tags.filter(t => !theirTags.some(x => x.tag === t)) : []
 
+  // The sentence takes the place of the download controls: if the keyboard was on one of them, it moves to the sentence, not to the top (Clara, 3.50)
+  const noteDownload = (off: boolean): void => {
+    keepPlace.current = off && !!downloadAreaRef.current?.contains(document.activeElement)
+    setNoDownload(off)
+  }
+  useEffect(() => {
+    if (noDownload && keepPlace.current) noDownloadRef.current?.focus({ preventScroll: true })
+    keepPlace.current = false
+  }, [noDownload])
+
   // Fetch sizes + info when photo changes
   useEffect(() => {
     let cancelled = false
@@ -373,8 +394,10 @@ export default function PhotoDetail({
       .catch(() => {})
 
     window.flickrAPI.getPhotoDetail(photo.id)
-      .then(({ sizes: s, info: i, exif: e }) => {
+      .then(({ sizes: s, info: i, exif: e, noDownload: off, theirLargest: best }) => {
         if (cancelled) return
+        noteDownload(off)
+        setTheirLargest(best)
         setSizes(s)
         setInfo(i)
         setExif({ id: photo.id, exif: e })
@@ -486,10 +509,11 @@ export default function PhotoDetail({
     setSavedPath(null)
     const forId = photo.id
     try {
-      const { filePath } = discoverMode
+      const { filePath, noDownload: off } = discoverMode
         ? await window.flickrAPI.discoverDownloadPhoto(photo.id, title, downloadSize, photo.thumbnailUrl, photo.lastUpdate ?? 0, sourceName)
         : await window.flickrAPI.downloadPhoto(photo.id, title, downloadSize, trackDownload, photo.thumbnailUrl, photo.lastUpdate ?? 0)
       if (forId !== shownId.current) return
+      if (off) noteDownload(true)   // pressed before the photo's details arrived
       if (filePath) {
         setSavedPath(filePath)
         setDownloadState('done')
@@ -707,10 +731,10 @@ export default function PhotoDetail({
             </span>
             {info && (
               <CopyMenu resetKey={photo.id} items={[
-                // Someone else's photo offers the picture only when Flickr gives an Original, which it does only when the owner allows downloads
-                ...(photo.media !== 'video' && (!discoverMode || sizes.some(s => s.label === 'Original')) ? [
+                // Someone else's photo offers the picture unless Flickr says it may not be downloaded
+                ...(photo.media !== 'video' && !noDownload ? [
                   { key: 'photo', label: 'Photo (for messages)', title: 'Copy the photo at about 2048 pixels wide, to paste into Messages, Mail or Notes.', copy: () => window.flickrAPI.copyPhotoImage(photo.id, 'messages') },
-                  { key: 'original', label: 'Photo (original)', title: 'Copy the photo at full size. A large photo can take a few seconds to copy.', copy: () => window.flickrAPI.copyPhotoImage(photo.id, 'original') }
+                  { key: 'original', label: theirLargest ? 'Photo (largest size)' : 'Photo (original)', title: `Copy the photo at ${theirLargest ? 'the largest size Flickr allows' : 'full size'}. A large photo can take a few seconds to copy.`, copy: () => window.flickrAPI.copyPhotoImage(photo.id, 'original') }
                 ] : []),
                 { key: 'link', label: 'Flickr link', title: 'Copy the link to this photo on Flickr', getText: () => photoUrl },
                 ...(canCopyAttribution(info.license) ? [{ key: 'attribution', label: 'Attribution', title: 'Copy a credit line for this Creative Commons photo', getText: () => buildAttribution(info.license, title, info.ownerName, photoUrl) }] : []),
@@ -871,8 +895,11 @@ export default function PhotoDetail({
         )}
 
         {/* Download area — fixed at bottom of panel */}
-        <div style={styles.downloadArea}>
-          {photo.media !== 'video' && (
+        <div ref={downloadAreaRef} style={styles.downloadArea}>
+          {/* Always here, so a screen reader hears the sentence when it arrives */}
+          <p ref={noDownloadRef} tabIndex={-1} style={styles.noDownload} role="status">{noDownload ? noDownloadLine(photo.media) : ''}</p>
+
+          {photo.media !== 'video' && !noDownload && (
             <select
               value={downloadSize}
               onChange={e => setDownloadSize(e.target.value as DownloadSize)}
@@ -881,13 +908,13 @@ export default function PhotoDetail({
             >
               {DOWNLOAD_SIZE_OPTIONS.map(opt => (
                 <option key={opt.value} value={opt.value}>
-                  {loadingDetail ? opt.label : getSizeOptionLabel(opt, sizes)}
+                  {opt.value === 'original' && (theirLargest || (loadingDetail && discoverMode)) ? largestLabel(theirLargest) : loadingDetail ? opt.label : getSizeOptionLabel(opt, sizes)}
                 </option>
               ))}
             </select>
           )}
 
-          {downloadState === 'idle' && (
+          {downloadState === 'idle' && !noDownload && (
             <label style={styles.trackLabel}>
               <input
                 type="checkbox"
@@ -899,7 +926,7 @@ export default function PhotoDetail({
             </label>
           )}
 
-          {downloadState === 'idle' && (
+          {downloadState === 'idle' && !noDownload && (
             <button style={styles.downloadBtn} onClick={handleDownload}>Download</button>
           )}
 
@@ -915,7 +942,7 @@ export default function PhotoDetail({
               <div style={styles.lastDownloadedRow}>
                 <p style={styles.lastDownloadedDate}>{formatDownloadDateTime(lastDownloadedAt)}</p>
                 {/* #481: "Reset" read as undo or download again; this says what it does, like the album menu's Clear download records */}
-                <button style={styles.resetRecordBtn} onClick={handleResetRecord} title="Forget that this photo was downloaded. Your file on your Mac isn\u2019t touched.">
+                <button style={styles.resetRecordBtn} onClick={handleResetRecord} title="Forget that this photo was downloaded. Your file on your Mac isn’t touched.">
                   Clear download record
                 </button>
               </div>
@@ -1212,6 +1239,7 @@ const styles: Record<string, React.CSSProperties> = {
     color: 'var(--ff-text)',
   },
   downloadBtn: { ...primaryBtn, width: '100%' },
+  noDownload: { margin: 0, outline: 'none', fontSize: 13, lineHeight: 1.5, color: 'var(--ff-text-secondary)' },
   progressTrack: {
     height: '6px',
     backgroundColor: 'var(--ff-border)',
@@ -1335,7 +1363,7 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: 'center',
     justifyContent: 'flex-start',
     fontSize: '12px',
-    color: 'var(--ff-text-muted)',
+    color: 'var(--ff-text-secondary)',
     marginTop: '6px',
     marginBottom: '8px',
     cursor: 'pointer',

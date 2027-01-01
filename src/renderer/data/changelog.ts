@@ -7,6 +7,19 @@ export interface Release {
 
 const changelog: Release[] = [
   {
+    version: '3.50',
+    date: 'January 2027',
+    highlights: [
+      'Library updates and Rebuild keep your list safe — if Flickr leaves out some photos, albums or collections, FlickrFetch asks again or leaves your list as it was. Before, Rebuild could take photos off your list that are still on Flickr',
+      'Follower counts are hidden for now — Discover › People no longer shows who follows you back, or who you don\'t follow back. Those counts came from reading a page on flickr.com, and we\'re checking with Flickr whether an app may do that. The people you follow are still there',
+      'Discover follows Flickr\'s download setting — if Flickr doesn\'t allow downloading someone else\'s photo, its page says so. When you download several photos, those are left out, and FlickrFetch says how many. Your own photos aren\'t affected',
+      'With Download size set to Original in Settings, photos you save from Discover come at the largest size Flickr allows (often the original size, sometimes a little smaller), and your own still download at full size',
+      'Some lists in Health Check › Tags take longer to count — lists such as Odd characters now check one photo every 3 seconds, to leave room in the hourly limit that all FlickrFetch users share. Editing tags and titles is as fast as before',
+      'About names every service the app connects to — it left out OpenStreetMap, which is used only if you turn on the street map. OpenStreetMap can tell where you\'re looking, sometimes to within a block',
+      'A smaller app — files FlickrFetch never used are gone'
+    ]
+  },
+  {
     version: '3.49',
     date: 'December 2026',
     highlights: [

@@ -305,7 +305,7 @@ test('a look that never finished isn’t “none found”: nothing is saved, so 
   assert.equal(hasSample(db, id), false)
   await lookForOthers(db, id, reader(typed))
   assert.equal(hasSample(db, id), true)
-  assert.match(src('main/renameOnFlickr.ts'), /if \(!hasSample\(db, id\) && !requestLog\.backgroundShouldWait\(\)\)/)
+  assert.match(src('main/renameOnFlickr.ts'), /if \(!hasSample\(db, id\) && !requestLog\.countingShouldWait\(\)\)/)
 })
 
 test('a name that two of your tags are typed as, and one beside an old capital accent, never open a page (Vera M5, L3)', () => {

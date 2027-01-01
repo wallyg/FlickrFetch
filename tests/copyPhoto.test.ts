@@ -30,7 +30,7 @@ const src = (p: string): string => readFileSync(join(process.cwd(), p), 'utf8')
 
 test('the side panel Copy menu offers both photo sizes and the link, before Attribution and All details', () => {
   const s = src('src/renderer/components/PhotoDetail.tsx')
-  const order = ["label: 'Photo (for messages)'", "label: 'Photo (original)'", "label: 'Flickr link'", "label: 'Attribution'", "label: 'All details'"].map(l => s.indexOf(l))
+  const order = ["label: 'Photo (for messages)'", "'Photo (largest size)' : 'Photo (original)'", "label: 'Flickr link'", "label: 'Attribution'", "label: 'All details'"].map(l => s.indexOf(l))
   assert.ok(order.every(i => i > 0), 'all five choices are there')
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'in this order')
   assert.match(s, /'Copying…'/, 'a photo says it is copying until it is ready to paste')

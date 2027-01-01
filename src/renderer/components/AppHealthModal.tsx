@@ -46,6 +46,7 @@ export default function AppHealthModal({ onClose }: { onClose: () => void }): Re
               <span style={styles.muted}> · {s.sinceOpen.toLocaleString()} since FlickrFetch opened</span>
               <InfoTip text={TIP} />
             </p>
+            <p style={styles.line}>Requests from this Mac today: {health.today.shared.toLocaleString()} with the key all FlickrFetch users share · {health.today.own.toLocaleString()} with your own key</p>
             {s.top.length > 0 && (
               <p style={styles.muted}>Asked for most: {s.top.slice(0, 3).map(t => `${t.method.replace(/^flickr\./, '')} (${t.count.toLocaleString()})`).join(', ')}</p>
             )}

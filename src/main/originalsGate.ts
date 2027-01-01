@@ -8,8 +8,8 @@ import type { DownloadSize } from '../shared/types'
 // Warn before downloading originals while signed out of flickr.com (#421). Flickr sends the original of a friends, family or private photo
 // only to someone signed in to flickr.com; signed out, those come down at 1024 pixels. So before a download of your own photos at Original
 // size starts, if it could include a non-public photo and this computer is signed out, a box offers Sign in…, Download anyway or Cancel.
-// Public-only downloads, other sizes, and the times Flickr can't be asked (offline) start without the box. Discover downloads of other people's
-// photos ask too, except groups and Explore (public only): a person's photos can include the friends and family ones they share with you.
+// Public-only downloads, other sizes, and the times Flickr can't be asked (offline) start without the box. Other people's photos never ask: they are
+// saved at the largest size Flickr's API gives, which needs no flickr.com sign-in (3.50).
 
 const PUBLIC = 0   // photo_meta.privacy: 0 public, 1 friends, 2 family, 3 friends and family, 4 private
 
@@ -25,6 +25,12 @@ export function photosMayHavePrivate(db: Database.Database | null, ids: readonly
     if (n < chunk.length) return true
   }
   return false
+}
+
+/** True when the library list has one of these photos and it is not public. Photos that aren't in it are other people's. */
+export function listedPrivate(db: Database.Database | null, ids: readonly string[]): boolean {
+  if (!db || ids.length === 0) return false
+  return !!db.prepare(`SELECT 1 FROM photo_meta WHERE privacy <> ${PUBLIC} AND photo_id IN (SELECT value FROM json_each(?)) LIMIT 1`).get(JSON.stringify([...new Set(ids)]))
 }
 
 /** True when an album could hold a non-public photo: one is in it, or the album's photos are not in the library list yet. */
@@ -48,7 +54,8 @@ export type Scope =
   | { kind: 'albums'; albumIds: readonly string[] }
   | { kind: 'photostream'; privacyFilter?: string }
   | { kind: 'known'; mayHavePrivate: boolean }   // a single photo whose privacy was just asked of Flickr
-  | { kind: 'unknown' }                          // other people's photos, whose privacy the list does not say
+  | { kind: 'discover'; ids: readonly string[] } // photos picked in Discover: only your own among them can come down smaller
+  | { kind: 'unknown' }                          // photos whose privacy the list does not say
 
 /** Whether the library list knows who can see each photo. A list made before 3.5 and never rebuilt has no privacy saved, and every photo in it
  *  reads as public (#433), so it can't promise a download is public only. */
@@ -59,6 +66,7 @@ export function privacySaved(db: Database.Database | null): boolean {
 
 /** Whether a download of this scope could include a non-public photo. */
 export function scopeMayHavePrivate(db: Database.Database | null, scope: Scope): boolean {
+  if (scope.kind === 'discover') return listedPrivate(db, scope.ids)
   if (scope.kind !== 'known' && scope.kind !== 'unknown' && !privacySaved(db)) return true   // privacy never saved: assume it might (#433)
   switch (scope.kind) {
     case 'photos': return photosMayHavePrivate(db, scope.ids)

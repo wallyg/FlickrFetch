@@ -98,10 +98,13 @@ export function oddCountLabel(o: AuditOdd): string {
   return o.found > 0 ? `At least ${photos(o.found)} spelled ${spelled} · ${rest}` : `Up to ${photos(o.unread)} · ${rest}`
 }
 
-/** Counting reads about 40 photos a minute: at most 2,400 of the roughly 3,600 requests Flickr allows a key in an hour. It also waits when this computer
- *  nears that limit or Flickr asks to slow down (requestLog.backgroundShouldWait, #704). */
-export const COUNT_PACE_MS = 1500
-export const readTime = (count: number): string => count < 60 ? 'about a minute' : `about ${n(Math.round(count * COUNT_PACE_MS / 60_000))} minutes`
+/** Counting reads about 20 photos a minute: at most 1,200 of the roughly 3,600 requests an hour that everyone using FlickrFetch shares (#721). It also waits
+ *  when this computer has sent its part of them, or Flickr asks to slow down (requestLog.countingShouldWait, #704). */
+export const COUNT_PACE_MS = 3000
+export const readTime = (count: number): string => {
+  const minutes = Math.round(count * COUNT_PACE_MS / 60_000)
+  return minutes < 2 ? 'about a minute' : minutes < 120 ? `about ${n(minutes)} minutes` : `about ${n(Math.round(minutes / 60))} hours`
+}
 
 /** A word typed with two capitals at the start, like RIte or NEw (Two capitals at the start). All-capital words like A&A or NYC don't match. */
 export const TWO_CAPS = /^[A-Z][A-Z][a-z]{2,}$/

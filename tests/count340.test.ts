@@ -107,9 +107,9 @@ test('signed out, nothing is read, and the line says to sign in', async () => {
 })
 
 test('a list waiting behind another says which and how long, and a list with nothing to read says nothing', () => {
-  assert.equal(countLine({ running: false, done: 0, total: 0, message: '', rows: 2, toRead: 40, behind: 'junk', ahead: 240 }), "Some numbers here aren't final until FlickrFetch checks this list's 40 photos. That starts by itself after Odd characters, in about 6 minutes.")
+  assert.equal(countLine({ running: false, done: 0, total: 0, message: '', rows: 2, toRead: 40, behind: 'junk', ahead: 240 }), "Some numbers here aren't final until FlickrFetch checks this list's 40 photos. That starts by itself after Odd characters, in about 12 minutes.")
   assert.equal(countLine({ running: false, done: 0, total: 0, message: '', rows: 0, toRead: 0, behind: 'junk', ahead: 240 }), '')
-  assert.equal(readTime(5), 'about a minute'); assert.equal(readTime(400), 'about 10 minutes')
+  assert.equal(readTime(5), 'about a minute'); assert.equal(readTime(400), 'about 20 minutes'); assert.equal(readTime(7000), 'about 6 hours')
 })
 
 test('what an edit wrote stays good after the update that brings its change time; a change made elsewhere is read again', () => {
@@ -136,17 +136,17 @@ test('nothing in the app names a count button that is gone', () => {
 })
 
 test('counting waits near Flickr’s hourly limit until there is real room, and for 15 minutes after a slow down (Vera, 3.40 W1)', async () => {
-  const { RequestLog, BACKGROUND_LIMIT, BACKGROUND_RESUME, SLOW_DOWN_REST_MS } = await import('../src/main/requestLog')
+  const { RequestLog, COUNTING, SLOW_DOWN_REST_MS } = await import('../src/main/requestLog')
   const HOUR = 3_600_000, log = new RequestLog(), t = 10 * HOUR
-  for (let i = 0; i < BACKGROUND_LIMIT - 1; i++) log.record('x', t + i)
-  assert.equal(log.backgroundShouldWait(t + 5000), false)
-  log.record('x', t + 5000)
-  assert.equal(log.backgroundShouldWait(t + 5001), true)
-  assert.equal(log.backgroundShouldWait(t + HOUR + 100), true, 'a little room is not enough')
-  assert.equal(log.backgroundShouldWait(t + HOUR + (BACKGROUND_LIMIT - BACKGROUND_RESUME) + 10), false)
+  for (let i = 0; i < COUNTING.stop - 1; i++) log.record('x', 'shared', t + i)
+  assert.equal(log.countingShouldWait(t + 5000), false)
+  log.record('x', 'shared', t + 5000)
+  assert.equal(log.countingShouldWait(t + 5001), true)
+  assert.equal(log.countingShouldWait(t + HOUR + 100), true, 'a little room is not enough')
+  assert.equal(log.countingShouldWait(t + HOUR + (COUNTING.stop - COUNTING.resume) + 10), false)
   log.recordSlowDown(t + 3 * HOUR)
-  assert.equal(log.backgroundShouldWait(t + 3 * HOUR + SLOW_DOWN_REST_MS - 1), true)
-  assert.equal(log.backgroundShouldWait(t + 3 * HOUR + SLOW_DOWN_REST_MS + 1), false)
+  assert.equal(log.countingShouldWait(t + 3 * HOUR + SLOW_DOWN_REST_MS - 1), true)
+  assert.equal(log.countingShouldWait(t + 3 * HOUR + SLOW_DOWN_REST_MS + 1), false)
   const audit = readFileSync(join(process.cwd(), 'src/main/tagAudit.ts'), 'utf8')
   assert.match(audit, /=== 'off' \? \[\] : workOf\(scope\)\.ids/)
   assert.match(readFileSync(join(process.cwd(), 'src/main/index.ts'), 'utf8'), /stopAllKept\(\)[^\n]*\n  clearEarlyMorning\(\)\n  stopCounting\(\)/)

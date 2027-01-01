@@ -306,7 +306,7 @@ export function registerRenameIpc(getWindow: () => BrowserWindow | null, inWay: 
     // Noted before the page opens, so Undo can't be left on by a note that failed to save; taken back if the browser doesn't open (Vera, 3.40 H2)
     const before = openRenames(db).find(r => r.tag === offer.tag)
     const id = noteRename(db, { name: offer.tag, shown: offer.shown, photos: offer.photos }, names.names)
-    if (!hasSample(db, id) && !requestLog.backgroundShouldWait()) {   // not while Flickr asks to slow down: the next update looks then
+    if (!hasSample(db, id) && !requestLog.countingShouldWait()) {   // not while Flickr asks to slow down: the next update looks then
       const look = lookForOthers(db, id, reader(db)).catch(() => undefined).finally(() => { if (looking.get(id) === look) looking.delete(id) })
       looking.set(id, look)
     }
@@ -325,7 +325,7 @@ export function registerRenameIpc(getWindow: () => BrowserWindow | null, inWay: 
       try {
         const db = renameDb()
         let reads = 0
-        const busy = (): boolean => reads >= ROUND_MAX || requestLog.backgroundShouldWait()
+        const busy = (): boolean => reads >= ROUND_MAX || requestLog.countingShouldWait()
         const read: ReadTyped = async id => { if (busy()) throw new Error('Later'); reads++; return reader(db)(id) }   // a few of these in a row end the look
         const fixed = await settleRenames(db, lastScanStartedAt(), read, { gone: () => getDb() !== db, busy, ready: id => looking.get(id) })
         if (fixed > 0 && getDb() === db) getWindow()?.webContents.send('audit:spelling')   // the open Health Check lists are read again

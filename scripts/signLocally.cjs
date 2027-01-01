@@ -1,5 +1,8 @@
-// Signs the finished app as a whole bundle. electron-builder skips signing when there is no Developer ID certificate, which leaves only
-// the Electron binary's own stamp. macOS then calls a downloaded copy "damaged" instead of the friendlier "cannot verify the developer".
+// Signs the finished app without an Apple certificate, for electron-builder.local.yml. A release signed by Apple doesn't use this at all: it goes
+// through electron-builder.release.yml and scripts/buildRelease.mjs.
+//
+// electron-builder runs this in its own signing step, after it has set Electron's switches, because changing the program after it is signed breaks
+// the signature. Without any signature macOS calls a downloaded copy "damaged" instead of the friendlier "cannot verify the developer".
 //
 // Two ways to sign, picked automatically (#176):
 //  1. A certificate you made yourself, once, in Keychain Access (Certificate Assistant > Create a Certificate > type "Code Signing").
@@ -23,9 +26,8 @@ function inKeychain(name) {
   }
 }
 
-exports.default = async function adhocSign(context) {
-  if (context.electronPlatformName !== 'darwin') return
-  const app = path.join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`)
+exports.default = async function signLocally(options) {
+  const app = options.app
 
   const asked = process.env.FLICKRFETCH_SIGN_IDENTITY
   const name = asked || DEFAULT_IDENTITY

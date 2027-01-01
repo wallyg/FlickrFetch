@@ -7,6 +7,7 @@ import { allPages } from '../../shared/pages'
 import { useFindShortcut } from '../hooks/useFindShortcut'
 import { DEBOUNCE, useDebouncedEffect } from '../ui/useDebounce'
 import type { FlickrPhoto, FlickrAlbum, FlickrCollection, DiscoverUser, DiscoverContact, PhotoSearchParams, SearchOperator, DateRangeField, TagMode, FollowerPerson, TagListQuery, TagTextOperator } from '../../shared/types'
+import { FOLLOWERS_ON } from '../../shared/flickrRules'
 import { countOf } from '../../shared/counts'
 import { foldAccents } from '../../shared/tags'
 import PhotoDetail from './PhotoDetail'
@@ -191,8 +192,8 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
   const [contactsFailed, setContactsFailed] = useState(false)
   const [contactsTry, setContactsTry] = useState(0)   // goes up on Try again or Refresh, so the lists are asked for again
   // Who follows you (#447), from Flickr's followers page: null while counting. Not ok (signed out of flickr.com, or the page changed): the
-  // follower tiles are left out rather than showing 0 or a guess.
-  const [mutual, setMutual] = useState<{ ok: true; ids: Set<string>; oneWay: number; at: number } | { ok: false; reason: 'signedOut' | 'unreadable' } | null>(null)
+  // follower tiles are left out rather than showing 0 or a guess. While FOLLOWERS_ON is off (#632) it is 'off' from the start, and nothing is asked.
+  const [mutual, setMutual] = useState<{ ok: true; ids: Set<string>; oneWay: number; at: number } | { ok: false; reason: 'signedOut' | 'unreadable' | 'off' } | null>(FOLLOWERS_ON ? null : { ok: false, reason: 'off' })
   const [fans, setFans] = useState<{ people: FollowerPerson[]; page: number; pages: number; loading: boolean; failed: boolean }>({ people: [], page: 0, pages: 1, loading: false, failed: false })
   const [fansShown, setFansShown] = useState(FANS_STEP)
   const followLoad = useRef(0)   // goes up on each load, Refresh and web sign-out: an answer from an older one is thrown away (code review, 3.31)
@@ -204,11 +205,12 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
     if (!isActive || loadedContactsRef.current) return
     loadedContactsRef.current = true
     const load = ++followLoad.current
-    setContactsLoading(true); setContactsFailed(false); setMutual(null)
+    setContactsLoading(true); setContactsFailed(false); if (FOLLOWERS_ON) setMutual(null)
     setFans({ people: [], page: 0, pages: 1, loading: false, failed: false }); setFansShown(FANS_STEP)
     window.flickrAPI.discoverGetContacts()
       .then(c => { setContacts(c); setContactsLoading(false); setUpdatedAt(Date.now()) })
       .catch(() => { loadedContactsRef.current = false; setContactsLoading(false); setContactsFailed(true) })   // a failed load can be tried again
+    if (!FOLLOWERS_ON) return
     window.flickrAPI.discoverFollowersMutual()   // the counts fill in when they arrive; the faces never wait for them
       .then(r => { if (load === followLoad.current) setMutual(r.ok ? { ok: true, ids: new Set(r.people.map(p => p.nsid)), oneWay: r.counts.oneWay, at: Date.now() } : { ok: false, reason: r.reason }) })
       .catch(() => { if (load === followLoad.current) setMutual({ ok: false, reason: 'unreadable' }) })
@@ -216,6 +218,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
   const refreshLists = (): void => { loadedContactsRef.current = false; setContactsTry(n => n + 1) }
   // Signing out of flickr.com drops the follower lists read with it (#534, from the 3.31 security review)
   useEffect(() => window.flickrAPI.onFlickrWebSignedOut(() => {
+    if (!FOLLOWERS_ON) return
     followLoad.current++
     setMutual({ ok: false, reason: 'signedOut' }); setFans({ people: [], page: 0, pages: 1, loading: false, failed: false }); setTile('following')
   }), [])
@@ -1742,7 +1745,9 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
 
       {/* The count tiles (#302, #447): each one chooses what the grid below shows. The follower tiles show only when Flickr's followers page could be read */}
       <div style={s.tilesRow}>
-        <div style={s.tiles} role="group" aria-label="Choose which people to show">
+        {/* With followers off there is one count and nothing to choose, so it isn't a button */}
+        {!FOLLOWERS_ON && !contactsFailed && <div style={{ ...s.tile, cursor: 'default' }}><span style={s.tileValue}>{contactsLoading ? 'Counting…' : contacts.length.toLocaleString()}</span><span style={s.tileLabel}>Following</span></div>}
+        {FOLLOWERS_ON && <div style={s.tiles} role="group" aria-label="Choose which people to show">
           {([
             { key: 'following' as const, label: 'Following', n: contactsLoading ? null : contacts.length, show: true },
             { key: 'back' as const, label: 'Follow you back', n: mutual?.ok && !contactsLoading ? backList.length : null, show: mutual?.ok !== false },
@@ -1754,10 +1759,10 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
               <span style={s.tileLabel}>{t.label}</span>
             </button>
           ))}
-        </div>
+        </div>}
         <span style={s.updated}>{counting ? 'Counting…' : <>{agoLabel(updatedAt, clock)}{updatedAt !== null && ' · '}<button style={{ ...linkBtn, fontSize: 12 }} onClick={refreshLists} disabled={contactsLoading}>Refresh</button></>}</span>
       </div>
-      {mutual?.ok === false && (
+      {mutual?.ok === false && mutual.reason !== 'off' && (
         <div style={s.followNote}>{mutual.reason === 'signedOut'
           ? 'To see who follows you, sign in to flickr.com in Settings › Flickr access.'
           : "Couldn't read who follows you from Flickr, so those counts are left out. Click Refresh to try again."}</div>
@@ -1765,7 +1770,7 @@ export default function DiscoverPeople({ isActive, findActive = true }: { isActi
 
       <div style={s.contactsSection}>
         <div style={s.contactsLabel}>
-          {searchQuery.trim() ? `${countOf(filteredContacts.length, TILE_ONE[shownTile], TILE_MANY[shownTile])} ${filteredContacts.length === 1 ? 'matches' : 'match'} “${searchQuery.trim()}”` : `${TILE_HEADINGS[shownTile]} · ${tileTotal.toLocaleString()}`}
+          {searchQuery.trim() ? `${countOf(filteredContacts.length, TILE_ONE[shownTile], TILE_MANY[shownTile])} ${filteredContacts.length === 1 ? 'matches' : 'match'} “${searchQuery.trim()}”` : `${TILE_HEADINGS[shownTile]}${shownTile === 'following' && (contactsLoading || contactsFailed) ? '' : ` · ${tileTotal.toLocaleString()}`}`}
         </div>
         {/* The long follower list loads 50 at a time, so a search covers only those loaded; say so instead of seeming to search everyone (3.31 walk) */}
         {searchQuery.trim() && shownTile === 'fans' && fansAsContacts.length < tileTotal && (

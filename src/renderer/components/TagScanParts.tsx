@@ -21,6 +21,7 @@ export function ScanProgressCard({ progress }: { progress: TagScanProgress | nul
   const p = progress
   const pct = p && p.pages > 0 ? Math.min(100, Math.round((p.page / p.pages) * 100)) : 0
   const label = p?.phase === 'finishing' ? 'Finishing up…'
+    : p?.phase === 'missing' ? `Checking for deleted photos… ${p.photos.toLocaleString()} of ${p.total.toLocaleString()}`
     : p?.phase === 'albums' ? (p.pages > 0 ? `Reading albums… ${p.page.toLocaleString()} of ${p.pages.toLocaleString()}` : 'Reading albums…')
     : p && p.pages > 0
     ? `Reading photos… ${p.photos.toLocaleString()}${p.total ? ` of ${p.total.toLocaleString()}` : ''}`

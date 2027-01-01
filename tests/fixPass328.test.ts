@@ -79,7 +79,7 @@ test('#480: Refresh sits at the far right on Photostream, Albums and Collections
 
 test('#481: the photo page says Clear download record, and that the file is not touched', () => {
   const s = src('src/renderer/components/PhotoDetail.tsx')
-  assert.match(s, /title="Forget that this photo was downloaded\. Your file on your Mac isn\\u2019t touched\.">\n\s*Clear download record\n/)
+  assert.match(s, /title="Forget that this photo was downloaded\. Your file on your Mac isn’t touched\.">\n\s*Clear download record\n/)
   assert.ok(!/>\n\s*Reset\n\s*<\/button>/.test(s))
 })
 

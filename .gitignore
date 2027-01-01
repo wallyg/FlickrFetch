@@ -9,6 +9,14 @@ build/
 # Credentials — copy config.example.ts → config.ts and add your keys
 src/main/config.ts
 
+# Apple signing: certificates, keys and sign-ins live in the keychain, never here
+*.p12
+*.p8
+*.cer
+*.certSigningRequest
+.env*
+electron-builder.env
+
 # macOS
 .DS_Store
 **/.DS_Store

@@ -4,7 +4,8 @@ import { mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { safePngName, staleShareFiles, pickCopySize, pictureType, copiedSmaller, type CopySize } from './shareFile'
 import { loadToken } from './auth'
-import { getPhotoSizes } from './flickr'
+import { getPhotoInfo, getPhotoSizes } from './flickr'
+import { apiSizes, downloadsOff, isMine, largestPhoto, linkOnly } from '../shared/flickrRules'
 import { originalDownloadUrl, HELD_BACK_HEADER } from './originals'
 import { fetchOriginal, FlickrBusyError } from './flickrWeb'
 import { notePicked } from './pickedPaths'
@@ -75,7 +76,12 @@ export async function copyPhotoImage(photoId: string, which: CopySize): Promise<
   const token = loadToken()
   if (!token) return 'failed'
   try {
-    const size = pickCopySize(await getPhotoSizes(photoId, token), which)
+    const sizes = await getPhotoSizes(photoId, token)
+    // Copying follows the same rules as downloading (#632). Whose photo it is is asked only when that matters: Flickr says no, or gives no original of its own
+    const owner = sizes.some(s => s.noDownload || linkOnly(s)) || !sizes.some(s => s.label === 'Original') ? (await getPhotoInfo(photoId, token)).ownerNsid : token.nsid
+    if (downloadsOff(sizes, owner, token.nsid)) return 'none'
+    const usable = apiSizes(sizes, owner, token.nsid)
+    const size = pickCopySize(usable, which) ?? (isMine(owner, token.nsid) ? null : largestPhoto(usable) ?? null)
     if (!size) return 'none'
     const res = await fetchForCopy(size)
     if (!res) return 'failed'

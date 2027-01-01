@@ -668,7 +668,7 @@ export default function MapPanel({ active, onDownload, onFullRescan, refreshKey,
             <div ref={explainRef} tabIndex={-1} style={styles.explain} role="dialog" aria-label="About the street map">
               <b>About the street map</b>
               <div>Draws streets under your photos, using OpenStreetMap, a free community map.</div>
-              <div>To do that, FlickrFetch asks it for the map images of the area you are looking at, so it learns roughly where you look. Nothing else is sent: not your photos, account or name.</div>
+              <div>To do that, FlickrFetch asks OpenStreetMap for images of the area on your screen, so OpenStreetMap can tell where you’re looking, sometimes to within a block. Your photos, account and name aren’t sent.</div>
               <div>The map images (not your photos) are saved on this computer, so places you have seen load fast and work offline. Turn it off any time, here or in Settings.</div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button style={primaryBtn} onClick={() => { asked.current = true; setStreet(true); setExplain(false); void window.flickrAPI.setSettings({ mapStreet: true }) }}>Turn on street map</button>

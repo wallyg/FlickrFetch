@@ -8,7 +8,7 @@ A Mac app that downloads your Flickr photos and videos, with your titles, tags, 
 
 [**Download the latest release →**](https://github.com/wallyg/FlickrFetch/releases/latest)
 
-macOS 11 or later · Apple Silicon (M1 and newer) · free for now
+macOS 13 or later · Apple Silicon (M1 and newer) · free for now
 
 ## See it
 
@@ -69,7 +69,7 @@ Metadata that lives only on a website disappears when the website does, or when 
 
 - **Read-only unless you turn editing on.** FlickrFetch asks Flickr for read access only. Editing tags is off until you turn it on in Settings, which takes a Flickr key of your own and a second sign-in that allows changes. It can never delete your photos, and you can take the permission back any time.
 - **Your files stay on your Mac.** Photos, metadata and download history are stored locally.
-- **No FlickrFetch servers.** The app talks to Flickr, and to GitHub to check whether a new version is out. If you turn on the optional street map, it also asks OpenStreetMap for the map images of the area you are looking at, so OpenStreetMap learns roughly which part of the world that is, and nothing else. There is no analytics or tracking.
+- **No FlickrFetch servers.** The app talks to Flickr, and to GitHub to check whether a new version is out. If you turn on the optional street map, it also asks OpenStreetMap for images of the area on your screen, so OpenStreetMap can tell where you're looking, sometimes to within a block. Your photos, account and name aren't sent. There is no analytics or tracking.
 - The source code is public, so you can see exactly what it does. It is all rights reserved on purpose (see [LICENSE](LICENSE)): you are welcome to read it, but not to copy or reuse it without asking.
 
 ## Install
@@ -105,7 +105,7 @@ See the [open issues](https://github.com/wallyg/FlickrFetch/issues) for everythi
 
 ## Build from source
 
-Requires Node.js 18+. You'll also need your own Flickr API key from [flickr.com/services/apps](https://www.flickr.com/services/apps).
+Requires Node.js 22.12 or later. You'll also need your own Flickr API key from [flickr.com/services/apps](https://www.flickr.com/services/apps).
 
 ```
 cp src/main/config.example.ts src/main/config.ts   # then add your key and secret
@@ -115,7 +115,7 @@ npm run dev
 
 `src/main/config.ts` is gitignored. Never commit your API credentials.
 
-`npm run build:local` makes an unsigned DMG in `dist/`.
+`npm run build:local` makes a DMG in `dist/`, without Apple's signature.
 
 **Built with** Electron, React and TypeScript (electron-vite), ExifTool for metadata, SQLite for download history, and electron-builder for packaging.
 

@@ -297,7 +297,7 @@ export function AttributionNotice(): React.JSX.Element {
     <div style={s.attrNotice}>
       <span style={s.lockIcon}><Icon name="lock" /></span>
       <span>
-        <strong>Creator, License, Photo URL, and Photo ID</strong> are always embedded when downloading Discover photos — required for proper attribution of others' work.
+        Photos here are saved at the size you choose under Download size in Settings. If you choose Original, you get the <strong>largest size Flickr allows</strong>, which can be a little smaller than the original. Each file includes the <strong>photographer’s name, the license and a link to the photo</strong>, so you can give credit. Photos Flickr doesn’t allow downloading are skipped.
       </span>
     </div>
   )

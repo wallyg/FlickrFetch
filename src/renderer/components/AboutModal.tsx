@@ -7,6 +7,7 @@ import logoTrayImg from '../assets/logo-tray.png'
 import ChangelogModal from './ChangelogModal'
 import ProblemModal from './ProblemModal'
 import WaveBand from './WaveBand'
+import { FLICKR_NOTICE } from '../../shared/flickrRules'
 
 interface AboutModalProps {
   version: string
@@ -54,21 +55,17 @@ export default function AboutModal({ version, onClose }: AboutModalProps): React
                 <div>
                   <p style={styles.sectionLabel}>Privacy</p>
                   <p style={styles.sectionText}>
-                    No FlickrFetch servers. The app only talks to Flickr, and to GitHub to check for updates. No analytics or tracking.
+                    FlickrFetch has no servers of its own, and no tracking. It connects only to Flickr, to GitHub to check for updates and, if you turn on the street map, to OpenStreetMap for map images of the area you’re looking at.
                   </p>
                 </div>
               </div>
 
               <div style={styles.section}>
-                <div style={{ ...styles.iconBadge, backgroundColor: 'var(--ff-tint)' }}>
-                  <span style={{ fontSize: '14px', letterSpacing: '-1px', lineHeight: 1 }}>
-                    <span style={{ color: 'var(--ff-blue)' }}>●</span><span style={{ color: 'var(--ff-pink)' }}>●</span>
-                  </span>
-                </div>
+                <div style={{ ...styles.iconBadge, fontSize: 18, color: 'var(--ff-blue)' }}><Icon name="info" /></div>
                 <div>
                   <p style={styles.sectionLabel}>Flickr attribution</p>
                   <p style={styles.sectionText}>
-                    This product uses the Flickr API but is not endorsed or certified by SmugMug, Inc.
+                    {FLICKR_NOTICE}
                   </p>
                 </div>
               </div>
@@ -85,9 +82,7 @@ export default function AboutModal({ version, onClose }: AboutModalProps): React
                 </a>
                 <a href="#" style={styles.linkItem}
                   onClick={(e) => { e.preventDefault(); window.flickrAPI.openExternal('https://www.flickr.com/photos/wallyg/') }}>
-                  <span style={{ ...styles.linkIcon, fontSize: '14px', letterSpacing: '-1px', lineHeight: 1 }}>
-                    <span style={{ color: 'var(--ff-blue)' }}>●</span><span style={{ color: 'var(--ff-pink)' }}>●</span>
-                  </span>
+                  <span style={{ ...styles.linkIcon, fontSize: 16, color: 'var(--ff-blue)' }}><Icon name="photo" /></span>
                   <span style={styles.linkLabel}>Photos by Wally</span>
                   <span style={styles.linkSub}>On Flickr</span>
                 </a>

@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import Icon from '../ui/Icon'
 import logoTrayImg from '../assets/logo-tray.png'
 import type { FlickrUser } from '../../shared/types'
+import { FLICKR_NOTICE } from '../../shared/flickrRules'
 import ProblemModal from '../components/ProblemModal'
 
 interface LoginPageProps {
@@ -119,10 +120,6 @@ export default function LoginPage({ onAuthSuccess, notice }: LoginPageProps): Re
                     onClick={handleConnect}
                     disabled={isConnecting}
                   >
-                    <span style={styles.flickrDots} aria-hidden="true">
-                      <span style={styles.dotBlue} />
-                      <span style={styles.dotPink} />
-                    </span>
                     {isConnecting ? 'Opening Flickr…' : 'Connect Flickr account'}
                   </button>
                 </div>
@@ -192,6 +189,7 @@ export default function LoginPage({ onAuthSuccess, notice }: LoginPageProps): Re
                 </p>
               </>
             )}
+            <p style={{ ...styles.trustText, marginTop: 8 }}>{FLICKR_NOTICE}</p>
 
           </div>
         </div>
@@ -205,9 +203,10 @@ export default function LoginPage({ onAuthSuccess, notice }: LoginPageProps): Re
 const styles: Record<string, React.CSSProperties> = {
   container: {
     display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
     height: '100vh',
+    overflowY: 'auto',   // a small window scrolls, so Connect and the notice from Flickr can always be reached (3.50)
+    boxSizing: 'border-box',
+    padding: '24px 0',
     backgroundColor: 'var(--ff-cream)',
     fontFamily: "'Lato', -apple-system, BlinkMacSystemFont, sans-serif"
   },
@@ -220,6 +219,7 @@ const styles: Record<string, React.CSSProperties> = {
     width: '880px',
     maxWidth: 'calc(100vw - 48px)',
     minHeight: '520px',
+    margin: 'auto',   // centered when it fits, never cut off at the top when it does not
     overflow: 'hidden'
   },
 
@@ -422,23 +422,4 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: '14px',
     letterSpacing: '0.01em',
   },
-  flickrDots: {
-    display: 'flex',
-    alignItems: 'center',
-    gap: '4px',
-    flexShrink: 0,
-  } as React.CSSProperties,
-  dotBlue: {
-    width: '10px',
-    height: '10px',
-    borderRadius: '50%',
-    backgroundColor: 'var(--ff-surface)',
-    opacity: 0.9,
-  } as React.CSSProperties,
-  dotPink: {
-    width: '10px',
-    height: '10px',
-    borderRadius: '50%',
-    backgroundColor: 'var(--ff-glass-soft)',
-  } as React.CSSProperties,
 }

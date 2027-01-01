@@ -1,6 +1,8 @@
 import './dataFolder'   // first on purpose: it chooses the data folder before the sign-in and settings modules look for their files
 import { countOf } from '../shared/counts'
 import { readFollowerPage, readMutual } from './followers'
+import { apiSizes, downloadsOff, FOLLOWERS_ON, isMine, largestPhoto } from '../shared/flickrRules'
+import { requestsToday, saveRequests } from './requestTally'
 import { app, BrowserWindow, ipcMain, shell, dialog, Menu, Notification, clipboard } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { dirname, join } from 'path'
@@ -68,7 +70,7 @@ import { collectionAlbums } from '../shared/collections'
 import { ownerNsid, forgetOwnerNsid } from './owner'
 import { confirmGone, downloadProblem, GONE_REASON, GONE_REMOVED } from './failures'
 import { endLog, endProgress, orStop, runPlan, type Plan, type RunEnd, type VideoNote } from './downloadRun'
-import { photosFrom, retryOf, RetryShelf, type DownloadJob, type NewJob } from './downloadRetry'
+import { othersOnly, photosFrom, retryOf, RetryShelf, type DownloadJob, type NewJob } from './downloadRetry'
 import { clearZipFolders, tempZipFolder, writeZip } from './zipFile'
 import { freeName } from './savePlace'
 import { endedNote, lostZipWords } from '../shared/batchSummary'
@@ -408,7 +410,9 @@ ipcMain.handle('photos:getDetail', async (_event, photoId: string) => {
     getPhotoInfo(photoId, tokenData),
     getPhotoExif(photoId, tokenData).catch((): CameraExif => ({}))
   ])
-  return { sizes, info, exif }
+  // Someone else's photo: the largest size Flickr's API gives an app, which is what Download saves (#632)
+  const best = isMine(info.ownerNsid, tokenData.nsid) ? undefined : largestPhoto(apiSizes(sizes, info.ownerNsid, tokenData.nsid))
+  return { sizes, info, exif, noDownload: downloadsOff(sizes, info.ownerNsid, tokenData.nsid), theirLargest: best ? { width: best.width, height: best.height } : null }
 })
 
 // Download a photo: opens a save dialog then streams the file to disk
@@ -418,7 +422,6 @@ ipcMain.handle('photos:download', async (_event, photoId: string, photoTitle: st
   const tokenData = loadToken()
   if (!tokenData) throw new Error('Not authenticated')
   if (!mainWindow) throw new Error('No window available')
-  if (!(await okToDownloadOriginals(mainWindow, downloadSize ?? loadSettings().downloadSize, { kind: 'photos', ids: [photoId] }))) return { filePath: null }
   const controller = new AbortController()
   activeDownloadController = controller
   try {
@@ -426,10 +429,13 @@ ipcMain.handle('photos:download', async (_event, photoId: string, photoTitle: st
       getPhotoSizes(photoId, tokenData),
       getPhotoInfo(photoId, tokenData)
     ])
+    if (downloadsOff(sizes, photoInfo.ownerNsid, tokenData.nsid)) return { filePath: null, noDownload: true }   // someone else's, found by its number, say
     const { fileNaming, metadata, downloadSize: globalDownloadSize } = loadSettings()
     const effectiveSize = downloadSize ?? globalDownloadSize
+    // Only your own photos can come down smaller, so someone else's found by its number doesn't ask
+    if (isMine(photoInfo.ownerNsid, tokenData.nsid) && !(await okToDownloadOriginals(mainWindow, effectiveSize, { kind: 'known', mayHavePrivate: photoInfo.isPublic !== true }))) return { filePath: null }
     const filename = buildFilename(fileNaming, photoId, photoTitle, photoInfo, undefined, effectiveSize)
-    const saved = await downloadPhoto(sizes, filename, mainWindow, controller.signal, photoInfo, metadata, effectiveSize)
+    const saved = await downloadPhoto(apiSizes(sizes, photoInfo.ownerNsid, tokenData.nsid), filename, mainWindow, controller.signal, photoInfo, metadata, effectiveSize)
     if (saved && track) writePhotoRecord(photoId, lastUpdate, photoTitle, thumbnailUrl, saved.size, saved.filePath)
     return { filePath: saved?.filePath ?? null }
   } finally {
@@ -482,9 +488,13 @@ ipcMain.handle('app:checkSignIn', async (): Promise<SignInChecks | null> => {
   const [viewing, editing] = await Promise.all([checkSignIn(token), edit ? checkSignIn(edit, 'edit') : Promise.resolve(null)])
   return { viewing, editing }
 })
+// Each day's requests are kept as numbers (requestTally.ts), saved once a minute, when asked for, and on quitting
+function keepRequests(): void { const db = getDb(); if (db) try { saveRequests(db, requestLog) } catch (err) { logError('Saving the request count failed', err) } }
+setInterval(keepRequests, 60_000).unref()
+function todaysRequests(): AppHealth['today'] { keepRequests(); const db = getDb(); return db ? requestsToday(db) : { shared: 0, own: 0 } }
 ipcMain.handle('app:health', (): AppHealth | null => {
   if (!isAppOwner()) return null
-  return { stats: requestLog.stats(), key: { own: hasEditingKey(), hint: ownKeyHint() }, editing: editingStatus(), version: app.getVersion(), electron: process.versions.electron }
+  return { stats: requestLog.stats(), today: todaysRequests(), key: { own: hasEditingKey(), hint: ownKeyHint() }, editing: editingStatus(), version: app.getVersion(), electron: process.versions.electron }
 })
 
 // Your own Flickr key (#124). It is used only to save tag edits (#318), so adding, replacing or forgetting it never signs you out of viewing.
@@ -851,7 +861,7 @@ async function runJob(job: BatchJob): Promise<void> {
     why: async (err, photo) => { logError(`batch skip ${photo.id}`, err); return whyFailed(err, photo, tokenData) },
     look: id => Promise.all([withTimeout(getPhotoSizes(id, tokenData), 30000), withTimeout(getPhotoInfo(id, tokenData), 30000)]),
     name: (photo, info, seq) => buildFilename(fileNaming, photo.id, photo.title, info, seq, size),
-    save: (sizes, name, folder, info, book) => downloadToFolder(sizes, name, folder, controller.signal, info, conflictBehavior, size, details, book, { pause: pauseController.signal }).then(out => { if (out.status === 'downloaded') noteSize(out.size); return out }),
+    save: (sizes, name, folder, info, book) => downloadToFolder(sizes, name, folder, controller.signal, info, conflictBehavior, size, details, book, { pause: pauseController.signal }).then(out => { if (out.status === 'downloaded' && isMine(info.ownerNsid, tokenData.nsid)) noteSize(out.size); return out }),
     recordMine: (photo, kept, path) => sameLibrary() && writePhotoRecord(photo.id, photo.lastUpdate ?? 0, photo.title, photo.thumbnailUrl, kept, path),
     recordTheirs: (photo, source) => sameLibrary() && writeDiscoverRecord(photo.id, photo.lastUpdate ?? 0, photo.title, photo.thumbnailUrl ?? '', source),
     together: work => { const db = getDb(); if (db) db.transaction(work)(); else work() },
@@ -947,12 +957,15 @@ ipcMain.handle('discover:getContacts', async (): Promise<DiscoverContact[]> => {
 })
 
 // Who follows you (#447): Flickr's own followers page, read with the flickr.com sign-in. Read only; nothing is followed or unfollowed here.
+// While FOLLOWERS_ON is off, the page is never read (#632).
 ipcMain.handle('discover:followers', async (_e, see: FollowerSee, page: number): Promise<FollowerPage> => {
+  if (!FOLLOWERS_ON) return { ok: false, reason: 'off' }
   const tokenData = loadToken()
   if (!tokenData) throw new Error('Not authenticated')
   return readFollowerPage(tokenData.nsid, see === 'mutual' ? 'mutual' : 'one-way', typeof page === 'number' ? page : 1)
 })
 ipcMain.handle('discover:followersMutual', async (): Promise<FollowerPage> => {
+  if (!FOLLOWERS_ON) return { ok: false, reason: 'off' }
   const tokenData = loadToken()
   if (!tokenData) throw new Error('Not authenticated')
   return readMutual(tokenData.nsid)
@@ -993,12 +1006,14 @@ ipcMain.handle('discover:downloadPhoto', async (_event, photoId: string, photoTi
   const controller = new AbortController()
   activeDownloadController = controller
   try {
-    const [sizes, photoInfo] = await Promise.all([
+    const [listed, photoInfo] = await Promise.all([
       getPhotoSizes(photoId, tokenData),
       getPhotoInfo(photoId, tokenData)
     ])
+    if (downloadsOff(listed, photoInfo.ownerNsid, tokenData.nsid)) return { filePath: null, noDownload: true }
+    const sizes = apiSizes(listed, photoInfo.ownerNsid, tokenData.nsid)
     const effectiveSize = downloadSize ?? globalDownloadSize
-    // Someone else's photo: the warning about originals only when Flickr offers this one's original and it is not public
+    // The warning about originals only when an original will be saved (your own photo, opened from Discover) and it is not public
     const offersOriginal = sizes.some(s => s.media === 'photo' && s.label === 'Original')
     if (offersOriginal && !(await okToDownloadOriginals(mainWindow, effectiveSize, { kind: 'known', mayHavePrivate: photoInfo.isPublic !== true }))) return { filePath: null }
     const filename = buildFilename(fileNaming, photoId, photoTitle, photoInfo, undefined, effectiveSize)
@@ -1011,8 +1026,8 @@ ipcMain.handle('discover:downloadPhoto', async (_event, photoId: string, photoTi
 })
 
 ipcMain.handle('batch:startDiscoverUser', async (_event, nsid: string, username: string, displayTitle: string, track = true, smartMode?: 'updated' | 'never-downloaded') => {
-  // A person's photos include the friends and family ones they share with you, so the warning about originals applies (groups are public)
-  if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'unknown' }))) return
+  // The warning about originals is only for your own photos: other people's never need the flickr.com sign-in (#632)
+  if (nsid === loadToken()?.nsid && !(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'photostream' }))) return
   const { downloadFolder } = loadSettings()
   const safeUsername = safeFolderName(username)
   const discoverFolder = join(downloadFolder, 'Users', safeUsername)
@@ -1028,7 +1043,7 @@ ipcMain.handle('batch:startDiscoverGroup', (_event, groupId: string, groupName: 
 
 ipcMain.handle('batch:startDiscoverSelected', async (_event, list: unknown, displayTitle: string, folderParts: string[], track = true) => {
   const photos = photosFrom(list)
-  if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'unknown' }))) return
+  if (!(await okToDownloadOriginals(mainWindow, loadSettings().downloadSize, { kind: 'discover', ids: photos.map(p => p.id) }))) return
   const { downloadFolder } = loadSettings()
   const safeParts = folderParts.map((s: string) => safeFolderName(s)).filter(Boolean)
   const discoverFolder = join(downloadFolder, ...safeParts)
@@ -1075,7 +1090,7 @@ ipcMain.handle('batch:tryAgain', async (_event, id: unknown): Promise<TryAgainRe
   if (!job) return { ok: false, message: 'FlickrFetch can’t try this one again from here. Go back to the album or photos and start a new download.' }
   const folder = job.targetFolder ?? job.discoverFolder, { downloadFolder } = loadSettings()
   if (folder && !pathAllowed(folder, downloadFolder)) return { ok: false, message: 'FlickrFetch can’t save in that folder anymore. Go back to the album or photos and start a new download.' }   // only a folder the app saved into (#539)
-  if (!(await okToDownloadOriginals(mainWindow, job.downloadSize ?? loadSettings().downloadSize, job.type === 'selected' && job.photos ? { kind: 'photos', ids: job.photos.map(p => p.id) } : { kind: 'unknown' }))) return { ok: false }
+  if (!(await okToDownloadOriginals(mainWindow, job.downloadSize ?? loadSettings().downloadSize, job.photos ? { kind: job.type.startsWith('discover') ? 'discover' : 'photos', ids: job.photos.map(p => p.id) } : othersOnly(job, loadToken()?.nsid) ? { kind: 'discover', ids: [] } : { kind: 'unknown' }))) return { ok: false }
   if (!retries.take(id)) return { ok: false }   // pressed twice while the question above was open
   enqueueBatch(job)
   return { ok: true }
@@ -1473,6 +1488,7 @@ app.on('before-quit', (event) => {
 
 app.on('will-quit', async (event) => {
   event.preventDefault()
+  keepRequests()
   closeDatabase()
   await secretsWritten()   // a sign-in or key saved a moment ago is on disk before the app goes (#420)
   await endExifTool()

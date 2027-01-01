@@ -9,6 +9,7 @@ import { USER_AGENT } from './userAgent'
 import { embedMetadata, shouldSkipGps } from './exiftool'
 import { originalDownloadUrl, HELD_BACK_HEADER, pictureSizeFrom, sizeFromFile, isPictureFile, looksLikeText, isStandIn, videoSizeFrom, videoKind, videoTries } from './originals'
 import { fetchOriginal, isFlickrWebUrl } from './flickrWeb'
+import { largestPhoto } from '../shared/flickrRules'
 import type { PhotoSize, PhotoInfo, DownloadSize, DownloadedSize, ConflictBehavior, MetadataSettings } from '../shared/types'
 import { logError } from './logSafe'
 import { notePicked } from './pickedPaths'
@@ -48,7 +49,7 @@ export function pickSize(sizes: PhotoSize[], downloadSize: DownloadSize): PhotoS
       return find('Large Square', 'Square') ?? photoSizes[photoSizes.length - 1]
     case 'original':
     default:
-      return find('Original', 'Large 2048') ?? photoSizes[photoSizes.length - 1]
+      return find('Original') ?? largestPhoto(photoSizes)   // no original on offer: the largest there is (it used to stop at 2048 pixels)
   }
 }
 

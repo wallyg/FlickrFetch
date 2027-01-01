@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { smallBtn, doThisSmallBtn, linkBtn } from '../ui/kit'
 import { OwnKeyForm, AllowChangesForm } from './EditingSteps'
 import type { EditingStatus, KeyResult, KeyStatus } from '../../shared/types'
+import { FOLLOWERS_ON } from '../../shared/flickrRules'
 
 // Settings > General > Flickr access (#124, #95, #318). Viewing and downloading always use the key built into the app: nothing to set up. Editing is one
 // line with one button: set it up (a key of your own, then permission on Flickr), turn it on when a key is already saved, or turn it off. Turning it
@@ -173,8 +174,8 @@ function OriginalsSignIn(): React.JSX.Element {
         {state === 'no' && <button style={doThisSmallBtn} disabled={busy} onClick={signIn}>{busy ? 'Signing in…' : 'Sign in to flickr.com…'}</button>}
         {state === 'unknown' && <button style={smallBtn} onClick={check}>Check again</button>}
       </div>
-      {state === 'no' && !note && <div style={styles.help}>Flickr sends the original of a friends, family or private photo only to someone signed in to flickr.com. Without it, those come down at 1024 pixels. Signing in also lets Discover › People show who follows you. You sign in on Flickr's own page; FlickrFetch never sees your password.</div>}
-      {state === 'yes' && !note && <div style={styles.help}>Also used to show who follows you in Discover › People.</div>}
+      {state === 'no' && !note && <div style={styles.help}>Flickr sends the original of a friends, family or private photo only to someone signed in to flickr.com. Without it, those come down at 1024 pixels. {FOLLOWERS_ON && 'Signing in also lets Discover › People show who follows you. '}You sign in on Flickr's own page; FlickrFetch never sees your password.</div>}
+      {FOLLOWERS_ON && state === 'yes' && !note && <div style={styles.help}>Also used to show who follows you in Discover › People.</div>}
       {state === 'unknown' && <div style={styles.help}>FlickrFetch couldn't reach flickr.com to see whether you're signed in. Check your internet connection.</div>}
       {note && <div style={styles.help} role="status">{note}</div>}
     </div>

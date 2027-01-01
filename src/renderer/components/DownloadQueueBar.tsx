@@ -120,6 +120,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
   const failed = progress?.failedCount ?? 0
   const gone = progress?.gonePhotos?.length ?? 0   // no longer on Flickr (#425)
   const kept = progress?.keptLargerCount ?? 0   // the copy in the folder is larger, so it stayed
+  const notAllowed = progress?.noDownloadCount ?? 0   // someone else's, and Flickr doesn't allow downloading it (#632)
   const downloaded = progress ? savedCount(progress) : 0
   const percent = total > 0 ? Math.round((current / total) * 100) : 0
   const isRunning = status === 'running'
@@ -130,7 +131,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
   const folderPath = folderOf(progress)
   const failedOne = isError ? progress : !progress && completedBatches[0]?.status === 'error' ? completedBatches[0] : null   // the failed download the bar is about
   const tryingAgain = !!failedOne?.tryAgainId && trying === failedOne.tryAgainId
-  const doneWithIssues = isDone && (skipped > 0 || kept > 0 || sizeUnavailable > 0 || failed > 0 || gone > 0)
+  const doneWithIssues = isDone && (skipped > 0 || kept > 0 || notAllowed > 0 || sizeUnavailable > 0 || failed > 0 || gone > 0)
 
   // Color-coded left border by status
   const borderColor = isPaused ? 'var(--ff-warning)'
@@ -139,7 +140,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
     : isDone ? 'var(--ff-success)'
     : isCancelled ? 'var(--ff-warning)'
     : isError ? 'var(--ff-error)'
-    : completedBatches.length > 0 ? completedBatches[0].status === 'error' ? 'var(--ff-error)' : completedBatches[0].status === 'cancelled' ? 'var(--ff-warning)' : (((completedBatches[0].skippedCount ?? 0) + (completedBatches[0].keptLargerCount ?? 0) + (completedBatches[0].skippedSizeUnavailableCount ?? 0) + (completedBatches[0].failedCount ?? 0) + (completedBatches[0].gonePhotos?.length ?? 0)) > 0 ? 'var(--ff-warning)' : 'var(--ff-success)')
+    : completedBatches.length > 0 ? completedBatches[0].status === 'error' ? 'var(--ff-error)' : completedBatches[0].status === 'cancelled' ? 'var(--ff-warning)' : (((completedBatches[0].skippedCount ?? 0) + (completedBatches[0].keptLargerCount ?? 0) + (completedBatches[0].noDownloadCount ?? 0) + (completedBatches[0].skippedSizeUnavailableCount ?? 0) + (completedBatches[0].failedCount ?? 0) + (completedBatches[0].gonePhotos?.length ?? 0)) > 0 ? 'var(--ff-warning)' : 'var(--ff-success)')
     : 'transparent'
 
   const handleCancel = (): void => {
@@ -174,14 +175,14 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
                 const bFailed = b.failedCount ?? 0
                 const bGone = b.gonePhotos?.length ?? 0
                 const bDownloaded = savedCount(b)
-                const bHasIssues = bSkipped > 0 || (b.keptLargerCount ?? 0) > 0 || bSizeUnavailable > 0 || bFailed > 0 || bGone > 0
+                const bHasIssues = bSkipped > 0 || (b.keptLargerCount ?? 0) > 0 || (b.noDownloadCount ?? 0) > 0 || bSizeUnavailable > 0 || bFailed > 0 || bGone > 0
                 const bError = b.status === 'error'
                 const bFolder = folderOf(b)
                 const bSmaller = smallerPart(b.smallerCount)
                 const bCanceled = b.status === 'cancelled'
                 return (
                   <div key={i} style={styles.batchRow}>
-                    <span style={bError ? styles.dotFailed : bCanceled ? styles.dotCancelled : bHasIssues && bDownloaded === 0 ? styles.dotFailed : bHasIssues ? styles.dotSkipped : styles.dotDone}>{bCanceled ? <Icon name="minus" /> : bError ? <Icon name="close" /> : bHasIssues ? <Icon name="warning" /> : <Icon name="check" />}</span>
+                    <span style={bError ? styles.dotFailed : bCanceled ? styles.dotCancelled : bFailed > 0 && bDownloaded === 0 ? styles.dotFailed : bHasIssues ? styles.dotSkipped : styles.dotDone}>{bCanceled ? <Icon name="minus" /> : bError ? <Icon name="close" /> : bHasIssues ? <Icon name="warning" /> : <Icon name="check" />}</span>
                     <div style={styles.batchInfo}>
                       <div style={styles.batchTitleRow}>
                         <span style={styles.batchTitle}>{b.albumTitle}</span>
@@ -244,7 +245,7 @@ export default function DownloadQueueBar({ progress, completedBatches = [], onDi
           {/* Active batch (bottom — closest to status bar) */}
           {progress !== null && (
             <div style={styles.batchRow}>
-              <span style={isRunning ? styles.dotActive : (isDone && doneWithIssues && downloaded === 0) ? styles.dotFailed : (isDone && doneWithIssues) ? styles.dotSkipped : isDone ? styles.dotDone : isError ? styles.dotFailed : styles.dotCancelled}>
+              <span style={isRunning ? styles.dotActive : (isDone && failed > 0 && downloaded === 0) ? styles.dotFailed : (isDone && doneWithIssues) ? styles.dotSkipped : isDone ? styles.dotDone : isError ? styles.dotFailed : styles.dotCancelled}>
                 {(isDone && doneWithIssues) ? <Icon name="warning" /> : isDone ? <Icon name="check" /> : isCancelled ? <Icon name="minus" /> : isError ? <Icon name="close" /> : <Icon name="arrowRight" />}
               </span>
               <div style={styles.batchInfo}>

@@ -1,0 +1,10 @@
+# For npm run build:local: no Apple certificate needed.
+extends: electron-builder.yml
+
+mac:
+  # Without "-" (no Apple certificate) the build tool looks for one, finds none, and leaves the app unsigned without running the script below
+  identity: "-"
+  sign: scripts/signLocally.cjs
+  # Apple's stricter rules for a running app need an Apple team. Without one, macOS refuses Electron's own parts and the app doesn't open
+  hardenedRuntime: false
+  notarize: false

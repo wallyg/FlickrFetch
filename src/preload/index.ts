@@ -51,11 +51,11 @@ contextBridge.exposeInMainWorld('flickrAPI', {
   getSizes: (photoId: string): Promise<PhotoSize[]> => ipcRenderer.invoke('photos:getSizes', photoId),
 
   // Get sizes + full info + EXIF for a photo in one call (used by photo detail view)
-  getPhotoDetail: (photoId: string): Promise<{ sizes: PhotoSize[]; info: PhotoInfo; exif: CameraExif }> =>
+  getPhotoDetail: (photoId: string): Promise<{ sizes: PhotoSize[]; info: PhotoInfo; exif: CameraExif; noDownload: boolean; theirLargest: { width: number; height: number } | null }> =>
     ipcRenderer.invoke('photos:getDetail', photoId),
 
   // Download a photo to disk — opens a save dialog, returns the saved path (or null if cancelled)
-  downloadPhoto: (photoId: string, title: string, downloadSize?: string, track = true, thumbnailUrl = '', lastUpdate = 0): Promise<{ filePath: string | null }> =>
+  downloadPhoto: (photoId: string, title: string, downloadSize?: string, track = true, thumbnailUrl = '', lastUpdate = 0): Promise<{ filePath: string | null; noDownload?: boolean }> =>
     ipcRenderer.invoke('photos:download', photoId, title, downloadSize, track, thumbnailUrl, lastUpdate),
 
   // Listen for download progress events (0–100). Returns a cleanup function.
@@ -461,7 +461,7 @@ contextBridge.exposeInMainWorld('flickrAPI', {
     ipcRenderer.invoke('discover:getGroupPhotos', groupId, page),
   discoverGetInterestingness: (page: number): Promise<PhotoPage> =>
     ipcRenderer.invoke('discover:getInterestingness', page),
-  discoverDownloadPhoto: (photoId: string, title: string, downloadSize?: string, thumbnailUrl?: string, lastUpdate?: number, source?: string): Promise<{ filePath: string | null }> =>
+  discoverDownloadPhoto: (photoId: string, title: string, downloadSize?: string, thumbnailUrl?: string, lastUpdate?: number, source?: string): Promise<{ filePath: string | null; noDownload?: boolean }> =>
     ipcRenderer.invoke('discover:downloadPhoto', photoId, title, downloadSize, thumbnailUrl ?? '', lastUpdate ?? 0, source ?? ''),
   discoverGetAlbumPhotos: (ownerNsid: string, albumId: string, page: number): Promise<PhotoPage> =>
     ipcRenderer.invoke('discover:getAlbumPhotos', ownerNsid, albumId, page),

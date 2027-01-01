@@ -1,3 +1,6 @@
+# What the app is made of. How it is signed is in one of two files that extend this one:
+#   electron-builder.local.yml    npm run build:local     signed with your own certificate, or none (tests, and releases until Apple approves)
+#   electron-builder.release.yml  npm run build:release   signed with the Apple certificate and checked by Apple
 appId: com.flickrfetch.app
 productName: FlickrFetch
 copyright: Copyright 2026
@@ -9,16 +12,27 @@ directories:
 files:
   - out/**/*
   - package.json
+  # The database library brings its own source code, build leftovers and copies for other computers, about 25 MB. None of it runs
+  - "!node_modules/better-sqlite3/{build,deps,src}/**"
+  - "!node_modules/better-sqlite3/prebuilds/!(darwin-arm64.node)"
 
 asarUnpack:
-  - node_modules/exiftool-vendored.pl/**
+  - "**/node_modules/exiftool-vendored.pl/**"
   - node_modules/better-sqlite3/**
 
 extraResources:
   - from: resources/splash.png
     to: splash.png
 
-afterPack: scripts/adhocSign.cjs
+# Electron features FlickrFetch doesn't use, turned off in the app that ships (the copy used for development and tests is not changed).
+# grantFileProtocolExtraPrivileges stays on: the app's own page loads as a file.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
+  grantFileProtocolExtraPrivileges: true
 
 # better-sqlite3 ships ready-made Node-API files (prebuilds/) that work with any Electron, so nothing is rebuilt. The rebuild step's
 # helper could not name Electron 45 (#292); keeping it off avoids that and changes nothing in the app.

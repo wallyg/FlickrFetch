@@ -28,6 +28,12 @@ export const ALBUMS_DDL = `
     updated_at INTEGER NOT NULL,
     PRIMARY KEY (album_id, condition)
   );
+  CREATE TABLE IF NOT EXISTS album_short (
+    album_id TEXT PRIMARY KEY,
+    got INTEGER NOT NULL,
+    said INTEGER NOT NULL,
+    date_update INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS album_kind (
     album_id TEXT PRIMARY KEY,
     kind TEXT NOT NULL
@@ -91,34 +97,44 @@ export async function readAlbumList(call: FlickrCall, nsid: string): Promise<{ a
   return { albums: [...found.values()], complete: sound && found.size === total }
 }
 
-// Which albums sit in a collection, anywhere in the tree. `any` is false when there are no collections at all.
-async function readCollected(call: FlickrCall, nsid: string): Promise<{ any: boolean; ids: Set<string> }> {
+interface Collected { known: boolean; any: boolean; ids: Set<string> }
+
+// Which albums sit in a collection, anywhere in the tree. `known` is false when Flickr didn't give the tree: each album then keeps what the library
+// has (#828). `any` is false when there are no collections at all.
+async function readCollected(call: FlickrCall, nsid: string): Promise<Collected> {
+  const unknown: Collected = { known: false, any: false, ids: new Set() }
   let data: Record<string, unknown>
-  // If Flickr cannot give the collection tree, nothing is flagged as "in no collection" rather than everything
-  try { data = await call('flickr.collections.getTree', { user_id: nsid }) } catch { return { any: false, ids: new Set() } }
-  const top = (data.collections as { collection?: Record<string, unknown>[] } | undefined)?.collection ?? []
+  try { data = await call('flickr.collections.getTree', { user_id: nsid }) } catch { return unknown }
+  if (!data.collections || typeof data.collections !== 'object') return unknown
+  const top = (data.collections as { collection?: Record<string, unknown>[] }).collection ?? []
   const ids = new Set<string>()
   const walk = (c: Record<string, unknown>): void => {
     for (const s of (c.set as Record<string, unknown>[] | undefined) ?? []) ids.add(String(s.id))
     for (const sub of (c.collection as Record<string, unknown>[] | undefined) ?? []) walk(sub)
   }
   top.forEach(walk)
-  return { any: top.length > 0, ids }
+  return { known: true, any: top.length > 0, ids }
 }
 
-async function readAlbumPhotoIds(call: FlickrCall, nsid: string, albumId: string): Promise<string[]> {
-  const ids: string[] = []
+// The photos of one album, each once, and how many Flickr said there are in that same answer (null when it didn't say)
+async function readAlbumPhotoIds(call: FlickrCall, nsid: string, albumId: string): Promise<{ ids: string[]; said: number | null }> {
+  const ids = new Set<string>()
   let page = 1
   let pages = 1
+  let said: number | null = null
   while (page <= pages) {
     const data = await call('flickr.photosets.getPhotos', { photoset_id: albumId, user_id: nsid, per_page: 500, page })
-    const set = data.photoset as { pages?: number | string; photo?: { id: string }[] } | undefined
+    const set = data.photoset as { pages?: number | string; total?: number | string; photo?: { id: string }[] } | undefined
     pages = Number(set?.pages ?? 1) || 1
-    for (const p of set?.photo ?? []) ids.push(String(p.id))
+    if (set?.total !== undefined && /^\d+$/.test(String(set.total))) said = Math.max(said ?? 0, Number(set.total))
+    for (const p of set?.photo ?? []) ids.add(String(p.id))
     page++
   }
-  return ids
+  return { ids: [...ids], said }
 }
+
+// More albums than this leaving at once is believed only when Flickr's album list says so twice (#828)
+const LEAVING_ASKS_AGAIN = 3
 
 export interface AlbumSyncOptions {
   nsid: string
@@ -132,8 +148,10 @@ export interface AlbumSyncOptions {
 export async function syncAlbums(db: Database.Database, call: FlickrCall, opts: AlbumSyncOptions): Promise<'whole' | 'partial' | 'stopped'> {
   db.exec(ALBUMS_DDL)
   const { albums, complete } = await readAlbumList(call, opts.nsid)
-  const collected = await readCollected(call, opts.nsid)
-  const stored = new Map((db.prepare('SELECT id, photo_count, date_update FROM album').all() as { id: string; photo_count: number; date_update: number | null }[]).map(r => [r.id, r]))
+  const stored = new Map((db.prepare('SELECT id, photo_count, date_update, in_collection FROM album').all() as { id: string; photo_count: number; date_update: number | null; in_collection: number }[]).map(r => [r.id, r]))
+  let collected = await readCollected(call, opts.nsid)
+  // "No collections" from an account that had some is asked again before it's believed (#828)
+  if (collected.known && !collected.any && [...stored.values()].some(a => a.in_collection === 0)) collected = await readCollected(call, opts.nsid)
   const toRead = new Set(albums.filter(a => {
     if (opts.mode === 'full') return true
     const s = stored.get(a.id)
@@ -145,32 +163,58 @@ export async function syncAlbums(db: Database.Database, call: FlickrCall, opts: 
     ON CONFLICT(id) DO UPDATE SET title = excluded.title, description = excluded.description, photo_count = excluded.photo_count,
       date_create = excluded.date_create, date_update = excluded.date_update, in_collection = excluded.in_collection, thumb_url = excluded.thumb_url
   `)
-  // With no collections at all, "in no collection" would flag every album, so it flags none
-  const saveInfo = (a: AlbumInfo): void => { upsert.run(a.id, a.title, a.description, a.count, a.created, a.updated, collected.any ? (collected.ids.has(a.id) ? 1 : 0) : 1, a.thumb) }
+  // With no collections at all, "in no collection" would flag every album, so it flags none. When Flickr couldn't say, each album stays as it was
+  const inCollection = (id: string): number => !collected.known ? stored.get(id)?.in_collection ?? 1 : !collected.any || collected.ids.has(id) ? 1 : 0
+  const saveInfo = (a: AlbumInfo, count = a.count, updated = a.updated): void => { upsert.run(a.id, a.title, a.description, count, a.created, updated, inCollection(a.id), a.thumb) }
 
   // Albums that did not change keep their photos; only their details are refreshed
   db.transaction(() => { for (const a of albums) if (!toRead.has(a.id)) saveInfo(a) })()
 
   const insertLink = db.prepare('INSERT OR IGNORE INTO album_photo (album_id, photo_id) VALUES (?, ?)')
   const clearLinks = db.prepare('DELETE FROM album_photo WHERE album_id = ?')
+  const shortOf = db.prepare('SELECT got, said, date_update FROM album_short WHERE album_id = ?')
+  const noteShort = db.prepare('INSERT OR REPLACE INTO album_short (album_id, got, said, date_update) VALUES (?, ?, ?, ?)')
+  const forgetShort = db.prepare('DELETE FROM album_short WHERE album_id = ?')
+  const isShort = (r: { ids: string[]; said: number | null }, a: AlbumInfo): boolean => r.ids.length < (r.said ?? a.count)
   let done = 0
   for (const a of albums) {
     if (!toRead.has(a.id)) continue
     if (opts.cancelled()) return 'stopped'
-    const ids = await readAlbumPhotoIds(call, opts.nsid, a.id)
-    db.transaction(() => { clearLinks.run(a.id); for (const id of ids) insertLink.run(a.id, id); saveInfo(a) })()
+    let read = await readAlbumPhotoIds(call, opts.nsid, a.id)
+    if (isShort(read, a)) {
+      const again = await readAlbumPhotoIds(call, opts.nsid, a.id)
+      if (!isShort(again, a) || again.ids.length > read.ids.length) read = again
+    }
+    const said = read.said ?? a.count
+    const before = shortOf.get(a.id) as { got: number; said: number; date_update: number } | undefined
+    // Fewer photos than Flickr says (#828): the photos, count and date from before stay, so the next update reads it again. The same short answer
+    // from the next update too is believed, so an album whose numbers never add up isn't read forever.
+    const short = isShort(read, a) && !(before && before.got === read.ids.length && before.said === said && before.date_update === (a.updated ?? 0))
+    const old = stored.get(a.id)
+    db.transaction(() => {
+      if (short && old) saveInfo(a, old.photo_count, old.date_update)
+      else { clearLinks.run(a.id); for (const id of read.ids) insertLink.run(a.id, id); saveInfo(a, a.count, short ? null : a.updated) }
+      if (short) noteShort.run(a.id, read.ids.length, said, a.updated ?? 0); else forgetShort.run(a.id)
+    })()
     done++
     opts.progress(done, toRead.size)
   }
 
   if (!complete) return 'partial'
-  // Albums that are gone from Flickr
+  // Albums that are gone from Flickr. Many at once, or all of them, only when a second reading agrees (#828)
   const live = new Set(albums.map(a => a.id))
+  const leaving = [...stored.keys()].filter(id => !live.has(id)).length
+  if (leaving > LEAVING_ASKS_AGAIN || (leaving > 0 && live.size === 0)) {
+    const again = await readAlbumList(call, opts.nsid)
+    if (!again.complete) return 'partial'
+    for (const a of again.albums) live.add(a.id)
+  }
   db.transaction(() => {
     for (const id of stored.keys()) {
       if (live.has(id)) continue
       db.prepare('DELETE FROM album WHERE id = ?').run(id)
       clearLinks.run(id)
+      forgetShort.run(id)
       db.prepare('DELETE FROM album_health_state WHERE album_id = ?').run(id)
       db.prepare('DELETE FROM album_kind WHERE album_id = ?').run(id)
       db.prepare('DELETE FROM album_fit_state WHERE key = ? OR key LIKE ?').run(id, `%|${id}`)   // marks fine for a May belong album, or a photo in it

@@ -5,6 +5,10 @@ import type { AddressInfo } from 'node:net'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { RequestLog, slowDownWaitMs, MAX_WAIT_MS, MAX_SLOW_DOWN_RETRIES } from '../src/main/requestLog'
+import Database from 'better-sqlite3'
+import { COUNTING } from '../src/main/requestLog'
+import { requestsToday, saveRequests } from '../src/main/requestTally'
+import { COUNT_PACE_MS } from '../src/shared/oddTags'
 import { flickrHttp, requestLog } from '../src/main/flickr'
 
 const read = (f: string): string => readFileSync(join(process.cwd(), f), 'utf8')
@@ -12,16 +16,40 @@ const read = (f: string): string => readFileSync(join(process.cwd(), f), 'utf8')
 test('the counter counts the last hour, everything since opening, and the methods asked for most', () => {
   const log = new RequestLog()
   const t0 = 1_000_000_000_000
-  log.record('https://www.flickr.com/services/rest/?method=flickr.photos.search&page=1', t0)
-  log.record('https://www.flickr.com/services/rest/?method=flickr.photos.search&page=2', t0 + 1000)
-  log.record('https://www.flickr.com/services/rest/?api_key=x&method=flickr.people.getInfo', t0 + 2000)
-  log.record('https://www.flickr.com/other', t0 + 3000)
+  log.record('https://www.flickr.com/services/rest/?method=flickr.photos.search&page=1', 'shared', t0)
+  log.record('https://www.flickr.com/services/rest/?method=flickr.photos.search&page=2', 'shared', t0 + 1000)
+  log.record('https://www.flickr.com/services/rest/?api_key=x&method=flickr.people.getInfo', 'shared', t0 + 2000)
+  log.record('https://www.flickr.com/other', 'shared', t0 + 3000)
   const s = log.stats(t0 + 4000)
   assert.deepEqual([s.lastHour, s.sinceOpen], [4, 4])
   assert.deepEqual(s.top[0], { method: 'flickr.photos.search', count: 2 })
   assert.ok(s.top.some(t => t.method === 'other'))
   const later = log.stats(t0 + 3600 * 1000 + 1500)   // the first two are more than an hour old
   assert.deepEqual([later.lastHour, later.sinceOpen], [2, 4])
+})
+
+test('each key has its own limit: edits on your key don’t hold counting up, and counting doesn’t hold edits up (#721)', () => {
+  const t = 1_000_000_000_000, edits = new RequestLog(), counts = new RequestLog()
+  for (let i = 0; i < 2900; i++) edits.record('x', 'own', t + i)
+  assert.deepEqual([edits.editingShouldWait(t + 5000), edits.countingShouldWait(t + 5000)], [false, false])
+  for (let i = 0; i < 100; i++) edits.record('x', 'own', t + 3000 + i)
+  assert.deepEqual([edits.editingShouldWait(t + 5000), edits.countingShouldWait(t + 5000)], [true, false])
+  for (let i = 0; i < 1500; i++) counts.record('x', 'shared', t + i)
+  assert.deepEqual([counts.editingShouldWait(t + 5000), counts.countingShouldWait(t + 5000)], [false, true])
+  assert.ok(3600 / (COUNT_PACE_MS / 1000) <= COUNTING.resume, 'an hour of counting alone never trips its own limit again')
+  assert.equal(edits.stats(t + 5000).lastHour, 3000)
+})
+
+test('the requests of each day are kept as numbers, by key and method, for 90 days', () => {
+  const db = new Database(':memory:'), log = new RequestLog(), day = Date.UTC(2026, 5, 1, 16)
+  const ask = (m: string, key: 'shared' | 'own'): void => log.record(`https://www.flickr.com/services/rest/?method=${m}&photo_id=123`, key)
+  ask('flickr.photos.getInfo', 'shared'); ask('flickr.photos.getInfo', 'shared'); ask('flickr.photos.addTags', 'own')
+  saveRequests(db, log, day); saveRequests(db, log, day)
+  assert.deepEqual(requestsToday(db, day), { shared: 2, own: 1 })
+  ask('flickr.photos.getInfo', 'shared'); saveRequests(db, log, day + 91 * 86_400_000)
+  assert.deepEqual(requestsToday(db, day), { shared: 0, own: 0 }); assert.deepEqual(requestsToday(db, day + 91 * 86_400_000), { shared: 1, own: 0 })
+  assert.doesNotMatch(JSON.stringify(db.prepare('SELECT * FROM request_day').all()), /123/)
+  assert.doesNotMatch(read('src/main/backup.ts'), /request_day/)
 })
 
 test('after "slow down" it waits what Flickr asks for, else 2, 4, 8 seconds, never more than a minute', () => {

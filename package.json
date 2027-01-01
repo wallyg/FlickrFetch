@@ -1,15 +1,16 @@
 {
   "name": "flickr-fetch",
   "productName": "FlickrFetch",
-  "version": "3.49.0",
+  "version": "3.50.0",
   "description": "Mac desktop app to download photos from Flickr",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "electron-vite dev",
-    "build": "npm test && rm -rf dist out && electron-vite build && electron-builder --publish always",
-    "build:local": "npm test && rm -rf dist out && electron-vite build && electron-builder",
+    "build:local": "npm test && rm -rf dist out && electron-vite build && electron-builder --config electron-builder.local.yml --publish never",
+    "build:release": "node scripts/buildRelease.mjs",
+    "release:check": "node scripts/releaseCheck.mjs",
     "preview": "electron-vite preview",
-    "pack": "electron-builder --dir",
+    "pack": "electron-builder --dir --config electron-builder.local.yml --publish never",
     "clean": "rm -rf out dist",
     "test": "node scripts/test.mjs"
   },
@@ -21,14 +22,14 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^5.1.4",
     "electron": "^45.8.3",
-    "electron-builder": "^25.1.8",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^3.1.0",
     "typescript": "^5.7.3"
   },
   "dependencies": {
     "@fontsource/lato": "^5.3.0",
     "archiver": "^5.3.2",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "better-sqlite3": "^13.0.3",
     "electron-updater": "^6.8.11",
     "exiftool-vendored": "^39.1.0",

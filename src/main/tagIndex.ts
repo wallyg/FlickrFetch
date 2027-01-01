@@ -11,6 +11,7 @@ import { signedGet, clearTagSearchMemory } from './flickr'
 import { getDb, dbGeneration, forgetGonePhotos, onDatabaseChange } from './database'
 import { foldLatinAccents, cleanTag, listNames } from '../shared/tags'
 import { isGoneFromFlickr } from '../shared/goneFromFlickr'
+import { confirmGone } from './failures'
 import { realWords } from './wordList'
 import { descriptionFlags } from '../shared/descriptionFlags'
 import { syncAlbums } from './albumSync'
@@ -170,13 +171,13 @@ const sleep = (ms: number): Promise<void> => new Promise(resolve => setTimeout(r
 
 // ── Flickr calls (read-only, signed with the user's stored sign-in) ──────────
 
-export async function flickrCall(tokenData: FlickrTokenData, method: string, params: Record<string, string | number>): Promise<Record<string, unknown>> {
+export async function flickrCall(tokenData: FlickrTokenData, method: string, params: Record<string, string | number>, tries = 3): Promise<Record<string, unknown>> {
   const query = Object.entries({ method, api_key: apiKey(), format: 'json', nojsoncallback: 1, ...params })
     .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
     .join('&')
   const url = `${FLICKR_API_BASE}?${query}`
   let lastError: unknown
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < tries; attempt++) {
     try {
       const res = await signedGet(url, tokenData)   // signed fresh on each attempt
       const data = res.data as Record<string, unknown>
@@ -184,17 +185,17 @@ export async function flickrCall(tokenData: FlickrTokenData, method: string, par
       return data
     } catch (err) {
       lastError = err
-      if (attempt < 2) await sleep(1000 * (attempt + 1))
+      if (attempt < tries - 1) await sleep(1000 * (attempt + 1))
     }
   }
   throw lastError instanceof Error ? lastError : new Error('Flickr request failed')
 }
 
-interface PhotosPage { photos: RawPhoto[]; pages: number; total: number }
+interface PhotosPage { photos: RawPhoto[]; pages: number; total: number | null }   // total: null when Flickr left it out, which is not the same as none (#828)
 
 function parsePhotosPage(data: Record<string, unknown>): PhotosPage {
   const p = (data.photos ?? {}) as { photo?: RawPhoto[]; pages?: number | string; total?: number | string }
-  return { photos: p.photo ?? [], pages: Number(p.pages ?? 1), total: Number(p.total ?? 0) }
+  return { photos: p.photo ?? [], pages: Number(p.pages ?? 1), total: /^\d+$/.test(String(p.total ?? '')) ? Number(p.total) : null }
 }
 
 // ── Writing photos into the index ────────────────────────────────────────────
@@ -398,9 +399,10 @@ async function syncRawSpellings(db: Database.Database, tokenData: FlickrTokenDat
   } catch {
     return false   // spellings are a nice-to-have; the scan itself still succeeded
   }
+  const stored = (db.prepare('SELECT COUNT(*) AS n FROM tag_raw').get() as { n: number }).n
+  if (entries.length === 0 && stored > 0) return true   // an empty list isn't a library without tags: what's stored stays (#828)
   // Nothing changed since the last time: keep what is stored instead of rewriting ~100,000 rows
   const signature = createHash('sha1').update(`${DISPLAY_RULE}:${JSON.stringify(entries)}`).digest('hex')
-  const stored = (db.prepare('SELECT COUNT(*) AS n FROM tag_raw').get() as { n: number }).n
   if (stored > 0 && getMeta(db, 'raw_signature') === signature) { if (fillFromPhotoReads(db)) owed.other = true; return true }
   owed.other = true
   const tagIds = loadTagIds(db)
@@ -509,6 +511,26 @@ function keepOldLists(db: Database.Database): void {
   holdChecks(db, at)
 }
 
+// More photos than this (and than 5% of the library) leaving in one Rebuild: Flickr is asked for its total once more before they go (#828)
+const REBUILD_ASKS_AGAIN = 5
+async function flickrStillSays(tokenData: FlickrTokenData, seen: number): Promise<boolean> {
+  const { total } = parsePhotosPage(await flickrCall(tokenData, 'flickr.people.getPhotos', { user_id: 'me', per_page: 1, page: 1 }))
+  return total !== null && total <= seen + Math.max(5, Math.ceil(seen * 0.005))
+}
+
+/** Photos left out of a list that came short are asked about one by one: only those Flickr says twice it no longer has may go. Anything else, such as no answer, keeps
+ *  the photo. Asked without the usual pauses between tries: hundreds of deleted photos would otherwise take seconds each (Vera, 3.50). */
+async function stillOnFlickr(tokenData: FlickrTokenData, ids: string[], progress: (done: number) => void): Promise<string[]> {
+  const kept: string[] = []
+  const ask = (id: string): Promise<unknown> => flickrCall(tokenData, 'flickr.photos.getInfo', { photo_id: id }, 1)
+  for (const [i, id] of ids.entries()) {
+    if (cancelRequested) break
+    progress(i)
+    try { await ask(id); kept.push(id) } catch (err) { if (!(await confirmGone(err, () => ask(id)))) kept.push(id) }
+  }
+  return kept
+}
+
 async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, send: Sender): Promise<void> {
   const startedAt = Date.now()
   const scanId = startedAt
@@ -517,6 +539,7 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
   let page = 1
   let pages = 1
   let total = 0
+  let said = true   // every page came with Flickr's total
   let photosDone = 0
 
   while (page <= pages) {
@@ -532,7 +555,7 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
     }
     const parsed = parsePhotosPage(data)
     pages = parsed.pages
-    total = parsed.total
+    if (parsed.total === null) said = false; else total = Math.max(total, parsed.total)
     indexPhotos(db, parsed.photos, scanId, tagIds, history, true)
     photosDone += parsed.photos.length
     send({ mode: 'full', phase: 'scanning', page, pages, photos: photosDone, total })
@@ -546,6 +569,21 @@ async function runFullScan(db: Database.Database, tokenData: FlickrTokenData, se
   if (seen < total - Math.max(5, Math.ceil(total * 0.005))) {
     recomputeCounts(db)
     throw new Error(`Flickr's list changed while it was being read (${seen.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} photos), so nothing was removed from your list. Run Rebuild again.`)
+  }
+  // No total to check against, or far fewer photos than the library has: Flickr's answer isn't believed on its own (#828)
+  const leaving = (db.prepare('SELECT COUNT(*) AS n FROM tag_indexed_photo WHERE scan_id != ?').get(scanId) as { n: number }).n
+  if (leaving > 0 && !(said && (leaving <= Math.max(REBUILD_ASKS_AGAIN, (seen + leaving) * 0.05) || await flickrStillSays(tokenData, seen)))) {
+    recomputeCounts(db)
+    throw new Error('Flickr didn’t send your whole photo list, so nothing was removed from yours. Run Rebuild again.')
+  }
+  // Fewer photos than Flickr's own total, even by a few: the ones about to go may be the ones it left out, so each is looked up first
+  if (leaving > 0 && seen < total) {
+    const missing = (db.prepare('SELECT photo_id FROM tag_indexed_photo WHERE scan_id != ?').all(scanId) as { photo_id: string }[]).map(r => r.photo_id)
+    const kept = await stillOnFlickr(tokenData, missing, done => send({ mode: 'full', phase: 'missing', page: done, pages: missing.length, photos: done, total: missing.length }))
+    if (cancelRequested) { recomputeCounts(db); send({ mode: 'full', phase: 'cancelled', page: pages, pages, photos: photosDone, total }); return }
+    const keep = db.prepare('UPDATE tag_indexed_photo SET scan_id = ? WHERE photo_id = ?')
+    db.transaction(() => { for (const id of kept) keep.run(scanId, id) })()
+    if (kept.length > 0) logLine(`Rebuild: Flickr's list was short. Kept, though left out of it: ${kept.length}`)
   }
   // What left is kept in the library history before its row goes (#579, #581); a Rebuild used to remove it without a trace
   try { recordGone(db, (db.prepare('SELECT photo_id FROM tag_indexed_photo WHERE scan_id != ?').all(scanId) as { photo_id: string }[]).map(r => r.photo_id), 'rebuild') } catch (err) { logError('Library history: noting removed photos failed', err) }
@@ -609,6 +647,7 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
   let page = 1
   let pages = 1
   let photosDone = 0
+  let changed: number | null = null   // how many photos Flickr said changed
 
   while (page <= pages) {
     if (cancelRequested) { recomputeCounts(db); send({ mode: 'refresh', phase: 'cancelled', page, pages, photos: photosDone, total: photosDone }); return }
@@ -625,7 +664,8 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
     pages = parsed.pages
     indexPhotos(db, parsed.photos, scanId, tagIds, history)
     photosDone += parsed.photos.length
-    send({ mode: 'refresh', phase: 'scanning', page, pages, photos: photosDone, total: parsed.total })
+    if (parsed.total !== null) changed = Math.max(changed ?? 0, parsed.total)
+    send({ mode: 'refresh', phase: 'scanning', page, pages, photos: photosDone, total: parsed.total ?? photosDone })
     page++
   }
 
@@ -642,14 +682,19 @@ async function runRefresh(db: Database.Database, tokenData: FlickrTokenData, sen
   // Ask Flickr for the current photo total so the tab can flag new or removed photos
   const totalData = await flickrCall(tokenData, 'flickr.people.getPhotos', { user_id: 'me', per_page: 1, page: 1 })
   const flickrTotal = parsePhotosPage(totalData).total
-  setMeta(db, 'flickr_total', flickrTotal)
+  if (flickrTotal !== null) setMeta(db, 'flickr_total', flickrTotal)
   // Photos deleted on Flickr (#417): checked quietly in the background once this Update is done, so Update stays quick (it takes about two
   // minutes on a big library). Not after a tag edit's quick Update (skipAlbums), which changes nothing about which photos exist.
   if (!skipAlbums) {
     const localCount = (db.prepare('SELECT COUNT(*) AS n FROM tag_indexed_photo').get() as { n: number }).n
     if (sweepDue(localCount, flickrTotal, getMeta(db, 'last_sweep_day'), new Date().toDateString())) sweepPending = true
   }
-  setMeta(db, 'last_scan_start', startedAt)
+  // Fewer changed photos than Flickr said: the next Update looks from the same moment again, so the missing ones aren't skipped (#828). Once: the
+  // same number missing twice is how Flickr counts, not a short answer.
+  const missed = Math.max(0, (changed ?? photosDone) - photosDone)
+  if (missed === 0 || metaNumber(db, 'changes_missed') === missed) setMeta(db, 'last_scan_start', startedAt)
+  else logLine(`Flickr's list of changed photos was ${missed} short: the next Update reads it again`)
+  setMeta(db, 'changes_missed', missed)
   keepOldLists(db)
   setMeta(db, 'last_scan_at', Date.now())
   if (!skipAlbums) setMeta(db, 'last_whole_at', Date.now())   // the short one after an edit doesn't count for the daily update (Dana, 3.47)

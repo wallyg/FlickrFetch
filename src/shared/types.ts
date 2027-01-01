@@ -110,6 +110,7 @@ export interface BatchProgress {
   skippedCount?: number                   // collision skips (file already exists, behavior = skip)
   skippedSizeUnavailableCount?: number    // photos where the requested size doesn't exist on Flickr
   keptLargerCount?: number                // photos left out because the copy in the folder is larger (#350)
+  noDownloadCount?: number                // someone else's photos that Flickr doesn't allow downloading (#632)
   savedCount?: number                     // files saved so far
   unrecordedCount?: number                // saved, but FlickrFetch couldn't note them as downloaded
   smallerCount?: number                   // photos saved smaller than the Original that was asked for (free accounts, #126)
@@ -257,6 +258,7 @@ export interface PhotoSize {
   height: number
   source: string
   media: 'photo' | 'video'
+  noDownload?: true   // Flickr says you may not download this photo (#632). Set on every size of it
 }
 
 export interface PhotoPage {
@@ -364,7 +366,7 @@ export type FollowerSee = 'mutual' | 'one-way'
 export interface FollowerPerson { nsid: string; username: string; realname: string; avatarUrl: string; added: string }   // added: Flickr's words, like "2 months ago"
 export type FollowerPage =
   | { ok: true; counts: { all: number; oneWay: number; mutual: number }; people: FollowerPerson[]; page: number; pages: number }
-  | { ok: false; reason: 'signedOut' | 'unreadable' }
+  | { ok: false; reason: 'signedOut' | 'unreadable' | 'off' }   // off: FOLLOWERS_ON (#632)
 export interface DiscoverContact {
   nsid: string
   username: string
@@ -417,7 +419,7 @@ export interface TagIndexStatus {
 
 export interface TagScanProgress {
   mode: 'full' | 'refresh'
-  phase: 'scanning' | 'finishing' | 'albums' | 'done' | 'cancelled' | 'error'
+  phase: 'scanning' | 'finishing' | 'missing' | 'albums' | 'done' | 'cancelled' | 'error'
   page: number
   pages: number
   photos: number
@@ -970,7 +972,7 @@ export interface CameraRollView { hasData: boolean; hasCatalog: boolean; scope: 
 
 // What this computer has asked Flickr for since FlickrFetch opened (Settings > General)
 export interface RequestStats {
-  lastHour: number
+  lastHour: number                                   // with both keys
   sinceOpen: number
   slowDowns: number                                  // times Flickr said slow down (and the request was tried again)
   top: { method: string; count: number }[]           // the Flickr methods asked for most, since FlickrFetch opened
@@ -987,6 +989,7 @@ export interface EditingStatus { on: boolean; hasOwnKey: boolean; available: boo
 /** What the App health screen shows (#314): this computer's requests to Flickr, which key is in use, and what the sign-in may do. Owner only. */
 export interface AppHealth {
   stats: RequestStats
+  today: { shared: number; own: number }   // requests today, kept day by day on this Mac (3.50)
   key: KeyStatus
   editing: EditingStatus
   version: string

@@ -364,7 +364,7 @@ export default function SettingsModal({ onClose, updateVersion, initialTab }: { 
               <div style={{ ...s.section, borderTop: '1px solid var(--ff-border)' }}>
                 <div style={s.sectionRow}>
                   <p style={s.sectionTitle}>Street map</p>
-                  <InfoTip text={"# About the street map\n- Draws streets from OpenStreetMap, a free community map\n- Asks it for the map images of the area you are looking at, so it learns roughly where you look\n- Sends nothing else: no photos, account or name\n- Saves those map images on this computer (not your photos), so places you have seen load fast and work offline" } />
+                  <InfoTip text={"# About the street map\n- Draws streets from OpenStreetMap, a free community map\n- Asks OpenStreetMap for images of the area on your screen, so OpenStreetMap can tell where you’re looking, sometimes to within a block\n- Doesn’t send your photos, account or name\n- Saves those map images on this computer (not your photos), so places you have seen load fast and work offline" } />
                 </div>
                 <div style={s.toggleList}>
                   <Toggle
